@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Vision judge for AgentRig clip-pack renders.
+
+Asks a vision model constrained, verifiable questions about a contact-sheet
+render and compares the answers against the recipe manifest's declared
+expectations. Open-ended judging ("is this good?") is deliberately not
+supported: it is unreproducible and cannot gate a build.
+
+Transport is curl, not Python's http layer, and the request body is written to
+a file rather than passed on the command line. Both are deliberate: Node's
+http/fetch hangs against this host (measured repeatedly on the owner's other
+project), and a base64 render plus prompt exceeds the Windows command-line
+limit, which silently truncates the image and makes the judge answer about a
+different picture than we sent.
+
+Requires: curl on PATH, and NVIDIA_API_KEY in the environment or in a local
+.env (BONEDRY key name). No Python HTTP library is used.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
+DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+TIMEOUT_S = 180
+
+# The model is a reasoner: without this it returns content=null and puts the
+# whole answer in reasoning_content, silently consuming max_tokens.
+THINKING_OFF = {"chat_template_kwargs": {"thinking": False}}
+
+
+class JudgeError(Exception):
+    pass
+
+
+def load_api_key() -> str:
+    key = os.environ.get("NVIDIA_API_KEY") or os.environ.get("NVAPI_KEY")
+    if key:
+        return key.strip()
+    for candidate in (
+        Path(__file__).resolve().parents[2] / ".env",
+        Path.home() / "crewai-nim-demo" / ".env",
+        Path("C:/Users/shahm/crewai-nim-demo/.env"),
+    ):
+        if candidate.exists():
+            for line in candidate.read_text(encoding="utf-8", errors="ignore").splitlines():
+                m = re.match(r"\s*(?:export\s+)?NVIDIA_API_KEY\s*=\s*(.+?)\s*$", line)
+                if m:
+                    return m.group(1).strip().strip('"').strip("'")
+    raise JudgeError("NVIDIA_API_KEY not found in environment or local .env")
+
+
+def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S) -> dict:
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as fh:
+        json.dump(payload, fh)
+        body_path = fh.name
+    try:
+        cmd = [
+            "curl", "-sS", "--max-time", str(timeout),
+            "-X", "POST", ENDPOINT,
+            "-H", f"Authorization: Bearer {api_key}",
+            "-H", "Content-Type: application/json",
+            "--data-binary", f"@{body_path}",
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+    finally:
+        try:
+            os.unlink(body_path)
+        except OSError:
+            pass
+    if proc.returncode != 0:
+        raise JudgeError(f"curl exited {proc.returncode}: {proc.stderr.strip()[:200]}")
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as e:
+        raise JudgeError(f"non-JSON response: {proc.stdout[:200]}") from e
+
+
+def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,
+              timeout: int = TIMEOUT_S) -> str:
+    """Ask one constrained question of an image; return the model's raw answer."""
+    import base64
+
+    # Without this the model frequently answers with a paragraph of reasoning
+    # before the verdict, which our polarity match then has to guess at.
+    prompt = (
+        f"{question}\n\n"
+        "Answer with exactly one word — yes, no, or a single number. "
+        "No explanation, no preamble."
+    )
+    b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    payload = dict(
+        THINKING_OFF,
+        model=model,
+        messages=[{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+            ],
+        }],
+        temperature=0.1,
+        max_tokens=200,
+    )
+    resp = _curl_json(payload, api_key, timeout)
+    if isinstance(resp, dict) and (resp.get("error") or resp.get("detail")):
+        raise JudgeError(json.dumps(resp.get("error") or resp.get("detail"))[:200])
+    try:
+        msg = resp["choices"][0]["message"]
+    except (KeyError, IndexError) as e:
+        raise JudgeError(f"unexpected response shape: {resp!r:.300}") from e
+    content = (msg.get("content") or "").strip()
+    if not content:
+        # A reasoner model that ignored thinking:false. Report it loudly rather
+        # than silently passing the check.
+        raise JudgeError(
+            "empty content (model still reasoning?) — check chat_template_kwargs"
+        )
+    return content
+
+
+_YES = re.compile(r"\b(yes|yeah|yep|correct)\b", re.I)
+_NO = re.compile(r"\b(no|nope|never|not)\b", re.I)
+_NUMBER = re.compile(r"-?\d+")
+
+# A vision model may spell the number out rather than print a digit. Treating
+# that as "no answer" would make the gate cry wolf, which trains the owner to
+# ignore it — the single most damaging way this judge could fail.
+_NUMBER_WORDS = {
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+    "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13",
+    "fourteen": "14", "fifteen": "15", "sixteen": "16", "seventeen": "17",
+    "eighteen": "18", "nineteen": "19", "twenty": "20",
+}
+
+
+def answer_matches(got: str, want) -> tuple[bool, str]:
+    """Compare a model answer to an expected value. Returns (ok, reason).
+
+    `want` may be a str, or a bool if YAML 1.1 coerced an unquoted yes/no in a
+    manifest. Both are accepted so the manifest does not have to be perfectly
+    quoted for the gate to work.
+    """
+    if isinstance(want, bool):
+        want = "yes" if want else "no"
+    want_s = str(want).strip().lower()
+    got_l = got.lower()
+    if want_s in ("yes", "no"):
+        # The model sometimes emits reasoning prose before its answer, so scan
+        # the whole response and take the earliest polarity token. A sentence
+        # like "yes, there is no limb bent" starts with "yes", which is the
+        # actual verdict; the later "no" is part of the sentence, not the answer.
+        m_yes = _YES.search(got_l)
+        m_no = _NO.search(got_l)
+        if m_yes and (not m_no or m_yes.start() < m_no.start()):
+            return want_s == "yes", "matched yes-token"
+        if m_no and (not m_yes or m_no.start() < m_yes.start()):
+            return want_s == "no", "matched no-token"
+        return False, "no polarity token in answer"
+    if re.fullmatch(r"-?\d+", want_s):
+        m = _NUMBER.search(got_l)
+        if m:
+            return m.group(0) == want_s, f"expected {want_s}, got {m.group(0)}"
+        for word, digit in _NUMBER_WORDS.items():
+            if re.search(rf"\b{word}\b", got_l):
+                return digit == want_s, f"expected {want_s}, spelled {word!r}"
+        return False, "expected a number, none in answer"
+    return want_s in got_l, "substring match"
+
+
+def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
+                   model: str = DEFAULT_MODEL) -> dict:
+    """Run every judge_questions in a manifest against its render(s).
+
+    A canary question runs first. Its expected answer is one that should *not*
+    hold for the real subject, so a judge that agrees with everything fails the
+    canary and its verdicts are reported INCONCLUSIVE rather than trusted.
+    Without this, a sycophantic model passes manifests it has not actually
+    read, which is worse than no judge at all.
+    """
+    questions = manifest.get("judge_questions") or []
+    canary = manifest.get("judge_canary")
+    if not questions:
+        return {"status": "SKIPPED (no judge_questions)", "checks": []}
+    if not image_paths:
+        return {"status": "FAIL", "checks": [], "error": "no render image to judge"}
+
+    checks: list[dict] = []
+
+    def run_one(q: dict) -> tuple[dict, bool]:
+        """Ask one question of each render until one answers."""
+        qid = q.get("id", q["q"][:40])
+        last_err = None
+        for img in image_paths:
+            try:
+                got = ask_image(img, q["q"], api_key, model=model)
+            except JudgeError as e:
+                last_err = str(e)
+                continue
+            ok, note = answer_matches(got, q.get("want", ""))
+            return {"id": qid, "ok": ok, "want": q.get("want"), "got": got[:200],
+                    "note": note, "image": img.name}, True
+        return {"id": qid, "ok": False, "want": q.get("want"), "got": None,
+                "note": f"judge unreachable: {last_err}"}, False
+
+    canary_result = None
+    if canary:
+        canary_result, reached = run_one(canary)
+        checks.append(dict(canary_result, canary=True))
+        if not reached or not canary_result["ok"]:
+            return {
+                "status": "INCONCLUSIVE",
+                "reason": ("judge failed its canary question — verdicts untrustworthy"
+                           if reached else "judge unreachable on canary"),
+                "canary": canary_result,
+                "checks": checks,
+                "model": model,
+            }
+
+    failures = 0
+    for q in questions:
+        check, _ = run_one(q)
+        checks.append(check)
+        if not check["ok"]:
+            failures += 1
+    status = "PASS" if failures == 0 else "FAIL"
+    return {"status": status, "checks": checks, "failures": failures,
+            "questions": len(questions), "canary": canary_result, "model": model}
+
+
+def main(argv: list[str]) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Vision-judge a render against a manifest.")
+    ap.add_argument("--manifest", required=True, help="recipe manifest.yml")
+    ap.add_argument("--image", action="append", required=True, help="render .png (repeatable)")
+    ap.add_argument("--model", default=DEFAULT_MODEL)
+    ap.add_argument("--out", help="write JSON report here")
+    ap.add_argument("--ask", help="ask one ad-hoc question and exit (debugging)")
+    args = ap.parse_args(argv)
+
+    try:
+        import yaml
+        manifest = yaml.safe_load(Path(args.manifest).read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        print(f"FAIL: cannot read manifest {args.manifest}: {e}", file=sys.stderr)
+        return 2
+
+    try:
+        api_key = load_api_key()
+    except JudgeError as e:
+        print(f"FAIL: {e}", file=sys.stderr)
+        return 2
+
+    if args.ask:
+        try:
+            print(ask_image(Path(args.image[0]), args.ask, api_key, model=args.model))
+            return 0
+        except JudgeError as e:
+            print(f"FAIL: {e}", file=sys.stderr)
+            return 1
+
+    report = judge_manifest(manifest, [Path(p) for p in args.image], api_key, model=args.model)
+    print(json.dumps(report, indent=2))
+    if args.out:
+        Path(args.out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+    status = report["status"]
+    if status == "FAIL":
+        for c in report["checks"]:
+            if not c.get("canary") and not c["ok"]:
+                print(f"  MISMATCH {c['id']}: want={c['want']!r} got={c['got']!r} ({c['note']})",
+                      file=sys.stderr)
+        return 1
+    if status == "INCONCLUSIVE":
+        print(f"INCONCLUSIVE: {report.get('reason')} — do not treat this as verified",
+              file=sys.stderr)
+        return 2
+    if status.startswith("SKIPPED"):
+        print(status)
+        return 3
+    print(f"PASS: {report.get('questions')} judge questions, "
+          f"{report.get('failures', 0)} mismatches (canary held)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

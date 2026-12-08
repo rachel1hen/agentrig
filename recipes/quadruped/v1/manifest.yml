@@ -1,0 +1,78 @@
+# AgentRig recipe manifest — quadruped pack v1
+#
+# The manifest is the contract between authoring and verification. Every
+# `expect` value below is checked mechanically, so a FAIL is a fact, not an
+# opinion.
+#
+# Two rules govern judge_questions, learned the hard way:
+#
+#   1. Every question must be DISCRIMINATIVE — its expected answer must be
+#      false for the wrong render. A question like "is any limb broken?"
+#      passes a photograph of a plate, because the answer is trivially "no".
+#      A gate that passes wrong inputs is worse than no gate.
+#   2. Every manifest carries a CANARY — a question whose expected answer is
+#      "no" for the real subject but trivially "yes" for anything else. If the
+#      model agrees with the canary, it is rubber-stamping and its verdict is
+#      reported INCONCLUSIVE rather than trusted.
+#
+# The first draft of this file failed those rules: run against a mechanical
+# plate, 3 of 5 questions "passed". The questions below are written so a plate
+# cannot pass them.
+
+id: quadruped/v1
+rig: quadruped_rig
+script: quadruped_pack.bd
+fps: 30
+
+clips: [idle, trot, gallop, hit_react, pounce]
+
+# Structural facts, checked by verify/glb_validate.py against the .glb export.
+expect:
+  clips_count: 5
+  finite_coords: true
+  weights_sum_to_one: true
+  unit_quaternions: true
+  keyframe_times_increasing: true
+  # `quadruped_rig` is the engine's 15-link articulated rig. We assert the
+  # export carries a skeleton, not just a mesh, and that it animates.
+  skins_min: 1
+  animations_min: 1
+
+# Export targets requested for this recipe. The engine dispatches on file
+# extension; these are the exact extensions its addons advertise for a 3D rig.
+exports:
+  - out/quadruped.glb
+  - out/quadruped.godot.tscn
+  - out/quadruped.godot.glb
+  - out/quadruped.unity.glb
+  - out/quadruped.ue.glb
+  - out/quadruped.ue.usda
+  - out/quadruped.usda
+  - out/quadruped.contact.png
+
+# Canary: expected "no" for a quadruped render. Answering "yes" here means the
+# judge is not reading the image.
+judge_canary:
+  id: canary_not_a_plate
+  q: "Is this a flat rectangular mechanical plate with circular holes?"
+  want: "no"
+
+judge_questions:
+  - id: animal_posture
+    q: "Does the render show a four-legged animal in side view, with a spine running horizontally and four distinct legs?"
+    want: "yes"
+  - id: not_a_mechanical_part
+    q: "Is the subject a rigid mechanical component such as a flange, bracket, or plate?"
+    want: "no"
+  - id: head_and_tail
+    q: "Does the animal have a head at one end of a horizontal spine and a tail at the other end?"
+    want: "yes"
+  - id: leg_count
+    q: "How many legs does the animal have in the clearest frame? Answer with a single number."
+    want: "4"
+  - id: gait_motion
+    q: "Across the animation frames, do the legs change position between frames rather than staying frozen?"
+    want: "yes"
+  - id: ground_contact
+    q: "In at least one frame, are the animal's feet touching a ground plane?"
+    want: "yes"

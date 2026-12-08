@@ -1,0 +1,40 @@
+// AgentRig quadruped pack v1
+// 15-link articulated quadruped rig + locomotion/reaction clip pack.
+// Exports every game-engine target the engine can emit for a 3D rig.
+
+rig = quadruped_rig("wolf")
+
+idle = rig
+  | animate(name="idle", duration=1.6, fps=30, loop=true)
+  | idle_breathe(amp=1.0)
+
+trot = rig
+  | animate(name="trot", duration=0.75, fps=30, loop=true)
+  | quadruped_gait("trot", speed=2.2)
+  | polish_motion(passes=2)
+
+gallop = rig
+  | animate(name="gallop", duration=0.55, fps=30, loop=true)
+  | quadruped_gait("gallop", speed=4.8)
+  | polish_motion(passes=2)
+
+react = rig
+  | animate(name="hit_react", duration=0.60, fps=30, loop=false)
+  | hit_react(dir=(-1, 0, 0), strength=1.0)
+
+pounce = rig
+  | animate(name="pounce", duration=0.90, fps=30, loop=false)
+  | jump_arc(height=0.65, forward=1.1)
+
+pack = pack_clips([idle, trot, gallop, react, pounce])
+  | state_machine(
+      name="QuadrupedSM",
+      entry="idle",
+      transitions=[
+        ("idle", "trot", 0.20, "speed > 0.1"),
+        ("trot", "gallop", 0.20, "speed > 3.5"),
+        ("gallop", "trot", 0.22, "speed <= 3.5"),
+        ("trot", "idle", 0.25, "speed <= 0.1")
+      ]
+    )
+  | lint(swept_collision=false)
