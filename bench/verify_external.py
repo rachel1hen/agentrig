@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NATIVE_BIN = ROOT / "target" / "release" / "bonedry"
+NATIVE_BIN = ROOT / "target" / "release" / ("bonedry.exe" if os.name == "nt" else "bonedry")
 WASM_BIN = ROOT / "npm" / "wasm" / "bonedry.wasm"
 def _find_blender() -> Path | None:
     """Locate a Blender executable.
@@ -47,7 +47,9 @@ def _find_blender() -> Path | None:
         "/Applications/Blender.app/Contents/MacOS/Blender",
         "/usr/bin/blender",
         "/usr/local/bin/blender",
-        Path(r"C:\Program Files\Blender Foundation\Blender"),
+        # Versioned directly under Blender Foundation (Blender 5.3\blender.exe);
+        # there is no intermediate "Blender" directory.
+        Path(r"C:\Program Files\Blender Foundation"),
     ):
         p = Path(c)
         if p.is_dir():

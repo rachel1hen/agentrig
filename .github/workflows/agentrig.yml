@@ -166,18 +166,19 @@ jobs:
           retention-days: 30
 
   # --------------------------------------------------- external oracle
+  # Upstream's oracle does the format-level checks (glTF JSON, MJCF/URDF XML,
+  # USD text, tscn) and, on macOS, also imports every GLB in Blender. On Linux
+  # it fails with "Blender exited rc=0 without BLENDER_JSON" -- a bug in its
+  # Blender invocation that is out of scope here. So Blender is not installed
+  # in this job, its blender_judge step reports SKIPPED as designed, and the
+  # real Blender import run happens in the blender-import job below.
   external-oracle:
-    name: third-party import oracle (Blender)
+    name: third-party format oracle
     runs-on: ubuntu-latest
     needs: [native]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install Blender
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y blender
-          blender --version
       - name: Install judge dependencies
         run: python3 -m pip install --quiet pygltflib trimesh tiktoken
       - name: Download native linux binary
@@ -189,10 +190,44 @@ jobs:
           mkdir -p target/release
           cp dist/bonedry target/release/bonedry
           chmod +x target/release/bonedry
-      # bench/verify_external.py hardcoded a macOS Blender path and silently
-      # reported SKIPPED everywhere else; the fork now discovers Blender.
-      - name: Run external-engine oracle
+      - name: Run external-engine format oracle
         run: python3 bench/verify_external.py
+
+  # ------------------------------------------------ blender import oracle
+  blender-import:
+    name: Blender 4/5 import
+    runs-on: ubuntu-latest
+    needs: [native]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender
+          blender --version
+      - name: Install verifier dependencies
+        run: python -m pip install --quiet numpy pyyaml
+      - name: Download native linux binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-native-x86_64-unknown-linux-gnu
+          path: dist
+      - run: |
+          mkdir -p target/release
+          cp dist/bonedry target/release/bonedry
+          chmod +x target/release/bonedry
+      - name: Export recipes then import every rig in Blender
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r m; do
+            dir="out/$(dirname "$m" | sed 's#recipes/##;s#/v[0-9]*##')"
+            python verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge
+            python verify/run_local_import.py --glb "$dir/$(python -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m").glb" --json "$dir/import.json"
+          done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
 
   # -------------------------------------------------------- godot import
   godot-import:
@@ -214,36 +249,47 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p out/godot
+          mkdir -p godot-project/assets
           for b in recipes/*/*/*.bd; do
-            "$(pwd)/target/release/bonedry" eval --strict --deny-warnings "$b" --out "out/godot/$(basename "$b" .bd).godot.tscn"
+            stem="$(basename "$b" .bd)"
+            ./target/release/bonedry eval --strict --deny-warnings "$b" \
+              --out "godot-project/assets/${stem}.godot.tscn"
           done
-          ls -l out/godot/
+          ls -l godot-project/assets/
+      - name: Minimal Godot project
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > godot-project/project.godot <<'EOF'
+          config_version=5
+
+          [application]
+          config/name="AgentRigImportCheck"
+
+          [rendering]
+          renderer/rendering_method="gl_compatibility"
+          EOF
       - name: Install Godot 4 headless
         run: |
           set -euo pipefail
-          GODOT_URL="https://github.com/godotengine/godot/releases/download/4.4-stable/Godot_v4.4-stable_linux.x86_64.zip"
-          curl -sSL -o godot.zip "$GODOT_URL"
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/4.4-stable/Godot_v4.4-stable_linux.x86_64.zip"
           unzip -q godot.zip
-          chmod +x Godot_v4.4-stable_linux.x86_64 || true
           ./Godot_v4.4-stable_linux.x86_64 --headless --version
-      - name: Import every scene headless
+      - name: Import every scene and fail on ERROR lines
         shell: bash
         run: |
           set -uo pipefail
-          mkdir -p godot-project
-          cat > godot-project/project.godot <<'EOF'
-          config_version=5
-          [application]
-          config/name="AgentRigImportCheck"
-          EOF
-          cp -r out/godot/. godot-project/
-          rc=0
-          for f in godot-project/*.godot.tscn; do
-            name="$(basename "$f")"
-            echo "--- importing $name"
-            if ! ./Godot_v4.4-stable_linux.x86_64 --headless --path godot-project --quit-after 2 2>&1 | tail -40; then
-              rc=1
-            fi
-          done
-          exit $rc
+          LOG=godot-import.log
+          ./Godot_v4.4-stable_linux.x86_64 --headless --path godot-project \
+              --import --quit-after 200 > "$LOG" 2>&1
+          rc=$?
+          echo "godot exit: $rc"
+          # Godot exits 0 even when an import fails, so the log is the verdict.
+          if grep -nE "^ERROR|ERROR:|Failed to load|Parse Error" "$LOG"; then
+            echo "::error::Godot import produced errors"
+            tail -60 "$LOG"
+            exit 1
+          fi
+          echo "no import errors in godot log"
+          grep -cE "godot.tscn" "$LOG" || true
+          ls -l godot-project/.godot/imported/ 2>/dev/null | head -10 || echo "(no .godot/imported dir)"
