@@ -198,21 +198,29 @@ jobs:
     name: Blender 4/5 import
     runs-on: ubuntu-latest
     needs: [native]
+    env:
+      # The tarball build is not on PATH; the oracle honours this.
+      BONEDRY_BLENDER: blender-4.5.5-linux-x64/blender
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Install Blender
-        # Debian/Ubuntu's Blender runs its glTF importer under the system
-        # Python, which needs numpy. Without it the addon raises
-        # "ModuleNotFoundError: No module named 'numpy'" and every import
-        # "fails" for a reason that has nothing to do with our export.
+        # The official tarball, not apt. Debian's Blender ships its own bundled
+        # Python whose site-packages has no numpy, so its glTF addon raises
+        # "ModuleNotFoundError: No module named 'numpy'" and every import fails
+        # for a reason unrelated to the export. `python3-numpy` does not fix it
+        # because Blender never looks in the system site-packages. The official
+        # build bundles numpy.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y blender python3-numpy
-          blender --version
-          python3 -c "import numpy; print('numpy', numpy.__version__)"
+          set -euo pipefail
+          URL="https://download.blender.org/release/Blender4.5/blender-4.5.5-linux-x64.tar.xz"
+          curl -sSL -o blender.tar.xz "$URL"
+          tar -xf blender.tar.xz
+          ./blender-4.5.5-linux-x64/blender --version
+          ./blender-4.5.5-linux-x64/blender -b --factory-startup \
+            --python-expr "import numpy; print('blender numpy', numpy.__version__)"
       - name: Install verifier dependencies
         run: python -m pip install --quiet numpy pyyaml
       - name: Download native linux binary
