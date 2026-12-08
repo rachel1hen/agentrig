@@ -1,0 +1,72 @@
+# AgentRig recipe registry.
+#
+# One place an agent can read to know what this repo can produce. Order matters
+# for `agentrig run <id>`: recipes are matched top to bottom.
+
+version: 1
+
+engines:
+  rigging:
+    repo: wrong-nebula/bonedry
+    license: MIT OR Apache-2.0
+    binary: target/release/bonedry
+    mcp: target/release/bonedry mcp
+    mcp_tools: [eval, inspect, tx, export]
+    note: >-
+      Build in CI (`agentrig.yml`) or use the downloaded Windows or Linux
+      artifact. WASM/npm path is `node npm/bin/bonedry.mjs`.
+
+recipes:
+  - id: biped/v1
+    kind: skinned humanoid
+    rig: biped_rig
+    clips: [idle, walk, run, slash, hit_react]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: skinned
+    notes: >-
+      The reference "true rig" pack: 1 armature, 1 skin, JOINTS_0/WEIGHTS_0.
+      28/32 bone samples move after Blender import. Use this when the consumer
+      needs a real skeleton for gameplay code or retargeting.
+
+  - id: quadruped/v1
+    kind: rigid quadruped
+    rig: quadruped_rig
+    clips: [idle, trot, gallop, trot_alert, gallop_alert]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: rigid
+    notes: >-
+      15-link quadruped, 5 clips. Exports as 15 parented meshes with animation on
+      node transforms: valid glTF and 30/30 samples move after import, but zero
+      armatures and zero skins. Fine as an animated prop; NOT usable where a
+      bone API is required.
+
+# Verified constraints on the engine, learned by running it. Read before
+# authoring a new recipe; every one of these cost a failed run.
+constraints:
+  - strict_lint_is_fatal: >-
+      Use --strict --deny-warnings always. FLOOR_PENETRATION is an error, not a
+      warning; FOOT_SLIDE and LDLJ_JERK_SPIKE are warnings that --deny-warnings
+      promotes. Anything that trips these is rejected before any export.
+  - idle_breathe_max_amp_quadruped: 0.4
+  - biped_operators_not_for_quadrupeds: [hit_react, jump_arc]
+  - quadruped_rejected: [crouch_walk, dodge_roll]
+  - out_paths_must_be_absolute: >-
+      A relative --out is resolved against the script's directory, not the CWD.
+      Exports silently land next to the .bd file.
+  - export_extensions:
+    glb: ".glb"
+    godot_scene: ".godot.tscn"
+    godot_mesh: ".godot.glb"
+    unity: ".unity.glb"
+    ue: ".ue.glb"
+    ue_usd: ".ue.usda"
+    usd: ".usda"
+    render: ".png"
+    sidecars: [".bonemap.tres", ".ue_retarget_map.json"]
+  - vision_judge_is_advisory: >-
+      One provisioned model (nvidia/nemotron-3.5-super-vl-120b-a12b), no
+      fallback, needs chat_template_kwargs thinking:false, and it answers "no"
+      to motion questions it can describe correctly when asked differently.
+      Never the only gate.

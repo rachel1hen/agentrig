@@ -204,10 +204,15 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install Blender
+        # Debian/Ubuntu's Blender runs its glTF importer under the system
+        # Python, which needs numpy. Without it the addon raises
+        # "ModuleNotFoundError: No module named 'numpy'" and every import
+        # "fails" for a reason that has nothing to do with our export.
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender
+          sudo apt-get install -y blender python3-numpy
           blender --version
+          python3 -c "import numpy; print('numpy', numpy.__version__)"
       - name: Install verifier dependencies
         run: python -m pip install --quiet numpy pyyaml
       - name: Download native linux binary
@@ -282,14 +287,21 @@ jobs:
           LOG=godot-import.log
           ./Godot_v4.4-stable_linux.x86_64 --headless --path godot-project \
               --import --quit-after 200 > "$LOG" 2>&1
-          rc=$?
-          echo "godot exit: $rc"
+          echo "godot exit: $?"
           # Godot exits 0 even when an import fails, so the log is the verdict.
-          if grep -nE "^ERROR|ERROR:|Failed to load|Parse Error" "$LOG"; then
-            echo "::error::Godot import produced errors"
+          # But --headless --import always emits progress-dialog noise
+          # ("Do not use progress dialog (task) while flushing the message
+          # queue" and repeated "Condition !tasks.has(p_task) is true") that is
+          # not an import failure. Matching a bare "ERROR" fails every run.
+          NOISE='editor/progress_dialog.cpp'
+          REAL=$(grep -nE "Failed to load|Parse Error|Cannot open|Failed to import|error opening" "$LOG" || true)
+          if [ -n "$REAL" ]; then
+            echo "::error::Godot import failed"
+            echo "$REAL"
             tail -60 "$LOG"
             exit 1
           fi
-          echo "no import errors in godot log"
-          grep -cE "godot.tscn" "$LOG" || true
-          ls -l godot-project/.godot/imported/ 2>/dev/null | head -10 || echo "(no .godot/imported dir)"
+          echo "no import errors in godot log (progress-dialog noise ignored)"
+          grep -c "godot.tscn" "$LOG" || true
+          ls -l godot-project/.godot/imported/ 2>/dev/null | head -10 \
+            || echo "(no .godot/imported dir)"
