@@ -83,18 +83,30 @@ def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S) -> dict:
         raise JudgeError(f"non-JSON response: {proc.stdout[:200]}") from e
 
 
+def _format_instruction(want) -> str:
+    """Tailor the answer-format instruction to the expected answer.
+
+    A single blanket "answer with one word" made the model reply "yes" to
+    "describe this image", which broke debugging entirely.
+    """
+    if isinstance(want, bool):
+        want = "yes" if want else "no"
+    want_s = str(want).strip().lower()
+    if want_s in ("yes", "no"):
+        return "Answer with exactly one word: yes or no. No explanation."
+    if re.fullmatch(r"-?\d+", want_s):
+        return "Answer with just the number. No explanation, no units."
+    return "Answer in two sentences."
+
+
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,
-              timeout: int = TIMEOUT_S) -> str:
+              want=None, timeout: int = TIMEOUT_S) -> str:
     """Ask one constrained question of an image; return the model's raw answer."""
     import base64
 
-    # Without this the model frequently answers with a paragraph of reasoning
-    # before the verdict, which our polarity match then has to guess at.
-    prompt = (
-        f"{question}\n\n"
-        "Answer with exactly one word — yes, no, or a single number. "
-        "No explanation, no preamble."
-    )
+    # Without a format instruction the model frequently answers with a paragraph
+    # of reasoning before the verdict, which our polarity match then guesses at.
+    prompt = f"{question}\n\n{_format_instruction(want)}"
     b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
     payload = dict(
         THINKING_OFF,
@@ -201,7 +213,7 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         last_err = None
         for img in image_paths:
             try:
-                got = ask_image(img, q["q"], api_key, model=model)
+                got = ask_image(img, q["q"], api_key, model=model, want=q.get("want"))
             except JudgeError as e:
                 last_err = str(e)
                 continue

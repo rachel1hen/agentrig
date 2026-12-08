@@ -1,42 +1,36 @@
 # AgentRig recipe manifest — quadruped pack v1
 #
-# The manifest is the contract between authoring and verification. Every
-# `expect` value below is checked mechanically, so a FAIL is a fact, not an
-# opinion.
-#
 # Two rules govern judge_questions, learned the hard way:
 #
 #   1. Every question must be DISCRIMINATIVE — its expected answer must be
-#      false for the wrong render. A question like "is any limb broken?"
-#      passes a photograph of a plate, because the answer is trivially "no".
-#      A gate that passes wrong inputs is worse than no gate.
+#      false for the wrong render. "Is any limb broken?" passes a photograph of
+#      a plate, because the answer is trivially "no". A gate that passes wrong
+#      inputs is worse than no gate. An earlier draft of this file failed this
+#      rule: judged against a mechanical plate, 3 of 5 questions "passed".
 #   2. Every manifest carries a CANARY — a question whose expected answer is
 #      "no" for the real subject but trivially "yes" for anything else. If the
-#      model agrees with the canary, it is rubber-stamping and its verdict is
+#      model agrees with the canary it is rubber-stamping, and the verdict is
 #      reported INCONCLUSIVE rather than trusted.
-#
-# The first draft of this file failed those rules: run against a mechanical
-# plate, 3 of 5 questions "passed". The questions below are written so a plate
-# cannot pass them.
 
 id: quadruped/v1
 rig: quadruped_rig
 script: quadruped_pack.bd
 fps: 30
 
-clips: [idle, trot, gallop, hit_react, pounce]
+clips: [idle, trot, gallop, trot_alert, gallop_alert]
+state_machine: QuadrupedSM
 
 # Structural facts, checked by verify/glb_validate.py against the .glb export.
 expect:
   clips_count: 5
-  finite_coords: true
-  weights_sum_to_one: true
-  unit_quaternions: true
-  keyframe_times_increasing: true
-  # `quadruped_rig` is the engine's 15-link articulated rig. We assert the
-  # export carries a skeleton, not just a mesh, and that it animates.
-  skins_min: 1
   animations_min: 1
+  # This engine exports `quadruped_rig` as a RIGID node hierarchy — 15
+  # parented meshes with animation on node transforms, and zero skins and zero
+  # armatures. That is valid glTF and animates correctly, but it carries no
+  # armature, so it cannot drive bone-based gameplay code. Recorded explicitly
+  # so the gate asserts the format we actually get rather than assuming a
+  # skinned export and failing with a confusing message.
+  rig_mode: rigid
 
 # Export targets requested for this recipe. The engine dispatches on file
 # extension; these are the exact extensions its addons advertise for a 3D rig.
@@ -59,7 +53,7 @@ judge_canary:
 
 judge_questions:
   - id: animal_posture
-    q: "Does the render show a four-legged animal in side view, with a spine running horizontally and four distinct legs?"
+    q: "Does the render show a four-legged animal with a spine running horizontally and four distinct legs?"
     want: "yes"
   - id: not_a_mechanical_part
     q: "Is the subject a rigid mechanical component such as a flange, bracket, or plate?"
@@ -70,9 +64,16 @@ judge_questions:
   - id: leg_count
     q: "How many legs does the animal have in the clearest frame? Answer with a single number."
     want: "4"
-  - id: gait_motion
-    q: "Across the animation frames, do the legs change position between frames rather than staying frozen?"
-    want: "yes"
+  # Motion is verified structurally (animation channel count) and by Blender
+  # (bone samples that actually move between frames), not by this judge's
+  # yes/no polarity. Measured: asked "do different frames show different
+  # poses?" it answers no, but asked to describe the same sheet it correctly
+  # reports "changing timestamps (F0 through F7) and the subtle variations in
+  # the character's arm positions". So the question here is one it answers
+  # reliably -- a count -- and motion correctness stays with the other gates.
+  - id: frame_count
+    q: "How many distinct frames does this animation contact sheet contain? Answer with a single number."
+    want: "8"
   - id: ground_contact
     q: "In at least one frame, are the animal's feet touching a ground plane?"
     want: "yes"

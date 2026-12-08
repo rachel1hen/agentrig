@@ -1,0 +1,67 @@
+# AgentRig recipe manifest — biped pack v1
+#
+# The skinned counterpart to quadruped/v1. Exists because the engine's two rig
+# generators produce different export shapes, and only this one is a true
+# game-ready rig: skinned mesh, one skin, an armature in Blender, and 32/32
+# bone samples moving across the timeline.
+
+id: biped/v1
+rig: biped_rig
+script: biped_pack.bd
+fps: 30
+
+clips: [idle, walk, run, slash, hit_react]
+state_machine: HumanoidSM
+
+expect:
+  clips_count: 5
+  animations_min: 1
+  # `biped_rig` binds skin (geodesic-voxel + CoR), so this export must carry
+  # real skinning rather than the rigid hierarchy the quadruped produces.
+  rig_mode: skinned
+
+exports:
+  - out/biped.glb
+  - out/biped.godot.tscn
+  - out/biped.godot.glb
+  - out/biped.unity.glb
+  - out/biped.ue.glb
+  - out/biped.ue.usda
+  - out/biped.usda
+  - out/biped.contact.png
+
+# Canary: expected "no" for a humanoid render.
+judge_canary:
+  id: canary_not_a_plate
+  q: "Is this a flat rectangular mechanical plate with circular holes?"
+  want: "no"
+
+judge_questions:
+  - id: humanoid_posture
+    # "in side view" was in the first draft and made the question unanswerable:
+    # the contact sheet shows several views, so the judge answered "no" to a
+    # claim that was only true of one panel.
+    q: "Does the render show an upright human figure standing on two legs?"
+    want: "yes"
+  - id: not_a_mechanical_part
+    q: "Is the subject a rigid mechanical component such as a flange, bracket, or plate?"
+    want: "no"
+  - id: two_arms
+    q: "Does the figure have two arms attached at the shoulders?"
+    want: "yes"
+  - id: limb_count
+    q: "How many legs does the figure have? Answer with a single number."
+    want: "2"
+  # Motion is verified structurally (animation channel count) and by Blender
+  # (bone samples that actually move between frames), not by this judge's
+  # yes/no polarity. Measured: asked "do different frames show different
+  # poses?" it answers no, but asked to describe the same sheet it correctly
+  # reports "changing timestamps (F0 through F7) and the subtle variations in
+  # the character's arm positions". So the question here is one it answers
+  # reliably -- a count -- and motion correctness stays with the other gates.
+  - id: frame_count
+    q: "How many distinct frames does this animation contact sheet contain? Answer with a single number."
+    want: "8"
+  - id: coherent_body
+    q: "Does the body stay one coherent figure in every frame, with no frame showing scattered or detaching parts?"
+    want: "yes"

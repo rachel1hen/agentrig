@@ -187,8 +187,16 @@ def validate(path: Path) -> tuple[list[str], dict]:
 
     if not meshes:
         problems.append(f"{name}: no meshes in file")
-    if not skins:
-        problems.append(f"{name}: no skins (not an animated character rig)")
+
+    # Two legitimate rig representations exist in glTF and this engine emits
+    # both: a skinned mesh (JOINTS_0/WEIGHTS_0 + skins), and a rigid node
+    # hierarchy where each bone carries its own mesh and animation drives node
+    # transforms. Both are valid; only which one a recipe needs differs, and
+    # that is expressed by the manifest, not assumed here.
+    rig_mode = "skinned" if skins else ("rigid" if anims else "static")
+    summary["rig_mode"] = rig_mode
+    if rig_mode == "static":
+        problems.append(f"{name}: no skins and no animations — not a rig")
 
     # --- per-accessor numeric content -----------------------------------
     cache: dict[int, tuple[np.ndarray, bool]] = {}
@@ -261,7 +269,9 @@ def validate(path: Path) -> tuple[list[str], dict]:
                         summary["skinned_vertices"] = n
                 except GlbError as e:
                     problems.append(str(e))
-            elif mi == 0:
+            elif mi == 0 and skins:
+                # Only a defect for a skinned rig. In rigid mode each bone
+                # legitimately carries its own unskinned mesh.
                 problems.append(
                     f"{name}: mesh[{mi}].primitive[{pi}] is unskinned (no JOINTS_0/WEIGHTS_0)"
                 )
