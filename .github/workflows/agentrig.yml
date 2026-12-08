@@ -1,0 +1,315 @@
+name: AgentRig
+
+# Everything that can be built or checked, here. The laptop only does what CI
+# legally or practically cannot: Unity editor import tests and human judgement.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: agentrig-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # -------------------------------------------------------------- build
+  native:
+    name: native / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: ".exe"
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            ext: ""
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            ext: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install musl toolchain
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # Default features already include the godot / unity / ue / spine / usd
+      # export addons, so a plain -p bonedry-cli build carries every format the
+      # recipe manifests request.
+      - name: Build CLI with all export addons
+        run: cargo build --release --target ${{ matrix.target }} -p bonedry-cli
+
+      - name: Stage binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          BINDIR="target/${{ matrix.target }}/release"
+          mkdir -p dist
+          cp "${BINDIR}/bonedry${{ matrix.ext }}" "dist/bonedry${{ matrix.ext }}"
+          ls -l dist/
+          stat -c%s "${BINDIR}/bonedry${{ matrix.ext }}" || wc -c < "dist/bonedry${{ matrix.ext }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentrig-native-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  wasm:
+    name: wasm / npm package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build WASM engine
+        run: |
+          cargo build --release --target wasm32-unknown-unknown -p bonedry-wasm
+          mkdir -p npm/wasm
+          cp target/wasm32-unknown-unknown/release/bonedry_wasm.wasm npm/wasm/bonedry.wasm
+          gzip -c npm/wasm/bonedry.wasm | wc -c
+      - name: npm package smoke test
+        working-directory: npm
+        run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentrig-wasm-npm
+          path: npm/wasm/bonedry.wasm
+          if-no-files-found: error
+          retention-days: 30
+
+  # ------------------------------------------------ verifier self-tests
+  # The verifier is code, so it needs its own gate. This job needs no engine
+  # binary and therefore cannot be blocked by a build failure.
+  verifier-tests:
+    name: verifier self-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install verifier dependencies
+        run: python -m pip install --quiet numpy pyyaml
+      - name: Structural gate catches good and corrupt rigs
+        run: python verify/test_glb_validate.py
+
+  # ------------------------------------------------------- recipe gate
+  recipe-gate:
+    name: recipe gate (structural + vision judge)
+    runs-on: ubuntu-latest
+    needs: [wasm, native]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch engine artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Assemble engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/release npm/wasm
+          cp artifacts/agentrig-native-x86_64-unknown-linux-gnu/bonedry target/release/bonedry
+          chmod +x target/release/bonedry
+          cp artifacts/agentrig-wasm-npm/bonedry.wasm npm/wasm/bonedry.wasm
+          ls -l target/release/bonedry npm/wasm/bonedry.wasm
+          ./target/release/bonedry spec --core | head -5
+
+      - name: Install verifier dependencies
+        run: python -m pip install --quiet numpy pyyaml
+
+      - name: Run every recipe through the gate
+        shell: bash
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          set -uo pipefail
+          rc=0
+          while IFS= read -r m; do
+            echo "::group::recipe $m"
+            python verify/run_pipeline.py --manifest "$m" --outdir "out/$(dirname "$m" | sed 's#recipes/##;s#/v[0-9]*##')" --report "out/$(basename "$m" .yml).verdict.json" || rc=1
+            echo "::endgroup::"
+          done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
+          exit $rc
+
+      - name: Upload verdict records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentrig-verdicts
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # --------------------------------------------------- external oracle
+  # Upstream's oracle does the format-level checks (glTF JSON, MJCF/URDF XML,
+  # USD text, tscn) and, on macOS, also imports every GLB in Blender. On Linux
+  # it fails with "Blender exited rc=0 without BLENDER_JSON" -- a bug in its
+  # Blender invocation that is out of scope here. So Blender is not installed
+  # in this job, its blender_judge step reports SKIPPED as designed, and the
+  # real Blender import run happens in the blender-import job below.
+  external-oracle:
+    name: third-party format oracle
+    runs-on: ubuntu-latest
+    needs: [native]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install judge dependencies
+        run: python3 -m pip install --quiet pygltflib trimesh tiktoken
+      - name: Download native linux binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-native-x86_64-unknown-linux-gnu
+          path: dist
+      - run: |
+          mkdir -p target/release
+          cp dist/bonedry target/release/bonedry
+          chmod +x target/release/bonedry
+      - name: Run external-engine format oracle
+        run: python3 bench/verify_external.py
+
+  # ------------------------------------------------ blender import oracle
+  blender-import:
+    name: Blender 4/5 import
+    runs-on: ubuntu-latest
+    needs: [native]
+    env:
+      # The tarball build is not on PATH; the oracle honours this.
+      BONEDRY_BLENDER: blender-4.5.5-linux-x64/blender
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Blender
+        # The official tarball, not apt. Debian's Blender ships its own bundled
+        # Python whose site-packages has no numpy, so its glTF addon raises
+        # "ModuleNotFoundError: No module named 'numpy'" and every import fails
+        # for a reason unrelated to the export. `python3-numpy` does not fix it
+        # because Blender never looks in the system site-packages. The official
+        # build bundles numpy.
+        run: |
+          set -euo pipefail
+          URL="https://download.blender.org/release/Blender4.5/blender-4.5.5-linux-x64.tar.xz"
+          curl -sSL -o blender.tar.xz "$URL"
+          tar -xf blender.tar.xz
+          ./blender-4.5.5-linux-x64/blender --version
+          ./blender-4.5.5-linux-x64/blender -b --factory-startup \
+            --python-expr "import numpy; print('blender numpy', numpy.__version__)"
+      - name: Install verifier dependencies
+        run: python -m pip install --quiet numpy pyyaml
+      - name: Download native linux binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-native-x86_64-unknown-linux-gnu
+          path: dist
+      - run: |
+          mkdir -p target/release
+          cp dist/bonedry target/release/bonedry
+          chmod +x target/release/bonedry
+      - name: Export recipes then import every rig in Blender
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r m; do
+            dir="out/$(dirname "$m" | sed 's#recipes/##;s#/v[0-9]*##')"
+            python verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge
+            python verify/run_local_import.py --glb "$dir/$(python -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m").glb" --json "$dir/import.json"
+          done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
+
+  # -------------------------------------------------------- godot import
+  godot-import:
+    name: Godot 4 import
+    runs-on: ubuntu-latest
+    needs: [native]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download native linux binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-native-x86_64-unknown-linux-gnu
+          path: dist
+      - run: |
+          mkdir -p target/release
+          cp dist/bonedry target/release/bonedry
+          chmod +x target/release/bonedry
+      - name: Export recipes for Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p godot-project/assets
+          for b in recipes/*/*/*.bd; do
+            stem="$(basename "$b" .bd)"
+            ./target/release/bonedry eval --strict --deny-warnings "$b" \
+              --out "godot-project/assets/${stem}.godot.tscn"
+          done
+          ls -l godot-project/assets/
+      - name: Minimal Godot project
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > godot-project/project.godot <<'EOF'
+          config_version=5
+
+          [application]
+          config/name="AgentRigImportCheck"
+
+          [rendering]
+          renderer/rendering_method="gl_compatibility"
+          EOF
+      - name: Install Godot 4 headless
+        run: |
+          set -euo pipefail
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/4.4-stable/Godot_v4.4-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          ./Godot_v4.4-stable_linux.x86_64 --headless --version
+      - name: Import every scene and fail on ERROR lines
+        shell: bash
+        run: |
+          set -uo pipefail
+          LOG=godot-import.log
+          ./Godot_v4.4-stable_linux.x86_64 --headless --path godot-project \
+              --import --quit-after 200 > "$LOG" 2>&1
+          echo "godot exit: $?"
+          # Godot exits 0 even when an import fails, so the log is the verdict.
+          # But --headless --import always emits progress-dialog noise
+          # ("Do not use progress dialog (task) while flushing the message
+          # queue" and repeated "Condition !tasks.has(p_task) is true") that is
+          # not an import failure. Matching a bare "ERROR" fails every run.
+          NOISE='editor/progress_dialog.cpp'
+          REAL=$(grep -nE "Failed to load|Parse Error|Cannot open|Failed to import|error opening" "$LOG" || true)
+          if [ -n "$REAL" ]; then
+            echo "::error::Godot import failed"
+            echo "$REAL"
+            tail -60 "$LOG"
+            exit 1
+          fi
+          echo "no import errors in godot log (progress-dialog noise ignored)"
+          grep -c "godot.tscn" "$LOG" || true
+          ls -l godot-project/.godot/imported/ 2>/dev/null | head -10 \
+            || echo "(no .godot/imported dir)"

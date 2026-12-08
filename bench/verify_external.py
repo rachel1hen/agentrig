@@ -22,9 +22,46 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NATIVE_BIN = ROOT / "target" / "release" / "bonedry"
+NATIVE_BIN = ROOT / "target" / "release" / ("bonedry.exe" if os.name == "nt" else "bonedry")
 WASM_BIN = ROOT / "npm" / "wasm" / "bonedry.wasm"
-BLENDER_APP = Path("/Applications/Blender.app/Contents/MacOS/Blender")
+def _find_blender() -> Path | None:
+    """Locate a Blender executable.
+
+    Order: $BONEDRY_BLENDER (explicit path or command name), PATH, then common
+    install roots including the versioned Windows layout. This was previously
+    hardcoded to the macOS bundle, so verify_glbs_in_blender always reported
+    SKIPPED on Linux and Windows.
+    """
+    env = os.environ.get("BONEDRY_BLENDER")
+    if env:
+        p = Path(env)
+        if p.exists():
+            return p
+        found = shutil.which(env)
+        if found:
+            return Path(found)
+    found = shutil.which("blender")
+    if found:
+        return Path(found)
+    for c in (
+        "/Applications/Blender.app/Contents/MacOS/Blender",
+        "/usr/bin/blender",
+        "/usr/local/bin/blender",
+        # Versioned directly under Blender Foundation (Blender 5.3\blender.exe);
+        # there is no intermediate "Blender" directory.
+        Path(r"C:\Program Files\Blender Foundation"),
+    ):
+        p = Path(c)
+        if p.is_dir():
+            hits = sorted(p.glob("**/blender.exe"), reverse=True)
+            if hits:
+                return hits[0]
+        elif p.exists():
+            return p
+    return None
+
+
+BLENDER_APP = _find_blender() or Path("/Applications/Blender.app/Contents/MacOS/Blender")
 
 EXAMPLES_3D = [
     "examples/four_bar.bd",
