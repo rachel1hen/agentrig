@@ -370,6 +370,168 @@ def test_unreachable_text_model_is_not_fatal(tmp: Path) -> None:
     print("  404 text model: ProviderError, propose declines, loop continues")
 
 
+# A slice of the shape this tier's list actually takes: the owner's models, a
+# vision judge, and the two decoys that already cost a round each.
+LISTED = [
+    "stepfun-ai/step-5-preview",
+    "stepfun-ai/step-3-reasoning",
+    "minimaxai/minimax-text-01",
+    "zai-org/glm-4.6",
+    "moonshotai/kimi-k3.1-pro",
+    "nvidia/nvidia-nemotron-nano-9b-v2",
+    "nvidia/ising-calibration-1.5-31b",
+    "nvidia/nv-embed-v1",
+    "qwen/qwen2.5-vl-7b-instruct",
+    "meta/llama-3.3-70b-instruct",
+]
+
+
+class ModelList(BaseHTTPRequestHandler):
+    """`/v1/models` returns a fixed list; chat is never needed by these tests."""
+
+    def log_message(self, *_args):
+        pass
+
+    def do_GET(self):  # noqa: N802 — http.server's interface
+        payload = json.dumps({"data": [{"id": m} for m in LISTED]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+def test_model_selection_prefers_the_owners_models(tmp: Path) -> None:
+    """Patterns beat alphabetical order, and decoys are dropped by name."""
+    srv = HTTPServer(("127.0.0.1", 0), ModelList)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    hub = providers_mod.Provider(
+        id="hub", kind="openai", base_url=f"http://127.0.0.1:{port}/v1",
+        model="whatever", api_key_env="FAKE_TEST_KEY", extra_body={})
+    os.environ["FAKE_TEST_KEY"] = "fake-key"
+    cfg = {"prefer": ["stepfun-ai/step-5-preview"],
+          "patterns": prov_patterns(), "exclude": prov_excludes(), "discover": True}
+    picked = providers_mod._candidates(hub, cfg)
+    srv.shutdown()
+    # An exact `prefer` id wins outright; within one pattern group the tier's own
+    # (alphabetical) listing decides, so step-3 sorts ahead of step-5 on the
+    # pattern alone — which is why prefer exists.
+    assert picked[0] == "stepfun-ai/step-5-preview", picked[:3]
+    assert picked[1] == "stepfun-ai/step-3-reasoning", picked[:3]
+    assert "minimaxai/minimax-text-01" in picked[:4], picked[:6]
+    assert "zai-org/glm-4.6" in picked[:5], picked[:6]
+    assert not any("ising" in m or "nv-embed" in m for m in picked), picked
+    assert not any("-vl" in m.lower() or "vision" in m.lower() for m in picked), \
+        "vision models leaked into text candidates"
+    print(f"  model selection: {picked[:4]} ... {len(picked)} candidates, decoys dropped")
+
+
+def prov_patterns() -> list[str]:
+    return ["step", "minimax", "glm", "kimi", "nemotron", "qwen", "llama", "mistral"]
+
+
+def prov_excludes() -> list[str]:
+    return ["calibration", "ising", "embed", "rerank", "nvclip", "guard", "safety"]
+
+
+OVERLOAD_BODY = json.dumps({
+    "message": "router policy class \"default\" queue max_wait_ms limit reached "
+               "(current=15000, limit=15000)",
+    "type": "Overloaded", "code": 503,
+}).encode()
+
+OK_BODY = json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
+
+
+def _serve(handler_cls) -> tuple[HTTPServer, int]:
+    srv = HTTPServer(("127.0.0.1", 0), handler_cls)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, port
+
+
+def test_capacity_is_retried_not_rotated() -> None:
+    """A 503 queue limit is the tier being full, so it costs seconds, not a round."""
+    requests = {"n": 0}
+
+    class BusyThenOk(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):  # noqa: N802 — http.server's interface
+            requests["n"] += 1
+            busy = requests["n"] == 1
+            self.send_response(503 if busy else 200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(OVERLOAD_BODY if busy else OK_BODY)))
+            self.end_headers()
+            self.wfile.write(OVERLOAD_BODY if busy else OK_BODY)
+
+    srv, port = _serve(BusyThenOk)
+    model = providers_mod.TextModel(
+        providers_mod.Provider(id="busy", kind="openai",
+                               base_url=f"http://127.0.0.1:{port}/v1",
+                               model="some/model", extra_body={}),
+        "some/model")
+    out = model.complete([{"role": "user", "content": "hi"}], timeout=30)
+    srv.shutdown()
+    assert requests["n"] == 2, f"expected one retry, got {requests['n']} requests"
+    assert out == "ok", out
+    print("  capacity: one 503 retried in-process and the answer came back")
+
+    class AlwaysBusy(BusyThenOk):
+        def do_POST(self):  # noqa: N802 — http.server's interface
+            requests["n"] += 1
+            self.send_response(503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(OVERLOAD_BODY)))
+            self.end_headers()
+            self.wfile.write(OVERLOAD_BODY)
+
+    srv2, port2 = _serve(AlwaysBusy)
+    model2 = providers_mod.TextModel(
+        providers_mod.Provider(id="always", kind="openai",
+                               base_url=f"http://127.0.0.1:{port2}/v1",
+                               model="some/model", extra_body={}),
+        "some/model")
+    before = requests["n"]
+    try:
+        model2.complete([{"role": "user", "content": "hi"}], timeout=30)
+    except providers_mod.ProviderError as e:
+        assert "503" in str(e), str(e)
+    else:
+        raise AssertionError("a permanently full tier must raise")
+    finally:
+        srv2.shutdown()
+    assert requests["n"] - before == 3, \
+        f"expected 1 initial + 2 retries, got {requests['n'] - before} requests"
+    print("  capacity: three tries then a clean error, never a crash")
+
+
+def test_rewrite_variants_are_written(tmp: Path) -> None:
+    """A rewrite must be the script the model wrote, not a grid variant.
+
+    Measured on a live run: build_variants expanded the declared axes even when
+    called for a rewrite, so a one-variant request wrote the first grid variant
+    instead, and the rewrite path spent its first week producing duplicates.
+    """
+    recipe = RECIPES[0]
+    marker = "// rewritten by a model\n"
+    script = (recipe / "biped_pack.bd").read_text(encoding="utf-8")
+    written = sweep.build_variants(
+        recipe, tmp / "variants", max_variants=1, include_axes=False,
+        rewrites=[("llm_test_0", marker + script, ["rewrite by a test model"])])
+    assert len(written) == 1, f"expected one variant, got {[v.name for v in written]}"
+    variant = written[0]
+    assert variant.name == "llm_test_0", variant.name
+    assert variant.origin == "llm", variant.origin
+    body = (variant.recipe_dir / "biped_pack.bd").read_text(encoding="utf-8")
+    assert body.startswith(marker), "the model's script was not the one written"
+    assert body != script, "the shipped script was copied over the rewrite"
+    print("  rewrite variant written verbatim, grid expansion skipped")
+
+
 def main() -> int:
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
     port = server.server_address[1]
@@ -386,6 +548,12 @@ def main() -> int:
             ("castle benchmark stage", test_castle_stage, (tmp, port)),
             ("unreachable text model is not fatal",
              test_unreachable_text_model_is_not_fatal, (tmp,)),
+            ("model selection prefers the owner's models",
+             test_model_selection_prefers_the_owners_models, (tmp,)),
+            ("capacity is retried, not rotated",
+             test_capacity_is_retried_not_rotated, ()),
+            ("rewrite variants are written",
+             test_rewrite_variants_are_written, (tmp,)),
         ]:
             try:
                 fn(*args)

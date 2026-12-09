@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,6 +32,18 @@ PROVIDERS_YML = Path(__file__).resolve().parent / "providers.yml"
 
 # Substrings that mark an Ollama model as vision-capable.
 VISION_PATTERNS = ("vl", "vision", "moondream")
+
+# Models the owner works with, as substrings of their ids rather than exact
+# slugs. The tier's list is not the list of what it provisions, and a wrong
+# exact id is a wasted round, so preference is expressed as ordered patterns
+# that match whatever this account can actually reach.
+TEXT_PATTERNS = ("step", "minimax", "glm", "kimi", "nemotron", "qwen", "llama", "mistral")
+
+# Names that are provably not generative text: calibration probes, embedders,
+# rerankers, safety and guard classifiers. Each of these has answered at least
+# once with something that is not a script.
+NOT_TEXT = ("calibration", "ising", "embed", "rerank", "nvclip", "vila", "guard",
+            "safety", "cosmos", "parakeet", "canary", "riva", "nv-", "NV-")
 
 
 class ProviderError(Exception):
@@ -111,7 +124,10 @@ def load_providers(path: Path | None = None) -> dict:
 def _curl_json_get(url: str, api_key: str, timeout: int = 30) -> dict:
     cmd = ["curl", "-sS", "--max-time", str(timeout), url,
            "-H", f"Authorization: Bearer {api_key}"]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as e:
+        raise ProviderError(f"could not run curl: {e}") from e
     if proc.returncode != 0:
         raise ProviderError(f"curl exited {proc.returncode}: {proc.stderr.strip()[:160]}")
     try:
@@ -128,7 +144,10 @@ def nvidia_models(provider: Provider) -> list[str]:
     candidate is still health-probed before use.
     """
     url = provider.base_url.rstrip("/") + "/models"
-    data = _curl_json_get(url, provider.api_key())
+    try:
+        data = _curl_json_get(url, provider.api_key())
+    except (judge_vision.JudgeError, ProviderError) as e:
+        raise ProviderError(f"could not list models at {url}: {e}") from e
     return sorted(m.get("id", "") for m in data.get("data", []) if m.get("id"))
 
 
@@ -227,24 +246,33 @@ class TextModel:
     model: str
 
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
-                 max_tokens: int = 1600, timeout: int = 240) -> str:
+                 max_tokens: int = 1600, timeout: int = 240,
+                 retries: int = 2) -> str:
         """One chat completion through curl, body to a file.
 
         Every transport failure becomes a ProviderError, including the ones this
         judge client raises: the tier lists models it does not provision and
         answers a 404 body that is not JSON at all, and an unreachable *text*
         model must cost one rotation rather than kill the run.
+
+        A 503 "queue max_wait_ms limit reached" is the tier being full, not the
+        model being wrong, so it is retried in-process before rotation spends a
+        different model on the same prompt.
         """
         payload = dict(self.provider.extra_body or {})
         payload.update(model=self.model, messages=messages,
                        temperature=temperature, max_tokens=max_tokens)
-        try:
-            resp = judge_vision._curl_json(payload, self.provider.api_key(), timeout,
-                                           self.provider.endpoint)
-        except judge_vision.JudgeError as e:
-            raise ProviderError(f"{self.model} unreachable: {e}") from e
-        except json.JSONDecodeError as e:
-            raise ProviderError(f"{self.model} returned non-JSON: {e}") from e
+        for attempt in range(retries + 1):
+            try:
+                resp = self._post(payload, timeout)
+                break
+            except ProviderError as e:
+                if not _is_capacity(str(e)):
+                    raise
+                if attempt < retries:
+                    time.sleep(20 * (attempt + 1))
+                    continue
+                raise
         if isinstance(resp, dict) and (resp.get("error") or resp.get("detail")):
             raise ProviderError(json.dumps(resp.get("error") or resp.get("detail"))[:300])
         try:
@@ -258,12 +286,42 @@ class TextModel:
             raise ProviderError("empty content (model still reasoning?)")
         return content
 
-    def health(self) -> bool:
+    def _post(self, payload: dict, timeout: int) -> dict:
         try:
-            return bool(self.complete([{"role": "user", "content": "reply with the word: ok"}],
-                                      max_tokens=16, timeout=60))
-        except ProviderError:
-            return False
+            resp = judge_vision._curl_json(payload, self.provider.api_key(), timeout,
+                                           self.provider.endpoint)
+        except judge_vision.JudgeError as e:
+            raise ProviderError(f"{self.model} unreachable: {e}") from e
+        except json.JSONDecodeError as e:
+            raise ProviderError(f"{self.model} returned non-JSON: {e}") from e
+        if isinstance(resp, dict) and (resp.get("error") or resp.get("detail")):
+            raise ProviderError(json.dumps(resp.get("error") or resp.get("detail"))[:300])
+        # A non-2xx status arrives as a JSON body with `code` and no `choices`;
+        # surfacing it here is what lets the retry above tell capacity apart
+        # from a wrong model.
+        code = resp.get("code") if isinstance(resp, dict) else None
+        if code is not None and not str(code).startswith("2"):
+            raise ProviderError(f"{self.model} returned {code}: "
+                                f"{str(resp.get('message') or resp.get('error'))[:200]}")
+        return resp
+
+    def health(self) -> str:
+        """One tiny call, three answers: "ok", "bad" (not provisioned), "unknown"."""
+        try:
+            self.complete([{"role": "user", "content": "reply with the word: ok"}],
+                          max_tokens=16, timeout=60, retries=0)
+            return "ok"
+        except ProviderError as e:
+            message = str(e)
+            if _is_capacity(message):
+                return "unknown"
+            if "404" in message or "not found" in message.lower():
+                return "bad"
+            # A non-JSON body or an empty reply is the tier refusing this model,
+            # which is as bad as a 404 for our purposes.
+            return "bad"
+        except Exception as e:  # noqa: BLE001 — a probe must never kill the run
+            return "unknown" if _is_capacity(str(e)) else "bad"
 
 
 def _looks_vision(model: str) -> bool:
@@ -271,19 +329,66 @@ def _looks_vision(model: str) -> bool:
     return any(p in model.lower() for p in VISION_PATTERNS)
 
 
-_HEALTH: dict[str, bool] = {}
+def _is_capacity(message: str) -> bool:
+    """True when the tier said "full" rather than "no such model"."""
+    low = message.lower()
+    return any(token in low for token in
+               ("overloaded", "max_wait_ms", "503", "rate limit", "too many requests",
+                "capacity", "queue"))
+
+
+_HEALTH: dict[str, str] = {}
+
+
+def _candidates(hub: Provider, cfg: dict) -> list[str]:
+    """Ordered model ids for a text role, or a fallback list.
+
+    Preference is expressed as *patterns* rather than exact slugs, because the
+    tier's `/v1/models` list is not the list of what it provisions: a wrong
+    exact id is a wasted round, while a pattern matches whatever this account
+    can actually reach. Names in NOT_TEXT are dropped outright — a calibration
+    probe has already answered a rewrite prompt with four lines of prose.
+    """
+    prefer = [str(m) for m in (cfg.get("prefer") or [])]
+    patterns = [str(p).lower() for p in (cfg.get("patterns") or TEXT_PATTERNS)]
+    exclude = [str(p).lower() for p in (cfg.get("exclude") or NOT_TEXT)]
+
+    def wanted(model: str) -> bool:
+        low = model.lower()
+        return not any(bad in low for bad in exclude) and not _looks_vision(low)
+
+    available: list[str] = []
+    if cfg.get("discover", True):
+        try:
+            available = nvidia_models(hub)
+        except ProviderError:
+            available = []
+    if not available:
+        # Discovery is down or the provider is not NVIDIA; fall back to the
+        # declared preference, which the health probe will then sort.
+        return [m for m in prefer if wanted(m)] or prefer
+
+    exact = [m for m in prefer if m in available and wanted(m)]
+    by_pattern = [m for m in available if wanted(m)
+                  and any(p in m.lower() for p in patterns)
+                  and m not in exact]
+    by_pattern.sort(key=lambda m: min(
+        (i for i, p in enumerate(patterns) if p in m.lower()), default=len(patterns)))
+    rest = [m for m in available if wanted(m) and m not in exact and m not in by_pattern]
+    return exact + by_pattern + rest
 
 
 def text_models(role: str = "text", providers_path: Path | None = None,
                 index: int = 0) -> list[TextModel]:
     """Candidate text/decider models for `role`, best first.
 
-    `prefer` lists the owner's choices; discovery (`GET /v1/models`) intersects
-    them with what the key can actually call; each candidate is then given one
-    tiny health call, because listing is not provisioning — this account has
-    already been measured returning 404 for models it lists. Healthy models sort
-    first so rotation starts somewhere that answers, and `rotate` shifts the
-    starting point per round so one degraded model costs one round only.
+    Candidates come from `_candidates` (declared preference, then the owner's
+    model patterns matched against what this key can reach, then anything else
+    generative), and each is given one tiny health call, because listing is not
+    provisioning — this account has been measured returning 404 for models it
+    lists. Healthy models sort first so rotation starts somewhere that answers,
+    and `rotate` shifts the starting point per round so one degraded model costs
+    one round only.
     """
     cfg = load_providers(providers_path).get(role) or {}
     judges = load_providers(providers_path)["judge"]
@@ -291,39 +396,32 @@ def text_models(role: str = "text", providers_path: Path | None = None,
     if not keys:
         return []
     hub = keys[0]
-    prefer = [str(m) for m in (cfg.get("prefer") or [])]
-    available: list[str] = []
-    if cfg.get("discover", True):
-        try:
-            available = nvidia_models(hub)
-        except ProviderError:
-            available = []
-    if available:
-        ordered = [m for m in prefer if m in available]
-        # Then any other text-looking model the key can reach, so a renamed
-        # prefer-entry degrades to a working model instead of a lost round.
-        ordered += [m for m in available
-                    if m not in ordered and not _looks_vision(m)]
-    else:
-        ordered = prefer
+    ordered = _candidates(hub, cfg)
     if not ordered:
         return []
-    ordered = _healthy_first([TextModel(hub, m) for m in ordered])
+    models = _healthy_first([TextModel(hub, m) for m in ordered])
     if not cfg.get("rotate", True):
-        ordered = ordered[:1]
-    if index and cfg.get("rotate", True) and ordered:
-        index %= len(ordered)
-        ordered = ordered[index:] + ordered[:index]
-    return ordered
+        models = models[:1]
+    if index and cfg.get("rotate", True) and models:
+        index %= len(models)
+        models = models[index:] + models[:index]
+    return models
 
 
 def _healthy_first(models: list[TextModel]) -> list[TextModel]:
-    """Sort healthy models ahead of unreachable ones, caching the probe result."""
-    healthy: list[TextModel] = []
-    sick: list[TextModel] = []
+    """Answering models first, then unknown, then known-bad — in preference order.
+
+    Only a *known-bad* answer (404 not provisioned, or a reply that is not a
+    completion) demotes a model. A capacity or timeout failure is "unknown",
+    not "bad": a temporary blip moved MiniMax behind Step-5 on a live run, and
+    Step-5 then produced the one rewrite that dropped `rig_from_parts`.
+    """
+    good: list[TextModel] = []
+    unknown: list[TextModel] = []
+    bad: list[TextModel] = []
     for m in models:
-        key = m.model
-        if key not in _HEALTH:
-            _HEALTH[key] = m.health()
-        (healthy if _HEALTH[key] else sick).append(m)
-    return healthy + sick
+        if m.model not in _HEALTH:
+            _HEALTH[m.model] = m.health()
+        state = _HEALTH[m.model]
+        (good if state == "ok" else unknown if state == "unknown" else bad).append(m)
+    return good + unknown + bad

@@ -449,16 +449,40 @@ jobs:
                 chat_template_kwargs: {thinking: false}
           text:
             prefer:
-              - nvidia/nvidia-nemotron-nano-9b-v2
-              - qwen/qwen3-next-80b-a3b-thinking
-              - meta/llama-3.3-70b-instruct
+              - minimaxai/minimax-m3.1-flash
+              - stepfun-ai/step-5-preview
+              - moonshotai/kimi-k3.1-pro
+              - nvidia/nemotron-3-ultra-550b-a55b
+              - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+              - z-ai/glm-5.3-flash
+            patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
+            exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
+                      cosmos, parakeet, canary, riva]
             discover: true
             rotate: true
           decider:
             prefer:
-              - nvidia/nvidia-nemotron-nano-9b-v2
-              - qwen/qwen3-next-80b-a3b-thinking
+              - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+              - minimaxai/minimax-m3.1-flash
+              - stepfun-ai/step-5-preview
+              - moonshotai/kimi-k3.1-pro
+            patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
+            exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
+                      cosmos, parakeet, canary, riva]
+            discover: true
+            rotate: false
           YAML
+
+      - name: Which text models this key can actually call
+        shell: bash
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          # Preference is expressed as patterns because this tier lists models it
+          # does not provision; print the real list and the probe result so a
+          # guess can be replaced with the ids that answer.
+          python verify/improve/which_models.py --providers providers.ci.yml \
+            --role text || true
 
       - name: Run the improve loop for both v2 packs
         shell: bash

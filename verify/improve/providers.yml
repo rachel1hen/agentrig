@@ -50,11 +50,23 @@ judge:
 # The text side is not a fallback chain. Rewrite output is validated by the
 # engine (eval under --strict --deny-warnings), so a bad model response
 # self-corrects cheaply; these rotate and retry instead.
+#
+# `patterns` is how the owner's models are selected: substrings of the ids this
+# key can actually reach, in preference order. Exact slugs are deliberately not
+# used — this tier lists models it does not provision, and one wrong id costs a
+# round the loop cannot afford. `exclude` drops names that are provably not
+# generative (calibration probes, embedders, rerankers, safety classifiers).
 text:
   prefer:
-    - nvidia/nvidia-nemotron-nano-9b-v2
-    - qwen/qwen3-next-80b-a3b-thinking
-    - meta/llama-3.3-70b-instruct
+    - minimaxai/minimax-m3.1-flash
+    - stepfun-ai/step-5-preview
+    - moonshotai/kimi-k3.1-pro
+    - nvidia/nemotron-3-ultra-550b-a55b
+    - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+    - z-ai/glm-5.3-flash
+  patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
+  exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
+            cosmos, parakeet, canary, riva]
   discover: true
   rotate: true
   repair_retries: 1
@@ -63,5 +75,9 @@ text:
 # advisory — the report's ordering always comes from the numeric score.
 decider:
   prefer:
-    - nvidia/nvidia-nemotron-nano-9b-v2
-    - qwen/qwen3-next-80b-a3b-thinking
+    - stepfun-ai/step-5-preview
+  patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
+  exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
+            cosmos, parakeet, canary, riva]
+  discover: true
+  rotate: false

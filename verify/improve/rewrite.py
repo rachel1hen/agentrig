@@ -62,11 +62,25 @@ def required_tokens(manifest: dict) -> list[str]:
 
 
 def parse_script(text: str) -> str:
-    """Take the script out of a model reply, fences and all."""
+    """Take the script out of a model reply, fences and reasoning and all.
+
+    The owner's Step-5 is a reasoner that emits its chain of thought as ordinary
+    `content` even when instructed not to: a one-word probe answered "The user
+    wants me to rep...". A fenced block is taken when present; otherwise the
+    reply is cut at the first line that is actually a pack script, which is a
+    top-level assignment — so a reasoning preamble cannot end up inside the
+    script we hand the engine.
+    """
     text = (text or "").strip()
     blocks = re.findall(r"```(?:[a-zA-Z0-9_+-]*)\n(.*?)```", text, re.S)
     if blocks:
-        text = max(blocks, key=len).strip()
+        return max(blocks, key=len).strip()
+
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*(assembly|[A-Za-z_][A-Za-z0-9_]*\s*$)",
+                    line) or line.lstrip().startswith(("assembly(", "pack =", "hero =")):
+            return "\n".join(lines[i:]).strip()
     return text
 
 

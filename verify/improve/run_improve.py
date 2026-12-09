@@ -45,7 +45,13 @@ def recipe_dir(recipe_id: str) -> Path:
 
 
 def run_gate(recipe_dir: Path, outdir: Path, report: Path) -> tuple[int, dict, float]:
-    """Export + structural gate, no judge. One process per variant, no shared state."""
+    """Export + structural gate, no judge. One process per variant, no shared state.
+
+    run_pipeline.py returns 1 *before* writing its report when the engine rejects
+    the script, so its stdout is the only place the error still exists. Keeping
+    the tail here is the difference between a repair retry that can act and one
+    that gets told "exit 1".
+    """
     t0 = time.time()
     proc = subprocess.run(
         [sys.executable, str(ROOT / "verify" / "run_pipeline.py"),
@@ -59,7 +65,31 @@ def run_gate(recipe_dir: Path, outdir: Path, report: Path) -> tuple[int, dict, f
             data = json.loads(report.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             data = {}
+    if not data:
+        # The engine's complaint, or the traceback, as a one-line detail.
+        data = {"status": "FAIL", "problems": [_engine_error(proc)]}
     return proc.returncode, data, time.time() - t0
+
+
+def _engine_error(proc: subprocess.CompletedProcess) -> str:
+    """The most useful line of a failed pipeline run: the engine's, not ours."""
+    for stream in (proc.stdout, proc.stderr):
+        text = (stream or "").strip()
+        if not text:
+            continue
+        for line in reversed(text.splitlines()):
+            line = line.strip().strip('"')
+            if line.startswith("{") or line.startswith("["):
+                try:
+                    payload = json.loads(line)
+                    problems = payload.get("problems") if isinstance(payload, dict) else None
+                    if problems:
+                        return "; ".join(map(str, problems[:2]))[:300]
+                except json.JSONDecodeError:
+                    pass
+            if line and "Traceback" not in line and not line.startswith("File \""):
+                return line[:300]
+    return f"exit {proc.returncode}"
 
 
 def variant_exports(outdir: Path) -> list[Path]:
@@ -161,8 +191,9 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             # One repair retry: feed the engine's own error back to the model that
             # wrote the rejected variant. The judge is never involved.
             if v.origin == "llm" and v.status == "rejected":
-                fixed = _repair_llm(rdir, workdir, manifest, failures, v, tried, notes,
-                                    providers_path)
+                fixed = _repair_llm(rdir, workdir, manifest,
+                                    _failures_for(result["variants"], best_name),
+                                    v, tried, notes, providers_path)
                 if fixed is not None:
                     tried.add(fixed.name)
                     _run_one(fixed, manifest, provider, workdir, result, verbose, judge_timeout)
@@ -280,7 +311,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         if name in skip:
             continue
         out += sweep.build_variants(
-            rdir, workdir / "variants", max_variants=1,
+            rdir, workdir / "variants", max_variants=1, include_axes=False,
             rewrites=[(name, script, [f"rewrite by {model.model}"])], skip=set())
     return out
 
@@ -303,7 +334,7 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
         if script is None:
             continue
         written = sweep.build_variants(
-            rdir, workdir / "variants", max_variants=1,
+            rdir, workdir / "variants", max_variants=1, include_axes=False,
             rewrites=[(name, script, [f"repair of {rejected.name} by {model.model}"])],
             skip=set())
         if written:

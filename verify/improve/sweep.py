@@ -97,11 +97,16 @@ def expand_axes(base_text: str, axes: list[dict], *, grid: bool = False
 def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
                    grid: bool = False,
                    rewrites: list[tuple[str, str, list[str]]] | None = None,
-                   skip: set[str] | None = None) -> list[Variant]:
+                   skip: set[str] | None = None,
+                   include_axes: bool = True) -> list[Variant]:
     """Write one recipe directory per variant under `outdir`.
 
     `rewrites` carries LLM-produced variants as (name, script_text, notes).
     `skip` drops variants by name, so round two only proposes something new.
+    `include_axes=False` writes only the rewrites. Without it the grid expansion
+    runs first and a one-variant request writes a grid variant instead of the
+    rewrite — which is how the rewrite path spent its first week writing
+    duplicates of the first declared axis.
     """
     base_recipe = Path(base_recipe)
     manifest = yaml.safe_load((base_recipe / "manifest.yml").read_text(encoding="utf-8"))
@@ -115,8 +120,9 @@ def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
     skip = skip or set()
 
     candidates: list[tuple[str, str, list[str]]] = []
-    candidates += [(n, t, c) for n, t, c
-                   in expand_axes(base_text, load_axes(base_recipe), grid=grid)]
+    if include_axes:
+        candidates += [(n, t, c) for n, t, c
+                       in expand_axes(base_text, load_axes(base_recipe), grid=grid)]
     candidates += list(rewrites or [])
 
     outdir = Path(outdir)
