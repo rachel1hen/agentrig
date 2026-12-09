@@ -313,3 +313,61 @@ jobs:
           grep -c "godot.tscn" "$LOG" || true
           ls -l godot-project/.godot/imported/ 2>/dev/null | head -10 \
             || echo "(no .godot/imported dir)"
+
+  # -------------------------------------------------- three.js import oracle
+  # The browser-side counterpart to the DCC oracles. Blender and Godot cover the
+  # DCC side; three.js's GLTFLoader is what a web game client actually links
+  # against, so an export that loads and animates here is one a browser will
+  # run. The oracle drives headless Chromium against verify/web/index.html and
+  # checks both engine representations this repo emits: skinned (THREE.Bone +
+  # SkinnedMesh) and rigid (bone-named nodes each carrying a mesh), including
+  # that sampling every animation clip actually moves bones.
+  three-js-import:
+    name: three.js import
+    runs-on: ubuntu-latest
+    needs: [native]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install verifier dependencies
+        run: python -m pip install --quiet numpy pyyaml
+
+      - name: Download native linux binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-native-x86_64-unknown-linux-gnu
+          path: dist
+      - run: |
+          mkdir -p target/release
+          cp dist/bonedry target/release/bonedry
+          chmod +x target/release/bonedry
+
+      - name: Install the oracle's npm dependencies
+        working-directory: verify/web
+        run: npm ci
+
+      - name: Install headless Chromium for the oracle
+        working-directory: verify/web
+        run: npx playwright install --with-deps chromium
+
+      - name: Export recipes then import every rig in three.js
+        shell: bash
+        run: |
+          set -uo pipefail
+          rc=0
+          while IFS= read -r m; do
+            dir="out/$(dirname "$m" | sed 's#recipes/##;s#/v[0-9]*##')"
+            stem="$(python -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
+            rig="$(python -c "import yaml,sys;m=yaml.safe_load(open(sys.argv[1]).read());print((m.get('expect') or {}).get('rig_mode','any'))" "$m")"
+            echo "::group::three.js $stem"
+            python verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge
+            node verify/web/run_web_import.mjs --file "$dir/${stem}.glb" --rig "$rig" --json "$dir/import.web.json" || rc=1
+            echo "::endgroup::"
+          done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
+          exit $rc

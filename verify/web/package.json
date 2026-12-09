@@ -1,0 +1,17 @@
+{
+  "name": "agentrig-web-import-check",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Headless three.js GLTFLoader import check for AgentRig exports",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "scripts": {
+    "check": "node run_web_import.mjs --help"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.1"
+  }
+}
