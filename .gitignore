@@ -6,6 +6,9 @@ __pycache__/
 *.tgz
 *.log
 .DS_Store
+Temp/
+Library/
+obj/
 
 # AgentRig pipeline outputs
 out/
