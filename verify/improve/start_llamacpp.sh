@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Start (or attach to) a llama.cpp vision server on 127.0.0.1:8080.
+#
+# The judge chain's second rung. Idempotent: if something is already serving
+# /health on the port, this attaches to it instead of starting a second server,
+# so a self-hosted runner with a long-lived llama-server works unchanged.
+
+set -euo pipefail
+
+PREFIX="${1:-.llamacpp}"
+PORT="${AGENTRIG_LLAMACPP_PORT:-8080}"
+LOG="$PREFIX/server.log"
+
+if curl -sSf --max-time 5 "http://127.0.0.1:$PORT/v1/models" >/dev/null 2>&1; then
+  echo "llama-server already serving on 127.0.0.1:$PORT — attaching"
+  curl -sS --max-time 5 "http://127.0.0.1:$PORT/v1/models" | head -c 300; echo
+  exit 0
+fi
+
+BIN="$(cat "$PREFIX/server.bin" 2>/dev/null || echo "$PREFIX/build/bin/llama-server")"
+MODEL="$(cat "$PREFIX/model.path" 2>/dev/null || ls "$PREFIX"/models/*.gguf | head -1)"
+MMPROJ="$(cat "$PREFIX/mmproj.path" 2>/dev/null || true)"
+
+ARGS=(-m "$MODEL" --host 127.0.0.1 --port "$PORT" -ngl 0 -c 4096
+      --threads "${JOBS:-4}" --parallel 1)
+[ -n "$MMPROJ" ] && [ -f "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")
+
+echo "starting llama-server: ${ARGS[*]}"
+nohup "$BIN" "${ARGS[@]}" > "$LOG" 2>&1 &
+echo "pid $!"
+
+# A cold CPU load of a 2B VLM takes a while; poll rather than guess.
+for i in $(seq 1 60); do
+  if curl -sSf --max-time 5 "http://127.0.0.1:$PORT/v1/models" >/dev/null 2>&1; then
+    echo "llama-server ready after ~$((i * 5))s"
+    curl -sS --max-time 5 "http://127.0.0.1:$PORT/v1/models" | head -c 300; echo
+    exit 0
+  fi
+  if ! kill -0 "$!" 2>/dev/null; then
+    echo "FAIL: llama-server exited; last 40 lines of $LOG:"
+    tail -40 "$LOG"
+    exit 1
+  fi
+  sleep 5
+done
+
+echo "FAIL: llama-server not ready within 300s; last 40 lines of $LOG:"
+tail -40 "$LOG"
+exit 1

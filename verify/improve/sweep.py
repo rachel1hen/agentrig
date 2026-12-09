@@ -1,0 +1,146 @@
+"""Declared parameter sweep: axes in recipes/<kind>/vN/improve.yml -> variants.
+
+Every axis is an explicit regex substitution on the pack script, so a variant is
+fully reproducible from the recipe directory plus improve.yml — no hidden state,
+and no model in the loop unless the rewrite module is asked for one. A variant
+that does not survive --strict --deny-warnings is dropped by the loop before any
+judge call, so a declared axis can safely probe values that turn out to be illegal.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+AXES_FILE = "improve.yml"
+
+
+@dataclass
+class Variant:
+    name: str
+    recipe_dir: Path
+    origin: str                      # "grid" | "llm"
+    changes: list[str] = field(default_factory=list)
+    # Filled in by the loop as it runs.
+    status: str = "pending"          # pending | ok | rejected | judged
+    detail: str = ""
+    score: int | None = None
+    judge: dict = field(default_factory=dict)
+
+
+def load_axes(recipe_dir: Path) -> list[dict]:
+    path = Path(recipe_dir) / AXES_FILE
+    if not path.exists():
+        return []
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    axes = []
+    for a in raw.get("axes") or []:
+        if not a.get("id") or not a.get("find") or not a.get("sub"):
+            raise ValueError(f"{path.name}: axis needs id, find and sub — got {a!r}")
+        axes.append(a)
+    return axes
+
+
+def apply_axis(text: str, axis: dict, value) -> tuple[str, int]:
+    """Substitute one axis value; return (new_text, substitution_count)."""
+    pattern = re.compile(str(axis["find"]))
+    sub = str(axis["sub"]).replace("{v}", str(value))
+    count = 0 if str(axis.get("count", "1")).lower() == "all" else 1
+    new, n = pattern.subn(sub, text, count=count or 0)
+    return new, n
+
+
+def expand_axes(base_text: str, axes: list[dict], *, grid: bool = False
+                ) -> list[tuple[str, str, list[str]]]:
+    """Return (name, new_text, changes) for the declared axes.
+
+    One axis at a time from the base unless `grid: true`, which takes the full
+    cartesian product — far more variants, and only worth it once a single-axis
+    sweep has narrowed the interesting axes. An axis whose `find` no longer
+    matches the pack contributes nothing rather than a silently-unchanged variant.
+    """
+    if not axes:
+        return []
+    out: list[tuple[str, str, list[str]]] = []
+    if not grid:
+        for axis in axes:
+            for value in axis.get("values", []):
+                text, n = apply_axis(base_text, axis, value)
+                if n == 0:
+                    continue
+                out.append((f"{axis['id']}-{value}", text,
+                            [f"{axis['id']}={value}"]))
+        return out
+
+    combos: list[tuple[str, str, list[str]]] = [("", base_text, [])]
+    for axis in axes:
+        nxt: list[tuple[str, str, list[str]]] = []
+        for label, text, changes in combos:
+            for value in axis.get("values", []):
+                new, n = apply_axis(text, axis, value)
+                if n == 0:
+                    continue
+                suffix = f"{axis['id']}-{value}"
+                nxt.append((f"{label}_{suffix}" if label else suffix, new,
+                            changes + [f"{axis['id']}={value}"]))
+        combos = nxt
+        if not combos:
+            break
+    out.extend(combos)
+    return out
+
+
+def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
+                   grid: bool = False,
+                   rewrites: list[tuple[str, str, list[str]]] | None = None,
+                   skip: set[str] | None = None) -> list[Variant]:
+    """Write one recipe directory per variant under `outdir`.
+
+    `rewrites` carries LLM-produced variants as (name, script_text, notes).
+    `skip` drops variants by name, so round two only proposes something new.
+    """
+    base_recipe = Path(base_recipe)
+    manifest = yaml.safe_load((base_recipe / "manifest.yml").read_text(encoding="utf-8"))
+    fallback = base_recipe.name + ".bd"
+    script = Path(base_recipe) / manifest.get("script", fallback)
+    if not script.exists():
+        script = Path(base_recipe) / fallback
+    if not script.exists():
+        raise FileNotFoundError(f"no pack script in {base_recipe}")
+    base_text = script.read_text(encoding="utf-8")
+    skip = skip or set()
+
+    candidates: list[tuple[str, str, list[str]]] = []
+    candidates += [(n, t, c) for n, t, c
+                   in expand_axes(base_text, load_axes(base_recipe), grid=grid)]
+    candidates += list(rewrites or [])
+
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    written: list[Variant] = []
+    seen: set[str] = set()
+    for name, text, changes in candidates:
+        if name in skip or name in seen:
+            continue
+        seen.add(name)
+        if len(written) >= max_variants:
+            break
+        dest = outdir / name
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        shutil.copytree(base_recipe, dest,
+                        ignore=shutil.ignore_patterns(AXES_FILE, "__pycache__", "*.pyc"))
+        (dest / script.name).write_text(text, encoding="utf-8")
+        written.append(Variant(name, dest,
+                               "llm" if name.startswith("llm_") else "grid", changes))
+    return written
+
+
+def read_variant_script(variant: Variant, manifest: dict) -> str:
+    """The variant's current pack source, for feeding back to a rewriter."""
+    script = variant.recipe_dir / manifest.get("script", "pack.bd")
+    return script.read_text(encoding="utf-8")

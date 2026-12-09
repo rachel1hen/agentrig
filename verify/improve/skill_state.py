@@ -1,0 +1,93 @@
+"""The skill state that makes a 6-hourly cron resumable.
+
+Lives on the `skill/auto` branch, so run N+1 starts where run N stopped. The
+`stage` field is the resume cursor, lessons are deduped and capped, and the
+castle history is what tells the owner whether the skill is actually improving.
+
+Nothing here touches `main`: the branch is the loop's notebook, and the owner
+merges it when the numbers justify it.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import yaml
+
+DEFAULT = {
+    "version": 1,
+    "run": 0,
+    "stage": "start",
+    "recipes": {},
+    "lessons": [],
+    "axes_proven": [],
+    "castle": {"attempts": 0, "best_score": 0, "history": []},
+}
+
+MAX_LESSONS = 60
+MAX_HISTORY = 40
+
+
+def load(path: Path) -> dict:
+    p = Path(path)
+    if not p.exists():
+        return json.loads(json.dumps(DEFAULT))
+    try:
+        state = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError:
+        return json.loads(json.dumps(DEFAULT))
+    merged = json.loads(json.dumps(DEFAULT))
+    for key, value in state.items():
+        if key in ("recipes", "castle") and isinstance(value, dict):
+            merged[key].update(value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def lessons_text(state: dict, limit: int = 40) -> str:
+    lines = [f"- {l}" for l in (state.get("lessons") or [])[-limit:]]
+    return "\n".join(lines)
+
+
+def merge(state: dict, *, recipe: str | None = None, winner: str | None = None,
+          winner_changes: list[str] | None = None, score=None,
+          stage: str | None = None, new_lessons: list[str] | None = None,
+          castle: dict | None = None) -> dict:
+    """Fold one run's results in, so the next run starts from a better skill."""
+    state["run"] = int(state.get("run", 0)) + 1
+    if stage:
+        state["stage"] = stage
+    if recipe and winner:
+        rec = state.setdefault("recipes", {}).setdefault(recipe,
+                                                        {"winner": "base", "score": None})
+        if score is not None and (rec.get("score") is None or score > rec["score"]):
+            rec["winner"], rec["score"] = winner, score
+        elif winner == "base" and rec.get("score") is None:
+            rec["winner"] = "base"
+    lessons = list(state.get("lessons") or [])
+    for item in new_lessons or []:
+        if item and item not in lessons:
+            lessons.append(item)
+    state["lessons"] = lessons[-MAX_LESSONS:]
+    axes = list(state.get("axes_proven") or [])
+    if winner and winner != "base":
+        axes += [c for c in (winner_changes or []) if c]
+    state["axes_proven"] = list(dict.fromkeys(axes))[-MAX_LESSONS:]
+    if castle is not None:
+        c = state.setdefault("castle", {"attempts": 0, "best_score": 0, "history": []})
+        c["attempts"] = int(c.get("attempts", 0)) + 1
+        c["best_score"] = max(int(c.get("best_score", 0) or 0), int(castle.get("score", 0) or 0))
+        history = list(c.get("history") or [])
+        history.append({"run": state["run"], "score": castle.get("score", 0),
+                        "parts": castle.get("parts", []),
+                        "lessons": castle.get("lessons", [])})
+        c["history"] = history[-MAX_HISTORY:]
+    return state
+
+
+def save(path: Path, state: dict) -> None:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(yaml.safe_dump(state, sort_keys=True, allow_unicode=True), encoding="utf-8")

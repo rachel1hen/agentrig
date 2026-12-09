@@ -57,14 +57,15 @@ def load_api_key() -> str:
     raise JudgeError("NVIDIA_API_KEY not found in environment or local .env")
 
 
-def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S) -> dict:
+def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
+               endpoint: str = ENDPOINT) -> dict:
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as fh:
         json.dump(payload, fh)
         body_path = fh.name
     try:
         cmd = [
             "curl", "-sS", "--max-time", str(timeout),
-            "-X", "POST", ENDPOINT,
+            "-X", "POST", endpoint,
             "-H", f"Authorization: Bearer {api_key}",
             "-H", "Content-Type: application/json",
             "--data-binary", f"@{body_path}",
@@ -100,8 +101,14 @@ def _format_instruction(want) -> str:
 
 
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,
-              want=None, timeout: int = TIMEOUT_S) -> str:
-    """Ask one constrained question of an image; return the model's raw answer."""
+              want=None, timeout: int = TIMEOUT_S, endpoint: str = ENDPOINT,
+              extra_body: dict | None = None) -> str:
+    """Ask one constrained question of an image; return the model's raw answer.
+
+    `endpoint` and `extra_body` let the same client serve a local llama-server
+    or Ollama, which take no `chat_template_kwargs`. Defaults keep the NVIDIA
+    path byte-identical.
+    """
     import base64
 
     # Without a format instruction the model frequently answers with a paragraph
@@ -109,7 +116,7 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     prompt = f"{question}\n\n{_format_instruction(want)}"
     b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
     payload = dict(
-        THINKING_OFF,
+        THINKING_OFF if extra_body is None else extra_body,
         model=model,
         messages=[{
             "role": "user",
@@ -121,7 +128,7 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
         temperature=0.1,
         max_tokens=200,
     )
-    resp = _curl_json(payload, api_key, timeout)
+    resp = _curl_json(payload, api_key, timeout, endpoint)
     if isinstance(resp, dict) and (resp.get("error") or resp.get("detail")):
         raise JudgeError(json.dumps(resp.get("error") or resp.get("detail"))[:200])
     try:
@@ -189,7 +196,8 @@ def answer_matches(got: str, want) -> tuple[bool, str]:
 
 
 def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
-                   model: str = DEFAULT_MODEL) -> dict:
+                   model: str = DEFAULT_MODEL, endpoint: str = ENDPOINT,
+                   extra_body: dict | None = None) -> dict:
     """Run every judge_questions in a manifest against its render(s).
 
     A canary question runs first. Its expected answer is one that should *not*
@@ -213,7 +221,8 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         last_err = None
         for img in image_paths:
             try:
-                got = ask_image(img, q["q"], api_key, model=model, want=q.get("want"))
+                got = ask_image(img, q["q"], api_key, model=model, want=q.get("want"),
+                                endpoint=endpoint, extra_body=extra_body)
             except JudgeError as e:
                 last_err = str(e)
                 continue
