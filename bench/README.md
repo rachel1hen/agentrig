@@ -104,6 +104,42 @@ Every saved script (`turn_1..turn_3`) was independently re-executed in a clean t
 
 ---
 
+## 3. ISO 9283 Cube Test & Manipulability Map (`ik_robot_arm.bd`)
+
+Two robotics yardsticks applied to [`examples/ik_robot_arm.bd`](../examples/ik_robot_arm.bd) (3-DOF yaw–pitch–wrist arm). The experiment is [`crates/bonedry-cli/tests/iso9283_manipulability.rs`](../crates/bonedry-cli/tests/iso9283_manipulability.rs); the outside check is [`verify_iso9283.py`](verify_iso9283.py) → [`results/iso9283_manipulability.json`](results/iso9283_manipulability.json).
+
+* **[ISO 9283](https://www.iso.org/standard/22244.html) pose test, position part only.** IK targets are position-only, so AP_a/b/c and RP_a/b/c don't apply. The cube is the largest axis-aligned one in the workspace; ties go to the best-conditioned one. It ends up 134 mm on a side, centred at (0.30, 0, 0.305) m. Five poses sit on the C1–C2–C7–C8 diagonal plane (P2–P5 inset 10 % of the diagonal from the corners). Each of 30 cycles runs P1 → P5 → P4 → P3 → P2, with `solve_sdls_ik` (default 60 iterations, 1e-5 m tolerance) warm-started from the previous pose. AP_P and RP_l are measured at the FK of the returned joints.
+* **[Yoshikawa manipulability](https://doi.org/10.1177/027836498500400201)** `w = σ₁σ₂σ₃` of the tip's position Jacobian (`bonedry_solve::position_manipulability`, existing Jacobi SVD), over 11,364 reachable targets on a 25 mm grid. Every target is solved twice: from a fixed ready pose (yaw 0°, pitch −30°, wrist 60°), and from the exact solution moved 0.25 rad in a seeded random joint direction (the *local* control).
+* **Outside check:** `bonedry eval --format urdf` and `--format mjcf` are loaded into **Pinocchio 4.1** and **MuJoCo 4.1**, each on both files. FK, tip Jacobians and `w` are recomputed at 640 configurations: 150 ISO poses, the map, 200 random, and 5 singular. It **fails** if FK differs by more than `1e-9 m` or if IK failures don't rise toward singularities.
+
+| ISO pose | AP_P | RP_l | IK failures | w |
+|---|---:|---:|---:|---:|
+| P1 (centre) | 1.79 µm | 1.06 µm | 0 / 30 | 9.9e-3 |
+| P2 | 1.5 nm | 1e-16 m | 0 / 30 | 7.4e-3 |
+| P3 | 0.37 µm | 3e-16 m | 0 / 30 | 7.4e-3 |
+| P4 | 2.02 µm | 7e-15 m | 0 / 30 | 8.4e-3 |
+| P5 | 0.33 µm | 1.3e-10 m | 0 / 30 | 8.4e-3 |
+
+AP_P is bounded by the SDLS stopping tolerance (1e-5 m). RP_l measures only warm-start hysteresis: the solver is deterministic, so there is no servo noise to measure.
+
+| Engine / file | Max link Δ | Max tip Δ | Max Jacobian Δ | `w` rel. Δ |
+|---|---:|---:|---:|---:|
+| Pinocchio / URDF | 2.8e-16 m | 3.3e-16 m | 3.3e-16 | 2.1e-12 |
+| MuJoCo / MJCF (no calibration) | 2.6e-16 m | 3.3e-16 m | 3.3e-16 | 1.9e-12 |
+| Pinocchio / MJCF | 2.8e-16 m | 3.4e-16 m | 3.3e-16 | 2.1e-12 |
+| MuJoCo / URDF | 2.8e-16 m | 3.0e-16 m | 4.4e-16 | 1.2e-12 |
+
+**Singularities.** From the ready pose, the IK failure rate falls from **13.6 %** in the lowest-`w` decile to **1.1 %** in the highest (Spearman ρ(w, failed) = −0.16). The trend holds >10° from every joint limit. The local control separates the two effects. From a nearby start SDLS converges on **100 %** of targets, singular ones included, but needs more iterations as `w` falls (5.1 vs 4.0; ρ(w, iterations) = −0.37; 6.5 iterations near the stretched-wrist singularity). Singularities therefore slow SDLS rather than defeat it. Most ready-pose failures are long ~180° yaw moves (the cyan patches at −x), and those overlap the low-`w` region around the yaw axis.
+
+![ISO 9283 cube and manipulability map](results/iso9283_manipulability.png)
+
+```bash
+uv run --no-project --python 3.12 --with pin --with mujoco --with numpy --with matplotlib \
+    python -I bench/verify_iso9283.py
+```
+
+---
+
 ## Reproducing Locally
 
 ```bash

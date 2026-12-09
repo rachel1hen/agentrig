@@ -1,15 +1,20 @@
 //! Opt-in, gated refinement of exported (glTF top-4, LBS) skin weights.
 //!
-//! [`RefineMethod::Smooth`] is the RFC's smoothing-only baseline: Jacobi iterations of the
-//! uniform edge Laplacian on the dense weights, i.e. the smoothness term PIS adds to its loss
-//! (`mean_edges |w_i - w_j|^2`), without the pose-interpolation term. Each candidate iteration
-//! count is re-pruned to 4 influences and scored with [`crate::skin_metrics`].
+//! * [`RefineMethod::Smooth`] is the RFC's smoothing-only baseline: Jacobi iterations of the
+//!   uniform edge Laplacian on the dense weights, i.e. the smoothness term PIS adds to its loss
+//!   (`mean_edges |w_i - w_j|^2`), without the pose-interpolation term. Candidates at
+//!   1, 2, 4, ... iterations are scored and the best one that passes the gate is kept.
+//! * [`RefineMethod::Pis`] runs the PIS refiner ([`crate::pis`]) and, with the gate on, keeps
+//!   its result only if it also beats the gated smoothing baseline's fragility reduction by
+//!   more than `pis_margin_pct` points.
 //!
-//! The gate keeps new weights only when motion is preserved (global and high-motion amplitude
+//! Every candidate is re-pruned to 4 influences and scored with [`crate::skin_metrics`]. The
+//! gate keeps new weights only when motion is preserved (global and high-motion amplitude
 //! ratios inside `motion_band`) and fragility, ARAP energy and area distortion all drop.
 //! Otherwise the original weights are returned untouched.
 
 use crate::cor::compute_cor_centers;
+use crate::pis::{PisConfig, PisProblem};
 use crate::skin_metrics::{
     dense_weights, motion_preservation, percent_reduction, skin_quality, unique_edges,
     MotionPreservation, SkinPoseConfig, SkinQualityReport,
@@ -21,6 +26,8 @@ use serde::{Deserialize, Serialize};
 pub enum RefineMethod {
     /// Uniform-Laplacian weight smoothing (smoothing-only baseline).
     Smooth,
+    /// PIS pose-interpolation smoothness refinement, gated against the smoothing baseline.
+    Pis,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -40,6 +47,10 @@ pub struct RefineConfig {
     pub motion_band: (f64, f64),
     /// Minimum fragility reduction (percent) required to accept.
     pub min_fragility_reduction_pct: f64,
+    /// PIS refiner settings (`method = Pis`).
+    pub pis: PisConfig,
+    /// Points by which PIS must beat the smoothing baseline's fragility reduction.
+    pub pis_margin_pct: f64,
 }
 
 impl Default for RefineConfig {
@@ -53,6 +64,8 @@ impl Default for RefineConfig {
             motion_poses: SkinPoseConfig { n_poses: 64, max_angle: 0.5, seed: 1 },
             motion_band: (0.95, 1.05),
             min_fragility_reduction_pct: 0.0,
+            pis: PisConfig::default(),
+            pis_margin_pct: 0.0,
         }
     }
 }
@@ -60,6 +73,7 @@ impl Default for RefineConfig {
 /// One scored candidate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RefineCandidate {
+    /// Smoothing iterations, or the PIS checkpoint step (0 = initial weights).
     pub iterations: usize,
     pub fragility: f64,
     pub arap_membrane: f64,
@@ -84,15 +98,50 @@ pub struct RefineReport {
     pub fragility_reduction_pct: f64,
     pub arap_reduction_pct: f64,
     pub area_reduction_pct: f64,
+    /// `method = Pis`: fragility reduction of the gated smoothing baseline (0 if it declined).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_fragility_reduction_pct: Option<f64>,
     pub candidates: Vec<RefineCandidate>,
     pub reason: String,
+}
+
+/// A scored candidate: summary, mesh, quality and motion vs the original weights.
+pub type Scored = (RefineCandidate, SkinnedMesh, SkinQualityReport, MotionPreservation);
+
+/// Score `cand` against `original` (whose quality is `before`) under `cfg`'s gate.
+pub fn score(
+    rig: &RigGraph,
+    original: &SkinnedMesh,
+    before: &SkinQualityReport,
+    cand: SkinnedMesh,
+    iterations: usize,
+    cfg: &RefineConfig,
+) -> Scored {
+    let q = skin_quality(rig, &cand, &cfg.quality_poses);
+    let m = motion_preservation(rig, original, &cand, &cfg.motion_poses);
+    let in_band = |r: f64| r >= cfg.motion_band.0 && r <= cfg.motion_band.1;
+    let motion_ok = in_band(m.global_amplitude_ratio) && in_band(m.high_motion_amplitude_ratio);
+    let improves = percent_reduction(before.fragility.mean, q.fragility.mean) > cfg.min_fragility_reduction_pct
+        && q.surface.arap_membrane < before.surface.arap_membrane
+        && q.surface.log_area_change < before.surface.log_area_change;
+    let c = RefineCandidate {
+        iterations,
+        fragility: q.fragility.mean,
+        arap_membrane: q.surface.arap_membrane,
+        log_area_change: q.surface.log_area_change,
+        global_amplitude_ratio: m.global_amplitude_ratio,
+        high_motion_amplitude_ratio: m.high_motion_amplitude_ratio,
+        motion_ok,
+        improves,
+    };
+    (c, cand, q, m)
 }
 
 /// Refine `skinned`'s weights for `rig`. Returns the (possibly unchanged) mesh and a report.
 pub fn refine_skin(rig: &RigGraph, skinned: &SkinnedMesh, cfg: &RefineConfig) -> (SkinnedMesh, RefineReport) {
     let before = skin_quality(rig, skinned, &cfg.quality_poses);
     let identity_motion = motion_preservation(rig, skinned, skinned, &cfg.motion_poses);
-    let unchanged = |candidates: Vec<RefineCandidate>, reason: String| {
+    let unchanged = |candidates: Vec<RefineCandidate>, baseline: Option<f64>, reason: String| {
         let report = RefineReport {
             mesh: skinned.name.clone(),
             method: cfg.method,
@@ -104,13 +153,67 @@ pub fn refine_skin(rig: &RigGraph, skinned: &SkinnedMesh, cfg: &RefineConfig) ->
             fragility_reduction_pct: 0.0,
             arap_reduction_pct: 0.0,
             area_reduction_pct: 0.0,
+            baseline_fragility_reduction_pct: baseline,
             candidates,
             reason,
         };
         (skinned.clone(), report)
     };
+    let applied = |s: Scored, candidates: Vec<RefineCandidate>, baseline: Option<f64>, reason: String| {
+        let (c, mesh, after, motion) = s;
+        let report = RefineReport {
+            mesh: skinned.name.clone(),
+            method: cfg.method,
+            applied: true,
+            iterations: c.iterations,
+            fragility_reduction_pct: percent_reduction(before.fragility.mean, after.fragility.mean),
+            arap_reduction_pct: percent_reduction(before.surface.arap_membrane, after.surface.arap_membrane),
+            area_reduction_pct: percent_reduction(before.surface.log_area_change, after.surface.log_area_change),
+            before: before.clone(),
+            after,
+            motion,
+            baseline_fragility_reduction_pct: baseline,
+            candidates,
+            reason,
+        };
+        (mesh, report)
+    };
     if skinned.joint_links.len() < 2 || skinned.mesh.indices.is_empty() {
-        return unchanged(Vec::new(), "nothing to refine (fewer than 2 joints or no faces)".into());
+        return unchanged(Vec::new(), None, "nothing to refine (fewer than 2 joints or no faces)".into());
+    }
+
+    if cfg.method == RefineMethod::Pis {
+        let smooth_cfg = RefineConfig { method: RefineMethod::Smooth, gate: true, ..*cfg };
+        let baseline = refine_skin(rig, skinned, &smooth_cfg).1.fragility_reduction_pct;
+        let out = PisProblem::new(rig, skinned).refine(&cfg.pis);
+        let s = score(rig, skinned, &before, with_dense_weights(skinned, &out.weights), out.best_step, cfg);
+        let reduction = percent_reduction(before.fragility.mean, s.2.fragility.mean);
+        let beats = reduction > baseline + cfg.pis_margin_pct;
+        let candidates = vec![s.0.clone()];
+        if !cfg.gate {
+            return applied(s, candidates, Some(baseline), format!("gate off: applied PIS (checkpoint step {})", out.best_step));
+        }
+        let failed: Vec<&str> = [
+            (!s.0.motion_ok, "motion out of band"),
+            (!s.0.improves, "fragility, ARAP and area did not all drop"),
+            (!beats, "did not beat the smoothing baseline"),
+        ]
+        .iter()
+        .filter(|(f, _)| *f)
+        .map(|(_, why)| *why)
+        .collect();
+        if !failed.is_empty() {
+            return unchanged(
+                candidates,
+                Some(baseline),
+                format!(
+                    "gate: PIS {} (PIS {reduction:.1}% vs smoothing {baseline:.1}% fragility reduction); original weights kept",
+                    failed.join(", ")
+                ),
+            );
+        }
+        let reason = format!("gate passed: PIS {reduction:.1}% vs smoothing {baseline:.1}% fragility reduction, motion in band");
+        return applied(s, candidates, Some(baseline), reason);
     }
 
     let schedule: Vec<usize> = std::iter::successors(Some(1usize), |n| n.checked_mul(2))
@@ -120,32 +223,14 @@ pub fn refine_skin(rig: &RigGraph, skinned: &SkinnedMesh, cfg: &RefineConfig) ->
     let neighbours = vertex_neighbours(skinned);
     let mut dense = dense_weights(skinned);
 
-    let mut scored: Vec<(RefineCandidate, SkinnedMesh, SkinQualityReport, MotionPreservation)> = Vec::new();
+    let mut scored: Vec<Scored> = Vec::new();
     let mut done = 0usize;
     for &n in &schedule {
         while done < n {
             dense = smooth_once(&dense, &neighbours, step);
             done += 1;
         }
-        let cand = with_dense_weights(skinned, &dense);
-        let q = skin_quality(rig, &cand, &cfg.quality_poses);
-        let m = motion_preservation(rig, skinned, &cand, &cfg.motion_poses);
-        let in_band = |r: f64| r >= cfg.motion_band.0 && r <= cfg.motion_band.1;
-        let motion_ok = in_band(m.global_amplitude_ratio) && in_band(m.high_motion_amplitude_ratio);
-        let improves = percent_reduction(before.fragility.mean, q.fragility.mean) > cfg.min_fragility_reduction_pct
-            && q.surface.arap_membrane < before.surface.arap_membrane
-            && q.surface.log_area_change < before.surface.log_area_change;
-        let c = RefineCandidate {
-            iterations: n,
-            fragility: q.fragility.mean,
-            arap_membrane: q.surface.arap_membrane,
-            log_area_change: q.surface.log_area_change,
-            global_amplitude_ratio: m.global_amplitude_ratio,
-            high_motion_amplitude_ratio: m.high_motion_amplitude_ratio,
-            motion_ok,
-            improves,
-        };
-        scored.push((c, cand, q, m));
+        scored.push(score(rig, skinned, &before, with_dense_weights(skinned, &dense), n, cfg));
     }
 
     let pick = if cfg.gate {
@@ -165,28 +250,15 @@ pub fn refine_skin(rig: &RigGraph, skinned: &SkinnedMesh, cfg: &RefineConfig) ->
         } else {
             "gate: no candidate lowered fragility, ARAP and area together; original weights kept"
         };
-        return unchanged(candidates, reason.into());
+        return unchanged(candidates, None, reason.into());
     };
-    let (c, mesh, after, motion) = scored.swap_remove(i);
-    let report = RefineReport {
-        mesh: skinned.name.clone(),
-        method: cfg.method,
-        applied: true,
-        iterations: c.iterations,
-        fragility_reduction_pct: percent_reduction(before.fragility.mean, after.fragility.mean),
-        arap_reduction_pct: percent_reduction(before.surface.arap_membrane, after.surface.arap_membrane),
-        area_reduction_pct: percent_reduction(before.surface.log_area_change, after.surface.log_area_change),
-        before,
-        after,
-        motion,
-        candidates,
-        reason: if cfg.gate {
-            format!("gate passed at {} iterations (lowest fragility in motion band)", c.iterations)
-        } else {
-            format!("gate off: applied {} iterations", c.iterations)
-        },
+    let s = scored.swap_remove(i);
+    let reason = if cfg.gate {
+        format!("gate passed at {} iterations (lowest fragility in motion band)", s.0.iterations)
+    } else {
+        format!("gate off: applied {} iterations", s.0.iterations)
     };
-    (mesh, report)
+    applied(s, candidates, None, reason)
 }
 
 fn vertex_neighbours(skinned: &SkinnedMesh) -> Vec<Vec<usize>> {
@@ -315,6 +387,27 @@ mod tests {
         assert_eq!(out.joints, sm.joints);
         assert_eq!(rep.before, rep.after);
         assert!(rep.reason.starts_with("gate:"));
+    }
+
+    #[test]
+    fn pis_gate_requires_beating_the_smoothing_baseline() {
+        let (rig, sm) = twist_arm(0.95, false);
+        let pis = crate::pis::PisConfig { n_pairs: 4, n_iterations: 40, warmup: 10, ..Default::default() };
+        let cfg = RefineConfig { method: RefineMethod::Pis, pis, ..quick() };
+        let (out, rep) = refine_skin(&rig, &sm, &cfg);
+        let baseline = rep.baseline_fragility_reduction_pct.expect("PIS reports its smoothing baseline");
+        assert_eq!(rep.candidates.len(), 1);
+        if rep.applied {
+            assert!(rep.fragility_reduction_pct > baseline);
+            assert!(rep.candidates[0].motion_ok && rep.candidates[0].improves);
+        } else {
+            assert_eq!(out.weights, sm.weights);
+            assert!(rep.reason.starts_with("gate: PIS"), "{}", rep.reason);
+        }
+        // Gate off always applies, and the weights stay glTF-valid.
+        let (forced, frep) = refine_skin(&rig, &sm, &RefineConfig { gate: false, ..cfg });
+        assert!(frep.applied);
+        assert!(forced.weights.iter().all(|w| (w.iter().sum::<f32>() - 1.0).abs() < 1e-5));
     }
 
     #[test]

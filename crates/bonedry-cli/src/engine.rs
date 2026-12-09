@@ -3,7 +3,7 @@ use bonedry_bind::{
     bake_twist_bones, bind_geodesic_voxel, bind_rigid_assembly, build_chest_prop_3d,
     build_door_prop_3d, build_quadruped_rig_3d, build_rootcause_tree_rig, build_rope_3d,
     build_standard_biped_rig, build_weapon_prop_3d, recompute_rig_inertia, refine_skin, GvbConfig,
-    PartInput, RefineConfig,
+    PartInput, RefineConfig, RefineMethod,
     PartInput2D, TwistBakeSpec,
 };
 use bonedry_core::dsl::{parse_program, Arg, CallExpr, PipeExpr, Stmt, Value};
@@ -121,6 +121,9 @@ pub struct SkinRefineSummary {
     pub area_reduction_pct: f64,
     pub global_amplitude_ratio: f64,
     pub high_motion_amplitude_ratio: f64,
+    /// `method="pis"`: the gated smoothing baseline's fragility reduction it had to beat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline_fragility_reduction_pct: Option<f64>,
     pub reason: String,
 }
 
@@ -1378,11 +1381,15 @@ impl BoneDryEngine {
                     .map(|v| v.as_str())
                     .transpose()?
                     .unwrap_or("smooth");
-                if method != "smooth" {
-                    return Err(format!(
-                        "refine_skin(): unknown method '{method}' (supported: \"smooth\")"
-                    ));
-                }
+                let method = match method {
+                    "smooth" => RefineMethod::Smooth,
+                    "pis" => RefineMethod::Pis,
+                    _ => {
+                        return Err(format!(
+                            "refine_skin(): unknown method '{method}' (supported: \"smooth\", \"pis\")"
+                        ))
+                    }
+                };
                 let gate = get_kw(&call.args, "gate")
                     .map(|v| v.as_bool())
                     .transpose()?
@@ -1397,7 +1404,12 @@ impl BoneDryEngine {
                 if rig.skinned_meshes.is_empty() {
                     return Err("refine_skin() requires a skinned rig (run bind_skin() first)".into());
                 }
-                let cfg = RefineConfig { gate, max_iterations: iters as usize, ..RefineConfig::default() };
+                let cfg = RefineConfig {
+                    method,
+                    gate,
+                    max_iterations: iters as usize,
+                    ..RefineConfig::default()
+                };
                 for i in 0..rig.skinned_meshes.len() {
                     let (sm, rep) = refine_skin(&rig, &rig.skinned_meshes[i], &cfg);
                     rig.skinned_meshes[i] = sm;
@@ -1410,6 +1422,7 @@ impl BoneDryEngine {
                         area_reduction_pct: rep.area_reduction_pct,
                         global_amplitude_ratio: rep.motion.global_amplitude_ratio,
                         high_motion_amplitude_ratio: rep.motion.high_motion_amplitude_ratio,
+                        baseline_fragility_reduction_pct: rep.baseline_fragility_reduction_pct,
                         reason: rep.reason,
                     });
                 }

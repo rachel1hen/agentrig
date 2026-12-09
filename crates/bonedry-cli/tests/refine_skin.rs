@@ -43,9 +43,9 @@ fn dsl_refine_skin_reports_gate_outcome() {
 fn dsl_refine_skin_rejects_bad_input() {
     let mut engine = BoneDryEngine::new_in_memory();
     let err = engine
-        .eval_script("rig = biped_rig(\"hero\", res=24) | refine_skin(method=\"pis\")", false, &[], None)
+        .eval_script("rig = biped_rig(\"hero\", res=24) | refine_skin(method=\"pca\")", false, &[], None)
         .unwrap_err();
-    assert!(err.contains("unknown method 'pis'"), "{err}");
+    assert!(err.contains("unknown method 'pca'"), "{err}");
     let err = engine
         .eval_script("rig = biped_rig(\"hero\", res=24) | refine_skin(iters=0)", false, &[], None)
         .unwrap_err();

@@ -3,6 +3,7 @@ pub mod cor;
 pub mod d2;
 pub mod gvb;
 pub mod inertia;
+pub mod pis;
 pub mod props;
 pub mod rigid;
 pub mod skin;

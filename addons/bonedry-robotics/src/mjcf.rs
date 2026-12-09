@@ -12,13 +12,22 @@ fn xml_escape(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Shortest round-trip decimal for `x`: the parser reads back the exact same f64.
+fn fmt_f(x: f64) -> String {
+    if x == 0.0 {
+        "0".into()
+    } else {
+        format!("{x}")
+    }
+}
+
 fn fmt_vec3(v: Vec3) -> String {
-    format!("{:.6} {:.6} {:.6}", v.x, v.y, v.z)
+    format!("{} {} {}", fmt_f(v.x), fmt_f(v.y), fmt_f(v.z))
 }
 
 fn fmt_quat_wxyz(q: bonedry_core::Quat) -> String {
     let q = q.normalize();
-    format!("{:.6} {:.6} {:.6} {:.6}", q.w, q.x, q.y, q.z)
+    format!("{} {} {} {}", fmt_f(q.w), fmt_f(q.x), fmt_f(q.y), fmt_f(q.z))
 }
 
 /// Emit a complete MuJoCo MJCF `.xml` from BoneDry's canonical Z-up MJCF-superset `RigGraph`.
@@ -280,7 +289,7 @@ fn emit_body_rec(
             JointKind::Fixed => {}
             JointKind::Hinge { range, .. } => {
                 let lim = range
-                    .map(|(lo, hi)| format!(" limited=\"true\" range=\"{:.6} {:.6}\"", lo, hi))
+                    .map(|(lo, hi)| format!(" limited=\"true\" range=\"{} {}\"", fmt_f(lo), fmt_f(hi)))
                     .unwrap_or_default();
                 let _ = writeln!(
                     xml,
@@ -290,7 +299,7 @@ fn emit_body_rec(
             }
             JointKind::Slider { range, .. } => {
                 let lim = range
-                    .map(|(lo, hi)| format!(" limited=\"true\" range=\"{:.6} {:.6}\"", lo, hi))
+                    .map(|(lo, hi)| format!(" limited=\"true\" range=\"{} {}\"", fmt_f(lo), fmt_f(hi)))
                     .unwrap_or_default();
                 let _ = writeln!(
                     xml,

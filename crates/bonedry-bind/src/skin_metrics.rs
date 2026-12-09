@@ -100,12 +100,69 @@ pub fn skin_joint_parents(rig: &RigGraph, skinned: &SkinnedMesh) -> Vec<Option<u
 
 /// Draw one random local rotation per skin joint, consuming three uniforms in the fixed order
 /// `angle, cos_polar, azimuth` (mirrored in `bench/oracle.py`).
-fn draw_rotation(rng: &mut SplitMix64, max_angle: f64) -> Quat {
+pub fn draw_rotation(rng: &mut SplitMix64, max_angle: f64) -> Quat {
     let angle = (2.0 * rng.next_f64() - 1.0) * max_angle;
     let z = 2.0 * rng.next_f64() - 1.0;
     let phi = std::f64::consts::TAU * rng.next_f64();
     let r = (1.0 - z * z).max(0.0).sqrt();
     Quat::from_axis_angle(Vec3::new(r * phi.cos(), r * phi.sin(), z), angle)
+}
+
+/// Skin-joint skeleton for forward kinematics from per-joint local rotations.
+#[derive(Debug, Clone)]
+pub struct SkinSkeleton {
+    /// Parent index within the skin joints (`None` = root, kept fixed).
+    pub parents: Vec<Option<usize>>,
+    /// Rest world transform per skin joint.
+    pub rest: Vec<Transform>,
+    /// `rest[parent]^-1 * rest[k]` per non-root joint.
+    rel: Vec<Transform>,
+    order: Vec<usize>,
+}
+
+impl SkinSkeleton {
+    pub fn new(rig: &RigGraph, skinned: &SkinnedMesh) -> Self {
+        let parents = skin_joint_parents(rig, skinned);
+        let rest: Vec<Transform> = skinned.joint_links.iter().map(|l| rig.links[l.0].rest_world).collect();
+        let rel = (0..parents.len())
+            .map(|k| match parents[k] {
+                Some(p) => rest[p].inverse_rigid().compose(&rest[k]),
+                None => Transform::IDENTITY,
+            })
+            .collect();
+        let order = parents_first_order(&parents);
+        Self { parents, rest, rel, order }
+    }
+
+    pub fn len(&self) -> usize {
+        self.parents.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.parents.is_empty()
+    }
+
+    /// Random local rotations for one pose (identity at roots; every joint consumes draws).
+    pub fn draw_pose(&self, rng: &mut SplitMix64, max_angle: f64) -> Vec<Quat> {
+        (0..self.len())
+            .map(|k| {
+                let q = draw_rotation(rng, max_angle);
+                if self.parents[k].is_some() { q } else { Quat::IDENTITY }
+            })
+            .collect()
+    }
+
+    /// Posed world transform per skin joint: rotate each non-root joint by `rots[k]` about its
+    /// rest head, in its rest frame, carried by its parent. Roots stay at rest.
+    pub fn posed(&self, rots: &[Quat]) -> Vec<Transform> {
+        let mut posed = self.rest.clone();
+        for &k in &self.order {
+            if let Some(p) = self.parents[k] {
+                posed[k] = posed[p].compose(&self.rel[k]).compose(&Transform::from_pos_rot(Vec3::ZERO, rots[k]));
+            }
+        }
+        posed
+    }
 }
 
 /// Sample `cfg.n_poses` random skeleton poses. Each entry is indexed by link id (the layout
@@ -115,29 +172,12 @@ pub fn sample_skin_poses(
     skinned: &SkinnedMesh,
     cfg: &SkinPoseConfig,
 ) -> Vec<Vec<Transform>> {
-    let parents = skin_joint_parents(rig, skinned);
-    let rest: Vec<Transform> = skinned.joint_links.iter().map(|l| rig.links[l.0].rest_world).collect();
-    let order = parents_first_order(&parents);
+    let skel = SkinSkeleton::new(rig, skinned);
     let mut rng = SplitMix64::new(cfg.seed);
     let base: Vec<Transform> = rig.links.iter().map(|l| l.rest_world).collect();
     (0..cfg.n_poses)
         .map(|_| {
-            let rots: Vec<Quat> = (0..parents.len())
-                .map(|k| {
-                    let q = draw_rotation(&mut rng, cfg.max_angle);
-                    if parents[k].is_some() { q } else { Quat::IDENTITY } // roots stay fixed, still consume draws
-                })
-                .collect();
-            let mut posed = rest.clone();
-            for &k in &order {
-                posed[k] = match parents[k] {
-                    Some(p) => {
-                        let rel = rest[p].inverse_rigid().compose(&rest[k]);
-                        posed[p].compose(&rel).compose(&Transform::from_pos_rot(Vec3::ZERO, rots[k]))
-                    }
-                    None => rest[k],
-                };
-            }
+            let posed = skel.posed(&skel.draw_pose(&mut rng, cfg.max_angle));
             let mut out = base.clone();
             for (k, lid) in skinned.joint_links.iter().enumerate() {
                 out[lid.0] = posed[k];
