@@ -228,12 +228,23 @@ class TextModel:
 
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
                  max_tokens: int = 1600, timeout: int = 240) -> str:
-        """One chat completion through curl, body to a file."""
+        """One chat completion through curl, body to a file.
+
+        Every transport failure becomes a ProviderError, including the ones this
+        judge client raises: the tier lists models it does not provision and
+        answers a 404 body that is not JSON at all, and an unreachable *text*
+        model must cost one rotation rather than kill the run.
+        """
         payload = dict(self.provider.extra_body or {})
         payload.update(model=self.model, messages=messages,
                        temperature=temperature, max_tokens=max_tokens)
-        resp = judge_vision._curl_json(payload, self.provider.api_key(), timeout,
-                                       self.provider.endpoint)
+        try:
+            resp = judge_vision._curl_json(payload, self.provider.api_key(), timeout,
+                                           self.provider.endpoint)
+        except judge_vision.JudgeError as e:
+            raise ProviderError(f"{self.model} unreachable: {e}") from e
+        except json.JSONDecodeError as e:
+            raise ProviderError(f"{self.model} returned non-JSON: {e}") from e
         if isinstance(resp, dict) and (resp.get("error") or resp.get("detail")):
             raise ProviderError(json.dumps(resp.get("error") or resp.get("detail"))[:300])
         try:
@@ -249,9 +260,8 @@ class TextModel:
 
     def health(self) -> bool:
         try:
-            out = self.complete([{"role": "user", "content": "reply with the word: ok"}],
-                                max_tokens=16, timeout=60)
-            return bool(out)
+            return bool(self.complete([{"role": "user", "content": "reply with the word: ok"}],
+                                      max_tokens=16, timeout=60))
         except ProviderError:
             return False
 
@@ -261,13 +271,19 @@ def _looks_vision(model: str) -> bool:
     return any(p in model.lower() for p in VISION_PATTERNS)
 
 
+_HEALTH: dict[str, bool] = {}
+
+
 def text_models(role: str = "text", providers_path: Path | None = None,
                 index: int = 0) -> list[TextModel]:
     """Candidate text/decider models for `role`, best first.
 
     `prefer` lists the owner's choices; discovery (`GET /v1/models`) intersects
-    them with what the key can actually call. `rotate` means the caller indexes
-    into this list per round, so one degraded model only costs one round.
+    them with what the key can actually call; each candidate is then given one
+    tiny health call, because listing is not provisioning — this account has
+    already been measured returning 404 for models it lists. Healthy models sort
+    first so rotation starts somewhere that answers, and `rotate` shifts the
+    starting point per round so one degraded model costs one round only.
     """
     cfg = load_providers(providers_path).get(role) or {}
     judges = load_providers(providers_path)["judge"]
@@ -292,9 +308,22 @@ def text_models(role: str = "text", providers_path: Path | None = None,
         ordered = prefer
     if not ordered:
         return []
+    ordered = _healthy_first([TextModel(hub, m) for m in ordered])
     if not cfg.get("rotate", True):
         ordered = ordered[:1]
     if index and cfg.get("rotate", True) and ordered:
         index %= len(ordered)
         ordered = ordered[index:] + ordered[:index]
-    return [TextModel(hub, m) for m in ordered]
+    return ordered
+
+
+def _healthy_first(models: list[TextModel]) -> list[TextModel]:
+    """Sort healthy models ahead of unreachable ones, caching the probe result."""
+    healthy: list[TextModel] = []
+    sick: list[TextModel] = []
+    for m in models:
+        key = m.model
+        if key not in _HEALTH:
+            _HEALTH[key] = m.health()
+        (healthy if _HEALTH[key] else sick).append(m)
+    return healthy + sick

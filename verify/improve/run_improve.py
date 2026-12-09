@@ -488,10 +488,16 @@ def main(argv: list[str]) -> int:
 
     overall = 0
     for rid in args.recipe:
-        result = improve_recipe(rid, workdir / rid.replace("/", "_"),
-                                rounds=args.rounds, max_variants=args.max_variants,
-                                verbose=not args.quiet, judge_timeout=args.judge_timeout,
-                                providers_path=providers_path)
+        try:
+            result = improve_recipe(rid, workdir / rid.replace("/", "_"),
+                                    rounds=args.rounds, max_variants=args.max_variants,
+                                    verbose=not args.quiet, judge_timeout=args.judge_timeout,
+                                    providers_path=providers_path)
+        except Exception as e:  # noqa: BLE001 — one recipe's failure must not sink the run
+            result = {"recipe": rid, "error": f"{type(e).__name__}: {e}",
+                      "variants": [], "winner": None, "promoted": False,
+                      "judge": {"provider": None, "probes": [], "spend": 0}}
+            print(f"[{rid}] FAILED: {result['error']}")
         publish(result, publish_dir / rid.replace("/", "_"), workdir / rid.replace("/", "_"))
         if not args.quiet:
             print(f"[{rid}] published (winner={result.get('winner')}, "

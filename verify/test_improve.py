@@ -24,6 +24,8 @@ sys.path.insert(0, str(ROOT / "verify"))
 sys.path.insert(0, str(ROOT / "verify" / "improve"))
 
 import castle  # noqa: E402
+import providers as providers_mod  # noqa: E402
+import rewrite as rewrite_mod  # noqa: E402
 import run_improve  # noqa: E402
 import sweep  # noqa: E402
 from providers import choose_judge, load_providers  # noqa: E402
@@ -321,6 +323,53 @@ def test_castle_stage(tmp: Path, port: int) -> None:
           f"lessons={len(result['lessons'])}")
 
 
+class DeadJudge(BaseHTTPRequestHandler):
+    """Every request answers 404 with a non-JSON body, like an unprovisioned model."""
+
+    def log_message(self, *_args):
+        pass
+
+    def do_POST(self):  # noqa: N802 — http.server's interface
+        length = int(self.headers.get("Content-Length", 0))
+        self.rfile.read(length)
+        body = b"404 page not found"
+        self.send_response(404)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_unreachable_text_model_is_not_fatal(tmp: Path) -> None:
+    """The tier lists models it does not provision; one must cost a rotation.
+
+    Measured on the first CI run: the chat call answered a non-JSON 404 body,
+    JudgeError escaped TextModel.complete, and the whole loop died instead of
+    moving to the next model.
+    """
+    dead = HTTPServer(("127.0.0.1", 0), DeadJudge)
+    port = dead.server_address[1]
+    threading.Thread(target=dead.serve_forever, daemon=True).start()
+    yml = _fake_providers_yml(tmp / "providers.yml", port)
+    provider = providers_mod.load_providers(yml)["judge"][0]
+    model = providers_mod.TextModel(provider, "nvidia/listed-but-not-provisioned")
+    try:
+        model.complete([{"role": "user", "content": "hi"}])
+    except providers_mod.ProviderError as e:
+        assert "unreachable" in str(e), str(e)
+    except Exception as e:  # noqa: BLE001 — any other type is the original bug
+        raise AssertionError(f"wrong exception escaped: {type(e).__name__}: {e}")
+    else:
+        raise AssertionError("a 404 body should have been an error")
+    dead.shutdown()
+
+    script, why = rewrite_mod.propose("assembly()\n" * 8, {"rig": "rig_from_parts"},
+                                      [], model)
+    assert script is None, "an unreachable model must produce no script"
+    assert "unreachable" in why, why
+    print("  404 text model: ProviderError, propose declines, loop continues")
+
+
 def main() -> int:
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
     port = server.server_address[1]
@@ -335,6 +384,8 @@ def main() -> int:
             ("no provider is inconclusive", test_no_provider_means_inconclusive, (tmp,)),
             ("loop end to end", test_loop_end_to_end, (tmp, port)),
             ("castle benchmark stage", test_castle_stage, (tmp, port)),
+            ("unreachable text model is not fatal",
+             test_unreachable_text_model_is_not_fatal, (tmp,)),
         ]:
             try:
                 fn(*args)
