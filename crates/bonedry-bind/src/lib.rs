@@ -7,6 +7,7 @@ pub mod props;
 pub mod rigid;
 pub mod skin;
 pub mod skin_metrics;
+pub mod skin_refine;
 pub mod tree;
 pub mod twist;
 
@@ -34,5 +35,6 @@ pub use skin_metrics::{
     motion_preservation, sample_skin_poses, skin_quality, MotionPreservation, SkinPoseConfig,
     SkinQualityReport,
 };
+pub use skin_refine::{refine_skin, RefineConfig, RefineMethod, RefineReport};
 pub use tree::build_rootcause_tree_rig;
 pub use twist::{bake_twist_bones, TwistBakeSpec};
