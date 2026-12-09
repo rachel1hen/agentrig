@@ -45,7 +45,9 @@ fi
 echo "== importing every recipe =="
 rc=0
 while IFS= read -r m; do
-  dir="out/$(dirname "$m" | sed 's#recipes/##;s#/v[0-9]*##')"
+  # Version-aware: every version dir is manifest.yml and stripping /v1 maps
+  # biped/v1 and biped/v2 onto the same outdir.
+  dir="out/$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
   stem="$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
   echo "::group::unity $stem"
   python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge

@@ -1,0 +1,9 @@
+// Probe — biped link names. Eval this, then dump GLB node names with the
+// python snippet in the run command. The knight pack needs the exact head,
+// chest, upper_arm_L/R and forearm_L/R link names for its sockets.
+rig = biped_rig("probe_hero", res=24, stiffness=0.55, cor=true, mode="cor")
+
+probe = rig
+  | animate(name="probe", duration=0.4, fps=15, loop=true)
+  | idle_breathe(amp=1.0)
+  | lint(swept_collision=false)

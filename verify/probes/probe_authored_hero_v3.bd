@@ -1,0 +1,68 @@
+// Probe H v3 — part CENTERS moved onto the canonical biped bone HEADS
+// (crates/bonedry-bind/src/biped.rs): thigh center at the hip (z=0.88, not
+// mid-thigh), shin at the knee (z=0.46), foot at 0.05, upper_arm 1.38,
+// forearm 1.13. The motion generators compute their IK from rest pose, so
+// the rig's rest skeleton must match the generator's constants or the loop
+// does not close (v2's 38.9 deg/s seam jump on shin_R).
+// Pass: eval exits 0 with --strict --deny-warnings — all five clips clean.
+hero_body = assembly()
+  | part_cyl("pelvis", r=0.12, h=0.18, axis=z, at=(0.0, 0.0, 0.88), color=(0.80, 0.60, 0.50))
+  | part_cyl("spine", r=0.13, h=0.18, axis=z, at=(0.0, 0.0, 1.06), color=(0.80, 0.60, 0.50))
+  | part_cyl("chest", r=0.16, h=0.20, axis=z, at=(0.0, 0.0, 1.28), color=(0.80, 0.60, 0.50))
+  | part_cyl("head", r=0.11, h=0.20, axis=z, at=(0.0, 0.0, 1.48), color=(0.85, 0.72, 0.60))
+  | part_cyl("thigh_L", r=0.075, h=0.44, axis=z, at=(0.0, 0.11, 0.88), color=(0.45, 0.45, 0.52))
+  | part_cyl("shin_L", r=0.06, h=0.40, axis=z, at=(0.0, 0.11, 0.46), color=(0.45, 0.45, 0.52))
+  | part_cyl("foot_L", r=0.055, h=0.10, axis=x, at=(0.05, 0.11, 0.05), color=(0.30, 0.24, 0.18))
+  | part_cyl("thigh_R", r=0.075, h=0.44, axis=z, at=(0.0, -0.11, 0.88), color=(0.45, 0.45, 0.52))
+  | part_cyl("shin_R", r=0.06, h=0.40, axis=z, at=(0.0, -0.11, 0.46), color=(0.45, 0.45, 0.52))
+  | part_cyl("foot_R", r=0.055, h=0.10, axis=x, at=(0.05, -0.11, 0.05), color=(0.30, 0.24, 0.18))
+  | part_cyl("upper_arm_L", r=0.055, h=0.30, axis=z, at=(0.0, 0.21, 1.38), color=(0.80, 0.60, 0.50))
+  | part_cyl("forearm_L", r=0.045, h=0.28, axis=z, at=(0.0, 0.36, 1.13), color=(0.85, 0.72, 0.60))
+  | part_cyl("upper_arm_R", r=0.055, h=0.30, axis=z, at=(0.0, -0.21, 1.38), color=(0.80, 0.60, 0.50))
+  | part_cyl("forearm_R", r=0.045, h=0.28, axis=z, at=(0.0, -0.36, 1.13), color=(0.85, 0.72, 0.60))
+  | part_cyl("tail_1", r=0.045, h=0.20, axis=x, at=(-0.10, 0.0, 0.90), color=(0.80, 0.60, 0.50))
+  | part_cyl("tail_2", r=0.035, h=0.20, axis=x, at=(-0.32, 0.0, 0.84), color=(0.80, 0.60, 0.50))
+  | part_cyl("helmet_dome", r=0.145, h=0.10, axis=z, at=(0.0, 0.0, 1.58), color=(0.72, 0.72, 0.76))
+  | part_box("helmet_crest", size=(0.02, 0.16, 0.10), at=(0.0, 0.0, 1.66), color=(0.85, 0.70, 0.25))
+
+hero = hero_body
+  | rig_from_parts(root="pelvis", name="hero", density=985.0)
+  | joint("j_spine", parent="pelvis", child="spine", type="hinge", axis=(0, 1, 0), range=(-35, 35))
+  | joint("j_chest", parent="spine", child="chest", type="hinge", axis=(0, 1, 0), range=(-35, 35))
+  | joint("j_head", parent="chest", child="head", type="hinge", axis=(0, 1, 0), range=(-45, 45))
+  | joint("j_helmet", parent="head", child="helmet_dome", type="fixed", anchor=(0.0, 0.0, 0.05))
+  | joint("j_hip_L", parent="pelvis", child="thigh_L", type="hinge", axis=(0, 1, 0), range=(-120, 90))
+  | joint("j_knee_L", parent="thigh_L", child="shin_L", type="hinge", axis=(0, 1, 0), range=(-150, 20))
+  | joint("j_ankle_L", parent="shin_L", child="foot_L", type="hinge", axis=(0, 1, 0), range=(-50, 50))
+  | joint("j_hip_R", parent="pelvis", child="thigh_R", type="hinge", axis=(0, 1, 0), range=(-120, 90))
+  | joint("j_knee_R", parent="thigh_R", child="shin_R", type="hinge", axis=(0, 1, 0), range=(-150, 20))
+  | joint("j_ankle_R", parent="shin_R", child="foot_R", type="hinge", axis=(0, 1, 0), range=(-50, 50))
+  | joint("j_shoulder_L", parent="chest", child="upper_arm_L", type="hinge", axis=(1, 0, 0), range=(-140, 100))
+  | joint("j_elbow_L", parent="upper_arm_L", child="forearm_L", type="hinge", axis=(1, 0, 0), range=(-150, 10))
+  | joint("j_shoulder_R", parent="chest", child="upper_arm_R", type="hinge", axis=(1, 0, 0), range=(-140, 100))
+  | joint("j_elbow_R", parent="upper_arm_R", child="forearm_R", type="hinge", axis=(1, 0, 0), range=(-150, 10))
+  | joint("j_tail1", parent="pelvis", child="tail_1", type="hinge", axis=(0, 1, 0), range=(-25, 25))
+  | joint("j_tail2", parent="tail_1", child="tail_2", type="hinge", axis=(0, 1, 0), range=(-30, 30))
+
+idle = hero
+  | animate(name="idle", duration=1.4, fps=30, loop=true)
+  | idle_breathe(amp=1.0)
+
+walk = hero
+  | animate(name="walk", duration=0.9, fps=30, loop=true)
+  | walk_cycle(speed=1.1)
+
+run = hero
+  | animate(name="run", duration=0.7, fps=30, loop=true)
+  | run_cycle(speed=3.0)
+
+slash = hero
+  | animate(name="slash", duration=0.75, fps=30, loop=false)
+  | swing_attack(arm="right", damage=30, radius=0.24)
+
+hit = hero
+  | animate(name="hit_react", duration=0.55, fps=30, loop=false)
+  | hit_react(dir=(-1, 0, 0), strength=1.0)
+
+probe = pack_clips([idle, walk, run, slash, hit])
+  | lint(swept_collision=false)

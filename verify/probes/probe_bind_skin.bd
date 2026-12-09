@@ -1,0 +1,20 @@
+// Probe I — bind_skin on an authored rig. If a skinned knight is reachable,
+// it is this: one assembly of body+armor parts, rig_from_parts, then
+// bind_skin(mesh="<part>", res=, mode=) binds a part mesh to the skeleton.
+// Minimal probe: bind the chest only; a clean eval with a skin in the export
+// opens the path to binding every body part (armor can stay rigid or bind too).
+hero_body = assembly()
+  | part_cyl("pelvis", r=0.13, h=0.18, axis=z, at=(0.0, 0.0, 0.88), color=(0.80, 0.60, 0.50))
+  | part_cyl("chest", r=0.17, h=0.30, axis=z, at=(0.0, 0.0, 1.28), color=(0.80, 0.60, 0.50))
+  | part_cyl("head", r=0.115, h=0.24, axis=z, at=(0.0, 0.0, 1.50), color=(0.85, 0.72, 0.60))
+
+hero = hero_body
+  | rig_from_parts(root="pelvis", name="hero", density=985.0)
+  | joint("j_chest", parent="pelvis", child="chest", type="hinge", axis=(0, 1, 0), range=(-20, 20))
+  | joint("j_head", parent="chest", child="head", type="hinge", axis=(0, 1, 0), range=(-25, 25))
+  | bind_skin(mesh="chest", res=32, mode="cor")
+
+probe = hero
+  | animate(name="idle", duration=0.5, fps=15, loop=true)
+  | idle_breathe(amp=1.0)
+  | lint(swept_collision=false)

@@ -150,8 +150,14 @@ jobs:
           set -uo pipefail
           rc=0
           while IFS= read -r m; do
-            echo "::group::recipe $m"
-            python verify/run_pipeline.py --manifest "$m" --outdir "out/$(dirname "$m" | sed 's#recipes/##;s#/v[0-9]*##')" --report "out/$(basename "$m" .yml).verdict.json" || rc=1
+            # Version-aware outputs. Two facts collide once v2 packs exist:
+            # every version dir is called manifest.yml, and stripping the
+            # version (`/v1`) maps biped/v1 and biped/v2 onto the same
+            # out/biped. Keying outputs on kind_version keeps their exports
+            # and verdict records from overwriting each other.
+            stem="$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
+            echo "::group::recipe $stem"
+            python verify/run_pipeline.py --manifest "$m" --outdir "out/$stem" --report "out/$stem.verdict.json" || rc=1
             echo "::endgroup::"
           done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
           exit $rc
@@ -237,9 +243,10 @@ jobs:
         run: |
           set -euo pipefail
           while IFS= read -r m; do
-            dir="out/$(dirname "$m" | sed 's#recipes/##;s#/v[0-9]*##')"
+            dir="out/$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
+            glb_stem="$(python -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
             python verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge
-            python verify/run_local_import.py --glb "$dir/$(python -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m").glb" --json "$dir/import.json"
+            python verify/run_local_import.py --glb "$dir/${glb_stem}.glb" --json "$dir/import.json"
           done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
 
   # -------------------------------------------------------- godot import
@@ -264,7 +271,10 @@ jobs:
           set -euo pipefail
           mkdir -p godot-project/assets
           for b in recipes/*/*/*.bd; do
-            stem="$(basename "$b" .bd)"
+            # Version-aware stems: biped/v1 and biped/v2 both ship
+            # biped_pack.bd, so a basename stem would silently overwrite
+            # one export with the other.
+            stem="$(echo "$b" | sed 's#recipes/##;s#\.bd$##;s#/#_#g')"
             ./target/release/bonedry eval --strict --deny-warnings "$b" \
               --out "godot-project/assets/${stem}.godot.tscn"
           done
@@ -362,7 +372,7 @@ jobs:
           set -uo pipefail
           rc=0
           while IFS= read -r m; do
-            dir="out/$(dirname "$m" | sed 's#recipes/##;s#/v[0-9]*##')"
+            dir="out/$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
             stem="$(python -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
             rig="$(python -c "import yaml,sys;m=yaml.safe_load(open(sys.argv[1]).read());print((m.get('expect') or {}).get('rig_mode','any'))" "$m")"
             echo "::group::three.js $stem"
