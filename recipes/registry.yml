@@ -139,6 +139,14 @@ constraints:
       head, tail_1, tail_2, thigh_FL..shin_BR) and reads rest positions, so a
       rig_from_parts rig with gait-named links — front legs off the chest, rear
       off the pelvis — animates from the shared generator.
+  - pbr_metals_need_an_environment: >-
+      Authored parts export one PBR material each, and several of them carry
+      metallicFactor ~0.35. Rendered with lights only — no environment map —
+      three.js shows every metal as flat grey: measured 2026-12-10 on biped/v2,
+      whose knight came out a uniform clay silhouette in the capture while its
+      own export held 26 distinct baseColorFactors (skin, steel, gold, leather,
+      red cloth). The grey was the capture, not the export. Any render of these
+      packs must set scene.environment.
   - static_structures_need_a_motion_operator: >-
       pack_clips() reports "3D clip 'x' not found" for a clip built from
       animate() + lint() alone — a clip with no motion operator is not a clip.

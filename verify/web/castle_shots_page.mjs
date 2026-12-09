@@ -13,6 +13,28 @@
 import * as THREE from './vendor/three.module.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 
+// A small equirectangular studio gradient: warm from above, cool from below. It
+// gives the metals something to reflect, which is the whole reason it exists.
+function _studioGradient() {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const t = y / (size - 1);
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      const sky = 0.55 + 0.45 * t;
+      data[i] = Math.round(255 * (0.30 + 0.65 * sky));
+      data[i + 1] = Math.round(255 * (0.34 + 0.60 * sky));
+      data[i + 2] = Math.round(255 * (0.40 + 0.50 * t));
+      data[i + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 const params = new URLSearchParams(location.search);
 const size = new THREE.Vector3();
 const centre = new THREE.Vector3();
@@ -33,14 +55,25 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
   renderer.setClearColor(0x1b2130, 1);
   document.body.appendChild(renderer.domElement);
 
-  // The engine's exports carry their own colours but no lights, so the page
-  // supplies a neutral three-point rig — the same one for every attempt, which
-  // is what makes shot-to-shot comparison fair.
-  scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-  const key = new THREE.DirectionalLight(0xffffff, 1.35);
+  // The engine's exports carry their own PBR materials, so the page must supply
+  // an environment, not just lights. Without one, three.js renders every
+  // metallic surface as flat grey — measured on the knight, whose 26 parts
+  // export metallicFactor 0.35 and came out a uniform clay silhouette while the
+  // non-metal v1 reference (metallic 0.08) looked correct. That was the capture,
+  // not the export.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromEquirectangular(_studioGradient()).texture;
+  scene.environmentIntensity = 0.9;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+
+  // A neutral three-point rig on top, the same for every attempt, so
+  // shot-to-shot comparison stays fair.
+  scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+  const key = new THREE.DirectionalLight(0xffffff, 1.25);
   key.position.set(radius * 1.4, radius * 2.0, radius * 1.2);
   scene.add(key);
-  const fill = new THREE.DirectionalLight(0xaaccff, 0.5);
+  const fill = new THREE.DirectionalLight(0xaaccff, 0.45);
   fill.position.set(-radius, radius * 0.4, -radius * 0.6);
   scene.add(fill);
   const rim = new THREE.DirectionalLight(0xffddaa, 0.35);
