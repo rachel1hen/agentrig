@@ -10,6 +10,38 @@ BoneDry replaces the ~1–2 GB **Blender + Rigify + Maya + Spine + PyBullet + cu
 
 ---
 
+## AgentRig — what this fork adds
+
+Upstream ships the engine but no binaries and no gate. This fork is the usable
+layer around it, and it changes nothing in `crates/`:
+
+- **Builds that exist.** `windows-msvc`, `linux-gnu`, `linux-musl`, and a WASM/npm
+  package, all built and uploaded as artifacts by CI ([`.github/workflows/agentrig.yml`](.github/workflows/agentrig.yml)).
+- **A gate, not a claim.** Every recipe is exported, structurally validated
+  (numpy-only), judged by a constrained vision model against questions declared
+  in its own manifest — with a canary question whose expected answer is false
+  for the real subject, so a rubber-stamping judge reads as INCONCLUSIVE rather
+  than as a pass — and then imported in Blender 4/5, Godot 4 and three.js.
+- **Four recipe packs.** `biped/v1` (skinned reference rig), `quadruped/v1`
+  (rigid), `biped/v2` (an armored knight: tagged skeleton + `bind_skin`, engine
+  greatsword and shield, cloth cape and hair) and `quadruped/v2` (a horse with
+  saddle, mane and tail, authored against the gait generator's exact link
+  names). All four pass every gate.
+- **A record of what the engine actually does.** [`recipes/registry.yml`](recipes/registry.yml)
+  lists constraints that were each learned by a failed run — `equip()` is
+  presets-only, `part_*` needs an assembly, the motion generators find links by
+  tag and never by name, and clipping ends in `pack_clips()` reporting
+  `3D clip '...' not found`.
+- **A loop that keeps working.** `improve-loop` sweeps variants of a pack
+  through the same gate, judges the survivors, and publishes the best one's
+  exports plus a ranked report. Its judge is a provider chain chosen per run by
+  the canary: NVIDIA NIM → llama.cpp + Qwen2-VL-2B built on the runner →
+  Ollama vision, so a cloud outage costs a slower report, not no report. A
+  6-hourly cron folds each run's findings into its skill on branch `skill/auto`
+  and grades that skill on a castle benchmark — exterior silhouette judged from
+  a labelled 12-view flythrough, interior volume and headroom measured in
+  headless Godot from the imported mesh.
+
 ## Cross-Engine Goal Planner
 
 Start with a procedural rig or an existing model and request a clip or animation preview. Other goals can consume the result, or run independently in the same request. The goal planner works backward from the requested outputs, selects producers, and reuses shared prerequisites. Rigid assembly is one available recipe. [Goal planner guide](https://github.com/wrong-nebula/forma/blob/main/examples/goal-planner/README.md)

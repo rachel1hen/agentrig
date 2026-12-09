@@ -20,3 +20,9 @@ out/
 artifacts/
 dist/
 *.verdict.json
+
+# The improve loop's scratch and publish dirs, and the llama.cpp build it stages
+# for the local judge rung. All three are per-run artifacts.
+improve-run/
+improve-out/
+.llamacpp/

@@ -1,0 +1,146 @@
+"""NVIDIA text-model rewrites of a pack script.
+
+The model sees the current script, the judge questions it is failing, and the
+engine constraints recorded in recipes/registry.yml — so it cannot re-propose a
+pattern the probe experiments already killed (equip() with a custom part,
+part_* on a rig, cross-rig joints, untagged walk generators).
+
+Retries are cheap here and expensive on the judge side, because the engine
+validates every rewrite: --strict --deny-warnings plus the structural gate, or it
+never reaches a model that costs an image call. One repair retry feeds the
+engine's own error back in.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from providers import ProviderError, TextModel
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+REGISTRY = ROOT / "recipes" / "registry.yml"
+
+DEFAULT_SYSTEM = """You edit AgentRig pack scripts written in the BoneDry .bd rigging DSL.
+Rules:
+- Reply with ONLY the complete revised script. No prose, no explanation, no markdown fences.
+- Keep every operator, clip id and export the current script has; change what the
+  feedback asks for and nothing else.
+- Numbers stay in the same ranges unless the feedback is about that number.
+- A shorter diff is better than a clever one.
+"""
+
+
+def registry_constraints(path: Path | None = None) -> str:
+    """The engine constraints this repo learned by running it, as prompt context."""
+    import yaml
+
+    path = path or REGISTRY
+    if not path.exists():
+        return "(registry not found)"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    lines = []
+    for c in raw.get("constraints") or []:
+        for key, text in c.items():
+            lines.append(f"- {key}: {str(text).strip()}")
+    return "\n".join(lines)
+
+
+def required_tokens(manifest: dict) -> list[str]:
+    """Operators a rewrite must keep or it is not the same rig any more."""
+    rig = str(manifest.get("rig", "")).lower()
+    tokens = []
+    if "rig_from_parts" in rig:
+        tokens.append("rig_from_parts")
+    elif "skeleton" in rig:
+        tokens += ["skeleton(", "bind_skin"]
+    if "biped_rig" in rig:
+        tokens.append("biped_rig")
+    if "quadruped_rig" in rig:
+        tokens.append("quadruped_rig")
+    return tokens
+
+
+def parse_script(text: str) -> str:
+    """Take the script out of a model reply, fences and reasoning and all.
+
+    The owner's Step-5 is a reasoner that emits its chain of thought as ordinary
+    `content` even when instructed not to: a one-word probe answered "The user
+    wants me to rep...". A fenced block is taken when present; otherwise the
+    reply is cut at the first line that is actually a pack script, which is a
+    top-level assignment — so a reasoning preamble cannot end up inside the
+    script we hand the engine.
+    """
+    text = (text or "").strip()
+    blocks = re.findall(r"```(?:[a-zA-Z0-9_+-]*)\n(.*?)```", text, re.S)
+    if blocks:
+        return max(blocks, key=len).strip()
+
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*(assembly|[A-Za-z_][A-Za-z0-9_]*\s*$)",
+                    line) or line.lstrip().startswith(("assembly(", "pack =", "hero =")):
+            return "\n".join(lines[i:]).strip()
+    return text
+
+
+def judge_feedback(failures: list[dict]) -> str:
+    if not failures:
+        return "(no judge mismatches — improve what you judge weakest and say nothing else)"
+    lines = []
+    for f in failures:
+        got = f.get("got")
+        got_s = f" (model answered: {got!r})" if got else ""
+        lines.append(f"- {f.get('id')}: expected {f.get('want')!r}{got_s}")
+    return "\n".join(lines)
+
+
+def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
+                 *, repair_error: str | None = None, notes: list[str] | None = None) -> str:
+    parts = [
+        "Current pack script:",
+        "```",
+        pack_text,
+        "```",
+        "",
+        f"Recipe: {manifest.get('id')} (rig: {manifest.get('rig')}).",
+        "The vision judge is failing these questions about the render:",
+        judge_feedback(failures),
+    ]
+    if notes:
+        parts += ["", "The decision model's observations:"] + [f"- {n}" for n in notes]
+    if repair_error:
+        parts += ["", "Your previous reply was rejected by the engine with this error. "
+                      "Fix exactly that and re-emit the whole script:", repair_error]
+    parts += ["", "Engine constraints that hold for this repo (each cost a failed run):",
+              registry_constraints()]
+    return "\n".join(parts)
+
+
+def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextModel,
+            *, notes: list[str] | None = None,
+            repair_error: str | None = None) -> tuple[str | None, str]:
+    """One rewrite. Returns (script_or_None, why).
+
+    The caller owns retries: it knows the engine's error, which is the only
+    feedback a repair pass can act on, and it must not spend a second model call
+    on a variant the engine would have rejected anyway.
+    """
+    required = required_tokens(manifest)
+    try:
+        reply = model.complete([
+            {"role": "system", "content": DEFAULT_SYSTEM},
+            {"role": "user", "content": build_prompt(
+                pack_text, manifest, failures, repair_error=repair_error, notes=notes)},
+        ])
+    except ProviderError as e:
+        return None, f"model unreachable: {e}"
+    script = parse_script(reply)
+    if len(script.splitlines()) < 5:
+        return None, f"reply too short to be a pack script ({len(script.splitlines())} lines)"
+    missing = [t for t in required if t not in script]
+    if missing:
+        return None, f"reply dropped required operators {missing}"
+    if script.strip() == pack_text.strip():
+        return None, "reply is identical to the current script"
+    return script, "ok"

@@ -7,19 +7,13 @@
 // Exit codes match the rest of the harness: 0 pass, 1 fail, 3 blocked
 // (Playwright or its Chromium is not installed).
 
-import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir, copyFile, readdir } from 'node:fs/promises';
+import { writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { dirname, join, resolve, extname, basename } from 'node:path';
+import { dirname, join, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { vendor, serve, launchBrowser } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-
-const MIME = {
-  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
-  '.json': 'application/json', '.glb': 'model/gltf-binary', '.png': 'image/png',
-  '.css': 'text/css', '.map': 'application/json',
-};
 
 function parseArgs(argv) {
   const out = { samples: null };
@@ -34,93 +28,6 @@ function parseArgs(argv) {
   return out;
 }
 
-async function findFirst(paths) {
-  for (const p of paths) if (existsSync(p)) return p;
-  throw new Error(`none of these exist: ${paths.join(', ')}`);
-}
-
-async function readdirSafe(p) {
-  try { return await readdir(p); } catch { return []; }
-}
-
-async function rewriteCopy(src, dest, rules) {
-  let text = await readFile(src, 'utf8');
-  for (const [pattern, to] of rules) text = text.replace(pattern, to);
-  await mkdir(dirname(dest), { recursive: true });
-  await writeFile(dest, text, 'utf8');
-}
-
-// three's examples/jsm files import the bare specifier 'three', which a page
-// served over http has no way to resolve. So copy the module bundle plus the
-// loader and rewrite the specifiers to relative paths. The closure is
-// discovered rather than hardcoded: three.module.js imports './three.core.js'
-// in r167+, and GLTFLoader imports '../utils/{BufferGeometry,Skeleton}Utils.js'.
-async function vendor() {
-  const vendored = join(HERE, 'vendor');
-  const threeDir = await findFirst([
-    join(HERE, 'node_modules/three/build/'),
-  ]);
-  const build = threeDir;
-  const moduleFile = await findFirst([
-    join(build, 'three.module.js'),
-    join(build, 'three.module.min.js'),
-  ]);
-  const moduleName = basename(moduleFile);
-  const jsm = join(HERE, 'node_modules/three/examples/jsm');
-
-  await mkdir(vendored, { recursive: true });
-
-  const moduleSrc = await readFile(moduleFile, 'utf8');
-  await writeFile(join(vendored, moduleName), moduleSrc, 'utf8');
-  for (const match of moduleSrc.matchAll(/from\s+['"]\.\/([^'"]+)['"]/g)) {
-    const chunk = join(build, match[1]);
-    if (existsSync(chunk)) await copyFile(chunk, join(vendored, match[1]));
-  }
-
-  const loaderSrc = join(jsm, 'loaders/GLTFLoader.js');
-  if (!existsSync(loaderSrc)) throw new Error(`GLTFLoader.js not found at ${loaderSrc}`);
-  await rewriteCopy(
-    loaderSrc,
-    join(vendored, 'GLTFLoader.js'),
-    [
-      [/from\s+['"]three['"]/g, `from './${moduleName}'`],
-      [/from\s+['"]\.\.\/utils\//g, "from './utils/"],
-    ]
-  );
-
-  const loaderText = await readFile(loaderSrc, 'utf8');
-  for (const match of loaderText.matchAll(/from\s+['"]\.\.\/utils\/([^'"]+)['"]/g)) {
-    const util = join(jsm, 'utils', match[1]);
-    if (!existsSync(util)) throw new Error(`GLTFLoader dep missing: ${util}`);
-    await rewriteCopy(
-      util,
-      join(vendored, 'utils', match[1]),
-      [[/from\s+['"]three['"]/g, `from '../${moduleName}'`]]
-    );
-  }
-  return vendored;
-}
-
-function serve(root, glbPath) {
-  const server = createServer(async (req, res) => {
-    try {
-      const u = new URL(req.url, 'http://127.0.0.1');
-      let file;
-      if (u.pathname === '/glb') file = glbPath;
-      else file = join(root, decodeURIComponent(u.pathname));
-      const body = await readFile(file);
-      res.writeHead(200, { 'content-type': MIME[extname(file)] || 'application/octet-stream' });
-      res.end(body);
-    } catch (e) {
-      res.writeHead(404, { 'content-type': 'text/plain' });
-      res.end(String(e));
-    }
-  });
-  return new Promise((resolveListen) => {
-    server.listen(0, '127.0.0.1', () => resolveListen(server));
-  });
-}
-
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
@@ -132,24 +39,18 @@ async function main() {
   const glbPath = resolve(args.file);
   if (!existsSync(glbPath)) { console.error(`FAIL: no such file ${glbPath}`); return 1; }
 
-  let chromium;
-  try {
-    ({ chromium } = await import('playwright'));
-  } catch {
-    console.log('BLOCKED: playwright is not installed. Run `npm install` in verify/web first.');
-    return 3;
-  }
   let browser;
   try {
-    browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+    browser = await launchBrowser();
   } catch (e) {
-    console.log(`BLOCKED: cannot launch Chromium (${e.message.split('\n')[0]}). ` +
+    const msg = e && e.message ? e.message.split('\n')[0] : String(e);
+    console.log(`BLOCKED: cannot launch Chromium (${msg}). ` +
       'Run `npx playwright install chromium` first.');
     return 3;
   }
 
   try {
-    await vendor();
+    await vendor(HERE);
     const server = await serve(HERE, glbPath);
     const port = server.address().port;
     const page = await browser.newPage();

@@ -139,6 +139,12 @@ constraints:
       head, tail_1, tail_2, thigh_FL..shin_BR) and reads rest positions, so a
       rig_from_parts rig with gait-named links — front legs off the chest, rear
       off the pelvis — animates from the shared generator.
+  - static_structures_need_a_motion_operator: >-
+      pack_clips() reports "3D clip 'x' not found" for a clip built from
+      animate() + lint() alone — a clip with no motion operator is not a clip.
+      Give a static structure's clip a motion operator anyway (wind_sway on a
+      banner, idle_breathe on a rig); proven by the castle self-test on
+      2026-12-09.
   - ci_outputs_are_version_keyed: >-
       Every version directory is manifest.yml and paths strip /vN, so recipe
       outputs key on kind_version (out/biped_v2, stem biped_v2_biped_pack).

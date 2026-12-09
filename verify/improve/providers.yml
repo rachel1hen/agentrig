@@ -1,0 +1,83 @@
+# Judge providers for the AgentRig improve loop, in the order they are tried.
+#
+# One OpenAI-compatible chat interface. The loop asks each provider the recipe's
+# canary question and uses the first one that answers it correctly, so a provider
+# that is down, uncallable or sycophantic is skipped rather than trusted. No
+# provider is required: if none answer the canary the judge is recorded
+# INCONCLUSIVE and the loop proceeds advisory-only, exactly as the recipe gate
+# behaves today. A fallback model can therefore never turn CI red.
+
+version: 1
+
+judge:
+  - id: nvidia_nemotron_vl
+    kind: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    api_key_env: NVIDIA_API_KEY
+    extra_body:
+      chat_template_kwargs: {thinking: false}
+    note: >-
+      The rung the recipe gate uses. Cloud, provisioned, no local CPU.
+
+  - id: llamacpp_qwen2vl_2b
+    kind: openai
+    base_url: http://127.0.0.1:8080/v1
+    model: qwen2-vl
+    setup: llamacpp
+    extra_body: {}
+    note: >-
+      Runs on the CI runner itself: CPU, no API key, no network dependency.
+      The improve-loop job builds llama.cpp's latest release and fetches
+      Qwen2-VL-2B-Instruct (Q4_K_M) plus the Qwen2 mmproj from Hugging Face
+      through verify/improve/setup_llamacpp.sh, which resolves both by API
+      rather than by hard-coded URL. `verify/improve/start_llamacpp.sh`
+      starts llama-server on 127.0.0.1:8080. A llama-server already running on
+      that port is used as-is.
+
+  - id: ollama_vision
+    kind: openai
+    base_url: ${AGENTRIG_OLLAMA_URL:-http://127.0.0.1:11434}/v1
+    model: auto
+    extra_body: {}
+    note: >-
+      Any vision-capable Ollama pull, discovered at runtime from Ollama's
+      /api/tags (qwen2.5vl, llama3.2-vision, granite3-vision, moondream all
+      match). GitHub runners have no Ollama, so this rung covers laptop runs
+      and self-hosted runners. The owner has Ollama installed but not serving
+      at design time; a provider that is not listening is skipped, not fatal.
+
+# The text side is not a fallback chain. Rewrite output is validated by the
+# engine (eval under --strict --deny-warnings), so a bad model response
+# self-corrects cheaply; these rotate and retry instead.
+#
+# `patterns` is how the owner's models are selected: substrings of the ids this
+# key can actually reach, in preference order. Exact slugs are deliberately not
+# used — this tier lists models it does not provision, and one wrong id costs a
+# round the loop cannot afford. `exclude` drops names that are provably not
+# generative (calibration probes, embedders, rerankers, safety classifiers).
+text:
+  prefer:
+    - minimaxai/minimax-m3.1-flash
+    - stepfun-ai/step-5-preview
+    - moonshotai/kimi-k3.1-pro
+    - nvidia/nemotron-3-ultra-550b-a55b
+    - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+    - z-ai/glm-5.3-flash
+  patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
+  exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
+            cosmos, parakeet, canary, riva]
+  discover: true
+  rotate: true
+  repair_retries: 1
+
+# The decision model: a reasoner, so its judgement is worth reading, but still
+# advisory — the report's ordering always comes from the numeric score.
+decider:
+  prefer:
+    - stepfun-ai/step-5-preview
+  patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
+  exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
+            cosmos, parakeet, canary, riva]
+  discover: true
+  rotate: false
