@@ -6,6 +6,7 @@ pub mod inertia;
 pub mod props;
 pub mod rigid;
 pub mod skin;
+pub mod skin_metrics;
 pub mod tree;
 pub mod twist;
 
@@ -29,5 +30,9 @@ pub use props::{
 };
 pub use rigid::{bind_rigid_assembly, recompute_rig_inertia, PartInput};
 pub use skin::{RigidBinder, SkinBinder, SkinMethod};
+pub use skin_metrics::{
+    motion_preservation, sample_skin_poses, skin_quality, MotionPreservation, SkinPoseConfig,
+    SkinQualityReport,
+};
 pub use tree::build_rootcause_tree_rig;
 pub use twist::{bake_twist_bones, TwistBakeSpec};

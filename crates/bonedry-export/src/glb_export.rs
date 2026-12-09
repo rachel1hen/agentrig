@@ -218,7 +218,16 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
 
     let mut link_node_idx: Vec<usize> = Vec::with_capacity(rig.links.len());
 
-    for link in &rig.links {
+    // Link nodes are exported flat (world rest TRS under the root), so record each link's
+    // kinematic-tree parent as metadata for external graders that need to pose the skeleton.
+    let mut tree_parent: Vec<Option<usize>> = vec![None; rig.links.len()];
+    for j in rig.joints.iter().filter(|j| !j.is_loop_closure) {
+        if let Some(slot) = tree_parent.get_mut(j.child.0) {
+            *slot = Some(j.parent.0);
+        }
+    }
+
+    for (li, link) in rig.links.iter().enumerate() {
         let pos_y = z_up_to_gltf_vec3(link.rest_world.pos).to_f32_array();
         let rot_y = z_up_to_gltf_quat(link.rest_world.rot).to_xyzw_f32();
         let scl_y = [
@@ -233,6 +242,9 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
             "rotation": rot_y,
             "scale": scl_y
         });
+        if let Some(p) = tree_parent[li].and_then(|p| rig.links.get(p)) {
+            node["extras"] = json!({ "bonedry_parent": p.name });
+        }
 
         if let Some(ref mesh) = link.mesh {
             let pos_data: Vec<[f32; 3]> = mesh

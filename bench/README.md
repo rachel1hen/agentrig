@@ -21,6 +21,14 @@ Every single artifact produced by BoneDry, Python, and Blender is graded symmetr
 | **T4** | Collision-Free Swept Arm Actuation | Static post at `(0.20, 0.16, 0.14)`, arm sweep `≥ 45°`, **zero** collisions across all frames + 4× SLERP substeps via exact 3D Convex Hull Separating Axis Theorem (SAT) |
 | **T5** | 16-Joint Skinned Biped Walk Cycle | Valid glTF 2.0 skin (`≥ 10` joints), finite `inverseBindMatrices`, normalized `WEIGHTS_0` (`∑w = 1`), joint motion `≥ 5 cm`, seamless loop |
 
+**Skinning quality (`SKINQ`, metrics only, no pass/fail).** `python3 bench/oracle.py SKINQ initial.glb [final.glb]` recomputes, from the exported weights alone, the metrics of [`skin_metrics.rs`](../crates/bonedry-bind/src/skin_metrics.rs). Both follow the evaluation code of PIS (Yin, Lei & Liu, NeurIPS 2026):
+
+- **Fragility:** per-vertex edge-stretch variance `+ 0.5 ×` normal `(1 − cos)` variance over random poses (default 16 poses, `±0.5 rad` per non-root joint, LBS).
+- **Surface distortion:** ARAP membrane energy, Jacobian σ-ratio and `|log area change|` from each face's 3×2 tangent deformation gradient.
+- **Motion preservation (with `final.glb`):** global, high-motion, blend and part amplitude ratios, direction cosine and NRMTE of the second weighting against the first (default 64 poses).
+
+Poses come from a SplitMix64 stream shared with Rust, and bone parents come from each node's `extras.bonedry_parent`. The Rust test `skin_metrics_oracle` asserts that both sides agree within float32 tolerance.
+
 > **Fairness Note on Quaternion Antipodal Flips:** Headless Blender 5.3.0's glTF 2.0 exporter re-canonicalizes quaternions to `w ≥ 0`, injecting antipodal flips at `±180°` crossings even when fed hemisphere-continuous inputs. Because glTF 2.0 allows antipodal quaternions under shortest-path SLERP, `oracle.py` reports `quat_flips` transparently without penalizing Blender's pass/fail score.
 
 ---
