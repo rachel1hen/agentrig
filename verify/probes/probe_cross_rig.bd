@@ -1,0 +1,23 @@
+// Probe D — cross-rig mounting: authored assembly rigged with
+// rig_from_parts, then jointed (type="fixed") to a biped_rig bone BY NAME.
+// This is the decisive experiment for custom armor: part_* only works inside
+// assembly(), and equip() is presets-only, so the only remaining mount is a
+// fixed joint whose parent bone lives in the biped rig and whose child link
+// lives in the armor rig.
+//
+// Pass: eval exits 0, exit code 0, links include the armor, lint clean.
+// Positions: head link sits at engine-space z=1.48 (from the GLB node dump).
+helmet = assembly()
+  | part_cyl("helmet_dome", r=0.145, h=0.10, axis=z, at=(0.0, 0.0, 1.58), color=(0.72, 0.72, 0.76))
+  | part_box("helmet_crest", size=(0.02, 0.16, 0.10), at=(0.0, 0.0, 1.66), color=(0.85, 0.70, 0.25))
+
+helmet_rig = helmet
+  | rig_from_parts(root="helmet_dome", name="helmet", density=800.0)
+
+knight = biped_rig("probe_hero", res=24, stiffness=0.55, cor=true, mode="cor")
+  | joint("j_helmet", parent="head", child="helmet_dome", type="fixed", anchor=(0.0, 0.0, 0.0))
+
+probe = knight
+  | animate(name="probe", duration=0.4, fps=15, loop=true)
+  | idle_breathe(amp=1.0)
+  | lint(swept_collision=false)

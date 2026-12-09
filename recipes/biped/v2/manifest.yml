@@ -1,0 +1,72 @@
+# AgentRig recipe manifest — biped pack v2, the knight
+#
+# The armored counterpart to biped/v1. Same five clips and the same state
+# machine so the two packs compare directly, but the figure is dressed:
+# authored helmet / leather jerkin / pauldrons, an engine greatsword and
+# shield on bone sockets, a cloth cape and hair. The rig is skinned
+# (skeleton + bind_skin, GVB + CoR) exactly like v1.
+#
+# The judge_questions follow the two rules recorded on quadruped/v1: every
+# question is discriminative (its expected answer is false for the wrong
+# render), and the canary's expected answer is false for the real subject so
+# a rubber-stamping model is reported INCONCLUSIVE rather than trusted.
+# Questions are counts or clear presence claims only — the provisioned model
+# answers motion yes/no questions unreliably.
+
+id: biped/v2
+rig: skeleton_bind_skin
+script: biped_pack.bd
+fps: 30
+
+clips: [idle, walk, run, slash, hit_react]
+state_machine: HumanoidSM
+
+# Structural facts, checked by verify/glb_validate.py against the .glb export.
+expect:
+  clips_count: 5
+  animations_min: 1
+  # bind_skin() binds the authored parts to the tagged skeleton, so this
+  # export must carry real skinning, like biped/v1's.
+  rig_mode: skinned
+
+exports:
+  - out/biped.glb
+  - out/biped.godot.tscn
+  - out/biped.godot.glb
+  - out/biped.unity.glb
+  - out/biped.ue.glb
+  - out/biped.ue.usda
+  - out/biped.usda
+  - out/biped.contact.png
+
+# Canary: expected "no" for a knight render.
+judge_canary:
+  id: canary_not_a_plate
+  q: "Is this a flat rectangular mechanical plate with circular holes?"
+  want: "no"
+
+judge_questions:
+  - id: humanoid_posture
+    q: "Does the render show an upright human figure standing on two legs?"
+    want: "yes"
+  - id: not_a_mechanical_part
+    q: "Is the subject a rigid mechanical component such as a flange, bracket, or plate?"
+    want: "no"
+  - id: helmet
+    q: "Is the figure wearing a helmet? Answer yes or no."
+    want: "yes"
+  - id: gear
+    q: "Is the figure carrying a sword or a shield, or wearing armor over its torso? Answer yes or no."
+    want: "yes"
+  - id: limb_count
+    q: "How many legs does the figure have? Answer with a single number."
+    want: "2"
+  # Motion is verified structurally (animation channel count) and by Blender
+  # (bone samples that actually move between frames), not by this judge's
+  # yes/no polarity. A count is a question it answers reliably.
+  - id: frame_count
+    q: "How many distinct frames does this animation contact sheet contain? Answer with a single number."
+    want: "8"
+  - id: coherent_body
+    q: "Does the body stay one coherent figure in every frame, with no frame showing scattered or detaching parts?"
+    want: "yes"

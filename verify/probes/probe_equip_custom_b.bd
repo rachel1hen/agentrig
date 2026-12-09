@@ -1,0 +1,15 @@
+// Probe B — does equip() resolve an authored part by string name?
+// Pass: eval exits 0 and the export contains the helmet geometry.
+// Fail signature: "unknown 3D weapon preset 'helmet'".
+helmet = assembly()
+  | part_cyl("helmet_dome", r=0.145, h=0.10, axis=z, at=(0.0, 0.0, 0.05), color=(0.72, 0.72, 0.76))
+  | part_box("helmet_crest", size=(0.02, 0.16, 0.10), at=(0.0, 0.0, 0.14), color=(0.85, 0.70, 0.25))
+
+rig = biped_rig("probe_hero", res=24, stiffness=0.55, cor=true, mode="cor")
+  | socket("head_slot", parent="head", at=(0.0, 0.0, 0.08), rot=(0, 0, 0))
+  | equip("helmet", socket="head_slot", scale=1.0)
+
+probe = rig
+  | animate(name="probe", duration=0.4, fps=15, loop=true)
+  | idle_breathe(amp=1.0)
+  | lint(swept_collision=false)

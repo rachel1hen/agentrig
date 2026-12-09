@@ -42,8 +42,39 @@ recipes:
       armatures and zero skins. Fine as an animated prop; NOT usable where a
       bone API is required.
 
+  - id: biped/v2
+    kind: skinned humanoid, armored (knight)
+    rig: skeleton + bind_skin over an authored assembly
+    clips: [idle, walk, run, slash, hit_react]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: skinned
+    notes: >-
+      The knight. Same clips as biped/v1, figure dressed in authored armor
+      (helmet dome + crest + brim + mask, leather jerkin, pauldrons), an engine
+      greatsword and shield, cloth cape and hair. skeleton()+bone(tag=) is
+      REQUIRED — see motion_generators_use_tags. Local run: Blender 1
+      armature, 5 actions, 24/28 bone samples moving; three.js 192/280.
+
+  - id: quadruped/v2
+    kind: rigid quadruped, horse
+    rig: rig_from_parts over an authored assembly
+    clips: [idle, trot, gallop, trot_alert, gallop_alert]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: rigid
+    notes: >-
+      The engine's quadruped_rig is a fixed wolf template, so the horse is
+      authored: 17 gait-named links (the generator looks them up by exact
+      name), a 3-part saddle jointed to the spine, cloth mane and tail tuft.
+      Legs sized within the gait's stance reach — hooves end at ground level,
+      strict lint clean. Export stays rigid like quadruped/v1. Local run:
+      Blender 5 actions, 40/44 samples moving; three.js 300/440.
+
 # Verified constraints on the engine, learned by running it. Read before
 # authoring a new recipe; every one of these cost a failed run.
+# The v2 probes (verify/probes/, run against the local engine artifact on
+# 2026-12-09) added everything below this line.
 constraints:
   - strict_lint_is_fatal: >-
       Use --strict --deny-warnings always. FLOOR_PENETRATION is an error, not a
@@ -70,3 +101,45 @@ constraints:
       fallback, needs chat_template_kwargs thinking:false, and it answers "no"
       to motion questions it can describe correctly when asked differently.
       Never the only gate.
+  - equip_is_presets_only: >-
+      equip() accepts only sword, greatsword, axe, staff, shield, rifle. A
+      custom part — passed as a binding or a string — is rejected with
+      "unknown 3D weapon preset '<name>'". The spec's <custom_part> form is
+      advertised but not implemented.
+  - parts_require_assembly_input: >-
+      part_* pipelines an assembly only. Chaining one onto a rig fails with
+      "part_cyl() requires an assembly input".
+  - joints_do_not_cross_rigs: >-
+      joint() resolves parent and child inside its input rig; a link from a
+      different rig is "unknown child 'x'". Custom geometry riding a generated
+      rig must live in that rig's own assembly (bound with bind_skin).
+  - motion_generators_use_tags: >-
+      walk_cycle/run_cycle discover legs via links_with_tag("leg_L"/"leg_R"/
+      "foot_L"/"foot_R" — plus pelvis/spine/chest/head/arm_L/arm_R/tail) and
+      have NO name fallback. A rig_from_parts rig has no tags, so it exports a
+      frozen walk that still passes lint: static poses cannot slide. Author
+      skinned humanoids with skeleton() + bone(..., tag=) + bind_skin().
+  - motion_rest_pose_is_canonical: >-
+      Locomotion math reads the rig's rest positions, so part centers must sit
+      on the canonical bone heads (crates/bonedry-bind/src/biped.rs) or looping
+      clips trip LOOP_SEAM_ROT/VEL under --deny-warnings.
+  - bind_skin_signature: >-
+      bind_skin() takes a RIG and mesh=<assembly_variable> — an assembly still
+      bound in the environment, not a part name. It emits one skin cluster per
+      part.
+  - cloth_ops_attach_to_rigid_links: >-
+      cloth_hair/cloth_cape attach to rigid (unskinned) links and export their
+      own mesh nodes. Pair with cloth_sim on each animated clip.
+  - skinned_export_roundtrip_loses_skeleton: >-
+      load() of a skinned GLB returns its single mesh as one part — node names
+      and the skin are gone — so skinned rigs cannot be reloaded as skeletons
+      and re-rigged.
+  - authored_rigs_pass_the_gait_generator: >-
+      quadruped_gait looks links up by EXACT NAME (pelvis, spine, chest, neck,
+      head, tail_1, tail_2, thigh_FL..shin_BR) and reads rest positions, so a
+      rig_from_parts rig with gait-named links — front legs off the chest, rear
+      off the pelvis — animates from the shared generator.
+  - ci_outputs_are_version_keyed: >-
+      Every version directory is manifest.yml and paths strip /vN, so recipe
+      outputs key on kind_version (out/biped_v2, stem biped_v2_biped_pack).
+      Version-less paths silently overwrite between versions.

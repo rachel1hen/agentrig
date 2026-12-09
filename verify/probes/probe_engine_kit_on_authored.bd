@@ -1,0 +1,29 @@
+// Probe J — the engine's gamedev kit (socket + equip + cloth_cape +
+// cloth_hair) on an AUTHORED rig. In the engine examples these chain on
+// biped_rig() output (a rig). If they also work after rig_from_parts, the
+// authored knight can carry the engine greatsword and cloth on top of its
+// authored armor.
+// Pass: eval exits 0 with --strict --deny-warnings; export shows the weapon
+// and cloth nodes present.
+kit_body = assembly()
+  | part_cyl("pelvis", r=0.12, h=0.18, axis=z, at=(0.0, 0.0, 0.88), color=(0.80, 0.60, 0.50))
+  | part_cyl("chest", r=0.16, h=0.20, axis=z, at=(0.0, 0.0, 1.28), color=(0.80, 0.60, 0.50))
+  | part_cyl("head", r=0.11, h=0.20, axis=z, at=(0.0, 0.0, 1.48), color=(0.85, 0.72, 0.60))
+  | part_cyl("upper_arm_R", r=0.055, h=0.30, axis=z, at=(0.0, -0.21, 1.38), color=(0.80, 0.60, 0.50))
+  | part_cyl("forearm_R", r=0.045, h=0.28, axis=z, at=(0.0, -0.36, 1.13), color=(0.85, 0.72, 0.60))
+
+kit = kit_body
+  | rig_from_parts(root="pelvis", name="kit", density=985.0)
+  | joint("j_chest", parent="pelvis", child="chest", type="hinge", axis=(0, 1, 0), range=(-35, 35))
+  | joint("j_head", parent="chest", child="head", type="hinge", axis=(0, 1, 0), range=(-45, 45))
+  | joint("j_shoulder_R", parent="chest", child="upper_arm_R", type="hinge", axis=(1, 0, 0), range=(-140, 100))
+  | joint("j_elbow_R", parent="upper_arm_R", child="forearm_R", type="hinge", axis=(1, 0, 0), range=(-150, 10))
+  | socket("weapon_R", parent="forearm_R", at=(0.0, 0.0, -0.22), rot=(0, 75, 0))
+  | equip("greatsword", socket="weapon_R", scale=1.0)
+  | cloth_cape("cape", attach="chest", width_top=0.38, width_bottom=0.66, length=0.92, cols=6, rows=8, color=(0.74, 0.16, 0.18))
+  | cloth_hair("hair", attach="head", width=0.14, length=0.40, cols=3, rows=6, color=(0.22, 0.14, 0.08))
+
+probe = kit
+  | animate(name="idle", duration=0.5, fps=15, loop=true)
+  | idle_breathe(amp=1.0)
+  | lint(swept_collision=false)

@@ -1,0 +1,64 @@
+// Probe — authored horse via rig_from_parts, driven by the shared gait
+// generator. The generator looks links up by EXACT NAME (pelvis, spine,
+// chest, neck, head, tail_1, tail_2, thigh_FL..shin_BR — see
+// crates/bonedry-motion/src/traversal.rs) and front legs must joint to the
+// chest, rear legs to the pelvis, exactly like the wolf's topology.
+// Legs sized so the 2-bone IK always reaches its stance: hip at ~0.82 m,
+// leg reach ~1.05 m (thigh 0.45 + shin 0.60), hoof bottom (shin far cap) at
+// ground level. Uses part_cyl (spec-confirmed: r, h, axis, at, color).
+//
+// Pass: eval exits 0 with --strict --deny-warnings, i.e. no
+// FLOOR_PENETRATION / FOOT_SLIDE / LDLJ_JERK_SPIKE on any clip.
+horse_body = assembly()
+  | part_cyl("pelvis", r=0.17, h=0.42, axis=x, at=(0.10, 0.0, 1.02), color=(0.36, 0.24, 0.16))
+  | part_cyl("spine", r=0.16, h=0.42, axis=x, at=(0.38, 0.0, 1.04), color=(0.36, 0.24, 0.16))
+  | part_cyl("chest", r=0.19, h=0.48, axis=x, at=(0.66, 0.0, 1.07), color=(0.36, 0.24, 0.16))
+  | part_cyl("neck", r=0.11, h=0.36, axis=z, at=(1.02, 0.0, 1.24), rot=(0, -50, 0), color=(0.36, 0.24, 0.16))
+  | part_box("head", size=(0.44, 0.17, 0.20), at=(1.30, 0.0, 1.56), color=(0.36, 0.24, 0.16))
+  | part_box("ear_L", size=(0.03, 0.06, 0.12), at=(1.22, 0.06, 1.70), color=(0.30, 0.20, 0.13))
+  | part_box("ear_R", size=(0.03, 0.06, 0.12), at=(1.22, -0.06, 1.70), color=(0.30, 0.20, 0.13))
+  | part_cyl("tail_1", r=0.055, h=0.30, axis=x, at=(-0.16, 0.0, 1.04), color=(0.28, 0.18, 0.12))
+  | part_cyl("tail_2", r=0.04, h=0.30, axis=x, at=(-0.44, 0.0, 1.06), color=(0.28, 0.18, 0.12))
+  | part_cyl("thigh_FL", r=0.075, h=0.45, axis=z, at=(0.66, 0.18, 0.82), color=(0.36, 0.24, 0.16))
+  | part_cyl("shin_FL", r=0.05, h=0.60, axis=z, at=(0.66, 0.18, 0.295), color=(0.22, 0.15, 0.10))
+  | part_cyl("thigh_FR", r=0.075, h=0.45, axis=z, at=(0.66, -0.18, 0.82), color=(0.36, 0.24, 0.16))
+  | part_cyl("shin_FR", r=0.05, h=0.60, axis=z, at=(0.66, -0.18, 0.295), color=(0.22, 0.15, 0.10))
+  | part_cyl("thigh_BL", r=0.075, h=0.45, axis=z, at=(-0.06, 0.18, 0.80), color=(0.36, 0.24, 0.16))
+  | part_cyl("shin_BL", r=0.05, h=0.60, axis=z, at=(-0.06, 0.18, 0.295), color=(0.22, 0.15, 0.10))
+  | part_cyl("thigh_BR", r=0.075, h=0.45, axis=z, at=(-0.06, -0.18, 0.80), color=(0.36, 0.24, 0.16))
+  | part_cyl("shin_BR", r=0.05, h=0.60, axis=z, at=(-0.06, -0.18, 0.295), color=(0.22, 0.15, 0.10))
+
+horse = horse_body
+  | rig_from_parts(root="pelvis", name="horse", density=850.0)
+  | joint("j_spine", parent="pelvis", child="spine", type="hinge", axis=(0, 1, 0), range=(-15, 25))
+  | joint("j_chest", parent="spine", child="chest", type="hinge", axis=(0, 1, 0), range=(-15, 25))
+  | joint("j_neck", parent="chest", child="neck", type="hinge", axis=(0, 1, 0), range=(-45, 30))
+  | joint("j_head", parent="neck", child="head", type="hinge", axis=(0, 1, 0), range=(-20, 25))
+  | joint("j_ear_L", parent="head", child="ear_L", type="fixed", anchor=(0.0, 0.0, 0.0))
+  | joint("j_ear_R", parent="head", child="ear_R", type="fixed", anchor=(0.0, 0.0, 0.0))
+  | joint("j_tail1", parent="pelvis", child="tail_1", type="hinge", axis=(0, 1, 0), range=(-25, 25))
+  | joint("j_tail2", parent="tail_1", child="tail_2", type="hinge", axis=(0, 1, 0), range=(-30, 30))
+  | joint("j_hip_FL", parent="chest", child="thigh_FL", type="hinge", axis=(0, 1, 0), range=(-90, 70))
+  | joint("j_knee_FL", parent="thigh_FL", child="shin_FL", type="hinge", axis=(0, 1, 0), range=(-130, 10))
+  | joint("j_hip_FR", parent="chest", child="thigh_FR", type="hinge", axis=(0, 1, 0), range=(-90, 70))
+  | joint("j_knee_FR", parent="thigh_FR", child="shin_FR", type="hinge", axis=(0, 1, 0), range=(-130, 10))
+  | joint("j_hip_BL", parent="pelvis", child="thigh_BL", type="hinge", axis=(0, 1, 0), range=(-90, 70))
+  | joint("j_knee_BL", parent="thigh_BL", child="shin_BL", type="hinge", axis=(0, 1, 0), range=(-130, 10))
+  | joint("j_hip_BR", parent="pelvis", child="thigh_BR", type="hinge", axis=(0, 1, 0), range=(-90, 70))
+  | joint("j_knee_BR", parent="thigh_BR", child="shin_BR", type="hinge", axis=(0, 1, 0), range=(-130, 10))
+
+idle = horse
+  | animate(name="idle", duration=1.6, fps=30, loop=true)
+  | idle_breathe(amp=0.4)
+  | look_at(target=(1.0, 0.5, 2.0), weight=1.0)
+
+trot = horse
+  | animate(name="trot", duration=0.75, fps=30, loop=true)
+  | quadruped_gait("trot", speed=2.2)
+
+gallop = horse
+  | animate(name="gallop", duration=0.55, fps=30, loop=true)
+  | quadruped_gait("gallop", speed=4.8)
+
+probe = pack_clips([idle, trot, gallop])
+  | lint(swept_collision=false)
