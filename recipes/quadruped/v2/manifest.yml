@@ -45,19 +45,29 @@ judge_canary:
   want: "no"
 
 judge_questions:
+  # Content questions route to the three.js beauty renders; the engine's own
+  # contact sheet is blank for quadrupeds. frame_count stays on the contact
+  # sheet because it counts frames, not pixels.
   - id: animal_posture
+    view: beauty
     q: "Does the render show a four-legged animal with a spine running horizontally and four distinct legs?"
     want: "yes"
   - id: not_a_mechanical_part
+    view: beauty
     q: "Is the subject a rigid mechanical component such as a flange, bracket, or plate?"
     want: "no"
+  # The engine's own contact sheet renders quadrupeds blank, so content
+  # questions route to the three.js beauty shots captured in the gate.
   - id: mane
+    view: three_quarter
     q: "Does the animal have a mane on its neck? Answer yes or no."
     want: "yes"
   - id: saddle
+    view: three_quarter
     q: "Is there a saddle or riding equipment on the animal's back? Answer yes or no."
     want: "yes"
   - id: leg_count
+    view: beauty
     q: "How many legs does the animal have in the clearest frame? Answer with a single number."
     want: "4"
   # Motion is verified structurally (animation channel count) and by Blender
@@ -67,5 +77,6 @@ judge_questions:
     q: "How many distinct frames does this animation contact sheet contain? Answer with a single number."
     want: "8"
   - id: ground_contact
+    view: beauty
     q: "In at least one frame, are the animal's feet touching a ground plane?"
     want: "yes"
