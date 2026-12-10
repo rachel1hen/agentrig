@@ -992,7 +992,10 @@ def test_rate_limiter_and_parallel_variants(tmp: Path, port: int) -> None:
 def test_secondary_vlm_and_decision_arbiter(tmp: Path) -> None:
     """Secondary VLM discovery skips primary and Decision arbiter reconciles split A/B votes."""
     import decide as decide_mod
+    import judge_vision as jv
     import yaml
+
+    assert "left or right" in jv._format_instruction("left or right").lower()
 
     class DualVLMServer(BaseHTTPRequestHandler):
         def log_message(self, *_args):

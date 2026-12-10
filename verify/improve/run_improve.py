@@ -262,15 +262,24 @@ def _ab_vote(provider: prov.Provider, base_img: Path, cand_img: Path,
     except Exception as e:  # noqa: BLE001
         return {"judge": provider.id, "model": model, "prefers_candidate": False,
                 "pick_ab": None, "pick_ba": None, "error": str(e)[:120]}
-    pick_ab = "right" if re.search(r"\bright\b", ans_ab) and not re.search(r"\bleft\b", ans_ab) else (
-        "left" if re.search(r"\bleft\b", ans_ab) and not re.search(r"\bright\b", ans_ab) else None
-    )
-    pick_ba = "left" if re.search(r"\bleft\b", ans_ba) and not re.search(r"\bright\b", ans_ba) else (
-        "right" if re.search(r"\bright\b", ans_ba) and not re.search(r"\bleft\b", ans_ba) else None
-    )
+    def _pick_side(text: str) -> str | None:
+        m_start = re.match(r"^\s*(left|right)\b", text)
+        if m_start:
+            return m_start.group(1)
+        has_l = bool(re.search(r"\bleft\b", text))
+        has_r = bool(re.search(r"\bright\b", text))
+        if has_l and not has_r:
+            return "left"
+        if has_r and not has_l:
+            return "right"
+        return None
+
+    pick_ab = _pick_side(ans_ab)
+    pick_ba = _pick_side(ans_ba)
     return {"judge": provider.id, "model": model,
             "prefers_candidate": (pick_ab == "right" and pick_ba == "left"),
-            "pick_ab": pick_ab, "pick_ba": pick_ba}
+            "pick_ab": pick_ab, "pick_ba": pick_ba,
+            "raw_ab": ans_ab[:80], "raw_ba": ans_ba[:80]}
 
 
 def _ab_prefers_candidate(provider: prov.Provider, base_img: Path, cand_img: Path,
@@ -562,6 +571,14 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             if won:
                 cand["ab_wins"] = 1
                 cand["quality_score"] = round(float(cand.get("quality_score") or 0.0) + 5.0, 2)
+            vote_summary = "; ".join(
+                f"{vt['judge']}: ab={vt.get('pick_ab')}/ba={vt.get('pick_ba')}->"
+                f"{'CAND' if vt.get('prefers_candidate') else 'base'}"
+                for vt in votes
+            )
+            _log(verbose, f"[{recipe_id}] A/B vs base for {cand['name']}: "
+                          f"{'PROMOTE (+5.0 -> ' + str(cand['quality_score']) + ')' if won else 'HOLD'} "
+                          f"[{vote_summary}]")
 
     # ---- rank and pick the winner -------------------------------------------
     ranked = sorted(
@@ -822,7 +839,13 @@ def render_markdown(result: dict) -> str:
             note = (v.get("detail") or "rejected")[:120]
         else:
             fails = ", ".join(f.get("id", "?") for f in v.get("failures") or []) or "clean"
-            ab = f" (+A/B)" if v.get("ab_wins") else ""
+            verdicts = v.get("ab_verdicts") or []
+            if v.get("ab_wins"):
+                ab = f" (+A/B {sum(1 for vt in verdicts if vt.get('prefers_candidate'))}/{max(1, len(verdicts))})"
+            elif verdicts:
+                ab = f" (A/B hold {sum(1 for vt in verdicts if vt.get('prefers_candidate'))}/{len(verdicts)})"
+            else:
+                ab = ""
             note = f"{fails}{ab}"
         lines.append(f"| {v['name']} | {v['origin']} | {score} | {qual} | "
                      f"{v.get('judge_status', '—')} | {note} |")
