@@ -234,6 +234,59 @@ def apply_docs(rows: list[dict], pack_dir: Path, *, repo_root: Path = ROOT, only
     return changed
 
 
+def apply_promoted_recipes(
+    improve_dir: Path,
+    *,
+    recipes: tuple[str, ...] = SHOWCASE_RECIPES,
+    repo_root: Path = ROOT,
+) -> list[str]:
+    """Copy winning script files (`pack.bd`, `mesh.py`) into `recipes/<rid>` when promoted."""
+    import yaml
+
+    updated: list[str] = []
+    for rid in recipes:
+        kind, ver = rid.split("/", 1)
+        key = f"{kind}_{ver}"
+        rep_path = improve_dir / key / "report.json"
+        best_dir = improve_dir / key / "best"
+        if not rep_path.exists() or not best_dir.is_dir():
+            continue
+        report = json.loads(rep_path.read_text(encoding="utf-8"))
+        winner = str(report.get("winner") or "base")
+        if not report.get("promoted") or winner == "base":
+            continue
+        wrec = _winner_record(report) or {}
+        if wrec.get("status") not in (None, "judged") or (wrec.get("total") or 0) <= 0:
+            continue
+        best_glb = best_dir / f"{kind}.glb"
+        if not best_glb.exists() or best_glb.stat().st_size <= 0:
+            continue
+
+        rdir = repo_root / "recipes" / rid
+        manifest_path = rdir / "manifest.yml"
+        if not manifest_path.exists():
+            continue
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+        candidates = [manifest.get("script") or "pack.bd"]
+        if manifest.get("mesh_script"):
+            candidates.append(str(manifest["mesh_script"]))
+
+        recipe_changed = False
+        for rel in candidates:
+            src = best_dir / rel
+            dst = rdir / rel
+            if not src.is_file():
+                continue
+            data = src.read_bytes()
+            if not dst.exists() or dst.read_bytes() != data:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(data)
+                recipe_changed = True
+        if recipe_changed:
+            updated.append(rid)
+    return updated
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Package best improve-loop assets for README showcase.")
     ap.add_argument("--improve-dir", default="improve-out")
@@ -242,6 +295,8 @@ def main(argv: list[str]) -> int:
                     help="always update docs/assets/ and README showcase table")
     ap.add_argument("--apply-docs-if-promoted", action="store_true",
                     help="update docs/assets/ and README showcase table only when a variant is promoted")
+    ap.add_argument("--apply-recipes-if-promoted", action="store_true",
+                    help="copy promoted recipe source scripts (.bd / mesh.py) into recipes/<rid>")
     ap.add_argument("--no-render", action="store_true",
                     help="skip exporting/rendering if packs are missing")
     args = ap.parse_args(argv)
@@ -262,6 +317,9 @@ def main(argv: list[str]) -> int:
             only_promoted=args.apply_docs_if_promoted and not args.apply_docs,
         )
         print(f"docs showcase updated: {updated}")
+    if args.apply_recipes_if_promoted:
+        promoted_recipes = apply_promoted_recipes(Path(args.improve_dir), repo_root=ROOT)
+        print(f"recipes promoted: {promoted_recipes}")
     return 0
 
 

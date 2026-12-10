@@ -477,7 +477,7 @@ jobs:
     needs: [wasm, native, docker-publish, recipe-gate]
     if: >-
       always() &&
-      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') &&
+      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       needs.native.result == 'success' &&
       needs.wasm.result == 'success' &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
@@ -650,13 +650,15 @@ jobs:
           set -uo pipefail
           python3 verify/improve/sync_readme_assets.py \
             --improve-dir improve-out --out pack-assets \
-            --apply-docs-if-promoted
+            --apply-docs-if-promoted \
+            --apply-recipes-if-promoted
           find pack-assets -type f | sort
 
-      - name: Commit promoted README showcase assets (if improved)
+      - name: Commit promoted recipes & README showcase (if improved)
         if: >-
           success() &&
-          (github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'schedule' ||
+           github.event_name == 'workflow_dispatch' ||
            (github.event_name == 'pull_request' &&
             github.event.pull_request.head.repo.full_name == github.repository))
         shell: bash
@@ -665,16 +667,16 @@ jobs:
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$PWD"
-          if ! git diff --quiet -- docs/assets/ README.md; then
+          if ! git diff --quiet -- recipes/ docs/assets/ README.md; then
             branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add docs/assets/ README.md
-            git commit -m "docs(assets): showcase promoted improve-loop winner [skip ci]"
+            git add recipes/ docs/assets/ README.md
+            git commit -m "chore(recipes,docs): promote improve-loop winner [skip ci]"
             git pull --rebase origin "${branch}" || true
             git push origin "HEAD:${branch}"
           else
-            echo "no promoted variant beat base; README/docs left unchanged"
+            echo "no promoted variant beat base; recipes & README left unchanged"
           fi
 
       - name: Upload pack assets
@@ -695,9 +697,14 @@ jobs:
   # This runs the full provider chain including the local llama.cpp rung, so a
   # cloud judge outage costs a slower report rather than no report.
   skill-loop:
-    name: 6-hourly skill loop
-    needs: [native, wasm, docker-publish]
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.native.result == 'success' && needs.wasm.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    name: hourly skill loop
+    needs: [native, wasm, docker-publish, improve-loop]
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.native.result == 'success' &&
+      needs.wasm.result == 'success' &&
+      (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
+      (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure' || needs.improve-loop.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -783,6 +790,13 @@ jobs:
           python3 verify/test_glb_validate.py
           python3 verify/test_improve.py
 
+      - name: Reuse pack reports from improve-loop (if present)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: agentrig-improve
+          path: improve-out
+
       - name: Improve the packs, author a castle, learn
         shell: bash
         env:
@@ -793,6 +807,7 @@ jobs:
           python3 -u verify/improve/run_skill_cycle.py \
             --state skills/state.yml --lessons lessons.txt \
             --workdir improve-run --publish improve-out \
+            --reuse-packs improve-out \
             --rounds 2 --max-variants 6 \
             --workers 3 --max-rpm 36 \
             --providers verify/improve/providers.yml \

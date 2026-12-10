@@ -57,6 +57,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--providers", default=str(HERE / "providers.yml"))
     ap.add_argument("--castle-out", default="castle-report.json")
     ap.add_argument("--skip-castle", action="store_true")
+    ap.add_argument("--reuse-packs", default="",
+                    help="directory containing pre-computed <kind>_<ver>/report.json from improve-loop")
     ap.add_argument("--checkpoint", action="store_true",
                     help="commit skills/ state after packs and castle stages via persist_skill.sh")
     args = ap.parse_args(argv)
@@ -77,21 +79,30 @@ def main(argv: list[str]) -> int:
     Path(args.lessons).write_text(skill_state.lessons_text(state), encoding="utf-8")
 
     # Run packs first (and checkpoint), then castle so a killed castle run never
-    # loses the pack results.
-    pack_cmd = [sys.executable, "-u", str(HERE / "run_improve.py")]
-    for rid in PACKS:
-        pack_cmd += ["--recipe", rid]
-    pack_cmd += ["--providers", str(args.providers),
-                 "--workdir", args.workdir, "--publish", args.publish,
-                 "--rounds", str(args.rounds), "--max-variants", str(args.max_variants),
-                 "--workers", str(args.workers), "--max-rpm", str(args.max_rpm),
-                 "--judge-timeout", str(args.judge_timeout)]
+    # loses the pack results. When improve-loop already ran on the same commit,
+    # reuse its reports to stay inside the 1-hour cron window without double NIM load.
+    pack_dir = Path(args.reuse_packs) if args.reuse_packs else Path(args.publish)
+    have_all = bool(args.reuse_packs) and all(
+        (pack_dir / rid.replace("/", "_") / "report.json").exists() for rid in PACKS
+    )
+    if have_all:
+        print(f"reusing pre-computed pack reports from {pack_dir}")
+    else:
+        pack_dir = Path(args.publish)
+        pack_cmd = [sys.executable, "-u", str(HERE / "run_improve.py")]
+        for rid in PACKS:
+            pack_cmd += ["--recipe", rid]
+        pack_cmd += ["--providers", str(args.providers),
+                     "--workdir", args.workdir, "--publish", args.publish,
+                     "--rounds", str(args.rounds), "--max-variants", str(args.max_variants),
+                     "--workers", str(args.workers), "--max-rpm", str(args.max_rpm),
+                     "--judge-timeout", str(args.judge_timeout)]
 
-    rc = subprocess.run(pack_cmd).returncode
-    print(f"packs loop returned {rc}")
+        rc = subprocess.run(pack_cmd).returncode
+        print(f"packs loop returned {rc}")
 
     for rid in PACKS:
-        report = Path(args.publish) / rid.replace("/", "_") / "report.json"
+        report = pack_dir / rid.replace("/", "_") / "report.json"
         if not report.exists():
             continue
         result = json.loads(report.read_text(encoding="utf-8"))

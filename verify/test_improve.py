@@ -1177,6 +1177,7 @@ def test_socket_audit_critique_and_mesh_rewrite(tmp: Path) -> None:
 
 def test_sync_readme_assets_promotes_winner(tmp: Path) -> None:
     """sync_readme_assets selects promoted winners cleanly and updates docs/README only when promoted."""
+    import yaml
     import sync_readme_assets as sra
 
     imp = tmp / "improve_out"
@@ -1218,7 +1219,48 @@ def test_sync_readme_assets_promotes_winner(tmp: Path) -> None:
     assert not (fake_repo / "docs" / "assets" / "models" / "biped_v2.glb").exists()
     readme_txt = (fake_repo / "README.md").read_text(encoding="utf-8")
     assert "`llm_mesh_0`" in readme_txt and "**promoted**" in readme_txt and "100.0" in readme_txt, readme_txt
-    print("  sync_readme_assets: promoted winner applied to docs/README cleanly, unpromoted untouched")
+
+    # Verify apply_promoted_recipes updates only promoted recipe source files (.bd / mesh.py).
+    for rid, bd_body, mesh_body in [("biped/v4", "OLD_BD_V4", "OLD_MESH_V4"), ("biped/v2", "OLD_BD_V2", None)]:
+        rdir = fake_repo / "recipes" / rid
+        rdir.mkdir(parents=True, exist_ok=True)
+        man = {"id": rid, "script": "pack.bd"}
+        if mesh_body is not None:
+            man["mesh_script"] = "mesh.py"
+            (rdir / "mesh.py").write_text(mesh_body, encoding="utf-8")
+        (rdir / "manifest.yml").write_text(yaml.safe_dump(man), encoding="utf-8")
+        (rdir / "pack.bd").write_text(bd_body, encoding="utf-8")
+    (b4 / "best" / "pack.bd").write_text("NEW_BD_V4", encoding="utf-8")
+    (b4 / "best" / "mesh.py").write_text("NEW_MESH_V4", encoding="utf-8")
+    (b2 / "best" / "pack.bd").write_text("SHOULD_NOT_COPY", encoding="utf-8")
+
+    promoted_rids = sra.apply_promoted_recipes(imp, recipes=("biped/v2", "biped/v4"), repo_root=fake_repo)
+    assert promoted_rids == ["biped/v4"], promoted_rids
+    assert (fake_repo / "recipes" / "biped" / "v4" / "pack.bd").read_text(encoding="utf-8") == "NEW_BD_V4"
+    assert (fake_repo / "recipes" / "biped" / "v4" / "mesh.py").read_text(encoding="utf-8") == "NEW_MESH_V4"
+    assert (fake_repo / "recipes" / "biped" / "v2" / "pack.bd").read_text(encoding="utf-8") == "OLD_BD_V2"
+
+    # Verify run_skill_cycle --reuse-packs merges pre-computed reports cleanly.
+    import run_skill_cycle as rsc
+    q2 = imp / "quadruped_v2"
+    q2.mkdir(parents=True, exist_ok=True)
+    (q2 / "report.json").write_text(json.dumps({
+        "promoted": False, "winner": "base",
+        "variants": [{"name": "base", "score": 6, "total": 7, "changes": []}],
+    }), encoding="utf-8")
+    state_out = tmp / "reused_state.yml"
+    lessons_out = tmp / "reused_lessons.txt"
+    rc = rsc.main([
+        "--state", str(state_out),
+        "--lessons", str(lessons_out),
+        "--reuse-packs", str(imp),
+        "--skip-castle",
+    ])
+    assert rc == 0, rc
+    saved = yaml.safe_load(state_out.read_text(encoding="utf-8"))
+    assert saved["recipes"]["biped/v4"]["winner"] == "llm_mesh_0", saved
+    assert saved["recipes"]["biped/v4"]["score"] == 7, saved
+    print("  sync_readme_assets + apply_promoted_recipes + skill_cycle --reuse-packs: verified")
 
 
 def main() -> int:
