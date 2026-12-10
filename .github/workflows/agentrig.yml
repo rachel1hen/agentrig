@@ -8,10 +8,12 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Every six hours, on an off minute: the scheduler is heavily loaded on the
+    # Every two hours, on an off minute: the scheduler is heavily loaded on the
     # hour, and GitHub only ever runs schedules against the default branch.
+    # A full run on the verification container measures ~55 min, so 2 h can
+    # never overlap the previous scheduled run.
     # workflow_dispatch is what makes it runnable by hand while testing it.
-    - cron: "23 */6 * * *"
+    - cron: "23 */2 * * *"
   workflow_dispatch:
 
 concurrency:

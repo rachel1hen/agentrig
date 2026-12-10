@@ -40,7 +40,7 @@ layer around it, and it changes nothing in `crates/`:
   exports plus a ranked report. Its judge is a provider chain chosen per run by
   the canary: NVIDIA NIM → llama.cpp + Qwen2-VL-2B built on the runner →
   Ollama vision, so a cloud outage costs a slower report, not no report. A
-  6-hourly cron folds each run's findings into its skill on branch `skill/auto`
+  2-hourly cron folds each run's findings into its skill on branch `skill/auto`
   and grades that skill on a castle benchmark — exterior silhouette judged from
   a labelled 12-view flythrough, interior volume and headroom measured in
   headless Godot from the imported mesh.
