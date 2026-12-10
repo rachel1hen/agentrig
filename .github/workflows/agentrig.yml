@@ -286,9 +286,9 @@ jobs:
           for m in $(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort); do
             stem="$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
             kind="${stem%%_*}"
-            bd="$(dirname "$m")/$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('script','pack.bd'))" "$m")"
+            stage="$(pwd)/godot-stage/${stem}"
             proj="$(pwd)/godot-project/${stem}"
-            mkdir -p "$proj"
+            mkdir -p "$stage" "$proj"
             cat > "$proj/project.godot" <<'EOF'
           config_version=5
 
@@ -298,16 +298,18 @@ jobs:
           [rendering]
           renderer/rendering_method="gl_compatibility"
           EOF
-            # Run pipeline (generates mesh_script assets, exports .godot.glb + .godot.tscn,
-            # grafts UVs/PBR textures, and validates) directly into the isolated Godot project.
-            python3 verify/run_pipeline.py --manifest "$m" --outdir "$proj" --no-judge --no-renders
+            # Run pipeline (generates mesh_script assets, exports all variants,
+            # grafts UVs/PBR textures, and validates) into stage, then copy only
+            # Godot scene + companion GLB into the isolated Godot project (no .png).
+            python3 verify/run_pipeline.py --manifest "$m" --outdir "$stage" --no-judge --no-renders
+            cp "$stage/${kind}.godot.glb" "$stage/${kind}.godot.tscn" "$proj/"
             LOG="godot-import-${stem}.log"
             set +e
             "$AGENTRIG_GODOT" --headless --path "$proj" --import --quit-after 200 > "$LOG" 2>&1
             rc=$?
             set -e
             echo "[$stem] godot exit: $rc"
-            REAL=$(grep -viE 'editor/progress_dialog\.cpp|!tasks\.has\(p_task\)' "$LOG" \
+            REAL=$(grep -viE 'Do not use progress dialog|editor/progress_dialog\.cpp|!tasks\.has\(p_task\)' "$LOG" \
               | grep -nE "ERROR:|Failed loading|Failed to load|Parse Error|Cannot open|Failed to import|error opening" || true)
             if [ -n "$REAL" ]; then
               echo "::error::Godot import failed for $stem"
@@ -445,10 +447,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch engine artifacts
+      - name: Fetch native linux binary
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          name: agentrig-native-x86_64-unknown-linux-gnu
+          path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
+      - name: Fetch WASM npm artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-wasm-npm
+          path: artifacts/agentrig-wasm-npm
       - name: Assemble engine
         shell: bash
         run: |
@@ -647,10 +655,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Fetch engine artifacts
+      - name: Fetch native linux binary
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          name: agentrig-native-x86_64-unknown-linux-gnu
+          path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
+      - name: Fetch WASM npm artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-wasm-npm
+          path: artifacts/agentrig-wasm-npm
       - name: Assemble engine
         shell: bash
         run: |
