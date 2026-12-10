@@ -804,6 +804,24 @@ def test_meshkit_and_glb_graft(tmp: Path) -> None:
     print("  meshkit + glb_graft: sculpted 4 parts, 6 PBR textures restored cleanly")
 
 
+def test_parse_script_sanitizes_floats_and_prose() -> None:
+    raw = (
+        "Sure! Here is the updated script:\n"
+        "hero_body = assembly()\n"
+        '  | part_box("x", size=(.5, -.25, 1.0), color=(0.2, 0.2, 0.2))\n'
+        'pack = pack_clips([idle])\n'
+        "  | lint(swept_collision=false)\n"
+        "\nHope this helps! Improved {geometry} @neck.\n"
+    )
+    parsed = rewrite_mod.parse_script(raw)
+    want_start = "hero_body = assembly()"
+    assert parsed.startswith(want_start), parsed
+    assert "(0.5, -0.25, 1.0)" in parsed, parsed
+    assert "Hope this helps" not in parsed, parsed
+    assert "{" not in parsed and "@" not in parsed, parsed
+    print("  rewrite parse_script: strips prose and normalizes .5 -> 0.5 cleanly")
+
+
 def test_judge_vision_capacity_retry(tmp: Path) -> None:
     """judge_vision retries transient 503 capacity errors and falls back to reasoning_content."""
     import judge_vision as jv
@@ -956,6 +974,8 @@ def main() -> int:
              test_skill_state_cycle_run_count, (tmp,)),
             ("meshkit and glb_graft round-trip",
              test_meshkit_and_glb_graft, (tmp,)),
+            ("rewrite parse_script sanitization",
+             test_parse_script_sanitizes_floats_and_prose, ()),
             ("judge vision capacity retry",
              test_judge_vision_capacity_retry, (tmp,)),
             ("providers auto_nvidia vision fallback and filter isolation",
