@@ -524,10 +524,10 @@ jobs:
               api_key_env: NVIDIA_API_KEY
               prefer:
                 - nvidia/nemotron-3.5-super-vl-120b-a12b
-                - qwen/qwen2.5-vl-72b-instruct
-                - meta/llama-3.2-90b-vision-instruct
-                - mistralai/pixtral-12b-2409
-              patterns: [vl, vision, cosmos-reason, pixtral, neva]
+                - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+                - moonshotai/kimi-k3.1-pro
+                - nvidia/nemotron-3.5-bolt-e4b
+              patterns: [vl, vision, omni, kimi, bolt, cosmos-reason, pixtral, neva]
               max_probe: 4
               extra_body:
                 chat_template_kwargs: {thinking: false}

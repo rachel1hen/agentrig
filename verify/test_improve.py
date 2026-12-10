@@ -989,6 +989,106 @@ def test_rate_limiter_and_parallel_variants(tmp: Path, port: int) -> None:
           f"{len(names)} variants ranked cleanly")
 
 
+def test_secondary_vlm_and_decision_arbiter(tmp: Path) -> None:
+    """Secondary VLM discovery skips primary and Decision arbiter reconciles split A/B votes."""
+    import decide as decide_mod
+    import yaml
+
+    class DualVLMServer(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):  # noqa: N802
+            payload = json.dumps({"data": [
+                {"id": "nvidia/nemotron-3.5-super-vl-120b-a12b"},
+                {"id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"},
+                {"id": "moonshotai/kimi-k3.1-pro"},
+            ]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self):  # noqa: N802
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            txt = json.dumps(req)
+            if "promotion arbiter" in txt.lower():
+                ans = json.dumps({"decision": "promote", "confidence": "high",
+                                  "rationale": "higher quality score with primary VLM support"})
+            elif "triaging automated variants" in txt.lower():
+                ans = json.dumps({"keep": ["v1"], "changes": ["widen cape_width"],
+                                  "continue": True, "rationale": "v1 preserved clean silhouette"})
+            elif "explaining an automated 3d asset-ranking" in txt.lower():
+                ans = "Variant v1 won with cleaner silhouette and higher quality score."
+            elif "plate" in txt.lower():
+                ans = "no"
+            else:
+                ans = "ok"
+            body = json.dumps({"choices": [{"message": {"role": "assistant", "content": ans}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv, port = _serve(DualVLMServer)
+    try:
+        yml = tmp / "dual_vlm.yml"
+        yml.write_text(yaml.safe_dump({
+            "version": 1,
+            "judge": [
+                {"id": "primary_vl", "kind": "openai", "base_url": f"http://127.0.0.1:{port}/v1",
+                 "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                 "extra_body": {"chat_template_kwargs": {"thinking": False}}},
+                {"id": "auto_nim", "kind": "openai", "base_url": f"http://127.0.0.1:{port}/v1",
+                 "model": "auto_nvidia",
+                 "prefer": [
+                     "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+                     "moonshotai/kimi-k3.1-pro",
+                 ],
+                 "extra_body": {"chat_template_kwargs": {"thinking": False}}},
+            ],
+            "decider": {"prefer": ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"], "discover": True},
+        }), encoding="utf-8")
+        img = tmp / "dual.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+        manifest = {"judge_canary": {"q": "Is this a flat rectangular plate?", "want": "no"}}
+        primary, _ = providers_mod.choose_judge(manifest, img, providers_path=yml)
+        assert primary is not None and primary.model == "nvidia/nemotron-3.5-super-vl-120b-a12b", primary
+        secondary, _ = providers_mod.choose_secondary_judge(manifest, img, primary, providers_path=yml)
+        assert secondary is not None and secondary.model == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", secondary
+
+        dec_model = providers_mod.text_models("decider", providers_path=yml)[0]
+        tri = decide_mod.triage(
+            [{"name": "v1", "score": 7, "total": 7, "quality_score": 95.0,
+              "changes": ["cape_width=0.72"], "status": "judged", "failures": []}],
+            dec_model, round_no=1, max_rounds=2, axes=["cape_width", "skin_res"],
+        )
+        assert tri["keep"] == ["v1"] and "silhouette" in tri["rationale"], tri
+
+        arb = decide_mod.arbitrate_promotion(
+            {"name": "base", "score": 7, "total": 7, "quality_score": 90.0, "status": "judged", "failures": []},
+            {"name": "v1", "score": 7, "total": 7, "quality_score": 95.0, "status": "judged", "failures": []},
+            [
+                {"judge": primary.id, "model": primary.model, "prefers_candidate": True, "pick_ab": "right", "pick_ba": "left"},
+                {"judge": secondary.id, "model": secondary.model, "prefers_candidate": False, "pick_ab": "left", "pick_ba": "left"},
+            ],
+            dec_model,
+        )
+        assert arb["decision"] == "promote" and arb["confidence"] == "high", arb
+        exp = decide_mod.explain(
+            [{"name": "v1", "score": 7, "total": 7, "quality_score": 95.0, "ab_wins": 1, "status": "judged", "failures": []}],
+            dec_model,
+        )
+        assert "v1" in exp, exp
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    print("  2nd VLM + decision arbiter: nano-omni selected cleanly, triage/arbitrate/explain verified")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -1030,6 +1130,8 @@ def main() -> int:
              test_providers_vision_auto_and_extra_body_isolation, (tmp,)),
             ("rate limiter and parallel workers",
              test_rate_limiter_and_parallel_variants, (tmp, port)),
+            ("secondary VLM and decision arbiter",
+             test_secondary_vlm_and_decision_arbiter, (tmp,)),
         ]:
             try:
                 fn(*args)

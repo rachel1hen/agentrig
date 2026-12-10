@@ -32,7 +32,10 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 PROVIDERS_YML = Path(__file__).resolve().parent / "providers.yml"
 
 # Substrings that mark a model as vision-capable.
-VISION_PATTERNS = ("vl", "vision", "moondream", "neva", "pixtral", "paligemma", "vila", "cosmos-reason")
+VISION_PATTERNS = (
+    "vl", "vision", "omni", "kimi", "bolt", "moondream",
+    "neva", "pixtral", "paligemma", "vila", "cosmos-reason",
+)
 
 # Models the owner works with, as substrings of their ids rather than exact
 # slugs. The tier's list is not the list of what it provisions, and a wrong
@@ -225,7 +228,8 @@ def probe(provider: Provider, image: Path, question: str, want,
 
 def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None = None,
                  timeout: int = judge_vision.TIMEOUT_S,
-                 providers_path: Path | None = None) -> tuple[Provider | None, list[dict]]:
+                 providers_path: Path | None = None,
+                 exclude_models: set[str] | None = None) -> tuple[Provider | None, list[dict]]:
     """First provider that answers the manifest canary correctly wins the run.
 
     Returns (provider_or_None, probe_records). A None provider means no one passed:
@@ -235,6 +239,7 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
         providers = load_providers(providers_path)["judge"]
     canary = manifest.get("judge_canary")
     probes: list[dict] = []
+    excluded = {m.lower() for m in (exclude_models or ())}
 
     def expand_provider(p: Provider) -> list[Provider]:
         if p.model != "auto_nvidia":
@@ -266,6 +271,8 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
         # No canary declared: fall back to the first reachable provider, but say so
         # in the probe record — its verdicts then carry no trust signal.
         for p in candidates:
+            if p.model.lower() in excluded:
+                continue
             pkey = (p.base_url.rstrip("/"), p.model)
             if pkey in seen_probe_keys:
                 continue
@@ -278,6 +285,8 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
                 return p, probes
         return None, probes
     for p in candidates:
+        if p.model.lower() in excluded:
+            continue
         pkey = (p.base_url.rstrip("/"), p.model)
         if pkey in seen_probe_keys:
             continue
@@ -288,6 +297,21 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
         if rec["ok"]:
             return p, probes
     return None, probes
+
+
+def choose_secondary_judge(manifest: dict, image: Path, primary: Provider,
+                           providers: list[Provider] | None = None,
+                           timeout: int = judge_vision.TIMEOUT_S,
+                           providers_path: Path | None = None) -> tuple[Provider | None, list[dict]]:
+    """Find a distinct canary-verified 2nd VLM for tie-breaking and dispute checks."""
+    try:
+        primary_model = resolve_judge_model(primary)
+    except ProviderError:
+        primary_model = primary.model
+    return choose_judge(
+        manifest, image, providers=providers, timeout=timeout,
+        providers_path=providers_path, exclude_models={primary_model},
+    )
 
 
 def judge_with(provider: Provider, manifest: dict, renders: list[Path],

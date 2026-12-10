@@ -40,49 +40,114 @@ def _fallback(reason: str) -> dict:
     return out
 
 
-def _rows(variants: list[dict], limit: int = 8) -> str:
+def _rows(variants: list[dict], limit: int = 10) -> str:
     rows = []
     for v in variants[:limit]:
         fails = ", ".join(f.get("id", "?") for f in v.get("failures") or []) or "none"
-        rows.append(
-            f"- {v.get('name')}: score {v.get('score')}/"
-            f"{v.get('total', '?')} failing: {fails}; status {v.get('status')}"
-            + (f"; note {v.get('detail')}" if v.get("detail") else "")
-        )
+        parts = [
+            f"score {v.get('score')}/{v.get('total', '?')}",
+            f"quality {v.get('quality_score', 0):.1f}" if v.get("quality_score") is not None else "",
+            f"ab_wins={v.get('ab_wins', 0)}" if v.get("ab_wins") else "",
+            f"changes={','.join(v.get('changes') or [])}" if v.get("changes") else "",
+            f"failing: {fails}",
+            f"status {v.get('status')}",
+            f"note {v.get('detail')}" if v.get("detail") else "",
+        ]
+        if v.get("second_opinion"):
+            disagree = [s["id"] for s in v["second_opinion"] if s.get("ok")]
+            if disagree:
+                parts.append(f"2nd_vlm_passed=[{','.join(disagree)}]")
+        rows.append(f"- {v.get('name')}: " + "; ".join(p for p in parts if p))
     return "\n".join(rows) or "(nothing judged yet)"
 
 
 def triage(variants: list[dict], model: TextModel, *, round_no: int,
-           max_rounds: int) -> dict:
-    """Keep/discard and the one change most worth trying next round."""
-    prompt = f"""You are triaging automated variants of a game-asset rig. Round {round_no} of {max_rounds}.
-
-Variants and their judge results:
+           max_rounds: int, axes: list[str] | None = None) -> dict:
+    """Keep/discard, concrete next edits, and explicit rationale."""
+    axes_line = (
+        f"\nAvailable sweep parameters in this recipe: {', '.join(axes)}"
+        if axes else ""
+    )
+    prompt = f"""You are triaging automated variants of a 3D game-asset rig. Round {round_no} of {max_rounds}.
+{axes_line}
+Variants and their results:
 {_rows(variants)}
 
 Answer with JSON only, no prose:
-{{"keep": ["variant names worth carrying into the next round"],
- "changes": ["one concrete change to try next, in .bd terms"],
- "continue": true or false}}
-Set continue=false if no variant scored better than the shipped pack and nothing
-plausible is left to try."""
+{{"keep": ["1-2 top variant names worth building on next round"],
+ "changes": ["1-2 concrete .bd or parameter changes to try next"],
+ "continue": true or false,
+ "rationale": "one concrete sentence explaining what worked, what failed, and why"}}
+Set continue=false if top score is already full and all plausible high-value variations are exhausted."""
     return _run(prompt, model)
 
 
 def explain(ranking: list[dict], model: TextModel) -> str:
-    """One paragraph for the human choosing whether to promote the winner."""
+    """Two sentences for the human choosing whether to promote the winner."""
     if not ranking:
         return ""
-    prompt = f"""You are explaining an automated asset-ranking result to the engineer who
+    prompt = f"""You are explaining an automated 3D asset-ranking result to the engineer who
 will decide whether to promote it. Ranking, best first:
 {_rows(ranking, limit=len(ranking))}
 
-Write two sentences: which variant won and the single biggest reason. No
-preamble, no hedging, no restating the table."""
+Write two concise sentences: which variant won and the biggest measurable reason
+(judge checks, structural detail/quality score, or dual-VLM A/B tie-break).
+No preamble, no hedging, no restating the full table."""
     try:
         return model.complete([{"role": "user", "content": prompt}], max_tokens=900).strip()
     except ProviderError as e:
         return f"(decider unreachable: {e})"
+
+
+def arbitrate_promotion(base: dict, candidate: dict, ab_verdicts: list[dict],
+                        model: TextModel) -> dict:
+    """Decision-model arbitration over dual-VLM A/B and quality signals on promotion ties."""
+    ab_lines = "\n".join(
+        f"- {v.get('judge')} ({v.get('model')}): prefers_candidate={bool(v.get('prefers_candidate'))} "
+        f"[pair_ab={v.get('pick_ab')}, pair_ba={v.get('pick_ba')}]"
+        for v in ab_verdicts
+    ) or "- (no A/B verdicts)"
+    prompt = f"""You are the promotion arbiter for a 3D rigged asset pipeline.
+Decide whether `{candidate.get('name')}` should be promoted over `base`, given strict
+metrics and multi-judge A/B votes:
+
+Baseline vs Candidate:
+{_rows([base, candidate], limit=2)}
+
+Position-debiased VLM pairwise votes:
+{ab_lines}
+
+Promote only if evidence shows an improvement or clear visual preference without regressions.
+Answer with JSON only:
+{{"decision": "promote" or "hold",
+ "confidence": "high" | "medium" | "low",
+ "rationale": "one sentence citing judge agreement and quality delta"}}"""
+    all_agree = bool(ab_verdicts) and all(v.get("prefers_candidate") for v in ab_verdicts)
+    majority = sum(1 for v in ab_verdicts if v.get("prefers_candidate")) > (len(ab_verdicts) / 2.0)
+    fallback_decision = "promote" if (all_agree or majority) else "hold"
+    try:
+        raw = model.complete([{"role": "user", "content": prompt}], max_tokens=700, retries=1)
+    except ProviderError as e:
+        return {
+            "decision": fallback_decision,
+            "confidence": "low",
+            "rationale": f"arbiter unreachable ({e}) — fell back to VLM vote ({fallback_decision})",
+        }
+    data = _as_json(raw)
+    if not data:
+        return {
+            "decision": fallback_decision,
+            "confidence": "low",
+            "rationale": f"arbiter returned non-JSON — fell back to VLM vote ({fallback_decision})",
+        }
+    dec = str(data.get("decision") or "").strip().lower()
+    if dec not in ("promote", "hold"):
+        dec = fallback_decision
+    conf = str(data.get("confidence") or "medium").strip().lower()
+    if conf not in ("high", "medium", "low"):
+        conf = "medium"
+    rat = str(data.get("rationale") or "").strip() or f"arbiter selected {dec}"
+    return {"decision": dec, "confidence": conf, "rationale": rat}
 
 
 def _run(prompt: str, model: TextModel) -> dict:
