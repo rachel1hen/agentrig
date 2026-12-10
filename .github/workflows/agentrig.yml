@@ -388,6 +388,40 @@ jobs:
           done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
           exit $rc
 
+  # ------------------------------------------------------- docker image
+  # Everything the verification lanes install by hand, in one layer. Published
+  # on any change to the Dockerfile or this job, and reused by every job that
+  # would otherwise spend its first minutes installing browsers and DCC apps.
+  docker-publish:
+    name: publish verification image
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.modified, '.github/Dockerfile')
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .github/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/rachel1hen/agentrig-ci:latest
+            ghcr.io/rachel1hen/agentrig-ci:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   # ------------------------------------------------------- improve loop (CI)
   # Variant sweep for the two v2 packs: generate → strict eval → render → judge
   # → rank → publish. Never blocking, never writing to git; the artifact is the
