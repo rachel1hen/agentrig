@@ -122,7 +122,9 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install verifier dependencies
-        run: python -m pip install --quiet numpy pyyaml
+        # The CI container has no PyPI access but ships numpy/pyyaml already;
+        # on a bare runner pip provides them.
+        run: python3 -c 'import numpy, yaml' 2>/dev/null || python3 -m pip install --quiet numpy pyyaml
       - name: Structural gate catches good and corrupt rigs
         run: |
           python verify/test_glb_validate.py
