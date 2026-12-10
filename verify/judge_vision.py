@@ -34,7 +34,7 @@ from urllib.parse import urlparse
 ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 TIMEOUT_S = 180
-DEFAULT_MAX_RPM = float(os.environ.get("AGENTRIG_MAX_RPM", "36") or "36")
+DEFAULT_MAX_RPM = float(os.environ.get("AGENTRIG_MAX_RPM", "32") or "32")
 
 # The model is a reasoner: without this it returns content=null and puts the
 # whole answer in reasoning_content, silently consuming max_tokens.
@@ -183,7 +183,7 @@ def _is_capacity(message: str) -> bool:
 
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,
               want=None, timeout: int = TIMEOUT_S, endpoint: str = ENDPOINT,
-              extra_body: dict | None = None, retries: int = 2,
+              extra_body: dict | None = None, retries: int = 3,
               max_tokens: int = 200) -> str:
     """Ask one constrained question of an image; return the model's raw answer.
 

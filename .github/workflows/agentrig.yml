@@ -191,6 +191,7 @@ jobs:
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          AGENTRIG_MAX_RPM: "32"
         run: |
           set -uo pipefail
           rc=0
@@ -469,8 +470,14 @@ jobs:
   # pull request; the provider chain's first rung is the cloud judge either way.
   improve-loop:
     name: improve loop (variant sweep + judge)
-    needs: [wasm, native, docker-publish]
-    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && needs.native.result == 'success' && needs.wasm.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [wasm, native, docker-publish, recipe-gate]
+    if: >-
+      always() &&
+      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') &&
+      needs.native.result == 'success' &&
+      needs.wasm.result == 'success' &&
+      (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
+      (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'failure' || needs.recipe-gate.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -609,7 +616,7 @@ jobs:
             --providers providers.ci.yml \
             --workdir improve-run --publish improve-out \
             --rounds 2 --max-variants 8 \
-            --workers 3 --max-rpm 36 || rc=$?
+            --workers 3 --max-rpm 34 || rc=$?
           echo "loop exit $rc"
           case "$rc" in
             0) echo "a variant scored better than the shipped pack" ;;
@@ -653,12 +660,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          git config --global --add safe.directory "$PWD"
           if ! git diff --quiet -- docs/assets/ README.md; then
             branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add docs/assets/ README.md
             git commit -m "docs(assets): showcase promoted improve-loop winner [skip ci]"
+            git pull --rebase origin "${branch}" || true
             git push origin "HEAD:${branch}"
           else
             echo "no promoted variant beat base; README/docs left unchanged"

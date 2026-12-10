@@ -15,6 +15,7 @@ ARG2="${2:-}"
 STATE="${ARG2:-skills/state.yml}"
 # Actions masks GITHUB_TOKEN in logs; actions/checkout configures auth for pushes
 # when the job carries `contents: write`. Avoid `set -x` here.
+git config --global --add safe.directory "$(pwd)" 2>/dev/null || true
 git config user.name "agentrig-skill-bot"
 git config user.email "agentrig-skill-bot@users.noreply.github.com"
 git config advice.detachedHead false
