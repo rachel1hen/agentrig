@@ -13,6 +13,7 @@ engine's own error back in.
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -117,19 +118,26 @@ def parse_script(text: str) -> str:
     return "\n".join(fixed_lines)
 
 
-def judge_feedback(failures: list[dict]) -> str:
-    if not failures:
-        return "(no judge mismatches — improve what you judge weakest and say nothing else)"
-    lines = []
+def judge_feedback(failures: list[dict], defects: list[dict] | None = None) -> str:
+    lines: list[str] = []
     for f in failures:
         got = f.get("got")
         got_s = f" (model answered: {got!r})" if got else ""
         lines.append(f"- {f.get('id')}: expected {f.get('want')!r}{got_s}")
+    for d in (defects or []):
+        sev = d.get("severity", "minor")
+        part = d.get("part", "asset")
+        issue = d.get("issue", "")
+        hint = f" (hint: {d['fix_hint']})" if d.get("fix_hint") else ""
+        lines.append(f"- [{sev}] {part}: {issue}{hint}")
+    if not lines:
+        return "(no judge mismatches — improve silhouette, attachment, and visual craft)"
     return "\n".join(lines)
 
 
 def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
-                 *, repair_error: str | None = None, notes: list[str] | None = None) -> str:
+                 *, defects: list[dict] | None = None,
+                 repair_error: str | None = None, notes: list[str] | None = None) -> str:
     required = required_tokens(manifest)
     parts = [
         "Current pack script:",
@@ -138,8 +146,8 @@ def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
         "```",
         "",
         f"Recipe: {manifest.get('id')} (rig: {manifest.get('rig')}).",
-        "The vision judge is failing these questions about the render:",
-        judge_feedback(failures),
+        "Visual judge & attachment feedback:",
+        judge_feedback(failures, defects=defects),
     ]
     if required:
         parts.append("Required operators you MUST keep verbatim: " + ", ".join(required))
@@ -154,7 +162,8 @@ def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
 
 
 def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextModel,
-            *, notes: list[str] | None = None,
+            *, defects: list[dict] | None = None,
+            notes: list[str] | None = None,
             repair_error: str | None = None) -> tuple[str | None, str]:
     """One rewrite. Returns (script_or_None, why).
 
@@ -167,7 +176,8 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
         reply = model.complete([
             {"role": "system", "content": DEFAULT_SYSTEM},
             {"role": "user", "content": build_prompt(
-                pack_text, manifest, failures, repair_error=repair_error, notes=notes)},
+                pack_text, manifest, failures, defects=defects,
+                repair_error=repair_error, notes=notes)},
         ], max_tokens=4096)
     except ProviderError as e:
         return None, f"model unreachable: {e}"
@@ -180,3 +190,84 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
     if script.strip() == pack_text.strip():
         return None, "reply is identical to the current script"
     return script, "ok"
+
+
+MESH_SYSTEM = """You edit Python `mesh.py` sculpting scripts built with `verify/meshkit`.
+Rules:
+- Reply with ONLY the complete revised Python script. No markdown fences or prose outside Python.
+- Keep `ROOT` auto-discovery (`verify/meshkit`), CLI `--out`, `write_glb(asm, out_path)`, and canonical bone anchor positions intact so skeleton skinning continues to match.
+- Coordinate system: right-handed Z-up meters, `+X` forward, `+Y` left, `-Y` right, `Z = 0` ground.
+- Facing contract: `extrude_poly` front is `+Z_local`. Under `rot=(90, 0, rz)`, `+Z_local` faces `(+sin(rz), -cos(rz), 0)` — keep shields/armor front faces + bosses pointing outward with gauntlet/grip behind.
+- Fix any reported visual, facing, clipping, contrast, or proportion defect decisively while preserving clean multi-part PBR craftsmanship.
+"""
+
+
+def parse_python(text: str) -> str:
+    """Extract Python code from an LLM reply and leave out conversational preamble."""
+    raw = (text or "").strip()
+    blocks = re.findall(r"```(?:python|py)?\n(.*?)```", raw, re.S)
+    if blocks:
+        return max(blocks, key=len).strip()
+    lines = raw.splitlines()
+    start = 0
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(('"""', "from __future__", "import ", "def ")):
+            start = i
+            break
+    return "\n".join(lines[start:]).strip()
+
+
+def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
+                      failures: list[dict], *, defects: list[dict] | None = None,
+                      notes: list[str] | None = None,
+                      repair_error: str | None = None) -> str:
+    parts = [
+        f"Recipe: {manifest.get('id')} (`mesh_script`: {manifest.get('mesh_script')}).",
+        "Current mesh.py:",
+        "```python",
+        mesh_text,
+        "```",
+        "",
+        "Companion BoneDry .bd script (read-only context for bone & socket coordinates):",
+        "```",
+        pack_text,
+        "```",
+        "",
+        "Visual judge & attachment feedback:",
+        judge_feedback(failures, defects=defects),
+    ]
+    if notes:
+        parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
+    if repair_error:
+        parts += ["", "Previous mesh.py failed with this error — fix it cleanly:", repair_error]
+    parts += ["", "Engine & meshkit spatial constraints:", registry_constraints()]
+    return "\n".join(parts)
+
+
+def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[dict],
+                 model: TextModel, *, defects: list[dict] | None = None,
+                 notes: list[str] | None = None,
+                 repair_error: str | None = None) -> tuple[str | None, str]:
+    """Propose one Python mesh.py improvement; validates syntax and required entry points."""
+    try:
+        reply = model.complete([
+            {"role": "system", "content": MESH_SYSTEM},
+            {"role": "user", "content": build_mesh_prompt(
+                mesh_text, pack_text, manifest, failures,
+                defects=defects, notes=notes, repair_error=repair_error)},
+        ], max_tokens=4096)
+    except ProviderError as e:
+        return None, f"model unreachable: {e}"
+    code = parse_python(reply)
+    if len(code.splitlines()) < 20:
+        return None, f"reply too short to be mesh.py ({len(code.splitlines())} lines)"
+    for tok in ("write_glb", "def main"):
+        if tok not in code:
+            return None, f"reply dropped required symbol {tok!r}"
+    try:
+        ast.parse(code)
+    except SyntaxError as e:
+        return None, f"python syntax error: {e.msg} (line {e.lineno})"
+    if code.strip() == mesh_text.strip():
+        return None, "reply is identical to current mesh.py"
+    return code, "ok"

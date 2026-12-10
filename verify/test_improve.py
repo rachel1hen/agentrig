@@ -1092,6 +1092,89 @@ def test_secondary_vlm_and_decision_arbiter(tmp: Path) -> None:
     print("  2nd VLM + decision arbiter: nano-omni selected cleanly, triage/arbitrate/explain verified")
 
 
+def test_socket_audit_critique_and_mesh_rewrite(tmp: Path) -> None:
+    """GLB socket audit, VLM defect critique, and mesh_script Python rewriter all integrate cleanly."""
+    import glb_validate
+    import judge_vision as jv
+    import sweep as sweep_mod
+
+    probs_v2, sum_v2 = glb_validate.validate(ROOT / "docs" / "assets" / "models" / "biped_v2.glb")
+    assert not probs_v2 and sum_v2.get("socket_warnings"), f"expected socket_warnings on biped_v2: {sum_v2}"
+    probs_v4, sum_v4 = glb_validate.validate(ROOT / "docs" / "assets" / "models" / "biped_v4.glb")
+    assert not probs_v4 and not sum_v4.get("socket_warnings"), f"unexpected socket_warnings on biped_v4: {sum_v4}"
+
+    clean_q = run_improve.quality_score({"status": "PASS", "glb": {"meshes": 40, "anim_channel_count": 220, "prim_vertex_counts": [3000]}}, 7, 7)
+    warn_q = run_improve.quality_score({"status": "PASS", "glb": {"meshes": 40, "anim_channel_count": 220, "prim_vertex_counts": [3000], "socket_warnings": ["bad socket"]}}, 7, 7)
+    assert clean_q == 95.0 and warn_q == 90.0, (clean_q, warn_q)
+
+    class CritiqueAndMeshServer(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):  # noqa: N802
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            txt = json.dumps(req).lower()
+            if "critique the 3d quality" in txt:
+                ans = json.dumps({
+                    "defects": [{"part": "heater_shield", "severity": "major",
+                                 "issue": "shield faces inward toward torso",
+                                 "fix_hint": "rotate shield rz=142 so boss faces outward"}],
+                    "aesthetic_score": 7,
+                    "summary": "shield rotated backward",
+                })
+            else:
+                ans = (
+                    "```python\n"
+                    "from pathlib import Path\n"
+                    "# improved shield facing\n"
+                    "def write_glb(a, b): pass\n"
+                    "def build_knight(out):\n"
+                    "    rot = (90.0, 0.0, 142.0)\n"
+                    "    write_glb(rot, out)\n"
+                    "def main():\n"
+                    "    build_knight(Path('out.glb'))\n"
+                    + "\n".join(f"# line {k}" for k in range(15))
+                    + "\n```"
+                )
+            body = json.dumps({"choices": [{"message": {"role": "assistant", "content": ans}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv, port = _serve(CritiqueAndMeshServer)
+    try:
+        img = tmp / "beauty.contact.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+        crit = jv.critique_visual_defects(
+            {"id": "biped/v4"}, [img], "k", model="m",
+            endpoint=f"http://127.0.0.1:{port}/v1/chat/completions",
+        )
+        assert crit["aesthetic_score"] == 7 and len(crit["defects"]) == 1, crit
+        assert crit["defects"][0]["part"] == "heater_shield", crit
+
+        p = providers_mod.Provider(id="crit", kind="openai", base_url=f"http://127.0.0.1:{port}/v1", model="m")
+        tm = providers_mod.TextModel(p, "m")
+        manifest = {"id": "biped/v4", "rig": "skeleton_bind_skin", "script": "biped_pack.bd", "mesh_script": "mesh.py"}
+        mesh_src = (ROOT / "recipes" / "biped" / "v4" / "mesh.py").read_text(encoding="utf-8")
+        pack_src = (ROOT / "recipes" / "biped" / "v4" / "biped_pack.bd").read_text(encoding="utf-8")
+        code, why = rewrite_mod.propose_mesh(mesh_src, pack_src, manifest, [], tm, defects=crit["defects"])
+        assert code is not None and "142.0" in code, (code, why)
+
+        vs = sweep_mod.build_variants(
+            ROOT / "recipes" / "biped" / "v4", tmp / "mesh_vars",
+            max_variants=1, include_axes=False,
+            mesh_rewrites=[("llm_mesh_0", code, ["mesh fix"])],
+        )
+        assert len(vs) == 1 and vs[0].mesh_script == "mesh.py", vs
+        assert "142.0" in sweep_mod.read_variant_mesh_script(vs[0], manifest)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    print("  socket audit + visual defect scan + mesh.py rewrite: verified end-to-end")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -1135,6 +1218,8 @@ def main() -> int:
              test_rate_limiter_and_parallel_variants, (tmp, port)),
             ("secondary VLM and decision arbiter",
              test_secondary_vlm_and_decision_arbiter, (tmp,)),
+            ("socket audit, defect scan, and mesh.py rewrite",
+             test_socket_audit_critique_and_mesh_rewrite, (tmp,)),
         ]:
             try:
                 fn(*args)

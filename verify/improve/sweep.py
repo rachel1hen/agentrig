@@ -30,6 +30,7 @@ class Variant:
     detail: str = ""
     score: int | None = None
     judge: dict = field(default_factory=dict)
+    mesh_script: str | None = None
 
 
 def load_axes(recipe_dir: Path) -> list[dict]:
@@ -97,6 +98,7 @@ def expand_axes(base_text: str, axes: list[dict], *, grid: bool = False
 def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
                    grid: bool = False,
                    rewrites: list[tuple[str, str, list[str]]] | None = None,
+                   mesh_rewrites: list[tuple[str, str, list[str]]] | None = None,
                    skip: set[str] | None = None,
                    include_axes: bool = True) -> list[Variant]:
     """Write one recipe directory per variant under `outdir`.
@@ -119,17 +121,21 @@ def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
     base_text = script.read_text(encoding="utf-8")
     skip = skip or set()
 
-    candidates: list[tuple[str, str, list[str]]] = []
+    candidates: list[tuple[str, str, str | None, list[str]]] = []
     if include_axes:
-        candidates += [(n, t, c) for n, t, c
+        candidates += [(n, t, None, c) for n, t, c
                        in expand_axes(base_text, load_axes(base_recipe), grid=grid)]
-    candidates += list(rewrites or [])
+    for n, t, c in (rewrites or []):
+        candidates.append((n, t, None, c))
+    for n, mt, c in (mesh_rewrites or []):
+        candidates.append((n, base_text, mt, c))
 
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     written: list[Variant] = []
     seen: set[str] = set()
-    for name, text, changes in candidates:
+    mesh_rel = str(manifest.get("mesh_script") or "")
+    for name, text, mesh_text, changes in candidates:
         if name in skip or name in seen:
             continue
         seen.add(name)
@@ -141,8 +147,14 @@ def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
         shutil.copytree(base_recipe, dest,
                         ignore=shutil.ignore_patterns(AXES_FILE, "__pycache__", "*.pyc"))
         (dest / script.name).write_text(text, encoding="utf-8")
-        written.append(Variant(name, dest,
-                               "llm" if name.startswith("llm_") else "grid", changes))
+        if mesh_text is not None and mesh_rel:
+            mpath = dest / mesh_rel
+            mpath.parent.mkdir(parents=True, exist_ok=True)
+            mpath.write_text(mesh_text, encoding="utf-8")
+        written.append(Variant(
+            name, dest, "llm" if name.startswith("llm_") else "grid",
+            changes, mesh_script=(mesh_rel if mesh_text is not None and mesh_rel else None),
+        ))
     return written
 
 
@@ -150,3 +162,12 @@ def read_variant_script(variant: Variant, manifest: dict) -> str:
     """The variant's current pack source, for feeding back to a rewriter."""
     script = variant.recipe_dir / manifest.get("script", "pack.bd")
     return script.read_text(encoding="utf-8")
+
+
+def read_variant_mesh_script(variant: Variant, manifest: dict) -> str:
+    """The variant's current mesh_script source (if any), for mesh repair."""
+    rel = variant.mesh_script or manifest.get("mesh_script")
+    if not rel:
+        return ""
+    mpath = variant.recipe_dir / str(rel)
+    return mpath.read_text(encoding="utf-8") if mpath.exists() else ""

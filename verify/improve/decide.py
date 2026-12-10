@@ -57,6 +57,13 @@ def _rows(variants: list[dict], limit: int = 10) -> str:
             disagree = [s["id"] for s in v["second_opinion"] if s.get("ok")]
             if disagree:
                 parts.append(f"2nd_vlm_passed=[{','.join(disagree)}]")
+        if v.get("aesthetic_score") is not None:
+            parts.append(f"aesthetic={v['aesthetic_score']}/10")
+        if v.get("visual_defects"):
+            dsum = ", ".join(
+                f"{d.get('part')}:{d.get('issue', '')[:45]}" for d in v["visual_defects"][:3]
+            )
+            parts.append(f"defects=[{dsum}]")
         rows.append(f"- {v.get('name')}: " + "; ".join(p for p in parts if p))
     return "\n".join(rows) or "(nothing judged yet)"
 
