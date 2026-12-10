@@ -13,7 +13,11 @@ import math
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = next(
+    (p for p in (*Path(__file__).resolve().parents, Path.cwd(), *Path.cwd().parents)
+     if (p / "verify" / "meshkit").exists()),
+    Path(__file__).resolve().parents[3],
+)
 sys.path.insert(0, str(ROOT / "verify"))
 
 from meshkit import (  # noqa: E402

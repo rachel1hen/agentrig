@@ -166,6 +166,8 @@ def _format_instruction(want) -> str:
     want_s = str(want).strip().lower()
     if want_s in ("yes", "no"):
         return "Answer with exactly one word: yes or no. No explanation."
+    if want_s in ("left or right", "left/right"):
+        return "Answer with exactly one word: left or right. No explanation."
     if re.fullmatch(r"-?\d+", want_s):
         return "Answer with just the number. No explanation, no units."
     return "Answer in two sentences."

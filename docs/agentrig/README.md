@@ -36,7 +36,7 @@ So the engine exists and works, and it is not usable. That gap is this repo.
 | `verify/godot/castle_measure.gd` | Headless Godot interior volume, headroom, room span, and doorway passability oracle |
 | `verify/judge_vision.py` | Constrained vision judge over renders with view routing and a canary that detects a rubber-stamping model |
 | `verify/run_pipeline.py` | The whole gate for one recipe: strict eval → export → material treatment → structural → Blender → judge |
-| `verify/improve/` | Self-sustaining variant sweep + LLM rewrite + Nemotron decider + 6-hourly `skill/auto` + castle benchmark |
+| `verify/improve/` | Self-sustaining variant sweep + LLM rewrite + Nemotron decider + 2-hourly `skill/auto` + castle benchmark |
 | `recipes/` | The clip-pack library (`biped/v1`, `quadruped/v1`, `biped/v2`, `quadruped/v2`), each with `.bd`, `manifest.yml`, and optional `improve.yml` |
 | `recipes/registry.yml` | What this repo can produce, plus the engine constraints that cost a failed run to learn |
 | `docs/agentrig/SKILL.md` | Agent skill for using all of it |

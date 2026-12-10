@@ -52,7 +52,7 @@ verify/
 .github/workflows/agentrig.yml — jobs
   native (windows/linux/musl), wasm, verifier-tests, recipe-gate,
   external-oracle, docker-publish, blender-import, godot-import,
-  three-js-import, improve-loop, skill-loop (6-hourly cron)
+  three-js-import, improve-loop, skill-loop (2-hourly cron)
 ```
 
 ## Commands that matter
@@ -109,7 +109,7 @@ full question score (e.g. `7/7`), `run_improve.py` ranks by a continuous
 Round `N` decider `triage["changes"]` feed into Round `N+1` rewrites/repairs,
 and `run_castle()` retries rejected scripts once with `repair_error`.
 
-The 6-hourly cron (`skill-loop`) runs on the verification container, caches
+The 2-hourly cron (`skill-loop`) runs on the verification container, caches
 `.llamacpp` and Playwright Chromium, folds each run's findings into branch
 `skill/auto` (`skills/state.yml` + `skills/README.md`: run counter incremented
 once per cycle, lessons, castle history, per-stage `--checkpoint` commits via
