@@ -153,6 +153,12 @@ session/model picking up `dev/agentrig-skill-loop` or `main` knows the live stat
   `chat_template_kwargs` bleed onto non-Nemotron models, raise `max_tokens`
   (4096 text / 1600 decider), and filter `reward`/`parse`/`ocr`/`neva`/`pixtral`.
   Docs updated in `docs/agentrig/{SKILL.md,MESHKIT.md,NIM_GUIDE.md}`.
+- **CI stability fixes:** `verify/godot/{check_log.py,verify_import.gd}`
+  pairs Godot `--headless` `ERROR:`/`at:` diagnostics to suppress only known
+  dummy-renderer/progress-dialog noise while verifying scene load + instance
+  creation; `recipe-gate` downloads named native/WASM artifacts (avoiding
+  `.dockerbuild` artifact failures); `improve-loop` README render step sets
+  `shell: bash`.
 - **Work stays on CI:** Do not run `cargo build` or long improve/castle loops
   locally; push to `dev/agentrig-skill-loop` (only when no CI run is active on
   the branch) and verify via GitHub Actions.

@@ -121,7 +121,9 @@ jobs:
       - name: Install verifier dependencies
         run: python -m pip install --quiet numpy pyyaml
       - name: Structural gate catches good and corrupt rigs
-        run: python verify/test_glb_validate.py
+        run: |
+          python verify/test_glb_validate.py
+          python verify/godot/check_log.py --self-test
 
   # ------------------------------------------------------- recipe gate
   recipe-gate:
@@ -137,10 +139,16 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Fetch engine artifacts
+      - name: Fetch native linux binary
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          name: agentrig-native-x86_64-unknown-linux-gnu
+          path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
+      - name: Fetch WASM npm artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-wasm-npm
+          path: artifacts/agentrig-wasm-npm
       - name: Assemble engine
         shell: bash
         run: |
@@ -302,18 +310,15 @@ jobs:
             # grafts UVs/PBR textures, and validates) into stage, then copy only
             # Godot scene + companion GLB into the isolated Godot project (no .png).
             python3 verify/run_pipeline.py --manifest "$m" --outdir "$stage" --no-judge --no-renders
-            cp "$stage/${kind}.godot.glb" "$stage/${kind}.godot.tscn" "$proj/"
+            cp "$stage/${kind}.godot.glb" "$stage/${kind}.godot.tscn" verify/godot/verify_import.gd "$proj/"
             LOG="godot-import-${stem}.log"
             set +e
             "$AGENTRIG_GODOT" --headless --path "$proj" --import --quit-after 200 > "$LOG" 2>&1
             rc=$?
             set -e
-            echo "[$stem] godot exit: $rc"
-            REAL=$(grep -viE 'Do not use progress dialog|editor/progress_dialog\.cpp|!tasks\.has\(p_task\)' "$LOG" \
-              | grep -nE "ERROR:|Failed loading|Failed to load|Parse Error|Cannot open|Failed to import|error opening" || true)
-            if [ -n "$REAL" ]; then
+            echo "[$stem] godot import exit: $rc"
+            if [ "$rc" -ne 0 ] || ! python3 verify/godot/check_log.py "$LOG"; then
               echo "::error::Godot import failed for $stem"
-              echo "$REAL"
               tail -60 "$LOG"
               exit 1
             fi
@@ -322,7 +327,18 @@ jobs:
               tail -40 "$LOG"
               exit 1
             fi
-            echo "[$stem] imported $(ls -1 "$proj/.godot/imported" | wc -l) resource(s) cleanly"
+            SLOG="godot-scene-${stem}.log"
+            set +e
+            "$AGENTRIG_GODOT" --headless --path "$proj" --script res://verify_import.gd -- "res://${kind}.godot.tscn" > "$SLOG" 2>&1
+            src=$?
+            set -e
+            echo "[$stem] godot scene check exit: $src"
+            cat "$SLOG"
+            if [ "$src" -ne 0 ] || ! python3 verify/godot/check_log.py "$SLOG" || ! grep -q "GODOT_SCENE_OK" "$SLOG"; then
+              echo "::error::Godot scene instantiation failed for $stem"
+              exit 1
+            fi
+            echo "[$stem] imported $(ls -1 "$proj/.godot/imported" | wc -l) resource(s) and instantiated cleanly"
           done
 
   # -------------------------------------------------- three.js import oracle
@@ -593,6 +609,7 @@ jobs:
       # material treatment, capture labelled views — and commit it locally from
       # the artifact, so no laptop turns a fan over it.
       - name: Render pack assets for the README
+        shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: |
