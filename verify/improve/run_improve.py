@@ -395,14 +395,23 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         sec_tag = f" (2nd VLM: {secondary_provider.id})" if secondary_provider else ""
         _log(verbose, f"[{recipe_id}] judging shipped base pack via {provider.id}{sec_tag}...")
         base_judge = prov.judge_with(provider, manifest, imgs)
+        if base_judge.get("status") == "INCONCLUSIVE" and secondary_provider is not None:
+            _log(verbose, f"[{recipe_id}] primary judge inconclusive on base; retrying via {secondary_provider.id}...")
+            alt_judge = prov.judge_with(secondary_provider, manifest, imgs)
+            if alt_judge.get("status") != "INCONCLUSIVE":
+                base_judge = alt_judge
+                provider = secondary_provider
+                secondary_provider = None
+                result["judge"]["secondary_provider"] = None
         result["judge"]["provider"] = {"id": provider.id, "model": provider.model or "auto",
                                        "endpoint": provider.endpoint}
         result["judge"]["spend"] += len(manifest.get("judge_questions") or [])
     else:
         result["judge"]["note"] = "no provider answered the canary; judging is advisory-only"
 
+    base_inconclusive = base_judge.get("status") == "INCONCLUSIVE"
     passed, total, base_failures = (
-        score_variant(base_judge) if base_judge.get("checks") else (None, None, [])
+        score_variant(base_judge) if (base_judge.get("checks") and not base_inconclusive) else (None, None, [])
     )
     base_sec_opinion, sec_calls = _second_opinion_on_failures(
         secondary_provider, manifest, imgs, base_failures, min(judge_timeout, 45),
@@ -441,8 +450,9 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             dtxt = "; ".join(f"{d['part']}: {d['issue']}" for d in base_defects[:3]) or base_critique.get("summary", "clean")
             print(f"[{recipe_id}] visual scan (aesthetic={aes}/10): {dtxt[:160]}", flush=True)
 
-    if provider is None:
-        result["note"] = "nothing judged — no judge provider answered the canary"
+    if provider is None or base_inconclusive or not total:
+        result["note"] = ("base judge inconclusive (rate-limit/canary failure) — skipping promotion"
+                          if base_inconclusive else "nothing judged — no judge provider answered the canary")
         return result
 
     improve_yml = rdir / "improve.yml"
@@ -616,7 +626,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     result["ranking"] = [v["name"] for v in ranked]
     top = ranked[0] if ranked else None
     beats_base = bool(
-        top and top["name"] != "base" and (
+        top and top["name"] != "base" and (base.get("total") or 0) > 0 and (
             (top.get("score") or 0) > (base.get("score") or 0)
             or int(top.get("ab_wins") or 0) > 0
         )
@@ -676,10 +686,17 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
     jrep = (prov.judge_with(provider, manifest, imgs, timeout=judge_timeout) if imgs
             else {"status": "FAIL", "checks": [], "error": "no render to judge"})
     spend_delta = len(manifest.get("judge_questions") or [])
-    passed, total, failures = score_variant(jrep)
-    variant.status, variant.score, variant.judge = "judged", passed, jrep
-    rec = _record(variant, passed, total, failures, _structural(verdict), 0, jrep)
-    rec["quality_score"] = quality_score(verdict, passed, total)
+    if jrep.get("status") == "INCONCLUSIVE":
+        variant.status, variant.score, variant.judge = "inconclusive", None, jrep
+        rec = _record(variant, None, None, [], _structural(verdict), 0, jrep)
+        rec["quality_score"] = quality_score(verdict, None, None)
+        passed = total = None
+        failures = []
+    else:
+        passed, total, failures = score_variant(jrep)
+        variant.status, variant.score, variant.judge = "judged", passed, jrep
+        rec = _record(variant, passed, total, failures, _structural(verdict), 0, jrep)
+        rec["quality_score"] = quality_score(verdict, passed, total)
     if lock is not None:
         with lock:
             result["judge"]["spend"] += spend_delta

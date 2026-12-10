@@ -47,7 +47,12 @@ jobs:
 
       - name: Install musl toolchain
         if: contains(matrix.target, 'musl')
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools && exit 0
+            sleep 5
+          done
+          exit 1
 
       - uses: dtolnay/rust-toolchain@stable
         with:
