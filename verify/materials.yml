@@ -1,0 +1,51 @@
+# Material styles and name-keyed PBR rules for AgentRig post-export treatment.
+#
+# Because BoneDry-Pipe's DSL only exposes color=(r,g,b) and writes every
+# authored part as `default_alloy` (metallicFactor 0.35), verify/glb_materials.py
+# applies these rules after export using both the material name and the owning
+# mesh name.
+
+version: 1
+default_style: modern_flat
+
+styles:
+  modern_flat:
+    metallic: 0.0
+    roughness: 0.92
+    desaturate: 0.18
+    note: matte, low-metal, slightly desaturated base look with class overrides for steel/gold/leather
+    classes:
+      - name: precious_metal
+        match: [gold, crest, crown, brass, bronze, trim, buckle, couter, poleyn, knuckle, rivet, plate_ridge, tabard_hem]
+        metallic: 0.90
+        roughness: 0.24
+        desaturate: 0.04
+      - name: forged_metal
+        match: [steel, iron, metal, blade, sword, greatsword, axe, helmet, pauldron, armor, shield, hilt, guard, plate, fauld, mail, rerebrace, vambrace, gauntlet, cuisse, greave, sabaton, visor, bevor]
+        metallic: 0.85
+        roughness: 0.28
+        desaturate: 0.05
+      - name: leather_wood
+        match: [leather, jerkin, boot, foot, saddle, pommel, cantle, handle, shaft, wood, hoof, shin, strap, belt, cuff]
+        metallic: 0.0
+        roughness: 0.76
+        desaturate: 0.12
+      - name: cloth_hair
+        match: [cloth, cape, hair, mane, tuft, blanket, banner, skirt, tabard, plume]
+        metallic: 0.0
+        roughness: 0.94
+        desaturate: 0.10
+
+  polished_ceramic:
+    metallic: 0.0
+    roughness: 0.28
+    desaturate: 0.10
+    note: glazed and saturated toy-like finish
+    classes: []
+
+  engine_default:
+    metallic: null
+    roughness: null
+    desaturate: 0.0
+    note: leave exactly as the engine wrote it
+    classes: []

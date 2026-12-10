@@ -15,7 +15,7 @@ state_machine: HumanoidSM
 
 expect:
   clips_count: 5
-  animations_min: 1
+  animations_min: 5
   # `biped_rig` binds skin (geodesic-voxel + CoR), so this export must carry
   # real skinning rather than the rigid hierarchy the quadruped produces.
   rig_mode: skinned

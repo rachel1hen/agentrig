@@ -16,6 +16,7 @@ Exit codes:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -67,19 +68,85 @@ def run_export(cmd: list[str], script: Path, outs: list[Path], workdir: Path) ->
     return True, proc.stdout
 
 
+def _find_blender_bin() -> str | None:
+    env = os.environ.get("BONEDRY_BLENDER")
+    if env:
+        p = Path(env)
+        if p.exists():
+            return str(p)
+        w = shutil.which(env)
+        if w:
+            return w
+    return shutil.which("blender")
+
+
+def run_mesh_script(manifest: dict, mdir: Path) -> tuple[bool, Path | None, str]:
+    """Generate the intermediate sculpted/textured .glb declared by `mesh_script`, if any."""
+    raw = manifest.get("mesh_script")
+    if not raw:
+        return True, None, ""
+    src = mdir / str(raw)
+    if not src.exists():
+        return False, None, f"mesh_script not found: {src}"
+    mesh_out = mdir / str(manifest.get("mesh_out") or "build/mesh.glb")
+    mesh_out.parent.mkdir(parents=True, exist_ok=True)
+    runner = str(manifest.get("mesh_runner") or "python").lower()
+    if runner == "blender":
+        blender = _find_blender_bin()
+        if not blender:
+            return False, None, "mesh_runner=blender requires BONEDRY_BLENDER or blender on PATH"
+        cmd = [blender, "-b", "--factory-startup", "--python", str(src), "--", "--out", str(mesh_out)]
+    else:
+        cmd = [sys.executable, str(src), "--out", str(mesh_out)]
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=300)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout).strip()[:400]
+        return False, None, f"mesh_script failed rc={proc.returncode}: {err}"
+    if not mesh_out.exists() or mesh_out.stat().st_size == 0:
+        return False, None, f"mesh_script did not write {mesh_out}"
+    return True, mesh_out, ""
+
+
 def check_godot_tscn(path: Path) -> list[str]:
     """Structural checks on a Godot scene resource (a PackedScene)."""
     txt = path.read_text(encoding="utf-8", errors="replace")
     errs: list[str] = []
     if not txt.lstrip().startswith("[gd_scene"):
         errs.append(f"{path.name}: missing [gd_scene] header")
-    for token in ("AnimationTree", "AnimationPlayer", "Skeleton3D"):
-        if token in txt:
-            return []
-    if "type=\"Skeleton3D\"" not in txt and "Skeleton3D" not in txt:
-        errs.append(f"{path.name}: no Skeleton3D resource — not a rigged scene")
-    if "_bone" not in txt and "bones/" not in txt:
-        errs.append(f"{path.name}: no bone data")
+    if "[node " not in txt:
+        errs.append(f"{path.name}: no [node] declarations")
+
+    declared_sub = set(re.findall(r'\[sub_resource\b[^\]]*\bid="([^"]+)"', txt))
+    used_sub = set(re.findall(r'SubResource\("([^"]+)"\)', txt))
+    missing_sub = used_sub - declared_sub
+    if missing_sub:
+        errs.append(f"{path.name}: undeclared SubResource refs {sorted(missing_sub)}")
+
+    declared_ext = set(re.findall(r'\[ext_resource\b[^\]]*\bid="([^"]+)"', txt))
+    used_ext = set(re.findall(r'ExtResource\("([^"]+)"\)', txt))
+    missing_ext = used_ext - declared_ext
+    if missing_ext:
+        errs.append(f"{path.name}: undeclared ExtResource refs {sorted(missing_ext)}")
+
+    res_paths = re.findall(r'\[ext_resource\b[^\]]*\bpath="res://([^"]+)"', txt)
+    for res_path in res_paths:
+        if not (path.parent / res_path).exists():
+            errs.append(f"{path.name}: missing companion resource res://{res_path}")
+
+    has_rig_node = any(
+        tok in txt for tok in ("AnimationTree", "AnimationPlayer", "Skeleton3D", "Skeleton2D")
+    )
+    # 3D scenes without a state_machine omit AnimationTree and inherit their
+    # AnimationPlayer/Skeleton from the instanced companion .godot.glb.
+    has_packed_glb = (
+        'type="PackedScene"' in txt
+        and "instance=ExtResource(" in txt
+        and any(p.endswith(".glb") for p in res_paths)
+    )
+    if not (has_rig_node or has_packed_glb):
+        errs.append(
+            f"{path.name}: no AnimationTree/AnimationPlayer/Skeleton node or PackedScene .glb instance"
+        )
     return errs
 
 
@@ -118,6 +185,15 @@ def check_png(path: Path) -> list[str]:
     return []
 
 
+def _emit_report(report: dict, report_path: str | None) -> None:
+    payload = json.dumps(report, indent=2)
+    print(payload)
+    if report_path:
+        dest = Path(report_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(payload, encoding="utf-8")
+
+
 def main(argv: list[str]) -> int:
     import argparse
 
@@ -126,6 +202,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--outdir", default="out")
     ap.add_argument("--report", help="write the full JSON verdict here")
     ap.add_argument("--no-judge", action="store_true", help="structural checks only")
+    ap.add_argument("--no-renders", action="store_true", help="skip three.js beauty turnaround renders")
     ap.add_argument("--judge-model", default=judge_vision.DEFAULT_MODEL)
     args = ap.parse_args(argv)
 
@@ -142,7 +219,7 @@ def main(argv: list[str]) -> int:
     if engine_label == "none":
         report.update(status="SKIPPED",
                       reason="no engine binary and no npm/wasm entry point found; build first")
-        print(json.dumps(report, indent=2))
+        _emit_report(report, args.report)
         return 3
 
     workdir = ROOT
@@ -153,11 +230,19 @@ def main(argv: list[str]) -> int:
     # to the recipe files.
     outs = [outdir / name.rsplit("/", 1)[-1] for name in manifest.get("exports", [])]
 
+    mesh_ok, mesh_src, mesh_err = run_mesh_script(manifest, mpath.parent)
+    if not mesh_ok:
+        report.update(status="FAIL", problems=[mesh_err])
+        _emit_report(report, args.report)
+        return 1
+    if mesh_src is not None:
+        report["mesh_source"] = str(mesh_src.name)
+
     ok, msg = run_export(cmd, script, outs, workdir)
     report["export"] = ok
     if not ok:
         report.update(status="FAIL", problems=[msg])
-        print(json.dumps(report, indent=2))
+        _emit_report(report, args.report)
         return 1
     try:
         data = json.loads(msg)
@@ -170,8 +255,19 @@ def main(argv: list[str]) -> int:
     missing = [str(o) for o in outs if not o.exists()]
     if missing:
         report.update(status="FAIL", problems=[f"missing exports: {missing}"])
-        print(json.dumps(report, indent=2))
+        _emit_report(report, args.report)
         return 1
+
+    # ---- post-export UV/texture graft (when mesh_script sourced the geometry)
+    if mesh_src is not None:
+        try:
+            import glb_graft
+
+            grafted = glb_graft.graft_exports(mesh_src, outs)
+            if grafted:
+                report["mesh_graft"] = grafted
+        except Exception as e:  # noqa: BLE001 — structural gate below still checks GLBs
+            report["mesh_graft_note"] = f"not applied: {type(e).__name__}: {e}"[:200]
 
     # ---- our material treatment -----------------------------------------
     # The DSL exposes color= and nothing else, so the engine writes every
@@ -182,21 +278,25 @@ def main(argv: list[str]) -> int:
     try:
         import glb_materials
 
-        materials = glb_materials.treat_export(outs)
+        mat_style = str(manifest.get("material_style", glb_materials.DEFAULT_STYLE))
+        materials = glb_materials.treat_export(outs, style_name=mat_style)
         if materials:
             report["materials"] = materials
     except Exception as e:  # noqa: BLE001 — cosmetic; the gate below still decides
         report["materials_note"] = f"not applied: {type(e).__name__}: {e}"[:200]
 
     # ---- mechanical structural gate -------------------------------------
-    structural_problems: list[str] = []
+    structural_problems: list[str] = list(report["problems"])
     for o in outs:
         s = o.name
-        if s.endswith(".glb") and not s.endswith((".godot.glb", ".unity.glb", ".ue.glb")):
+        if s.endswith(".glb"):
             try:
                 probs, summary = validate_glb(o)
                 structural_problems.extend(probs)
-                report["glb"] = summary
+                if s.endswith((".godot.glb", ".unity.glb", ".ue.glb")):
+                    report.setdefault("glb_variants", {})[s] = summary
+                else:
+                    report["glb"] = summary
             except Exception as e:  # noqa: BLE001
                 structural_problems.append(f"{s}: validator crashed: {e}")
         elif s.endswith(".godot.tscn"):
@@ -207,11 +307,21 @@ def main(argv: list[str]) -> int:
             structural_problems.extend(check_png(o))
     report["structural_problems"] = structural_problems
 
-    # manifest-declared expectations
+    # manifest-declared expectations (checked against the actual exported GLB)
+    glb_anim_count = report.get("glb", {}).get("animations")
+    glb_anim_names = set(report.get("glb", {}).get("animation_names") or [])
+    declared_clips = [str(c) for c in (manifest.get("clips") or [])]
+    if declared_clips and glb_anim_names:
+        missing_clips = [c for c in declared_clips if c not in glb_anim_names]
+        if missing_clips:
+            structural_problems.append(
+                f"exported GLB missing declared clips {missing_clips} (got {sorted(glb_anim_names)})"
+            )
+
     for key, want in (manifest.get("expect") or {}).items():
         got = None
         if key == "clips_count":
-            got = len(data.get("clips", manifest.get("clips", []))) if "clips" in data else len(manifest.get("clips", []))
+            got = glb_anim_count if glb_anim_count is not None else len(declared_clips)
         elif key == "skins_min":
             got = report.get("glb", {}).get("skins", 0)
         elif key == "rig_mode":
@@ -268,24 +378,48 @@ def main(argv: list[str]) -> int:
 
     if structural_problems:
         report.update(status="FAIL", problems=structural_problems)
-        print(json.dumps(report, indent=2))
-        if args.report:
-            Path(args.report).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        _emit_report(report, args.report)
         return 1
+
+    # ---- bone-free 3D PBR turnaround renders (optional; requires Chromium) --
+    beauty_imgs: list[Path] = []
+    mode = str(manifest.get("render_mode") or "character")
+    if base_glb and not args.no_renders and mode != "none" and not os.environ.get("AGENTRIG_NO_BEAUTY_RENDERS"):
+        node = shutil.which("node")
+        render_js = ROOT / "verify" / "web" / "render_shots.mjs"
+        if node and render_js.exists():
+            rdir = outdir / "renders"
+            rproc = subprocess.run(
+                [node, str(render_js), "--file", str(base_glb),
+                 "--outdir", str(rdir), "--mode", mode,
+                 "--json", str(rdir / "index.json")],
+                cwd=ROOT, capture_output=True, text=True, timeout=300,
+            )
+            sheet = rdir / ("castle.contact.png" if mode == "castle" else "beauty.contact.png")
+            if rproc.returncode == 0 and sheet.exists():
+                shots = sorted((rdir / "shots").glob("*.png"))
+                beauty_imgs = [sheet] + shots
+                report["beauty_renders"] = {
+                    "sheet": str(sheet.relative_to(outdir)),
+                    "views": [s.stem for s in shots],
+                }
+            elif rproc.returncode == 3:
+                report["beauty_renders_note"] = "skipped (Chromium unavailable in this environment)"
 
     # ---- vision judge (optional but loud if it runs) --------------------
     if args.no_judge:
         report.update(status="PASS", note="structural only; judge skipped by flag")
-        print(json.dumps(report, indent=2))
+        _emit_report(report, args.report)
         return 0
 
-    renders = [o for o in outs if o.suffix == ".png"]
+    raw_renders = [o for o in outs if o.suffix == ".png"]
+    renders = (beauty_imgs + raw_renders) if beauty_imgs else raw_renders
     try:
         api_key = judge_vision.load_api_key()
     except judge_vision.JudgeError as e:
         report.update(status="SKIPPED", reason=f"no judge key: {e}",
                       note="structural gate passed; vision judge did not run")
-        print(json.dumps(report, indent=2))
+        _emit_report(report, args.report)
         return 3
 
     jrep = judge_vision.judge_manifest(manifest, renders, api_key, model=args.judge_model)
@@ -315,9 +449,7 @@ def main(argv: list[str]) -> int:
         report["status"] = "PASS"
         overall = 0
 
-    print(json.dumps(report, indent=2))
-    if args.report:
-        Path(args.report).write_text(json.dumps(report, indent=2), encoding="utf-8")
+    _emit_report(report, args.report)
     if report["status"] == "PASS" and jrep["status"] == "FAIL":
         for c in jrep["checks"]:
             if c.get("canary") or c.get("ok"):

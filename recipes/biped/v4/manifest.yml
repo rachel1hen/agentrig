@@ -1,0 +1,62 @@
+# AgentRig recipe manifest — biped pack v4 (Sovereign Knight)
+#
+# Combines procedural 3D sculpting & PBR texture baking (verify/meshkit via
+# mesh.py -> build/knight_mesh.glb) with BoneDry skeletal binding, IK locomotion,
+# XPBD cloth simulation, and multi-engine export.
+
+id: biped/v4
+rig: skeleton_bind_skin
+mesh_script: mesh.py
+mesh_out: build/knight_mesh.glb
+script: biped_pack.bd
+render_mode: character
+fps: 30
+
+clips: [idle, walk, run, slash, hit_react]
+state_machine: HumanoidSM
+
+expect:
+  clips_count: 5
+  animations_min: 5
+  rig_mode: skinned
+
+exports:
+  - out/biped.glb
+  - out/biped.godot.tscn
+  - out/biped.godot.glb
+  - out/biped.unity.glb
+  - out/biped.ue.glb
+  - out/biped.ue.usda
+  - out/biped.usda
+  - out/biped.contact.png
+
+judge_canary:
+  id: canary_not_a_plate
+  q: "Is this a flat rectangular mechanical plate with circular holes?"
+  want: "no"
+
+judge_questions:
+  - id: humanoid_posture
+    view: beauty
+    q: "Does the render show an upright armored humanoid knight standing cleanly on two legs?"
+    want: "yes"
+  - id: sculpted_silhouette
+    view: upper_closeup
+    q: "Does the character have sculpted or contoured 3D armor plates (helmet with crest, shoulder pauldrons, chest plate) rather than plain flat rectangles?"
+    want: "yes"
+  - id: weapon_and_shield
+    view: three_quarter
+    q: "Is the character carrying both a shield and a sword?"
+    want: "yes"
+  - id: pose_motion
+    view: beauty
+    q: "Do the multi-view frames show clear differences between idle standing and walking or attacking poses?"
+    want: "yes"
+  - id: frame_count
+    view: beauty
+    q: "How many distinct camera views or panels are shown in this sheet? Answer with a single number."
+    want: "8"
+  - id: coherent_body
+    view: beauty
+    q: "Does the body stay one coherent knight figure in every frame without detaching floating chunks?"
+    want: "yes"

@@ -116,22 +116,30 @@ def _accessor_slice(gltf: dict, bin_bytes: bytes, index: int):
     bv = gltf["bufferViews"][acc["bufferView"]] if "bufferView" in acc else None
     if bv is None:
         # Accessor with no bufferView must be all zeros per spec.
-        return np.zeros((count, ncomp), dtype=dtype), True
+        return np.zeros((count, ncomp), dtype=dtype), bool(acc.get("normalized", False))
     if bv.get("buffer", 0) != 0:
         raise GlbError(f"accessor {index}: references non-zero buffer index {bv['buffer']}")
     start = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
-    stride = bv.get("byteStride") or (_COMPONENT_SIZE[ctype] * ncomp)
-    need = start + stride * (count - 1) + _COMPONENT_SIZE[ctype] * ncomp
+    elem_size = _COMPONENT_SIZE[ctype]
+    item_bytes = elem_size * ncomp
+    stride = bv.get("byteStride") or item_bytes
+    if stride < item_bytes:
+        raise GlbError(f"accessor {index}: byteStride {stride} < element size {item_bytes}")
+    need = start + stride * (count - 1) + item_bytes
     if need > len(bin_bytes):
         raise GlbError(
             f"accessor {index}: needs {need} bytes of BIN but only {len(bin_bytes)} present"
         )
-    out = np.empty((count, ncomp), dtype=dtype)
-    for i in range(count):
-        base = start + i * stride
-        out[i] = np.frombuffer(
-            bin_bytes, dtype=dtype, count=ncomp, offset=base
-        )
+    if stride == item_bytes:
+        out = np.frombuffer(bin_bytes, dtype=dtype, count=count * ncomp, offset=start).reshape(count, ncomp).copy()
+    else:
+        out = np.ndarray(
+            shape=(count, ncomp),
+            dtype=dtype,
+            buffer=bin_bytes,
+            offset=start,
+            strides=(stride, elem_size),
+        ).copy()
     normalized = bool(acc.get("normalized", False))
     return out, normalized
 
@@ -175,18 +183,39 @@ def validate(path: Path) -> tuple[list[str], dict]:
         for root in s.get("nodes", []):
             _check_indices(problems, gltf, f"{name} scene.nodes", root, len(nodes))
 
-    # --- skin joint indices ---------------------------------------------
+    # --- skin joint indices & inverseBindMatrices -------------------------
+    skin_joint_counts: dict[int, int] = {}
     for i, skin in enumerate(skins):
-        for j in skin.get("joints", []):
+        joints = skin.get("joints", [])
+        if not joints:
+            problems.append(f"{name}: skin[{i}] has 0 joints")
+        skin_joint_counts[i] = len(joints)
+        for j in joints:
             _check_indices(problems, gltf, f"{name} skin[{i}].joints", j, len(nodes))
         if "inverseBindMatrices" in skin:
+            ibm_idx = skin["inverseBindMatrices"]
             _check_indices(
                 problems, gltf, f"{name} skin[{i}].inverseBindMatrices",
-                skin["inverseBindMatrices"], len(accessors),
+                ibm_idx, len(accessors),
             )
+            if isinstance(ibm_idx, int) and 0 <= ibm_idx < len(accessors):
+                ibm_cnt = accessors[ibm_idx].get("count", 0)
+                if ibm_cnt != len(joints):
+                    problems.append(
+                        f"{name}: skin[{i}].inverseBindMatrices count {ibm_cnt} != joints {len(joints)}"
+                    )
 
     if not meshes:
         problems.append(f"{name}: no meshes in file")
+
+    # Map each mesh index to skin indices attached to it via nodes.
+    mesh_skins: dict[int, list[int]] = {}
+    for node in nodes:
+        if "mesh" in node and "skin" in node:
+            mi = node["mesh"]
+            si = node["skin"]
+            if isinstance(mi, int) and isinstance(si, int):
+                mesh_skins.setdefault(mi, []).append(si)
 
     # Two legitimate rig representations exist in glTF and this engine emits
     # both: a skinned mesh (JOINTS_0/WEIGHTS_0 + skins), and a rigid node
@@ -197,6 +226,8 @@ def validate(path: Path) -> tuple[list[str], dict]:
     summary["rig_mode"] = rig_mode
     if rig_mode == "static":
         problems.append(f"{name}: no skins and no animations — not a rig")
+    if skins and not mesh_skins:
+        problems.append(f"{name}: file has {len(skins)} skin(s) but no node binds mesh+skin")
 
     # --- per-accessor numeric content -----------------------------------
     cache: dict[int, tuple[np.ndarray, bool]] = {}
@@ -219,6 +250,7 @@ def validate(path: Path) -> tuple[list[str], dict]:
 
     # --- mesh primitive attributes --------------------------------------
     for mi, mesh in enumerate(meshes):
+        bound_skins = mesh_skins.get(mi, [])
         for pi, prim in enumerate(mesh.get("primitives", [])):
             attrs = prim.get("attributes", {})
             if "POSITION" not in attrs:
@@ -250,6 +282,18 @@ def validate(path: Path) -> tuple[list[str], dict]:
                 except GlbError as e:
                     problems.append(str(e))
 
+            if "TEXCOORD_0" in attrs:
+                try:
+                    tc, _ = read(attrs["TEXCOORD_0"])
+                    if tc.shape[0] != n:
+                        problems.append(
+                            f"{name}: mesh[{mi}].primitive[{pi}] TEXCOORD_0 count {tc.shape[0]} != POSITION {n}"
+                        )
+                    else:
+                        summary["textured_prims"] = summary.get("textured_prims", 0) + 1
+                except GlbError as e:
+                    problems.append(str(e))
+
             if "JOINTS_0" in attrs and "WEIGHTS_0" in attrs:
                 try:
                     joints, _ = read(attrs["JOINTS_0"])
@@ -266,14 +310,20 @@ def validate(path: Path) -> tuple[list[str], dict]:
                                 f"{name}: mesh[{mi}].primitive[{pi}] {bad.size} vertices have "
                                 f"bone weights not summing to 1 (worst {float(np.max(np.abs(sums[bad] - 1.0))):.4f})"
                             )
-                        summary["skinned_vertices"] = n
+                        for si in bound_skins:
+                            nj = skin_joint_counts.get(si, 0)
+                            if joints.size and (int(joints.min()) < 0 or int(joints.max()) >= nj):
+                                problems.append(
+                                    f"{name}: mesh[{mi}].primitive[{pi}] JOINTS_0 index out of range "
+                                    f"for skin[{si}] (max {int(joints.max())} >= {nj})"
+                                )
+                        summary["skinned_vertices"] = summary.get("skinned_vertices", 0) + n
                 except GlbError as e:
                     problems.append(str(e))
-            elif mi == 0 and skins:
-                # Only a defect for a skinned rig. In rigid mode each bone
-                # legitimately carries its own unskinned mesh.
+            elif bound_skins:
                 problems.append(
-                    f"{name}: mesh[{mi}].primitive[{pi}] is unskinned (no JOINTS_0/WEIGHTS_0)"
+                    f"{name}: mesh[{mi}].primitive[{pi}] is bound to skin {bound_skins} "
+                    "but has no JOINTS_0/WEIGHTS_0"
                 )
 
             if "indices" in prim:
@@ -282,7 +332,7 @@ def validate(path: Path) -> tuple[list[str], dict]:
                     flat = idxs.reshape(-1).astype(np.int64)
                     if flat.size == 0:
                         problems.append(f"{name}: mesh[{mi}].primitive[{pi}] empty index buffer")
-                    elif flat.max() >= n:
+                    elif flat.min() < 0 or flat.max() >= n:
                         problems.append(
                             f"{name}: mesh[{mi}].primitive[{pi}] index {int(flat.max())} >= vertex count {n}"
                         )
@@ -290,7 +340,9 @@ def validate(path: Path) -> tuple[list[str], dict]:
                     problems.append(str(e))
 
     # --- animations ------------------------------------------------------
+    anim_names: list[str] = []
     for ai, anim in enumerate(anims):
+        anim_names.append(str(anim.get("name") or f"anim_{ai}"))
         channels = anim.get("channels", [])
         if not channels:
             problems.append(f"{name}: animation[{ai}] has no channels")
@@ -298,18 +350,19 @@ def validate(path: Path) -> tuple[list[str], dict]:
             if "sampler" not in ch or "target" not in ch:
                 problems.append(f"{name}: animation[{ai}].channel[{ci}] missing sampler/target")
                 continue
+            target = ch["target"]
+            tnode = target.get("node")
+            if tnode is not None:
+                _check_indices(problems, gltf, f"{name} animation[{ai}].channel[{ci}].target.node",
+                               tnode, len(nodes))
             si = ch["sampler"]
-            if si >= len(anim.get("samplers", [])):
+            if not isinstance(si, int) or si < 0 or si >= len(anim.get("samplers", [])):
                 problems.append(f"{name}: animation[{ai}].channel[{ci}] sampler {si} out of range")
                 continue
             sampler = anim["samplers"][si]
             try:
                 times, _ = read(sampler["input"])
-                if times.ndim == 2:
-                    t = times.reshape(-1)
-                else:
-                    t = times
-                t = t.astype(np.float64)
+                t = (times.reshape(-1) if times.ndim == 2 else times).astype(np.float64)
                 if t.size > 1 and not np.all(np.diff(t) > 0):
                     problems.append(
                         f"{name}: animation[{ai}] channel[{ci}] keyframe times not strictly increasing"
@@ -321,7 +374,21 @@ def validate(path: Path) -> tuple[list[str], dict]:
                     problems.append(
                         f"{name}: animation[{ai}] channel[{ci}] non-finite output values"
                     )
-                if outv.shape[1] == 4:  # rotation track
+                tpath = target.get("path")
+                if tpath == "weights" and isinstance(tnode, int) and 0 <= tnode < len(nodes):
+                    mi = nodes[tnode].get("mesh")
+                    nt = (len(meshes[mi]["primitives"][0].get("targets", []))
+                          if isinstance(mi, int) and 0 <= mi < len(meshes) and meshes[mi].get("primitives")
+                          else 0)
+                    if nt == 0 or outv.shape[0] != t.size * nt:
+                        problems.append(
+                            f"{name}: animation[{ai}] channel[{ci}] weights count {outv.shape[0]} != {t.size}*{nt}"
+                        )
+                elif outv.shape[0] != t.size:
+                    problems.append(
+                        f"{name}: animation[{ai}] channel[{ci}] sampler output count {outv.shape[0]} != times {t.size}"
+                    )
+                if tpath == "rotation" and outv.shape[1] == 4:
                     q = outv.astype(np.float64)
                     norms = np.linalg.norm(q, axis=1)
                     if norms.size and (
@@ -335,6 +402,7 @@ def validate(path: Path) -> tuple[list[str], dict]:
                 summary["anim_channel_count"] += 1
             except GlbError as e:
                 problems.append(str(e))
+    summary["animation_names"] = anim_names
 
     return problems, summary
 

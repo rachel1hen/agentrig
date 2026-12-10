@@ -1,99 +1,128 @@
 ---
 name: agentrig
 description: >-
-  Produce verified, game-ready rigs and clip packs from BoneDry-Pipe scripts.
-  Use when asked to create a character rig, animation clips, or an export for
-  Godot/Unity/UE, or to check whether an existing export actually works.
+  Build verified, textured, game-ready 3D assets, characters, creatures, props,
+  and animations on top of BoneDry (sculpted multi-part .glb or Blender bpy
+  geometry -> BoneDry rigging, IK, cloth & collision lint -> UV/PBR texture
+  graft -> Godot/Unity/UE5/glTF/USD export + 3D studio beauty renders). Use when
+  asked to generate 3D game models, character packs, rigs, or animation exports.
 ---
 
-# AgentRig
+# AgentRig — 3D Game Asset Production Skill
 
-Agent-driven rig and clip-pack production on top of upstream's BoneDry engine.
-Everything buildable and checkable runs in CI; the laptop only runs what CI
-cannot (Blender import here, Unity import when a license exists).
+AgentRig sits **on top of** upstream `wrong-nebula/bonedry` (`crates/` and `addons/` are
+never edited). BoneDry supplies headless skeletal binding, IK/locomotion, XPBD cloth,
+deterministic lint, and multi-engine export. AgentRig supplies the **3D modeling,
+procedural PBR texturing, UV/texture grafting, bone-free studio rendering, multi-engine
+import verification, and NVIDIA NIM improve loop** that turn raw `.bd` primitives into
+game-ready 3D assets.
 
-## Reaching the engine
+---
 
-Prefer the compiled binary. If it is missing, build it or download the artifact:
+## Core Architecture (Read First)
+
+Do **NOT** settle for naive `part_box` / `part_cyl` blockouts or 2D wireframe
+`*.contact.png` sheets when producing real 3D game assets:
+
+```text
+1. SCULPT + TEXTURE (Python `verify/meshkit` OR Blender 4.5.5 `bpy`)
+     -> outputs multi-part `build/<asset>_mesh.glb` with beveled/lathed/lofted
+        3D silhouettes, crease normals, `TEXCOORD_0` UVs, and embedded PNG PBR
+        maps (albedo, metallicRoughness, normal) aligned to Z-up meters.
+2. RIG + SKIN + CLOTH + ANIMATE (`bonedry eval --strict --deny-warnings`)
+     -> `hero_body = load("build/<asset>_mesh.glb")`
+     -> tagged `skeleton()` + `bone()` + `bind_skin(mesh="hero_body", res=32, mode="cor")`
+     -> `socket()` / `equip()` + `cloth_cape()` / `cloth_hair()` + clips + `state_machine()`
+     -> exports `.glb`, `.godot.glb`, `.godot.tscn`, `.unity.glb`, `.ue.glb`, `.usda`, `.ue.usda`
+3. GRAFT UVs + TANGENTS + PBR TEXTURES (`verify/glb_graft.py` + `verify/glb_materials.py`)
+     -> automatically matches each mesh part by name and restores `TEXCOORD_0`,
+        hand-computed native `TANGENT` vectors, and PBR textures across `.glb`,
+        `.godot.glb`, `.unity.glb`, and `.ue.glb`.
+4. VALIDATE + 3D BEAUTY RENDER (`verify/glb_validate.py` + `verify/web/render_shots.mjs`)
+     -> checks finite attributes, weights summing to 1, `JOINTS_0` bounds, anims
+     -> captures 8 bone-free WebGL PBR studio views (`beauty.contact.png` + `shots/*.png`)
+        with PMREM reflections, soft contact shadows, and animated clip poses.
+```
+
+> Heavy builds, Blender/Godot/three.js imports, and LLM loops run in GitHub Actions
+> (`.github/workflows/agentrig.yml`). Keep laptop checks fast (`test_glb_validate.py`,
+> `test_improve.py`, single-recipe checks).
+
+---
+
+## Authoring Paid-Asset Quality 3D Models (Any AI Model)
+
+Read `recipes/registry.yml` and [MESHKIT.md](MESHKIT.md) before writing geometry:
+
+1. **Always sculpt curved/beveled/organic shapes with `mesh_script`:**
+   - Declare `mesh_script: mesh.py` and `mesh_out: build/<name>_mesh.glb` in `manifest.yml`.
+   - Use [`verify/meshkit`](../../verify/meshkit/__init__.py) (zero-Blender pure Python +
+     NumPy, works on every runner) OR set `mesh_runner: blender` to run a Blender `bpy`
+     script inside `$BONEDRY_BLENDER` cleanly on CI.
+   - Never leave raw sharp 90° cubes: use `box_beveled`, `lathe`, `loft` (multi-station
+     taper + muscular/pectoral bulge), `extrude_poly` (beveled emblems/crests/shields),
+     `sphere`, `cone`, `torus`, and `mirror_y`.
+   - Split sharp armor creases (`crease_deg=42..55`) while keeping organic limbs/domes
+     smooth (`crease_deg=None`).
+2. **Always attach baked PBR textures (`bake_material`) — no plastic toy colors:**
+   - Use procedural presets (`forged_steel`, `blackened_steel`, `gilded_gold`,
+     `chainmail`, `stitched_leather`, `woven_cloth`, `cream_tabard`, `polished_wood`,
+     `carved_stone`, `skin_warm`) so every part carries albedo, metallic/roughness,
+     and Sobel height-derived tangent normal maps.
+3. **Anchor every rigged limb to BoneDry canonical coordinates:**
+   - Characters stand on **`Z = 0`**, facing **`+X`**, with **`+Y` left / `-Y` right**.
+   - Place limb joints & part centers directly on `BIPED_BONES` or `QUADRUPED_BONES`
+     (see [MESHKIT.md](MESHKIT.md)) so `walk_cycle`, `run_cycle`, `quadruped_gait`,
+     and `swing_attack` pass `--strict --deny-warnings` without `LOOP_SEAM_ROT` or
+     `FLOOR_PENETRATION`.
+4. **Add silhouette layers (Primary -> Secondary -> Tertiary):**
+   - **Primary:** anatomical torso taper (`loft`), helmet bowl + bevor, pauldrons, shield, weapon.
+   - **Secondary:** overlapped waist faulds, belt, gorget collar ring, layered pauldron lames, tabard front/back panels, horsehair plume.
+   - **Tertiary:** helmet brow band, nasal strip, cuirass center keel ridge, chest cross emblem, couter & poleyn knee cops, shield rim & boss.
+   - Combine sculpted body armor in `hero_body` (`bind_skin`) with live XPBD cloth (`cloth_cape`, `cloth_hair`) and `socket()` / `equip()` props.
+
+---
+
+## Recipe Contract & Files
+
+```text
+recipes/<kind>/v<next>/
+  mesh.py          # builds build/<name>_mesh.glb (via verify/meshkit or bpy)
+  <kind>_pack.bd   # load("build/<name>_mesh.glb") | skeleton() | bind_skin() | pack_clips()
+  manifest.yml     # exports, expect (rig_mode, clips_count, animations_min), judge_canary + judge_questions
+  improve.yml      # optional sweep axes
+```
+
+Check [biped/v4](../../recipes/biped/v4/manifest.yml) for the reference textured Sovereign Knight implementation.
+
+---
+
+## Running Verification
 
 ```bash
-gh run download <run-id> --repo rachel1hen/agentrig \
-  -n agentrig-native-x86_64-pc-windows-msvc -D artifacts/win
-mkdir -p target/release && cp artifacts/win/bonedry.exe target/release/
-target/release/bonedry.exe spec --core      # language reference, ~485 tokens
-target/release/bonedry.exe addons           # what exporters are compiled in
+# 1. Generate mesh, run BoneDry strict export, graft UVs/textures, validate, render 3D views
+python verify/run_pipeline.py --manifest recipes/biped/v4/manifest.yml \
+  --outdir out/biped_v4 --report out/biped_v4.verdict.json --no-judge
+
+# 2. Standalone bone-free 3D PBR turnaround renders (three.js + Chromium)
+node verify/web/render_shots.mjs --file out/biped_v4/biped.glb --outdir out/biped_v4/renders
+
+# 3. Hermetic test suites (no API key required)
+python verify/test_glb_validate.py
+python verify/test_improve.py
 ```
 
-As an MCP server (verified working: 4 tools, `eval`/`inspect`/`tx`/`export`):
+Exit codes for `run_pipeline.py`: `0` pass, `1` fail, `2` judge inconclusive, `3` skipped (missing engine or judge key).
 
-```json
-{"mcpServers": {"agentrig": {"command": "target/release/bonedry.exe", "args": ["mcp"]}}}
-```
+---
 
-A no-native fallback exists: `node npm/bin/bonedry.mjs` against the wasm artifact.
+## NVIDIA NIM & Critical Traps
 
-## What already exists — read this before authoring anything
+See [NIM_GUIDE.md](NIM_GUIDE.md) for the complete NIM configuration reference (`providers.yml`, canary selection, vision fallback, capacity retries, and `which_models.py`). Critical engine traps from `recipes/registry.yml`:
 
-`recipes/registry.yml` lists every recipe and the verified engine constraints.
-The short version:
-
-| Recipe | Type | Status |
-|---|---|---|
-| `biped/v1` | skinned humanoid, 5 clips | passing (1 armature, 1 skin) |
-| `quadruped/v1` | rigid quadruped, 5 clips | passing (0 armatures — prop only) |
-
-## Running a recipe through the whole gate
-
-```bash
-python verify/run_pipeline.py --manifest recipes/biped/v1/manifest.yml \
-  --outdir out/biped --report out/biped.verdict.json
-```
-
-Exit codes: `0` pass, `1` fail, `2` judge inconclusive, `3` skipped (no engine
-or no key). The chain is: strict eval → export every format → numpy structural
-gate → **Blender import** → vision judge.
-
-Verify the verifiers themselves:
-
-```bash
-python verify/test_glb_validate.py          # structural gate, good + 4 corruptions
-python verify/judge_vision.py --manifest recipes/biped/v1/manifest.yml \
-  --image out/biped/biped.contact.png --ask "Is this a human figure?"
-```
-
-## Adding a recipe
-
-1. Copy `recipes/<kind>/v<next>/`, rename the `.bd` and `manifest.yml`.
-2. Write the script; iterate with `target/release/bonedry.exe eval --strict
-   --deny-warnings -e '<one clip>'` until strict lint is clean **per clip**.
-   Lint failures are per-clip, so isolate the offending clip before editing.
-3. Fill in `expect`, `exports`, and judge questions in the manifest.
-4. Run the pipeline; every structural check and judge question must pass.
-
-## Engine facts that will bite you
-
-- `--strict` is not optional. `FLOOR_PENETRATION` kills the run; `FOOT_SLIDE`
-  and `LDLJ_JERK_SPIKE` become fatal under `--deny-warnings`.
-- `idle_breathe(amp=)` above 0.4 sinks a quadruped's front feet through the
-  floor. 1.0 and 0.6 both fail.
-- `hit_react` and `jump_arc` are biped operators. On `quadruped_rig` they fold
-  the legs through the ground at every strength, and `jump_arc` slides the feet
-  at 3.1 m/s.
-- `--out` paths are resolved against the **script's** directory, not the CWD.
-  Always pass absolute paths.
-- `quadruped_rig` exports a rigid node hierarchy (15 meshes, no skin, no
-  armature). `biped_rig` exports a real skinned rig. Choose based on what the
-  consumer needs, and do not assume one fits both.
-- Export extensions the addons advertise include `.glb`, `.godot.tscn`,
-  `.godot.glb`, `.unity.glb`, `.ue.glb`, `.ue.usda`, `.usda`, `.png`, plus
-  sidecars `.bonemap.tres` and `.ue_retarget_map.json`.
-- The vision judge is advisory, not authoritative. It reports `INCONCLUSIVE`
-  when its canary trips, and it has produced false negatives on motion that
-  Blender confirmed. Never let it be the only gate.
-
-## Known blocked: Unity import
-
-Unity 6 batchmode exits 198 with "No valid Unity Editor license found" and the
-entitlement server returns 404 for this account. So Unity import is a
-one-command start for the owner, not something an agent can run. Blender is the
-local import oracle of record.
+- `--strict --deny-warnings` is mandatory (`FLOOR_PENETRATION`, `FOOT_SLIDE`, `LDLJ_JERK_SPIKE`).
+- `--out` resolves relative to the **`.bd` script's directory**; always pass absolute paths.
+- `load("...")` in `.bd` resolves relative to the `.bd` script's directory (and preserve exact unique `mesh["name"]` per sculpted part for `glb_graft.py`).
+- `walk_cycle` / `run_cycle` require `skeleton() + bone(..., tag=) + bind_skin(mesh=...)` (tags have no name fallback); `quadruped_gait` looks up exact link names (`pelvis`, `spine`, `chest`, `neck`, `head`, `thigh_FL..shin_BR`).
+- Single-clip rigs (e.g. static castles) must **omit `state_machine()`** — zero-transition `state_machine` emits undeclared `SMTrans_0` in `.godot.tscn`.
+- **Unity import** remains blocked without an activated seat (batchmode exits `198`); Blender 4/5, Godot 4.4, and three.js are the automated import oracles.

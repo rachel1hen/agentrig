@@ -36,16 +36,47 @@ function _studioGradient() {
 }
 
 const params = new URLSearchParams(location.search);
+const bbox = new THREE.Box3();
 const size = new THREE.Vector3();
 const centre = new THREE.Vector3();
 const shots = [];
 
+// Pick the open candidate spot with maximum clearance to scene meshes so an
+// interior camera never ends up embedded inside a keep pillar or wall.
+function pickClearInteriorPoint(scene, candidates, fallback) {
+  const ray = new THREE.Raycaster();
+  const dirs = [
+    new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0),
+    new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1),
+    new THREE.Vector3(0, 1, 0),
+  ];
+  let best = fallback;
+  let bestClearance = -1;
+  for (const pt of candidates) {
+    const origin = new THREE.Vector3(...pt);
+    let minD = Infinity;
+    for (const d of dirs) {
+      ray.set(origin, d);
+      const hits = ray.intersectObject(scene, true);
+      if (hits.length > 0 && hits[0].distance < minD) minD = hits[0].distance;
+    }
+    if (minD > bestClearance) {
+      bestClearance = minD;
+      best = pt;
+    }
+  }
+  return best;
+}
+
 const loader = new GLTFLoader();
 loader.load(params.get('glb') || '/glb', (gltf) => {
   const scene = gltf.scene;
-  new THREE.Box3().setFromObject(scene).getSize(size);
-  new THREE.Box3().setFromObject(scene).getCenter(centre);
-  const radius = Math.max(size.x, size.y, size.z) / 2;
+  scene.updateMatrixWorld(true);
+  bbox.setFromObject(scene);
+  bbox.getSize(size);
+  bbox.getCenter(centre);
+  const radius = Math.max(size.x, size.y, size.z) / 2 || 1;
+  const yFloor = bbox.min.y;
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -71,40 +102,53 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
   // shot-to-shot comparison stays fair.
   scene.add(new THREE.AmbientLight(0xffffff, 0.35));
   const key = new THREE.DirectionalLight(0xffffff, 1.25);
-  key.position.set(radius * 1.4, radius * 2.0, radius * 1.2);
+  key.position.set(radius * 1.4, yFloor + size.y * 2.0, radius * 1.2);
   scene.add(key);
   const fill = new THREE.DirectionalLight(0xaaccff, 0.45);
-  fill.position.set(-radius, radius * 0.4, -radius * 0.6);
+  fill.position.set(-radius, yFloor + size.y * 0.6, -radius * 0.6);
   scene.add(fill);
   const rim = new THREE.DirectionalLight(0xffddaa, 0.35);
-  rim.position.set(0.0, -radius * 0.5, -radius * 1.6);
+  rim.position.set(0.0, yFloor + size.y * 0.3, -radius * 1.6);
   scene.add(rim);
 
-  const camera = new THREE.PerspectiveCamera(55, 640 / 420, 0.05, radius * 40);
+  const camera = new THREE.PerspectiveCamera(58, 640 / 420, 0.05, radius * 40);
 
   const v = (n, x, y, z, tx, ty, tz) => ({ name: n, pos: [x, y, z], target: [tx, ty, tz] });
-  const y0 = centre.y;
+  const eyeY = yFloor + Math.min(2.2, Math.max(0.6, size.y * 0.22));
+  const orbitY = yFloor + size.y * 0.58;
   const views = [];
   for (let i = 0; i < 8; i += 1) {
     const a = (i * Math.PI) / 4;
     views.push(v(`orbit_${i + 1}`,
-      centre.x + Math.cos(a) * radius * 2.4,
-      y0 + size.y * 0.45,
-      centre.z + Math.sin(a) * radius * 2.4,
-      centre.x, y0 + size.y * 0.2, centre.z));
+      centre.x + Math.cos(a) * radius * 2.35,
+      orbitY,
+      centre.z + Math.sin(a) * radius * 2.35,
+      centre.x, yFloor + size.y * 0.38, centre.z));
   }
   views.push(v('gate',
-    centre.x, y0 + size.y * 0.05, centre.z + radius * 1.35,
-    centre.x, y0 + size.y * 0.05, centre.z));
+    centre.x, eyeY, centre.z + radius * 1.35,
+    centre.x, eyeY, centre.z));
+  const courtPos = pickClearInteriorPoint(scene, [
+    [centre.x + radius * 0.35, eyeY, centre.z + radius * 0.35],
+    [centre.x - radius * 0.35, eyeY, centre.z + radius * 0.35],
+    [centre.x, eyeY, centre.z + radius * 0.45],
+  ], [centre.x + radius * 0.35, eyeY, centre.z + radius * 0.35]);
   views.push(v('courtyard',
-    centre.x + radius * 0.5, y0 + size.y * 0.08, centre.z + radius * 0.4,
-    centre.x + radius * 1.4, y0 + size.y * 0.05, centre.z + radius * 1.4));
+    courtPos[0], courtPos[1], courtPos[2],
+    centre.x, yFloor + size.y * 0.28, centre.z));
+  const hallPos = pickClearInteriorPoint(scene, [
+    [centre.x, eyeY, centre.z],
+    [centre.x + size.x * 0.15, eyeY, centre.z],
+    [centre.x - size.x * 0.15, eyeY, centre.z],
+    [centre.x, eyeY, centre.z + size.z * 0.15],
+    [centre.x, eyeY, centre.z - size.z * 0.15],
+  ], [centre.x, eyeY, centre.z]);
   views.push(v('great_hall',
-    centre.x, y0 + size.y * 0.12, centre.z,
-    centre.x + radius * 0.7, y0 + size.y * 0.10, centre.z + radius * 0.7));
+    hallPos[0], hallPos[1], hallPos[2],
+    hallPos[0] + radius * 0.6, eyeY + size.y * 0.05, hallPos[2] + radius * 0.6));
   views.push(v('keep_top',
-    centre.x + radius * 0.9, y0 + size.y * 1.25, centre.z + radius * 0.9,
-    centre.x, y0 + size.y * 0.3, centre.z));
+    centre.x + radius * 1.15, yFloor + size.y * 1.45, centre.z + radius * 1.15,
+    centre.x, yFloor + size.y * 0.35, centre.z));
 
   const tile = document.createElement('canvas');
   const COLS = 4, TW = 480, TH = 300;

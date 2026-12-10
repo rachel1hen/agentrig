@@ -25,21 +25,38 @@ import providers as prov  # noqa: E402
 
 
 def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(description="List and probe this account's text models.")
+    ap = argparse.ArgumentParser(description="List and probe this account's NIM models.")
     ap.add_argument("--providers", help="providers.yml override")
-    ap.add_argument("--role", default="text", choices=["text", "decider"])
+    ap.add_argument("--role", default="text", choices=["judge", "text", "decider"])
     ap.add_argument("--probe", type=int, default=6,
                     help="how many selected models to health-probe")
     args = ap.parse_args(argv)
 
     path = Path(args.providers) if args.providers else None
-    cfg = prov.load_providers(path).get(args.role) or {}
-    judges = prov.load_providers(path)["judge"]
-    keys = [p for p in judges if p.api_key_env]
-    if not keys:
+    loaded = prov.load_providers(path)
+    judges = loaded["judge"]
+    if args.role == "judge":
+        keys = [p for p in judges if p.api_key_env]
+        if not keys:
+            print("no judge provider carries an API key")
+            return 3
+        hub = keys[0]
+        listed = prov.nvidia_models(hub)
+        v_probe = prov.Provider(
+            id="nvidia_vision_probe", kind="openai", base_url=hub.base_url,
+            model="auto_nvidia", api_key_env=hub.api_key_env, config={},
+        )
+        cands = prov._vision_candidates(v_probe)
+        print(f"provider {hub.id}: {len(listed)} listed, {len(cands)} vision candidates:")
+        for m in cands[:12]:
+            print(f"  {m}")
+        return 0
+
+    cfg = loaded.get(args.role) or {}
+    hub = prov._text_hub(args.role, cfg, judges)
+    if hub is None:
         print("no provider carries an API key, so there is nothing to discover")
         return 3
-    hub = keys[0]
     print(f"provider {hub.id} at {hub.base_url}")
 
     try:

@@ -95,18 +95,47 @@ def expect_fail(path: Path, label: str, needle: str) -> bool:
     return True
 
 
+def write_static(name: str = "static.glb") -> Path:
+    """Copy the good fixture with skins and animations stripped -> static mesh."""
+    raw = bytearray(fixture.build())
+    mlen, _ = struct.unpack_from("<II", raw, 12)
+    doc = json.loads(bytes(raw[20:20 + mlen]))
+    doc.pop("skins", None)
+    doc.pop("animations", None)
+    for n in doc.get("nodes", []):
+        n.pop("skin", None)
+    bin_chunk = raw[20 + mlen:]
+    js = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    js += b" " * ((-len(js)) % 4)
+    total = 12 + 8 + len(js) + len(bin_chunk)
+    out = bytearray()
+    out.extend(struct.pack("<III", 0x46546C67, 2, total))
+    out.extend(struct.pack("<II", len(js), 0x4E4F534A))
+    out.extend(js)
+    out.extend(bin_chunk)
+    p = WORK / name
+    p.write_bytes(bytes(out))
+    return p
+
+
 def main() -> int:
     failures = 0
     good = write_good()
+    static = write_static()
 
     print("positive path:")
     if not expect_pass(good, "known-good rig"):
         failures += 1
-    # A file with no skins/animation must NOT pass the character-rig gate.
-    static = Path("C:/Users/shahm/AppData/Local/Temp/flange_probe.glb")
     print("negative path (fixture corruption):")
+    if not expect_fail(static, "static mesh (no skins/anims)", "not a rig"):
+        failures += 1
     if not expect_fail(
         patch_accessor(good, 3, lambda a: a * 0.0), "zeroed bone weights", "not summing to 1"
+    ):
+        failures += 1
+    if not expect_fail(
+        patch_accessor(good, 2, lambda a: np.full_like(a, 99)), "out-of-range JOINTS_0",
+        "JOINTS_0 index out of range",
     ):
         failures += 1
     if not expect_fail(

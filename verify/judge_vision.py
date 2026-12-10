@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
@@ -44,11 +45,17 @@ def load_api_key() -> str:
     key = os.environ.get("NVIDIA_API_KEY") or os.environ.get("NVAPI_KEY")
     if key:
         return key.strip()
-    for candidate in (
+    candidates: list[Path] = []
+    env_file = os.environ.get("AGENTRIG_ENV_FILE")
+    if env_file:
+        candidates.append(Path(env_file))
+    candidates += [
         Path(__file__).resolve().parents[2] / ".env",
+        Path.cwd() / ".env",
+        Path.home() / ".env",
         Path.home() / "crewai-nim-demo" / ".env",
-        Path("C:/Users/shahm/crewai-nim-demo/.env"),
-    ):
+    ]
+    for candidate in candidates:
         if candidate.exists():
             for line in candidate.read_text(encoding="utf-8", errors="ignore").splitlines():
                 m = re.match(r"\s*(?:export\s+)?NVIDIA_API_KEY\s*=\s*(.+?)\s*$", line)
@@ -100,14 +107,20 @@ def _format_instruction(want) -> str:
     return "Answer in two sentences."
 
 
+def _is_capacity(message: str) -> bool:
+    low = message.lower()
+    return any(tok in low for tok in ("overloaded", "max_wait_ms", "503", "429",
+                                      "rate limit", "too many requests", "capacity", "queue"))
+
+
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,
               want=None, timeout: int = TIMEOUT_S, endpoint: str = ENDPOINT,
-              extra_body: dict | None = None) -> str:
+              extra_body: dict | None = None, retries: int = 2) -> str:
     """Ask one constrained question of an image; return the model's raw answer.
 
     `endpoint` and `extra_body` let the same client serve a local llama-server
-    or Ollama, which take no `chat_template_kwargs`. Defaults keep the NVIDIA
-    path byte-identical.
+    or Ollama, which take no `chat_template_kwargs`. Retries transient 503/429
+    NIM capacity limits politely before failing.
     """
     import base64
 
@@ -128,14 +141,31 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
         temperature=0.1,
         max_tokens=200,
     )
-    resp = _curl_json(payload, api_key, timeout, endpoint)
-    if isinstance(resp, dict) and (resp.get("error") or resp.get("detail")):
-        raise JudgeError(json.dumps(resp.get("error") or resp.get("detail"))[:200])
+    resp: dict = {}
+    for attempt in range(retries + 1):
+        try:
+            resp = _curl_json(payload, api_key, timeout, endpoint)
+        except JudgeError as e:
+            if _is_capacity(str(e)) and attempt < retries:
+                time.sleep(min(20, 5 * (attempt + 1)))
+                continue
+            raise
+        if isinstance(resp, dict) and (resp.get("error") or resp.get("detail") or (
+            resp.get("code") is not None and not str(resp.get("code")).startswith("2")
+        )):
+            msg_err = json.dumps(
+                resp.get("error") or resp.get("detail") or resp.get("message") or resp
+            )[:220]
+            if _is_capacity(msg_err) and attempt < retries:
+                time.sleep(min(20, 5 * (attempt + 1)))
+                continue
+            raise JudgeError(msg_err)
+        break
     try:
         msg = resp["choices"][0]["message"]
     except (KeyError, IndexError) as e:
         raise JudgeError(f"unexpected response shape: {resp!r:.300}") from e
-    content = (msg.get("content") or "").strip()
+    content = (msg.get("content") or "").strip() or (msg.get("reasoning_content") or "").strip()
     if not content:
         # A reasoner model that ignored thinking:false. Report it loudly rather
         # than silently passing the check.
@@ -185,11 +215,12 @@ def answer_matches(got: str, want) -> tuple[bool, str]:
             return want_s == "no", "matched no-token"
         return False, "no polarity token in answer"
     if re.fullmatch(r"-?\d+", want_s):
-        m = _NUMBER.search(got_l)
+        cleaned = re.sub(r"\bf\d+\b", "", got_l)
+        m = _NUMBER.search(cleaned)
         if m:
             return m.group(0) == want_s, f"expected {want_s}, got {m.group(0)}"
         for word, digit in _NUMBER_WORDS.items():
-            if re.search(rf"\b{word}\b", got_l):
+            if re.search(rf"\b{word}\b", cleaned):
                 return digit == want_s, f"expected {want_s}, spelled {word!r}"
         return False, "expected a number, none in answer"
     return want_s in got_l, "substring match"
@@ -216,10 +247,18 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
     checks: list[dict] = []
 
     def run_one(q: dict) -> tuple[dict, bool]:
-        """Ask one question of each render until one answers."""
+        """Ask one question against the best matching view (or first reachable image)."""
         qid = q.get("id", q["q"][:40])
+        view_hint = str(q.get("view") or "").strip().lower()
+        ordered = (
+            [p for p in image_paths if view_hint in p.name.lower()] + image_paths
+            if view_hint else image_paths
+        )
+        # Preserve order without duplicates.
+        seen_imgs: set[Path] = set()
+        targets = [p for p in ordered if not (p in seen_imgs or seen_imgs.add(p))]
         last_err = None
-        for img in image_paths:
+        for img in targets:
             try:
                 got = ask_image(img, q["q"], api_key, model=model, want=q.get("want"),
                                 endpoint=endpoint, extra_body=extra_body)

@@ -54,9 +54,10 @@ def lessons_text(state: dict, limit: int = 40) -> str:
 def merge(state: dict, *, recipe: str | None = None, winner: str | None = None,
           winner_changes: list[str] | None = None, score=None,
           stage: str | None = None, new_lessons: list[str] | None = None,
-          castle: dict | None = None) -> dict:
+          castle: dict | None = None, bump_run: bool = True) -> dict:
     """Fold one run's results in, so the next run starts from a better skill."""
-    state["run"] = int(state.get("run", 0)) + 1
+    if bump_run:
+        state["run"] = int(state.get("run", 0)) + 1
     if stage:
         state["stage"] = stage
     if recipe and winner:
@@ -87,7 +88,38 @@ def merge(state: dict, *, recipe: str | None = None, winner: str | None = None,
     return state
 
 
+def render_summary(state: dict) -> str:
+    """Human-readable summary saved alongside state.yml on skill/auto."""
+    lines = [
+        "# AgentRig Skill Auto-Notebook",
+        "",
+        f"- **Run:** {state.get('run', 0)}",
+        f"- **Last stage:** {state.get('stage', 'start')}",
+        f"- **Castle attempts:** {state.get('castle', {}).get('attempts', 0)} "
+        f"(best score: {state.get('castle', {}).get('best_score', 0)}/100)",
+        "",
+        "## Proven Recipe Winners",
+    ]
+    for rid, info in sorted((state.get("recipes") or {}).items()):
+        lines.append(f"- `{rid}`: `{info.get('winner')}` (score `{info.get('score')}`)")
+    if not state.get("recipes"):
+        lines.append("- (none yet)")
+    lines += ["", "## Proven Sweep Axes"]
+    for ax in state.get("axes_proven") or []:
+        lines.append(f"- `{ax}`")
+    if not state.get("axes_proven"):
+        lines.append("- (none yet)")
+    lines += ["", "## Accumulated Lessons"]
+    for item in state.get("lessons") or []:
+        lines.append(f"- {item}")
+    if not state.get("lessons"):
+        lines.append("- (none yet)")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def save(path: Path, state: dict) -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(yaml.safe_dump(state, sort_keys=True, allow_unicode=True), encoding="utf-8")
+    (p.parent / "README.md").write_text(render_summary(state), encoding="utf-8")

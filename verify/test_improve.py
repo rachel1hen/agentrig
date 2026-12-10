@@ -73,7 +73,6 @@ idle = castle
   | lint(swept_collision=false)
 
 pack = pack_clips([idle])
-  | state_machine(name="CastleSM", entry="idle", transitions=[])
   | lint(swept_collision=false)
 """
 
@@ -93,8 +92,10 @@ def _echo_script(prompt: str) -> str:
 FAKE_ANSWERS = [
     ("flat rectangular mechanical plate", "no"),
     ("rigid mechanical component", "no"),
+    ("machine component", "no"),
     ("arms", "2"),
     ("legs", "4"),
+    ("distinct views or panels", "12"),
     ("frames", "8"),
 ]
 
@@ -311,11 +312,14 @@ def test_castle_stage(tmp: Path, port: int) -> None:
     attempt = workdir / "castle"
     assert (attempt / "castle.bd").exists(), "no castle script was written"
     assert (attempt / "manifest.yml").exists(), "no castle manifest was written"
+    assert result.get("gate", {}).get("status") == "PASS", result.get("gate")
     score, breakdown = castle.score(
         {"status": result.get("gate", {}).get("status"),
          "problems": result.get("gate", {}).get("problems"),
          "parts": (result.get("gate", {}).get("glb") or {}).get("meshes", 0)},
         result.get("godot") or {}, result.get("judge") or {})
+    assert breakdown.get("gate") == 20, breakdown
+    assert breakdown.get("detail", 0) > 0, breakdown
     assert score == result.get("score"), f"reported {result['score']}, recomputed {score}"
     assert 0 <= score <= 100, score
     if result.get("status") == "judged":
@@ -356,19 +360,22 @@ def test_unreachable_text_model_is_not_fatal(tmp: Path) -> None:
     provider = providers_mod.load_providers(yml)["judge"][0]
     model = providers_mod.TextModel(provider, "nvidia/listed-but-not-provisioned")
     try:
-        model.complete([{"role": "user", "content": "hi"}])
-    except providers_mod.ProviderError as e:
-        assert "unreachable" in str(e), str(e)
-    except Exception as e:  # noqa: BLE001 — any other type is the original bug
-        raise AssertionError(f"wrong exception escaped: {type(e).__name__}: {e}")
-    else:
-        raise AssertionError("a 404 body should have been an error")
-    dead.shutdown()
+        try:
+            model.complete([{"role": "user", "content": "hi"}], timeout=5, retries=0)
+        except providers_mod.ProviderError as e:
+            assert "unreachable" in str(e), str(e)
+        except Exception as e:  # noqa: BLE001 — any other type is the original bug
+            raise AssertionError(f"wrong exception escaped: {type(e).__name__}: {e}")
+        else:
+            raise AssertionError("a 404 body should have been an error")
 
-    script, why = rewrite_mod.propose("assembly()\n" * 8, {"rig": "rig_from_parts"},
-                                      [], model)
-    assert script is None, "an unreachable model must produce no script"
-    assert "unreachable" in why, why
+        script, why = rewrite_mod.propose("assembly()\n" * 8, {"rig": "rig_from_parts"},
+                                          [], model)
+        assert script is None, "an unreachable model must produce no script"
+        assert "unreachable" in why, why
+    finally:
+        dead.shutdown()
+        dead.server_close()
     print("  404 text model: ProviderError, propose declines, loop continues")
 
 
@@ -456,6 +463,9 @@ def _serve(handler_cls) -> tuple[HTTPServer, int]:
 def test_capacity_is_retried_not_rotated() -> None:
     """A 503 queue limit is the tier being full, so it costs seconds, not a round."""
     requests = {"n": 0}
+    sleeps: list[float] = []
+    orig_sleep = providers_mod.time.sleep
+    providers_mod.time.sleep = lambda secs: sleeps.append(secs)
 
     class BusyThenOk(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -470,18 +480,6 @@ def test_capacity_is_retried_not_rotated() -> None:
             self.end_headers()
             self.wfile.write(OVERLOAD_BODY if busy else OK_BODY)
 
-    srv, port = _serve(BusyThenOk)
-    model = providers_mod.TextModel(
-        providers_mod.Provider(id="busy", kind="openai",
-                               base_url=f"http://127.0.0.1:{port}/v1",
-                               model="some/model", extra_body={}),
-        "some/model")
-    out = model.complete([{"role": "user", "content": "hi"}], timeout=30)
-    srv.shutdown()
-    assert requests["n"] == 2, f"expected one retry, got {requests['n']} requests"
-    assert out == "ok", out
-    print("  capacity: one 503 retried in-process and the answer came back")
-
     class AlwaysBusy(BusyThenOk):
         def do_POST(self):  # noqa: N802 — http.server's interface
             requests["n"] += 1
@@ -491,24 +489,46 @@ def test_capacity_is_retried_not_rotated() -> None:
             self.end_headers()
             self.wfile.write(OVERLOAD_BODY)
 
-    srv2, port2 = _serve(AlwaysBusy)
-    model2 = providers_mod.TextModel(
-        providers_mod.Provider(id="always", kind="openai",
-                               base_url=f"http://127.0.0.1:{port2}/v1",
-                               model="some/model", extra_body={}),
-        "some/model")
-    before = requests["n"]
     try:
-        model2.complete([{"role": "user", "content": "hi"}], timeout=30)
-    except providers_mod.ProviderError as e:
-        assert "503" in str(e), str(e)
-    else:
-        raise AssertionError("a permanently full tier must raise")
+        srv, port = _serve(BusyThenOk)
+        try:
+            model = providers_mod.TextModel(
+                providers_mod.Provider(id="busy", kind="openai",
+                                       base_url=f"http://127.0.0.1:{port}/v1",
+                                       model="some/model", extra_body={}),
+                "some/model")
+            out = model.complete([{"role": "user", "content": "hi"}], timeout=30)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        assert requests["n"] == 2, f"expected one retry, got {requests['n']} requests"
+        assert sleeps == [20], f"expected 20s backoff, got {sleeps}"
+        assert out == "ok", out
+        print("  capacity: one 503 retried in-process and the answer came back")
+
+        sleeps.clear()
+        srv2, port2 = _serve(AlwaysBusy)
+        model2 = providers_mod.TextModel(
+            providers_mod.Provider(id="always", kind="openai",
+                                   base_url=f"http://127.0.0.1:{port2}/v1",
+                                   model="some/model", extra_body={}),
+            "some/model")
+        before = requests["n"]
+        try:
+            model2.complete([{"role": "user", "content": "hi"}], timeout=30)
+        except providers_mod.ProviderError as e:
+            assert "503" in str(e), str(e)
+        else:
+            raise AssertionError("a permanently full tier must raise")
+        finally:
+            srv2.shutdown()
+            srv2.server_close()
+        assert requests["n"] - before == 3, \
+            f"expected 1 initial + 2 retries, got {requests['n'] - before} requests"
+        assert sleeps == [20, 40], f"expected [20, 40]s backoff, got {sleeps}"
+        print("  capacity: three tries then a clean error, never a crash")
     finally:
-        srv2.shutdown()
-    assert requests["n"] - before == 3, \
-        f"expected 1 initial + 2 retries, got {requests['n'] - before} requests"
-    print("  capacity: three tries then a clean error, never a crash")
+        providers_mod.time.sleep = orig_sleep
 
 
 def test_rewrite_variants_are_written(tmp: Path) -> None:
@@ -593,7 +613,318 @@ def test_material_treatment_round_trips(tmp: Path) -> None:
           "BIN chunk preserved whole")
 
 
+def test_material_classes_preserve_metals(tmp: Path) -> None:
+    """Named armor/weapon meshes keep metal properties while leather/cloth stay matte."""
+    import glb_materials as gm
+
+    doc = {
+        "asset": {"version": "2.0"},
+        "meshes": [
+            {"name": "helmet_dome", "primitives": [{"attributes": {}, "material": 0, "mode": 4}]},
+            {"name": "helmet_crest", "primitives": [{"attributes": {}, "material": 1, "mode": 4}]},
+            {"name": "jerkin_torso", "primitives": [{"attributes": {}, "material": 2, "mode": 4}]},
+            {"name": "cloth_cape", "primitives": [{"attributes": {}, "material": 3, "mode": 4}]},
+        ],
+        "materials": [
+            {"name": "default_alloy", "pbrMetallicRoughness": {
+                "baseColorFactor": [0.42, 0.47, 0.55, 1.0], "metallicFactor": 0.35, "roughnessFactor": 0.45}},
+            {"name": "default_alloy", "pbrMetallicRoughness": {
+                "baseColorFactor": [0.95, 0.66, 0.16, 1.0], "metallicFactor": 0.35, "roughnessFactor": 0.45}},
+            {"name": "default_alloy", "pbrMetallicRoughness": {
+                "baseColorFactor": [0.32, 0.26, 0.20, 1.0], "metallicFactor": 0.35, "roughnessFactor": 0.45}},
+            {"name": "cape_mat", "pbrMetallicRoughness": {
+                "baseColorFactor": [0.80, 0.22, 0.16, 1.0], "metallicFactor": 0.02, "roughnessFactor": 0.82}},
+        ],
+        "buffers": [{"byteLength": 4}],
+    }
+    body = json.dumps(doc, separators=(",", ":")).encode()
+    body += b" " * ((4 - len(body) % 4) % 4)
+    binchunk = b"\x00\x00\x00\x00"
+    out = bytearray(b"glTF")
+    out += struct.pack("<II", 2, 12 + 8 + len(body) + 8 + len(binchunk))
+    out += struct.pack("<I", len(body)) + b"JSON" + body
+    out += struct.pack("<I", len(binchunk)) + b"BIN\x00" + binchunk
+    glb = tmp / "knight_mats.glb"
+    glb.write_bytes(bytes(out))
+
+    gm.treat(glb, "modern_flat")
+    mats = gm.read_glb(glb)[0]["materials"]
+    assert mats[0]["name"] == "helmet_dome_mat"
+    assert mats[0]["pbrMetallicRoughness"]["metallicFactor"] == 0.85, mats[0]
+    assert mats[1]["pbrMetallicRoughness"]["metallicFactor"] == 0.90, mats[1]
+    assert mats[2]["pbrMetallicRoughness"]["metallicFactor"] == 0.0, mats[2]
+    assert mats[2]["pbrMetallicRoughness"]["roughnessFactor"] == 0.76, mats[2]
+    assert mats[3]["pbrMetallicRoughness"]["metallicFactor"] == 0.0, mats[3]
+    assert mats[3]["pbrMetallicRoughness"]["roughnessFactor"] == 0.94, mats[3]
+    print("  material classes: steel 0.85, gold 0.90, leather 0.76, cloth 0.94")
+
+
+def test_llm_repair_on_rejected_script(tmp: Path) -> None:
+    """Rejected LLM script triggers _repair_llm without NameError and repairs cleanly."""
+    import yaml
+
+    state = {"calls": 0}
+    valid_script = (RECIPES[0] / "biped_pack.bd").read_text(encoding="utf-8")
+
+    class RepairJudge(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            text = " ".join(
+                c if isinstance(c, str) else " ".join(str(x.get("text", "")) for x in c or [])
+                for c in [m.get("content") for m in body.get("messages", [])]
+            )
+            if "reply with the word: ok" in text:
+                ans = "ok"
+            elif "Current pack script:" in text:
+                state["calls"] += 1
+                if state["calls"] == 1:
+                    # equip("helmet", ...) is guaranteed rejected by bonedry --strict.
+                    ans = valid_script.replace('equip("greatsword"', 'equip("helmet"')
+                else:
+                    ans = "// repaired\n" + valid_script
+            elif "Is this a flat rectangular mechanical plate" in text or "rigid mechanical component" in text:
+                ans = "no"
+            elif "How many arms" in text:
+                ans = "2"
+            elif "How many legs" in text:
+                ans = "2"
+            elif "frames" in text:
+                ans = "8"
+            elif "JSON only" in text:
+                ans = '{"keep": ["base"], "changes": ["keep cape_width=0.68"], "continue": false}'
+            else:
+                ans = "yes"
+            payload = json.dumps({"choices": [{"message": {"role": "assistant", "content": ans}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    srv, port = _serve(RepairJudge)
+    try:
+        yml = _fake_providers_yml(tmp / "repair_providers.yml", port)
+        res = run_improve.improve_recipe(
+            "biped/v2", tmp / "repair_run", rounds=1, max_variants=1,
+            verbose=False, providers_path=yml, judge_timeout=60)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    fixed = [v for v in res["variants"] if v["name"].endswith("_fix")]
+    assert fixed and fixed[0]["status"] == "judged", res["variants"]
+    assert state["calls"] >= 2, state
+    print("  llm repair: rejected rewrite repaired and judged cleanly")
+
+
+def test_skill_state_cycle_run_count(tmp: Path) -> None:
+    """Single cycle bumps run once even when merging multiple pack/castle records."""
+    import skill_state as ss
+
+    s = ss.load(tmp / "missing_state.yml")
+    s["run"] = int(s.get("run", 0)) + 1
+    s = ss.merge(s, recipe="biped/v2", winner="base", score=7, bump_run=False)
+    s = ss.merge(s, recipe="quadruped/v2", winner="base", score=7, bump_run=False)
+    s = ss.merge(s, stage="castle", new_lessons=["test lesson"],
+                 castle={"score": 50, "parts": ["21 meshes"], "lessons": ["test lesson"]},
+                 bump_run=False)
+    assert s["run"] == 1, s
+    sp = tmp / "skills" / "state.yml"
+    ss.save(sp, s)
+    assert (sp.parent / "README.md").exists(), "skill summary README not written"
+    print("  skill state: run counter increments once per cycle, summary written")
+
+
+def test_meshkit_and_glb_graft(tmp: Path) -> None:
+    """verify/meshkit generates valid UV+PBR GLBs and glb_graft restores textures post-export."""
+    import glb_graft
+    import glb_validate as gv
+    from meshkit import AssemblyBuilder, bake_material, box_beveled, extrude_poly, lathe, loft, write_glb
+
+    steel = bake_material("forged_steel", "steel_plate", size=64)
+    gold = bake_material("gilded_gold", "gold_trim", size=64)
+    asm = AssemblyBuilder("test_knight")
+    asm.add(box_beveled("chest", (0.28, 0.34, 0.42), bevel=0.02, material=steel))
+    asm.add(lathe("helm", [(0.12, 0.0), (0.14, 0.08), (0.04, 0.16)], material=steel, at=(0.0, 0.0, 1.5)))
+    asm.add(loft("arm_L", [{"pos": (0.0, 0.2, 1.3), "rx": 0.06, "ry": 0.06},
+                           {"pos": (0.0, 0.35, 1.1), "rx": 0.045, "ry": 0.045}], material=gold))
+    asm.add(extrude_poly("crest", [(-0.08, 0.0), (0.08, 0.0), (0.0, 0.08)], 0.02, bevel=0.004, material=gold))
+    src_glb = write_glb(asm, tmp / "src_knight.glb")
+
+    # Simulate a stripped BoneDry-style export carrying identical meshes + fake animation.
+    doc, bin_bytes, _ = glb_graft.load_glb(src_glb)
+    for m in doc["meshes"]:
+        for p in m["primitives"]:
+            p["attributes"].pop("TEXCOORD_0", None)
+            p["attributes"].pop("TANGENT", None)
+    for k in ("textures", "images", "samplers"):
+        doc.pop(k, None)
+    for m in doc["materials"]:
+        m.pop("normalTexture", None)
+        pbr = m.get("pbrMetallicRoughness") or {}
+        pbr.pop("baseColorTexture", None)
+        pbr.pop("metallicRoughnessTexture", None)
+    # Add minimal valid animation so glb_validate sees rig_mode='rigid' rather than 'static'.
+    t_bytes = struct.pack("<2f", 0.0, 1.0)
+    v_bytes = struct.pack("<6f", 0.0, 0.0, 0.0, 0.1, 0.0, 0.0)
+    bbuf = bytearray(bin_bytes)
+    while len(bbuf) % 4:
+        bbuf.extend(b"\x00")
+    t_off = len(bbuf)
+    bbuf.extend(t_bytes)
+    v_off = len(bbuf)
+    bbuf.extend(v_bytes)
+    t_bv = len(doc["bufferViews"])
+    doc["bufferViews"].append({"buffer": 0, "byteOffset": t_off, "byteLength": len(t_bytes)})
+    v_bv = len(doc["bufferViews"])
+    doc["bufferViews"].append({"buffer": 0, "byteOffset": v_off, "byteLength": len(v_bytes)})
+    t_acc = len(doc["accessors"])
+    doc["accessors"].append({"bufferView": t_bv, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0.0], "max": [1.0]})
+    v_acc = len(doc["accessors"])
+    doc["accessors"].append({"bufferView": v_bv, "componentType": 5126, "count": 2, "type": "VEC3"})
+    doc["buffers"] = [{"byteLength": len(bbuf)}]
+    doc["animations"] = [{
+        "name": "idle",
+        "samplers": [{"input": t_acc, "output": v_acc}],
+        "channels": [{"sampler": 0, "target": {"node": 1, "path": "translation"}}],
+    }]
+    stripped_glb = tmp / "stripped.glb"
+    glb_graft._write_glb_chunks(stripped_glb, doc, bbuf, [])
+
+    summary = glb_graft.graft_glb(src_glb, stripped_glb)
+    assert summary["grafted_meshes"] == 4, summary
+    assert summary["textures"] == 6, summary  # 2 materials x (albedo, mr, normal)
+    probs, val = gv.validate(stripped_glb)
+    assert not probs, probs
+    assert val.get("textured_prims") == 4, val
+    print("  meshkit + glb_graft: sculpted 4 parts, 6 PBR textures restored cleanly")
+
+
+def test_judge_vision_capacity_retry(tmp: Path) -> None:
+    """judge_vision retries transient 503 capacity errors and falls back to reasoning_content."""
+    import judge_vision as jv
+
+    state = {"n": 0}
+
+    class VisionBusy(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):  # noqa: N802
+            _ = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            state["n"] += 1
+            if state["n"] == 1:
+                body = json.dumps({"status": 503, "detail": "queue max_wait_ms limit reached"}).encode()
+                self.send_response(503)
+            else:
+                body = json.dumps({"choices": [{"message": {"role": "assistant", "content": "", "reasoning_content": "yes"}}]}).encode()
+                self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    img = tmp / "shot.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    srv, port = _serve(VisionBusy)
+    orig_sleep = jv.time.sleep
+    sleeps: list[float] = []
+    jv.time.sleep = lambda s: sleeps.append(s)
+    try:
+        ans = jv.ask_image(img, "ok?", "k", model="m", want="yes",
+                           endpoint=f"http://127.0.0.1:{port}/v1/chat/completions")
+    finally:
+        jv.time.sleep = orig_sleep
+        srv.shutdown()
+        srv.server_close()
+    assert state["n"] == 2 and sleeps == [5], (state, sleeps)
+    assert ans == "yes", ans
+    print("  judge_vision: 503 retried once and reasoning_content honored")
+
+
+def test_providers_vision_auto_and_extra_body_isolation(tmp: Path) -> None:
+    """auto_nvidia discovers live VLM fallback; chat_template_kwargs stays Nemotron-only."""
+    import yaml
+
+    recorded: list[dict] = []
+
+    class AutoProvider(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):  # noqa: N802
+            payload = json.dumps({"data": [
+                {"id": "nvidia/nemotron-4-340b-reward"},
+                {"id": "nvidia/nemotron-parse"},
+                {"id": "qwen/qwen2.5-vl-72b-instruct"},
+                {"id": "stepfun-ai/step-5-preview"},
+            ]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self):  # noqa: N802
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            recorded.append(req)
+            m = req.get("model", "")
+            if m == "nvidia/missing-primary-vl":
+                body = b"404 not found"
+                self.send_response(404)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            ans = "no" if "plate" in str(req) else "ok"
+            body = json.dumps({"choices": [{"message": {"role": "assistant", "content": ans}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv, port = _serve(AutoProvider)
+    try:
+        yml = tmp / "auto_providers.yml"
+        yml.write_text(yaml.safe_dump({
+            "version": 1,
+            "judge": [
+                {"id": "primary", "kind": "openai", "base_url": f"http://127.0.0.1:{port}/v1",
+                 "model": "nvidia/missing-primary-vl", "extra_body": {"chat_template_kwargs": {"thinking": False}}},
+                {"id": "auto_nim", "kind": "openai", "base_url": f"http://127.0.0.1:{port}/v1",
+                 "model": "auto_nvidia", "prefer": ["qwen/qwen2.5-vl-72b-instruct"],
+                 "extra_body": {"chat_template_kwargs": {"thinking": False}}},
+            ],
+            "text": {"patterns": ["step", "nemotron"], "discover": True},
+        }), encoding="utf-8")
+        img = tmp / "p.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+        chosen, probes = providers_mod.choose_judge(
+            {"judge_canary": {"q": "Is this a plate?", "want": "no"}}, img, providers_path=yml)
+        assert chosen is not None and chosen.model == "qwen/qwen2.5-vl-72b-instruct", (chosen, probes)
+        models = providers_mod.text_models("text", yml)
+        ids = [m.model for m in models]
+        assert "nvidia/nemotron-4-340b-reward" not in ids and "nvidia/nemotron-parse" not in ids, ids
+        assert "stepfun-ai/step-5-preview" in ids, ids
+        out = models[0].complete([{"role": "user", "content": "emit"}])
+        assert out == "ok", out
+        step_calls = [r for r in recorded if r.get("model") == "stepfun-ai/step-5-preview"]
+        assert step_calls and "chat_template_kwargs" not in step_calls[-1], step_calls[-1]
+        assert step_calls[-1]["max_tokens"] == 4096, step_calls[-1]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    print("  providers: auto_nvidia VLM fallback, reward/parse filtered, extra_body isolated")
+
+
 def main() -> int:
+    os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -617,6 +948,18 @@ def main() -> int:
              test_rewrite_variants_are_written, (tmp,)),
             ("material treatment round-trips",
              test_material_treatment_round_trips, (tmp,)),
+            ("material classes preserve metals",
+             test_material_classes_preserve_metals, (tmp,)),
+            ("llm repair on rejected script",
+             test_llm_repair_on_rejected_script, (tmp,)),
+            ("skill state cycle run count",
+             test_skill_state_cycle_run_count, (tmp,)),
+            ("meshkit and glb_graft round-trip",
+             test_meshkit_and_glb_graft, (tmp,)),
+            ("judge vision capacity retry",
+             test_judge_vision_capacity_retry, (tmp,)),
+            ("providers auto_nvidia vision fallback and filter isolation",
+             test_providers_vision_auto_and_extra_body_isolation, (tmp,)),
         ]:
             try:
                 fn(*args)
@@ -627,6 +970,7 @@ def main() -> int:
                 print(f"ERROR {name}: {type(e).__name__}: {e}")
                 failures += 1
     server.shutdown()
+    server.server_close()
     print(f"\n{'FAILURE' if failures else 'PASS'}: {failures} failing check(s)")
     return 1 if failures else 0
 

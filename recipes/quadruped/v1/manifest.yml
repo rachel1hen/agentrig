@@ -23,7 +23,7 @@ state_machine: QuadrupedSM
 # Structural facts, checked by verify/glb_validate.py against the .glb export.
 expect:
   clips_count: 5
-  animations_min: 1
+  animations_min: 5
   # This engine exports `quadruped_rig` as a RIGID node hierarchy — 15
   # parented meshes with animation on node transforms, and zero skins and zero
   # armatures. That is valid glTF and animates correctly, but it carries no

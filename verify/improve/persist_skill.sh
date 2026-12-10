@@ -11,32 +11,48 @@
 set -euo pipefail
 
 BRANCH="${AGENTRIG_SKILL_BRANCH:-skill/auto}"
-STATE="${2:?usage: persist_skill.sh load|commit [message]}"
-# The token is injected into the remote URL and never echoed; Actions masks it in
-# logs and the `set -x` path below is deliberately avoided.
+ARG2="${2:-}"
+STATE="${ARG2:-skills/state.yml}"
+# Actions masks GITHUB_TOKEN in logs; actions/checkout configures auth for pushes
+# when the job carries `contents: write`. Avoid `set -x` here.
 git config user.name "agentrig-skill-bot"
 git config user.email "agentrig-skill-bot@users.noreply.github.com"
 git config advice.detachedHead false
 
 load() {
-  git fetch --quiet origin "$BRANCH" "$(git symbolic-ref --short HEAD)" || true
+  local base_ref
+  base_ref="$(git rev-parse HEAD)"
+  git fetch --quiet origin "$BRANCH" || true
   if git rev-parse --verify --quiet "refs/remotes/origin/$BRANCH" >/dev/null; then
-    git checkout --quiet "$BRANCH"
-    git merge --quiet --no-edit "origin/$(git symbolic-ref --short HEAD)" \
-      || echo "note: skill branch did not fast-forward to this commit; using it as-is"
+    git checkout --quiet -B "$BRANCH" "refs/remotes/origin/$BRANCH"
+    # Sync code/recipes from the triggering commit while keeping accumulated skills/ state.
+    if ! git merge --quiet --no-edit "$base_ref" >/dev/null 2>&1; then
+      git merge --abort >/dev/null 2>&1 || true
+      git checkout --quiet "$base_ref" -- .
+      git checkout --quiet HEAD -- skills/ 2>/dev/null || true
+    fi
     echo "skill state loaded from $BRANCH"
   else
-    echo "no $BRANCH yet; starting the skill branch from HEAD"
+    git checkout --quiet -B "$BRANCH" "$base_ref"
+    echo "no $BRANCH yet; initialized skill branch from $base_ref"
   fi
   if [ -f skills/state.yml ]; then
-    cp skills/state.yml "$STATE"
+    local src_abs dst_abs
+    src_abs="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' skills/state.yml)"
+    dst_abs="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$STATE")"
+    if [ "$src_abs" != "$dst_abs" ]; then
+      mkdir -p "$(dirname "$STATE")"
+      cp skills/state.yml "$STATE"
+    fi
   else
-    return 1
+    echo "no skills/state.yml yet; starting fresh state"
+    mkdir -p "$(dirname "$STATE")"
   fi
 }
 
 commit() {
-  local message="${1:-skill: checkpoint}"
+  local message="${ARG2:-skill: checkpoint}"
+  git checkout --quiet -B "$BRANCH" >/dev/null 2>&1 || true
   mkdir -p skills
   git add -A skills/ >/dev/null
   if git diff --cached --quiet; then

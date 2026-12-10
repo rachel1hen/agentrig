@@ -80,14 +80,14 @@ will decide whether to promote it. Ranking, best first:
 Write two sentences: which variant won and the single biggest reason. No
 preamble, no hedging, no restating the table."""
     try:
-        return model.complete([{"role": "user", "content": prompt}], max_tokens=400).strip()
+        return model.complete([{"role": "user", "content": prompt}], max_tokens=900).strip()
     except ProviderError as e:
         return f"(decider unreachable: {e})"
 
 
 def _run(prompt: str, model: TextModel) -> dict:
     try:
-        raw = model.complete([{"role": "user", "content": prompt}], max_tokens=800)
+        raw = model.complete([{"role": "user", "content": prompt}], max_tokens=1600)
     except ProviderError as e:
         return _fallback(f"decider unreachable: {e}")
     data = _as_json(raw)

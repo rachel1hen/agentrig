@@ -1,0 +1,177 @@
+// Render bone-free 3D PBR turnaround + pose views for any AgentRig `.glb` export.
+//
+//   node verify/web/render_shots.mjs --file out/biped.glb --outdir out/renders \
+//       --json out/renders/index.json [--mode auto|character|castle]
+//
+// Captures frames via Playwright compositor screenshots (no WebGL `ReadPixels` /
+// `toDataURL`) and stitches the contact sheet on a plain 2D HTML canvas.
+//
+// Exit codes: 0 captured, 1 failed, 3 blocked (no Playwright/Chromium).
+
+import { mkdir, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve, basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+import { vendor, serve, launchBrowser } from './harness.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+function parseArgs(argv) {
+  const out = { mode: 'auto' };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--help' || a === '-h') out.help = true;
+    else if (a === '--file') out.file = argv[++i];
+    else if (a === '--outdir') out.outdir = argv[++i];
+    else if (a === '--json') out.json = argv[++i];
+    else if (a === '--mode') out.mode = argv[++i];
+    else if (a === '--timeout') out.timeout = Number(argv[++i]) * 1000;
+  }
+  return out;
+}
+
+async function stitchSheet(browser, shotEntries) {
+  const page = await browser.newPage();
+  const dataUrl = await page.evaluate(async (items) => {
+    const COLS = 4, TW = 480, TH = 360;
+    const canvas = document.createElement('canvas');
+    canvas.width = COLS * TW;
+    canvas.height = Math.ceil(items.length / COLS) * TH;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#0d1118';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const img = await new Promise((res, rej) => {
+        const el = new Image();
+        el.onload = () => res(el);
+        el.onerror = rej;
+        el.src = `data:image/png;base64,${item.b64}`;
+      });
+      const col = i % COLS;
+      const row = Math.floor(i / COLS);
+      ctx.drawImage(img, col * TW, row * TH, TW, TH - 24);
+      ctx.fillStyle = '#0d1118';
+      ctx.fillRect(col * TW, row * TH + TH - 24, TW, 24);
+      ctx.fillStyle = '#cfd8e8';
+      ctx.font = 'bold 14px monospace';
+      const label = `${i + 1} ${item.name}${item.clip ? ' [' + item.clip + ']' : ''}`;
+      ctx.fillText(label, col * TW + 10, row * TH + TH - 7);
+    }
+    return canvas.toDataURL('image/png');
+  }, shotEntries);
+  await page.close();
+  return Buffer.from(dataUrl.split(',')[1], 'base64');
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
+    console.log('usage: node render_shots.mjs --file <glb> [--outdir dir] [--json out.json] [--mode auto|character|castle]');
+    return 0;
+  }
+  if (!args.file) { console.error('FAIL: --file is required'); return 1; }
+  const glbPath = resolve(args.file);
+  if (!existsSync(glbPath)) { console.error(`FAIL: no such file ${glbPath}`); return 1; }
+
+  if (args.mode === 'castle') {
+    const fwd = [join(HERE, 'castle_shots.mjs'), '--file', glbPath];
+    if (args.outdir) fwd.push('--outdir', args.outdir);
+    if (args.json) fwd.push('--json', args.json);
+    const res = spawnSync(process.execPath, fwd, { stdio: 'inherit' });
+    return res.status ?? 1;
+  }
+
+  const outdir = resolve(args.outdir || 'renders');
+  await mkdir(join(outdir, 'shots'), { recursive: true });
+
+  let browser;
+  try {
+    browser = await launchBrowser();
+  } catch (e) {
+    const msg = e && e.message ? e.message.split('\n')[0] : String(e);
+    console.log(`BLOCKED: cannot launch Chromium (${msg}). Run \`npx playwright install chromium\` first.`);
+    return 3;
+  }
+
+  try {
+    await vendor(HERE);
+    const server = await serve(HERE, glbPath);
+    const page = await browser.newPage();
+    await page.setViewportSize({ width: 480, height: 360 });
+    page.on('console', (m) => { if (m.type() === 'error') console.error(`[page:error] ${m.text()}`); });
+    page.on('pageerror', (e) => console.error(`[pageerror] ${e.message}`));
+    const url = `http://127.0.0.1:${server.address().port}/shots.html?glb=/glb`;
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+
+    const timeout = args.timeout || 180000;
+    const ready = await page.waitForFunction(
+      () => window.__STUDIO__ && window.__STUDIO__.ready === true, null, { timeout }
+    ).then(() => true).catch((e) => ({ ok: false, error: `page timed out: ${e.message}` }));
+
+    if (ready !== true) {
+      await server.close();
+      console.error(`FAIL: beauty shots failed (${ready.error})`);
+      return 1;
+    }
+
+    const meta = await page.evaluate(() => ({
+      ok: window.__STUDIO__.ok,
+      error: window.__STUDIO__.error,
+      views: window.__STUDIO__.views,
+      clips: window.__STUDIO__.clips,
+      size: window.__STUDIO__.size,
+    }));
+    if (!meta || meta.ok !== true) {
+      await server.close();
+      console.error(`FAIL: beauty shots failed (${(meta && meta.error) || 'unknown'})`);
+      return 1;
+    }
+
+    // Warm up shader compilation + texture uploads across two compositor frames.
+    await page.evaluate(() => window.__STUDIO__.render(0));
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 250)));
+
+    const shotEntries = [];
+    for (let i = 0; i < meta.views.length; i++) {
+      const v = meta.views[i];
+      await page.evaluate((idx) => {
+        window.__STUDIO__.render(idx);
+      }, i);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const shotPath = join(outdir, 'shots', `${v.name}.png`);
+      const buf = await page.screenshot({ path: shotPath });
+      shotEntries.push({ name: v.name, clip: v.clip, b64: buf.toString('base64') });
+    }
+    await server.close();
+    await page.close();
+
+    const sheetPath = join(outdir, 'beauty.contact.png');
+    await writeFile(sheetPath, await stitchSheet(browser, shotEntries));
+
+    const index = {
+      file: basename(glbPath),
+      ok: true,
+      mode: 'character',
+      views: meta.views.map((v) => v.name),
+      clips: meta.clips,
+      size_m: meta.size,
+      contact_sheet: sheetPath,
+    };
+    console.log(`3D beauty renders: ${meta.views.length} views + beauty.contact.png (${basename(glbPath)})`);
+    if (args.json) {
+      await mkdir(resolve(args.json, '..'), { recursive: true });
+      await writeFile(resolve(args.json), `${JSON.stringify(index, null, 2)}\n`, 'utf8');
+    }
+    return 0;
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+const code = await main();
+process.exit(code);
