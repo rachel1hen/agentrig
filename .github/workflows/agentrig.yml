@@ -388,6 +388,41 @@ jobs:
           done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
           exit $rc
 
+  # ------------------------------------------------------- docker image
+  # Everything the verification lanes install by hand, in one layer. Published
+  # on any change to the Dockerfile or this job, and reused by every job that
+  # would otherwise spend its first minutes installing browsers and DCC apps.
+  docker-publish:
+    name: publish verification image
+    runs-on: ubuntu-latest
+    # Anything but the cron: a PR must prove the image still builds before it is
+    # merged, and `head_commit` does not exist on pull_request events, so gating
+    # on it silently skipped every PR.
+    if: github.event_name != 'schedule'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .github/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/rachel1hen/agentrig-ci:${{ github.sha }}
+            ghcr.io/rachel1hen/agentrig-ci:pr-${{ github.event.pull_request.number || github.run_id }}
+            ${{ github.event_name == 'push' && 'ghcr.io/rachel1hen/agentrig-ci:latest' || '' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   # ------------------------------------------------------- improve loop (CI)
   # Variant sweep for the two v2 packs: generate → strict eval → render → judge
   # → rank → publish. Never blocking, never writing to git; the artifact is the
@@ -514,6 +549,40 @@ jobs:
         with:
           name: agentrig-improve
           path: improve-out/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # The README shows what this repo makes, and a 3D pack is not a 2D hero
+      # image. Generate the real thing here on the runner — export, apply the
+      # material treatment, capture labelled views — and commit it locally from
+      # the artifact, so no laptop turns a fan over it.
+      - name: Render pack assets for the README
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          set -uo pipefail
+          mkdir -p pack-assets
+          for rid in biped/v2 quadruped/v2; do
+            kind="${rid%%/*}"
+            dir="pack-assets/${kind}"
+            mkdir -p "$dir"
+            python verify/run_pipeline.py --manifest "recipes/${rid}/manifest.yml" \
+              --outdir "$dir/out" --no-judge || echo "export failed for $rid"
+            glb="$dir/out/${kind}.glb"
+            [ -s "$glb" ] || { echo "no export for $rid"; continue; }
+            cp "$glb" "$dir/${kind}_v2.glb"
+            node verify/web/castle_shots.mjs --file "$glb" --outdir "$dir/views" \
+              --json "$dir/views.json" || echo "views failed for $rid"
+            cp "$dir/out/${kind}.contact.png" "$dir/contact.png" 2>/dev/null || true
+          done
+          find pack-assets -type f | sort
+
+      - name: Upload pack assets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentrig-pack-assets
+          path: pack-assets/
           if-no-files-found: ignore
           retention-days: 30
 

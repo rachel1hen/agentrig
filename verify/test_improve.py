@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import sys
 import tempfile
 import threading
@@ -24,6 +25,7 @@ sys.path.insert(0, str(ROOT / "verify"))
 sys.path.insert(0, str(ROOT / "verify" / "improve"))
 
 import castle  # noqa: E402
+import glb_materials  # noqa: E402
 import providers as providers_mod  # noqa: E402
 import rewrite as rewrite_mod  # noqa: E402
 import run_improve  # noqa: E402
@@ -532,6 +534,65 @@ def test_rewrite_variants_are_written(tmp: Path) -> None:
     print("  rewrite variant written verbatim, grid expansion skipped")
 
 
+def _minimal_glb(path: Path, metallic: float = 0.35) -> None:
+    """A glb with one material and a one-byte BIN chunk."""
+    import struct as _s
+
+    doc = {
+        "asset": {"version": "2.0"},
+        "meshes": [{"primitives": [{"attributes": {}, "mode": 4}]}],
+        "materials": [{
+            "name": "default_alloy",
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [0.8, 0.6, 0.5, 1.0],
+                "metallicFactor": metallic,
+                "roughnessFactor": 0.45,
+            },
+        }],
+        "buffers": [{"byteLength": 4}],
+    }
+    body = json.dumps(doc, separators=(",", ":")).encode()
+    body += b" " * ((4 - len(body) % 4) % 4)
+    binchunk = b"\x00\x00\x00\x00"
+    out = bytearray()
+    out += b"glTF"
+    out += _s.pack("<II", 2, 12 + 8 + len(body) + 8 + len(binchunk))
+    out += _s.pack("<I", len(body)) + b"JSON" + body
+    out += _s.pack("<I", len(binchunk)) + b"BIN\x00" + binchunk
+    path.write_bytes(bytes(out))
+
+
+def test_material_treatment_round_trips(tmp: Path) -> None:
+    """The engine writes color= only, so our look has to be applied after it."""
+    import glb_materials as gm
+
+    glb = tmp / "pack.glb"
+    _minimal_glb(glb)
+    before_bytes = glb.read_bytes()
+    json_len_old = struct.unpack("<I", before_bytes[12:16])[0]
+    before = gm.read_glb(glb)[0]["materials"][0]["pbrMetallicRoughness"]
+    summary = gm.treat(glb, "modern_flat")
+    after = gm.read_glb(glb)[0]["materials"][0]["pbrMetallicRoughness"]
+    assert before["metallicFactor"] == 0.35, before
+    assert after["metallicFactor"] == 0.0, after
+    assert after["roughnessFactor"] == 0.92, after
+    assert after["baseColorFactor"][:3] != before["baseColorFactor"][:3], "palette untouched"
+    assert summary["materials"] == 1 and summary["recoloured"] == 1, summary
+    doc = gm.read_glb(glb)[0]
+    assert len(doc["meshes"]) == 1 and len(doc["buffers"]) == 1, "structure changed"
+    # The BIN chunk must survive whole — header included. An earlier version of
+    # write_glb spliced only its data, which read fine as JSON and produced
+    # "chunk of 3193375293 bytes overruns file" the moment anything imported it.
+    after = glb.read_bytes()
+    original_bin = before_bytes[20 + json_len_old:]      # BIN chunk, whole
+    json_len_new = struct.unpack("<I", after[12:16])[0]
+    assert after.count(b"BIN\x00") == 1, "BIN chunk header lost"
+    assert after[20 + json_len_new:] == original_bin, "BIN chunk changed"
+    assert struct.unpack("<I", after[8:12])[0] == len(after), "container length wrong"
+    print("  material treatment: metallic 0.35 -> 0.0, roughness 0.92, "
+          "BIN chunk preserved whole")
+
+
 def main() -> int:
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
     port = server.server_address[1]
@@ -554,6 +615,8 @@ def main() -> int:
              test_capacity_is_retried_not_rotated, ()),
             ("rewrite variants are written",
              test_rewrite_variants_are_written, (tmp,)),
+            ("material treatment round-trips",
+             test_material_treatment_round_trips, (tmp,)),
         ]:
             try:
                 fn(*args)
