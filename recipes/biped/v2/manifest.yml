@@ -24,7 +24,7 @@ state_machine: HumanoidSM
 # Structural facts, checked by verify/glb_validate.py against the .glb export.
 expect:
   clips_count: 5
-  animations_min: 1
+  animations_min: 5
   # bind_skin() binds the authored parts to the tagged skeleton, so this
   # export must carry real skinning, like biped/v1's.
   rig_mode: skinned

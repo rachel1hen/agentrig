@@ -50,6 +50,10 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: native-${{ matrix.target }}
+
       # Default features already include the godot / unity / ue / spine / usd
       # export addons, so a plain -p bonedry-cli build carries every format the
       # recipe manifests request.
@@ -81,6 +85,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -209,32 +216,22 @@ jobs:
   blender-import:
     name: Blender 4/5 import
     runs-on: ubuntu-latest
-    needs: [native]
-    env:
-      # The tarball build is not on PATH; the oracle honours this.
-      BONEDRY_BLENDER: blender-4.5.5-linux-x64/blender
+    needs: [native, docker-publish]
+    if: always() && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Install Blender
-        # The official tarball, not apt. Debian's Blender ships its own bundled
-        # Python whose site-packages has no numpy, so its glTF addon raises
-        # "ModuleNotFoundError: No module named 'numpy'" and every import fails
-        # for a reason unrelated to the export. `python3-numpy` does not fix it
-        # because Blender never looks in the system site-packages. The official
-        # build bundles numpy.
+      - name: Verify container Blender + Python deps
         run: |
-          set -euo pipefail
-          URL="https://download.blender.org/release/Blender4.5/blender-4.5.5-linux-x64.tar.xz"
-          curl -sSL -o blender.tar.xz "$URL"
-          tar -xf blender.tar.xz
-          ./blender-4.5.5-linux-x64/blender --version
-          ./blender-4.5.5-linux-x64/blender -b --factory-startup \
-            --python-expr "import numpy; print('blender numpy', numpy.__version__)"
-      - name: Install verifier dependencies
-        run: python -m pip install --quiet numpy pyyaml
+          "$BONEDRY_BLENDER" --version
+          python3 -c "import numpy, yaml; print('numpy', numpy.__version__, 'yaml', yaml.__version__)"
       - name: Download native linux binary
         uses: actions/download-artifact@v4
         with:
@@ -250,18 +247,29 @@ jobs:
           set -euo pipefail
           while IFS= read -r m; do
             dir="out/$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
-            glb_stem="$(python -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
-            python verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge
-            python verify/run_local_import.py --glb "$dir/${glb_stem}.glb" --json "$dir/import.json"
+            glb_stem="$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
+            python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge
+            python3 verify/run_local_import.py --glb "$dir/${glb_stem}.glb" --json "$dir/import.json"
           done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
 
   # -------------------------------------------------------- godot import
   godot-import:
     name: Godot 4 import
     runs-on: ubuntu-latest
-    needs: [native]
+    needs: [native, docker-publish]
+    if: always() && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify container Godot
+        run: '"$AGENTRIG_GODOT" --headless --version'
       - name: Download native linux binary
         uses: actions/download-artifact@v4
         with:
@@ -271,25 +279,17 @@ jobs:
           mkdir -p target/release
           cp dist/bonedry target/release/bonedry
           chmod +x target/release/bonedry
-      - name: Export recipes for Godot
+      - name: Export each recipe into an isolated Godot project and import
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p godot-project/assets
-          for b in recipes/*/*/*.bd; do
-            # Version-aware stems: biped/v1 and biped/v2 both ship
-            # biped_pack.bd, so a basename stem would silently overwrite
-            # one export with the other.
-            stem="$(echo "$b" | sed 's#recipes/##;s#\.bd$##;s#/#_#g')"
-            ./target/release/bonedry eval --strict --deny-warnings "$b" \
-              --out "godot-project/assets/${stem}.godot.tscn"
-          done
-          ls -l godot-project/assets/
-      - name: Minimal Godot project
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > godot-project/project.godot <<'EOF'
+          for m in $(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort); do
+            stem="$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
+            kind="${stem%%_*}"
+            bd="$(dirname "$m")/$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('script','pack.bd'))" "$m")"
+            proj="$(pwd)/godot-project/${stem}"
+            mkdir -p "$proj"
+            cat > "$proj/project.godot" <<'EOF'
           config_version=5
 
           [application]
@@ -298,62 +298,47 @@ jobs:
           [rendering]
           renderer/rendering_method="gl_compatibility"
           EOF
-      - name: Install Godot 4 headless
-        run: |
-          set -euo pipefail
-          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/4.4-stable/Godot_v4.4-stable_linux.x86_64.zip"
-          unzip -q godot.zip
-          ./Godot_v4.4-stable_linux.x86_64 --headless --version
-      - name: Import every scene and fail on ERROR lines
-        shell: bash
-        run: |
-          set -uo pipefail
-          LOG=godot-import.log
-          ./Godot_v4.4-stable_linux.x86_64 --headless --path godot-project \
-              --import --quit-after 200 > "$LOG" 2>&1
-          echo "godot exit: $?"
-          # Godot exits 0 even when an import fails, so the log is the verdict.
-          # But --headless --import always emits progress-dialog noise
-          # ("Do not use progress dialog (task) while flushing the message
-          # queue" and repeated "Condition !tasks.has(p_task) is true") that is
-          # not an import failure. Matching a bare "ERROR" fails every run.
-          NOISE='editor/progress_dialog.cpp'
-          REAL=$(grep -nE "Failed to load|Parse Error|Cannot open|Failed to import|error opening" "$LOG" || true)
-          if [ -n "$REAL" ]; then
-            echo "::error::Godot import failed"
-            echo "$REAL"
-            tail -60 "$LOG"
-            exit 1
-          fi
-          echo "no import errors in godot log (progress-dialog noise ignored)"
-          grep -c "godot.tscn" "$LOG" || true
-          ls -l godot-project/.godot/imported/ 2>/dev/null | head -10 \
-            || echo "(no .godot/imported dir)"
+            # Run pipeline (generates mesh_script assets, exports .godot.glb + .godot.tscn,
+            # grafts UVs/PBR textures, and validates) directly into the isolated Godot project.
+            python3 verify/run_pipeline.py --manifest "$m" --outdir "$proj" --no-judge --no-renders
+            LOG="godot-import-${stem}.log"
+            set +e
+            "$AGENTRIG_GODOT" --headless --path "$proj" --import --quit-after 200 > "$LOG" 2>&1
+            rc=$?
+            set -e
+            echo "[$stem] godot exit: $rc"
+            REAL=$(grep -viE 'editor/progress_dialog\.cpp|!tasks\.has\(p_task\)' "$LOG" \
+              | grep -nE "ERROR:|Failed loading|Failed to load|Parse Error|Cannot open|Failed to import|error opening" || true)
+            if [ -n "$REAL" ]; then
+              echo "::error::Godot import failed for $stem"
+              echo "$REAL"
+              tail -60 "$LOG"
+              exit 1
+            fi
+            if [ ! -d "$proj/.godot/imported" ] || [ -z "$(ls -A "$proj/.godot/imported")" ]; then
+              echo "::error::Godot produced no imported assets for $stem"
+              tail -40 "$LOG"
+              exit 1
+            fi
+            echo "[$stem] imported $(ls -1 "$proj/.godot/imported" | wc -l) resource(s) cleanly"
+          done
 
   # -------------------------------------------------- three.js import oracle
-  # The browser-side counterpart to the DCC oracles. Blender and Godot cover the
-  # DCC side; three.js's GLTFLoader is what a web game client actually links
-  # against, so an export that loads and animates here is one a browser will
-  # run. The oracle drives headless Chromium against verify/web/index.html and
-  # checks both engine representations this repo emits: skinned (THREE.Bone +
-  # SkinnedMesh) and rigid (bone-named nodes each carrying a mesh), including
-  # that sampling every animation clip actually moves bones.
   three-js-import:
     name: three.js import
     runs-on: ubuntu-latest
-    needs: [native]
+    needs: [native, docker-publish]
+    if: always() && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install verifier dependencies
-        run: python -m pip install --quiet numpy pyyaml
-
       - name: Download native linux binary
         uses: actions/download-artifact@v4
         with:
@@ -368,9 +353,17 @@ jobs:
         working-directory: verify/web
         run: npm ci
 
+      - name: Cache Playwright Chromium browser
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
+
       - name: Install headless Chromium for the oracle
+        if: steps.pw-cache.outputs.cache-hit != 'true'
         working-directory: verify/web
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       - name: Export recipes then import every rig in three.js
         shell: bash
@@ -379,10 +372,10 @@ jobs:
           rc=0
           while IFS= read -r m; do
             dir="out/$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
-            stem="$(python -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
-            rig="$(python -c "import yaml,sys;m=yaml.safe_load(open(sys.argv[1]).read());print((m.get('expect') or {}).get('rig_mode','any'))" "$m")"
+            stem="$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
+            rig="$(python3 -c "import yaml,sys;m=yaml.safe_load(open(sys.argv[1]).read());print((m.get('expect') or {}).get('rig_mode','any'))" "$m")"
             echo "::group::three.js $stem"
-            python verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge
+            python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge
             node verify/web/run_web_import.mjs --file "$dir/${stem}.glb" --rig "$rig" --json "$dir/import.web.json" || rc=1
             echo "::endgroup::"
           done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
@@ -390,20 +383,20 @@ jobs:
 
   # ------------------------------------------------------- docker image
   # Everything the verification lanes install by hand, in one layer. Published
-  # on any change to the Dockerfile or this job, and reused by every job that
-  # would otherwise spend its first minutes installing browsers and DCC apps.
+  # on push/PR/dispatch (non-fork) and reused by every verification job.
   docker-publish:
     name: publish verification image
     runs-on: ubuntu-latest
-    # Anything but the cron: a PR must prove the image still builds before it is
-    # merged, and `head_commit` does not exist on pull_request events, so gating
-    # on it silently skipped every PR.
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - id: meta
+        run: echo "image=ghcr.io/rachel1hen/agentrig-ci:${{ github.sha }}" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -434,21 +427,23 @@ jobs:
   # pull request; the provider chain's first rung is the cloud judge either way.
   improve-loop:
     name: improve loop (variant sweep + judge)
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: [wasm, native, docker-publish]
+    if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && needs.native.result == 'success' && needs.wasm.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     runs-on: ubuntu-latest
-    needs: [wasm, native]
+    permissions:
+      contents: read
+      packages: read
     concurrency:
       # A sweep must not cancel the merge gate, and the gate must not cancel it.
       group: agentrig-improve-${{ github.ref }}
       cancel-in-progress: false
+    container:
+      image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
 
       - name: Fetch engine artifacts
         uses: actions/download-artifact@v4
@@ -463,11 +458,26 @@ jobs:
           chmod +x target/release/bonedry
           cp artifacts/agentrig-wasm-npm/bonedry.wasm npm/wasm/bonedry.wasm
 
-      - name: Install verifier dependencies
-        run: python -m pip install --quiet numpy pyyaml
+      - name: Install the three.js view-capture lane
+        working-directory: verify/web
+        run: npm ci
 
-      - name: Loop self-tests (fake judge, no API calls)
-        run: python verify/test_improve.py
+      - name: Cache Playwright Chromium browser
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
+
+      - name: Install headless Chromium for the view capture
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        working-directory: verify/web
+        run: npx playwright install chromium
+
+      - name: Verifier & loop self-tests (fake judge, no API calls)
+        run: |
+          python3 verify/test_glb_validate.py
+          python3 verify/test_improve.py
 
       - name: PR provider list (cloud judge only)
         shell: bash
@@ -482,6 +492,20 @@ jobs:
               api_key_env: NVIDIA_API_KEY
               extra_body:
                 chat_template_kwargs: {thinking: false}
+            - id: nvidia_vision_auto
+              kind: openai
+              base_url: https://integrate.api.nvidia.com/v1
+              model: auto_nvidia
+              api_key_env: NVIDIA_API_KEY
+              prefer:
+                - nvidia/nemotron-3.5-super-vl-120b-a12b
+                - qwen/qwen2.5-vl-72b-instruct
+                - meta/llama-3.2-90b-vision-instruct
+                - mistralai/pixtral-12b-2409
+              patterns: [vl, vision, cosmos-reason, pixtral, neva]
+              max_probe: 4
+              extra_body:
+                chat_template_kwargs: {thinking: false}
           text:
             prefer:
               - minimaxai/minimax-m3.1-flash
@@ -492,7 +516,9 @@ jobs:
               - z-ai/glm-5.3-flash
             patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
-                      cosmos, parakeet, canary, riva]
+                      cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
+                      shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
+                      asr, 3d, trellis, translate, starcoder]
             discover: true
             rotate: true
           decider:
@@ -503,7 +529,9 @@ jobs:
               - moonshotai/kimi-k3.1-pro
             patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
-                      cosmos, parakeet, canary, riva]
+                      cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
+                      shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
+                      asr, 3d, trellis, translate, starcoder]
             discover: true
             rotate: false
           YAML
@@ -516,7 +544,7 @@ jobs:
           # Preference is expressed as patterns because this tier lists models it
           # does not provision; print the real list and the probe result so a
           # guess can be replaced with the ids that answer.
-          python verify/improve/which_models.py --providers providers.ci.yml \
+          python3 verify/improve/which_models.py --providers providers.ci.yml \
             --role text || true
 
       - name: Run the improve loop for both v2 packs
@@ -530,7 +558,7 @@ jobs:
           # the step; 1 and 2 (hard error, no judge provider answered the
           # canary) are the ones worth failing on.
           rc=0
-          python verify/improve/run_improve.py \
+          python3 verify/improve/run_improve.py \
             --recipe biped/v2 --recipe quadruped/v2 \
             --providers providers.ci.yml \
             --workdir improve-run --publish improve-out \
@@ -562,16 +590,17 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p pack-assets
-          for rid in biped/v2 quadruped/v2; do
+          for rid in biped/v2 quadruped/v2 biped/v4; do
             kind="${rid%%/*}"
-            dir="pack-assets/${kind}"
+            ver="${rid##*/}"
+            dir="pack-assets/${kind}_${ver}"
             mkdir -p "$dir"
-            python verify/run_pipeline.py --manifest "recipes/${rid}/manifest.yml" \
+            python3 verify/run_pipeline.py --manifest "recipes/${rid}/manifest.yml" \
               --outdir "$dir/out" --no-judge || echo "export failed for $rid"
             glb="$dir/out/${kind}.glb"
             [ -s "$glb" ] || { echo "no export for $rid"; continue; }
-            cp "$glb" "$dir/${kind}_v2.glb"
-            node verify/web/castle_shots.mjs --file "$glb" --outdir "$dir/views" \
+            cp "$glb" "$dir/${kind}_${ver}.glb"
+            node verify/web/render_shots.mjs --file "$glb" --outdir "$dir/views" \
               --json "$dir/views.json" || echo "views failed for $rid"
             cp "$dir/out/${kind}.contact.png" "$dir/contact.png" 2>/dev/null || true
           done
@@ -596,24 +625,27 @@ jobs:
   # cloud judge outage costs a slower report rather than no report.
   skill-loop:
     name: 6-hourly skill loop
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [native, wasm, docker-publish]
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.native.result == 'success' && needs.wasm.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
     concurrency:
       group: agentrig-skill
       cancel-in-progress: false
+    container:
+      image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     env:
       AGENTRIG_SKILL_BRANCH: skill/auto
     steps:
-      - name: Check out main
+      - name: Check out ref
         uses: actions/checkout@v4
         with:
-          ref: main
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+          fetch-depth: 0
 
       - name: Fetch engine artifacts
         uses: actions/download-artifact@v4
@@ -628,28 +660,38 @@ jobs:
           chmod +x target/release/bonedry
           cp artifacts/agentrig-wasm-npm/bonedry.wasm npm/wasm/bonedry.wasm
 
-      - name: Install verifier dependencies
-        run: python -m pip install --quiet numpy pyyaml
-
       # The castle views are captured by the same three.js lane the import oracle
       # uses, because headless Godot has no rendering backend to screenshot with.
       - name: Install the three.js view-capture lane
         working-directory: verify/web
         run: npm ci
 
+      - name: Cache Playwright Chromium browser
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
+
       - name: Install headless Chromium for the view capture
+        if: steps.pw-cache.outputs.cache-hit != 'true'
         working-directory: verify/web
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       - name: Load the accumulated skill state
         id: state
         shell: bash
         env:
-          # Actions masks this in logs; it is only ever written into the remote URL.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -uo pipefail
-          bash verify/improve/persist_skill.sh load skills/state.yml || echo "first run"
+          set -euo pipefail
+          bash verify/improve/persist_skill.sh load skills/state.yml
+
+      - name: Cache llama.cpp build and Qwen2-VL-2B weights
+        uses: actions/cache@v4
+        with:
+          path: .llamacpp
+          key: llamacpp-qwen2vl-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
 
       - name: Build and start the local llama.cpp judge rung
         shell: bash
@@ -659,8 +701,10 @@ jobs:
           bash verify/improve/setup_llamacpp.sh .llamacpp
           bash verify/improve/start_llamacpp.sh .llamacpp
 
-      - name: Loop self-tests (fake judge, no API calls)
-        run: python verify/test_improve.py
+      - name: Verifier & loop self-tests (fake judge, no API calls)
+        run: |
+          python3 verify/test_glb_validate.py
+          python3 verify/test_improve.py
 
       - name: Improve the packs, author a castle, learn
         shell: bash
@@ -669,11 +713,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
-          python verify/improve/run_skill_cycle.py \
+          python3 verify/improve/run_skill_cycle.py \
             --state skills/state.yml --lessons lessons.txt \
             --workdir improve-run --publish improve-out \
             --rounds 2 --max-variants 6 \
-            --providers verify/improve/providers.yml
+            --providers verify/improve/providers.yml \
+            --checkpoint
 
       - name: Checkpoint the skill onto skill/auto
         if: always()

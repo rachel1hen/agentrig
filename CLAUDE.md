@@ -33,24 +33,26 @@ recipes/
   registry.yml          read this before authoring anything; constraints each cost a failed run
   <kind>/v1/            reference packs from the engine's own rigs
   <kind>/v2/            authored packs, plus improve.yml (declared sweep axes)
-  <kind>/v3/            pending
+  biped/v3/             81-part pure-.bd plate knight (committed e71564b)
+  biped/v4/             Sovereign Knight: sculpted via verify/meshkit + PBR texture graft
 verify/
-  run_pipeline.py       one recipe in, one verdict out; export → material
-                        treatment → structural gate → import oracle → judge
-  glb_validate.py       numpy-only structural gate
+  run_pipeline.py       one recipe in, one verdict out; mesh_script -> export -> glb_graft ->
+                        material treatment -> structural gate -> import oracle -> beauty shots -> judge
+  meshkit/              pure-Python+NumPy 3D sculptor (lathe, loft, box_beveled, extrude_poly) + PBR textures
+  glb_graft.py          restores TEXCOORD_0, TANGENT, and PBR PNG textures across exported GLBs
+  glb_validate.py       numpy-only structural gate (vectorized + JOINTS_0/anim/TEXCOORD_0 checks)
+  materials.yml         name/mesh-keyed PBR rules (metal, gold, leather, cloth, flat)
   glb_materials.py      our material treatment, applied after export
-  judge_vision.py       NVIDIA vision judge; curl transport, body to a file
+  judge_vision.py       NVIDIA vision judge; curl transport, 503/429 backoff, view routing
   improve/              the self-sustaining loop
   test_improve.py       hermetic suite, no API key
-  godot/                headless Godot geometry oracle
-  web/                  three.js vendoring, harness, view capture
-.github/
-  workflows/agentrig.yml
-  Dockerfile            the verification image
+  godot/                headless Godot geometry oracle (castle_measure.gd)
+  web/                  three.js vendoring, harness, castle_shots.mjs, bone-free studio render_shots.mjs
+
 .github/workflows/agentrig.yml — jobs
   native (windows/linux/musl), wasm, verifier-tests, recipe-gate,
-  external-oracle, blender-import, godot-import, three-js-import,
-  docker-publish, improve-loop, skill-loop (6-hourly cron)
+  external-oracle, docker-publish, blender-import, godot-import,
+  three-js-import, improve-loop, skill-loop (6-hourly cron)
 ```
 
 ## Commands that matter
@@ -74,33 +76,86 @@ python verify/improve/run_improve.py --recipe biped/v2 --recipe quadruped/v2 \
     --providers verify/improve/providers.yml --workdir ... --publish ...
 python verify/improve/run_skill_cycle.py --state skills/state.yml   # what the cron runs
 python verify/improve/which_models.py --role text                  # probe real models
-python verify/test_improve.py                                       # no API key needed
+python verify/test_glb_validate.py                                 # structural gate tests
+python verify/test_improve.py                                      # no API key needed
 ```
 
 ## The two things this repo adds that upstream cannot
 
 **1. The material treatment.** The DSL exposes `color=(r,g,b)` on parts and
 nothing else — no roughness, no metallic. Every authored part therefore exports
-as `default_alloy` at `metallicFactor 0.35`, so a curated palette reads as
-coloured plastic and three.js draws metal with no environment map as flat grey.
-`verify/glb_materials.py` rewrites materials after export (modern_flat: metallic
-0, roughness 0.92, slight desaturation) and `run_pipeline.py` applies it between
-export and the structural gate. **Any render of these packs must set
-`scene.environment`** or metals come out grey — the grey was the capture, not the
-export (`biped/v2` carries 26 distinct materials; `biped/v1` carries one clay).
+as `default_alloy` at `metallicFactor 0.35`, so skin/cloth read as brushed
+metal and three.js draws metal with no environment map as flat grey.
+`verify/glb_materials.py` reads `verify/materials.yml` and rewrites materials
+after export using both material name and owning mesh name (`precious_metal`
+gold/crest at metallic 0.90, `forged_metal` helmet/steel/greatsword/shield at
+0.85, `leather_wood` jerkin/saddle at 0.0 / roughness 0.76, `cloth_hair` at 0.0 /
+roughness 0.94, and `modern_flat` base at metallic 0.0 / roughness 0.92).
+`run_pipeline.py` applies it between export and the structural gate (honouring
+optional `material_style:` in `manifest.yml`). **Any render of these packs must
+set `scene.environment`** or metals come out grey (`biped/v2` carries 26
+distinct materials; `biped/v1` carries one clay).
 
 **2. The improve loop.** Variants are generated from declared axes in
 `<recipe>/improve.yml` plus NVIDIA text-model rewrites, gated by strict eval and
-the structural gate before any judge call, then judged by a vision model chosen
-per run from a provider chain — NVIDIA NIM → llama.cpp + Qwen2-VL-2B built on the
-runner → Ollama vision. **The canary picks the provider:** each is asked the
-plate question and the first correct answer wins; a provider that fails is
-skipped, and if none answer the judge is INCONCLUSIVE and the loop continues
-advisory-only. A fallback model can therefore never turn CI red.
+the structural gate (with `--report` always written even under `--no-judge`),
+then judged by a vision model chosen per run from a provider chain — NVIDIA
+NIM → llama.cpp + Qwen2-VL-2B built on the runner → Ollama vision. **The canary
+picks the provider:** each is asked the plate question and the first correct
+answer wins; a provider that fails is skipped, and if none answer the judge is
+INCONCLUSIVE and the loop continues advisory-only. When variants tie `base` at
+full question score (e.g. `7/7`), `run_improve.py` ranks by a continuous
+`quality_score` and runs a position-debiased side-by-side A/B VLM tie-breaker.
+Round `N` decider `triage["changes"]` feed into Round `N+1` rewrites/repairs,
+and `run_castle()` retries rejected scripts once with `repair_error`.
 
-The 6-hourly cron folds each run's findings into branch `skill/auto`
-(`skills/state.yml`: run counter, lessons, castle history, resume stage). The
-bot never merges it. Committing per stage is what makes a killed run resumable.
+The 6-hourly cron (`skill-loop`) runs on the verification container, caches
+`.llamacpp` and Playwright Chromium, folds each run's findings into branch
+`skill/auto` (`skills/state.yml` + `skills/README.md`: run counter incremented
+once per cycle, lessons, castle history, per-stage `--checkpoint` commits via
+`persist_skill.sh`). The bot never merges `skill/auto`.
+
+## Cross-model handoff log (updated 2026-12-10)
+
+Keep this section updated whenever you change CI, `verify/`, or recipes so any
+session/model picking up `dev/agentrig-skill-loop` or `main` knows the live state:
+
+- **`agentrig.yml` & `Dockerfile`:** `blender-import`, `godot-import`,
+  `three-js-import`, `improve-loop`, and `skill-loop` run in
+  `ghcr.io/rachel1hen/agentrig-ci` (Playwright aligned to `1.65.2`), with
+  Rust/Playwright/llama.cpp caches. `skill-loop` now has `needs: [native, wasm,
+  docker-publish]` and `permissions: contents: write, packages: read`.
+  `godot-import` exports each recipe into its own isolated project root with
+  both `<kind>.godot.glb` and `<kind>.godot.tscn` (absolute `--out` paths).
+- **Pipeline & Validators:** `run_pipeline.py` writes `--report` on all exit
+  paths (fixing `castle` getting 0/20 gate + 0/10 detail under `--no-judge`),
+  checks `clips_count` against the exported GLB's actual animation count/names,
+  validates `.godot.glb`/`.unity.glb`/`.ue.glb` too, and validates `.tscn`
+  `SubResource`/`ExtResource`/companion files. `glb_validate.py` is vectorized
+  and verifies `JOINTS_0` bounds, `inverseBindMatrices`, and sampler output counts.
+- **Castle oracles:** `castle_measure.gd` uses OBB occupancy + `PackedByteArray`
+  directional enclosure sweeps so doorways do not flood-fill leak into exterior
+  air; `castle_shots_page.mjs` places interior cameras relative to `bbox.min.y`
+  with `THREE.Raycaster` clearance; `judge_vision.py` supports `view:` routing.
+- **Improve & skill loop:** Fixed `NameError: notes` in `_repair_llm`,
+  `persist_skill.sh` first-time branch creation + same-file `cp` guard, and
+  `publish()` copying `out/*` into `best/`. `test_improve.py` closes server
+  sockets cleanly and mocks `time.sleep` in capacity-retry tests.
+- **3D Sculpt + PBR Texture Graft + Beauty Renders:** Added `verify/meshkit/`
+  (pure-Python/NumPy beveled/lathed/lofted meshes + procedural albedo/MR/normal
+  PNG textures), `verify/glb_graft.py` (restores `TEXCOORD_0`, native-space
+  `TANGENT`, and PBR textures onto BoneDry-exported `.glb`/`.godot.glb`/
+  `.unity.glb`/`.ue.glb` cleanly without touching `crates/`), `render_shots.mjs`
+  (bone-free 3D three.js studio turnaround renders), and showcase `biped/v4`
+  (`mesh_script` support in `run_pipeline.py` & CI `godot-import`).
+- **NIM Hardening:** `judge_vision.py` retries 503/429 limits; `providers.yml` &
+  `providers.ci.yml` add `auto_nvidia` vision fallback before `llamacpp`, fix
+  `chat_template_kwargs` bleed onto non-Nemotron models, raise `max_tokens`
+  (4096 text / 1600 decider), and filter `reward`/`parse`/`ocr`/`neva`/`pixtral`.
+  Docs updated in `docs/agentrig/{SKILL.md,MESHKIT.md,NIM_GUIDE.md}`.
+- **Work stays on CI:** Do not run `cargo build` or long improve/castle loops
+  locally; push to `dev/agentrig-skill-loop` (only when no CI run is active on
+  the branch) and verify via GitHub Actions.
 
 ## Judging rules
 
@@ -140,8 +195,15 @@ so it is retried in-process before rotation spends a different model.
   198. `verify/unity/ci_run.sh` needs iteration on real credentials.
 - The knight is 24 primitives: a mannequin with a helmet box, a cape rectangle
   and a gold bar. Real detail is authoring work (60–90 parts), not machinery.
-- `biped/v3` is accepted and not started, waiting on the owner's word.
-- We are 20 commits ahead of, and 4 behind, upstream. The pull is conflict-free
-  (nothing under `crates/` differs from the merge-base) but touches `glb_export.rs`
-  and `dsl_spec.rs`, which our exports depend on. It is a gated pull: merge, run
-  the full CI, keep only if green.
+- `biped/v3` script (`recipes/biped/v3/biped_pack.bd`) was authored alongside
+  this work (~80 plate-knight parts); do not overwrite it — add its
+  `manifest.yml` / `improve.yml` / `registry.yml` entry only after running
+  through CI.
+- `state_machine(..., transitions=[])` emits an undeclared `SubResource("SMTrans_0")`
+  in `.godot.tscn` (upstream `bonedry-godot` bug); single-clip scripts (such as
+  castles) must omit `state_machine()` to pass `check_godot_tscn`.
+- We are ahead of `wrong-nebula/bonedry` (`origin/main`: 22 ahead / 4 behind;
+  `dev/agentrig-skill-loop`: 28 ahead / 4 behind before this commit). The pull
+  is conflict-free (nothing under `crates/` differs from the merge-base) but
+  touches `glb_export.rs` and `dsl_spec.rs`, which our exports depend on. It is
+  a gated pull: merge, run the full CI, keep only if green.

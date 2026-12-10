@@ -68,7 +68,7 @@ ENV PATH=/opt/blender:$PATH
 # but the system libraries it links against are not. apt-get update is needed
 # because the layer above purges the package lists.
 RUN apt-get update \
-    && npx --yes playwright@1.49.0 install-deps chromium \
+    && npx --yes playwright@1.65.2 install-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
 # --- llama.cpp toolchain (build is cached, not baked) --------------------

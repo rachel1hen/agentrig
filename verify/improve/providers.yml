@@ -18,7 +18,25 @@ judge:
     extra_body:
       chat_template_kwargs: {thinking: false}
     note: >-
-      The rung the recipe gate uses. Cloud, provisioned, no local CPU.
+      Primary NIM vision judge rung.
+
+  - id: nvidia_vision_auto
+    kind: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    model: auto_nvidia
+    api_key_env: NVIDIA_API_KEY
+    prefer:
+      - nvidia/nemotron-3.5-super-vl-120b-a12b
+      - qwen/qwen2.5-vl-72b-instruct
+      - meta/llama-3.2-90b-vision-instruct
+      - mistralai/pixtral-12b-2409
+    patterns: [vl, vision, cosmos-reason, pixtral, neva]
+    max_probe: 4
+    extra_body:
+      chat_template_kwargs: {thinking: false}
+    note: >-
+      Dynamic NIM vision fallback discovered from /v1/models and canary-probed
+      when the primary NIM vision model is unprovisioned or degraded.
 
   - id: llamacpp_qwen2vl_2b
     kind: openai
@@ -66,7 +84,9 @@ text:
     - z-ai/glm-5.3-flash
   patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
-            cosmos, parakeet, canary, riva]
+            cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
+            shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
+            asr, 3d, trellis, translate, starcoder]
   discover: true
   rotate: true
   repair_retries: 1
@@ -75,9 +95,14 @@ text:
 # advisory — the report's ordering always comes from the numeric score.
 decider:
   prefer:
+    - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+    - minimaxai/minimax-m3.1-flash
     - stepfun-ai/step-5-preview
+    - moonshotai/kimi-k3.1-pro
   patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
-            cosmos, parakeet, canary, riva]
+            cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
+            shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
+            asr, 3d, trellis, translate, starcoder]
   discover: true
   rotate: false

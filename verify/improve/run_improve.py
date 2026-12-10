@@ -17,18 +17,23 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import numpy as np  # noqa: E402
 import yaml  # noqa: E402
 
 import decide  # noqa: E402
+import judge_vision  # noqa: E402
 import providers as prov  # noqa: E402
 import rewrite as rw  # noqa: E402
 import sweep  # noqa: E402
@@ -97,8 +102,13 @@ def variant_exports(outdir: Path) -> list[Path]:
 
 
 def renders_of(outdir: Path) -> list[Path]:
+    beauty = outdir / "renders" / "beauty.contact.png"
+    shots = sorted((outdir / "renders" / "shots").glob("*.png")) if (outdir / "renders" / "shots").is_dir() else []
     pngs = [p for p in outdir.iterdir() if p.suffix == ".png"]
-    return sorted(pngs, key=lambda p: ("contact" not in p.name, p.name))
+    raw = sorted(pngs, key=lambda p: ("contact" not in p.name, p.name))
+    if beauty.exists():
+        return [beauty] + shots + raw
+    return raw
 
 
 def score_variant(jrep: dict) -> tuple[int, int, list[dict]]:
@@ -106,6 +116,151 @@ def score_variant(jrep: dict) -> tuple[int, int, list[dict]]:
     checks = [c for c in jrep.get("checks", []) if not c.get("canary")]
     failures = [c for c in checks if not c.get("ok")]
     return len(checks) - len(failures), len(checks), failures
+
+
+def quality_score(verdict: dict, passed: int | None, total: int | None,
+                  ab_wins: int = 0) -> float:
+    """Continuous 0..100 score breaking ties when packs score 7/7 on binary checks."""
+    j_frac = (passed / total) if (passed is not None and total) else 0.0
+    j_pts = 60.0 * j_frac
+    gate_pts = 20.0 if verdict.get("status") == "PASS" else 0.0
+    glb = verdict.get("glb") or {}
+    meshes = int(glb.get("meshes") or 0)
+    chans = int(glb.get("anim_channel_count") or 0)
+    verts = sum(glb.get("prim_vertex_counts") or [0])
+    rich_pts = (
+        5.0 * min(meshes / 30.0, 1.0)
+        + 5.0 * min(chans / 200.0, 1.0)
+        + 5.0 * min(verts / 2500.0, 1.0)
+    )
+    ab_pts = 5.0 if ab_wins > 0 else 0.0
+    return round(j_pts + gate_pts + rich_pts + ab_pts, 2)
+
+
+def _read_png_rgb(path: Path) -> np.ndarray | None:
+    """Decode an 8-bit RGB/RGBA PNG to (H, W, 3) uint8 without Pillow."""
+    raw = path.read_bytes()
+    if len(raw) < 24 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos = 8
+    w = h = bit_depth = color_type = 0
+    idat = bytearray()
+    while pos + 8 <= len(raw):
+        clen, ctype = struct.unpack_from(">I4s", raw, pos)
+        pos += 8
+        cdata = raw[pos:pos + clen]
+        pos += clen + 4
+        if ctype == b"IHDR" and len(cdata) >= 13:
+            w, h, bit_depth, color_type = struct.unpack_from(">IIBB", cdata, 0)
+        elif ctype == b"IDAT":
+            idat.extend(cdata)
+        elif ctype == b"IEND":
+            break
+    if bit_depth != 8 or color_type not in (2, 6) or w <= 0 or h <= 0 or not idat:
+        return None
+    bpp = 3 if color_type == 2 else 4
+    stride = w * bpp
+    decompressed = zlib.decompress(bytes(idat))
+    if len(decompressed) < h * (stride + 1):
+        return None
+    rows = np.frombuffer(decompressed, dtype=np.uint8, count=h * (stride + 1)).reshape(h, stride + 1)
+    out = np.zeros((h, w * bpp), dtype=np.uint8)
+    for y in range(h):
+        ftype = int(rows[y, 0])
+        scan = rows[y, 1:].astype(np.int16)
+        prev = out[y - 1].astype(np.int16) if y > 0 else np.zeros(stride, dtype=np.int16)
+        if ftype == 0:
+            cur = scan
+        elif ftype == 1:
+            cur = scan.copy()
+            for x in range(bpp, stride):
+                cur[x] = (cur[x] + cur[x - bpp]) & 0xFF
+        elif ftype == 2:
+            cur = (scan + prev) & 0xFF
+        elif ftype == 3:
+            cur = scan.copy()
+            for x in range(stride):
+                left = int(cur[x - bpp]) if x >= bpp else 0
+                cur[x] = (cur[x] + ((left + int(prev[x])) >> 1)) & 0xFF
+        elif ftype == 4:
+            cur = scan.copy()
+            for x in range(stride):
+                a = int(cur[x - bpp]) if x >= bpp else 0
+                b = int(prev[x])
+                c = int(prev[x - bpp]) if x >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                cur[x] = (cur[x] + pr) & 0xFF
+        else:
+            return None
+        out[y] = cur.astype(np.uint8)
+    return out.reshape(h, w, bpp)[:, :, :3]
+
+
+def _write_png_rgb(path: Path, arr: np.ndarray) -> None:
+    h, w, _ = arr.shape
+    raw_rows = np.hstack([np.zeros((h, 1), dtype=np.uint8), arr.reshape(h, w * 3)])
+    comp = zlib.compress(raw_rows.tobytes(), level=6)
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", comp) + chunk(b"IEND", b""))
+
+
+def _stitch_side_by_side(left_png: Path, right_png: Path, dest: Path) -> bool:
+    a = _read_png_rgb(left_png)
+    b = _read_png_rgb(right_png)
+    if a is None or b is None:
+        return False
+    h = max(a.shape[0], b.shape[0])
+    gap = 12
+    canvas = np.full((h, a.shape[1] + gap + b.shape[1], 3), 24, dtype=np.uint8)
+    canvas[:a.shape[0], :a.shape[1]] = a
+    canvas[:b.shape[0], a.shape[1] + gap:] = b
+    _write_png_rgb(dest, canvas)
+    return True
+
+
+def _ab_prefers_candidate(provider: prov.Provider, base_img: Path, cand_img: Path,
+                          workdir: Path, timeout: int) -> bool:
+    """Position-debiased VLM pairwise comparison: candidate wins only if picked in both orders."""
+    try:
+        model = prov.resolve_judge_model(provider)
+        key = provider.api_key()
+    except Exception:  # noqa: BLE001
+        return False
+
+    q = ("This image shows two 3D render contact sheets side by side: LEFT and RIGHT. "
+         "Which side looks cleaner, better proportioned, and visually higher quality? "
+         "Answer with exactly one word: left or right.")
+    pair_ab = workdir / "_ab_base_cand.png"
+    pair_ba = workdir / "_ab_cand_base.png"
+    if not _stitch_side_by_side(base_img, cand_img, pair_ab):
+        return False
+    if not _stitch_side_by_side(cand_img, base_img, pair_ba):
+        return False
+    try:
+        ans_ab = judge_vision.ask_image(
+            pair_ab, q, key, model=model, want="left or right",
+            timeout=timeout, endpoint=provider.endpoint, extra_body=provider.extra_body,
+        ).strip().lower()
+        ans_ba = judge_vision.ask_image(
+            pair_ba, q, key, model=model, want="left or right",
+            timeout=timeout, endpoint=provider.endpoint, extra_body=provider.extra_body,
+        ).strip().lower()
+    except Exception:  # noqa: BLE001
+        return False
+    pick_ab = "right" if re.search(r"\bright\b", ans_ab) and not re.search(r"\bleft\b", ans_ab) else (
+        "left" if re.search(r"\bleft\b", ans_ab) and not re.search(r"\bright\b", ans_ab) else None
+    )
+    pick_ba = "left" if re.search(r"\bleft\b", ans_ba) and not re.search(r"\bright\b", ans_ba) else (
+        "right" if re.search(r"\bright\b", ans_ba) and not re.search(r"\bleft\b", ans_ba) else None
+    )
+    return pick_ab == "right" and pick_ba == "left"
 
 
 # ---------------------------------------------------------------------- the loop
@@ -153,12 +308,14 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     )
     base = {"name": "base", "origin": "shipped", "changes": [], "status": "judged",
             "score": passed, "total": total, "failures": base_failures,
+            "ab_wins": 0, "quality_score": quality_score(verdict, passed, total),
             "judge_status": base_judge.get("status"), "exports": [p.name for p in variant_exports(base_out)],
             "structural": _structural(verdict)}
     result["variants"].append(base)
     if verbose:
         print(f"[{recipe_id}] base score {passed}/{total} "
-              f"(judge {base_judge.get('status')}) via {provider.id if provider else 'no provider'}")
+              f"(quality {base['quality_score']}, judge {base_judge.get('status')}) "
+              f"via {provider.id if provider else 'no provider'}")
 
     if provider is None:
         result["note"] = "nothing judged — no judge provider answered the canary"
@@ -167,15 +324,17 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     tried: set[str] = {"base"}
     best_score = passed or 0
     best_name = "base"
+    round_notes: list[str] = []
     for round_no in range(1, rounds + 1):
         result["rounds_run"] = round_no
-        candidates = _grid_round(rdir, workdir, max_variants, tried,
-                                 only_first=(round_no == 1))
+        candidates = _grid_round(rdir, workdir, max_variants, tried, grid=(round_no > 1))
 
-        # One LLM rewrite per round, seeded with the failures that actually failed.
-        llm = _llm_variants(rdir, workdir, manifest, base_failures if round_no == 1 else
-                            _failures_for(result["variants"], best_name),
-                            max_new=2, skip=tried, notes=[], providers_path=providers_path)
+        # Seed LLM rewrites from the best script found so far and the decider's observations.
+        best_script = _script_for_variant(rdir, workdir, manifest, best_name)
+        llm = _llm_variants(rdir, workdir, manifest,
+                            base_failures if best_name == "base" else _failures_for(result["variants"], best_name),
+                            max_new=2, skip=tried, notes=round_notes,
+                            providers_path=providers_path, base_text_override=best_script)
         candidates += llm
 
         if not candidates:
@@ -193,7 +352,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             if v.origin == "llm" and v.status == "rejected":
                 fixed = _repair_llm(rdir, workdir, manifest,
                                     _failures_for(result["variants"], best_name),
-                                    v, tried, notes, providers_path)
+                                    v, tried, round_notes, providers_path)
                 if fixed is not None:
                     tried.add(fixed.name)
                     _run_one(fixed, manifest, provider, workdir, result, verbose, judge_timeout)
@@ -212,20 +371,43 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         triage = decide.triage([_decider_view(v) for v in result["variants"]],
                                models[0], round_no=round_no, max_rounds=rounds)
         result["decider"] = triage
+        round_notes = [str(c) for c in (triage.get("changes") or []) if c]
         if verbose:
             print(f"[{recipe_id}] decider: continue={triage['continue']} "
                   f"{triage['rationale'][:120]}")
         if not triage["continue"]:
             break
 
+    # ---- pairwise A/B tie-breaker when variants tie base at full score ------
+    base_img = imgs[0] if imgs else None
+    if base_img is not None and total and best_score == total:
+        tied = [v for v in result["variants"]
+                if v.get("name") != "base" and v.get("score") == total and v.get("status") == "judged"]
+        tied.sort(key=lambda v: -float(v.get("quality_score") or 0.0))
+        for cand in tied[:2]:
+            c_imgs = renders_of(workdir / "variants" / cand["name"] / "out")
+            if c_imgs and _ab_prefers_candidate(provider, base_img, c_imgs[0], workdir, judge_timeout):
+                cand["ab_wins"] = 1
+                cand["quality_score"] = round(float(cand.get("quality_score") or 0.0) + 5.0, 2)
+                result["judge"]["spend"] += 2
+
     # ---- rank and pick the winner -------------------------------------------
     ranked = sorted(
         (v for v in result["variants"] if v.get("score") is not None),
-        key=lambda v: (-v["score"], len(v.get("failures") or []), v["name"] != "base"))
+        key=lambda v: (-v["score"], -int(v.get("ab_wins") or 0),
+                       -float(v.get("quality_score") or 0.0),
+                       len(v.get("failures") or []), v["name"] != "base"))
     result["ranking"] = [v["name"] for v in ranked]
-    if ranked and ranked[0]["name"] != "base":
+    top = ranked[0] if ranked else None
+    beats_base = bool(
+        top and top["name"] != "base" and (
+            (top.get("score") or 0) > (base.get("score") or 0)
+            or int(top.get("ab_wins") or 0) > 0
+        )
+    )
+    if beats_base and top is not None:
         result["promoted"] = True
-        result["winner"] = ranked[0]["name"]
+        result["winner"] = top["name"]
     elif ranked:
         result["winner"] = "base"
         result["note"] = "no variant scored better than the shipped pack"
@@ -269,16 +451,19 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
     result["judge"]["spend"] += len(manifest.get("judge_questions") or [])
     passed, total, failures = score_variant(jrep)
     variant.status, variant.score, variant.judge = "judged", passed, jrep
-    result["variants"].append(_record(variant, passed, total, failures, _structural(verdict), 0,
-                                      jrep))
+    rec = _record(variant, passed, total, failures, _structural(verdict), 0, jrep)
+    rec["quality_score"] = quality_score(verdict, passed, total)
+    result["variants"].append(rec)
     if verbose:
         print(f"[{result['recipe']}] {variant.name}: {passed}/{total} "
-              f"(judge {jrep.get('status')}) — {'; '.join(f['id'] for f in failures) or 'clean'}")
+              f"(quality {rec['quality_score']}, judge {jrep.get('status')}) — "
+              f"{'; '.join(f['id'] for f in failures) or 'clean'}")
 
 
 def _record(variant, passed, total, failures, structural, rc, jrep=None) -> dict:
     return {"name": variant.name, "origin": variant.origin, "changes": list(variant.changes),
             "status": variant.status, "score": passed, "total": total,
+            "ab_wins": 0, "quality_score": 0.0,
             "failures": failures, "judge_status": (jrep or {}).get("status", "not judged"),
             "exports": [p.name for p in variant_exports(variant.recipe_dir / "out")]
             if (variant.recipe_dir / "out").exists() else [],
@@ -286,19 +471,34 @@ def _record(variant, passed, total, failures, structural, rc, jrep=None) -> dict
 
 
 def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],
-                only_first: bool):
-    if not only_first:
-        return []
-    return sweep.build_variants(rdir, workdir / "variants", max_variants=max_variants, skip=tried)
+                grid: bool = False):
+    single = sweep.build_variants(rdir, workdir / "variants", max_variants=max_variants,
+                                  grid=False, skip=tried)
+    if single or not grid:
+        return single
+    # Once single-axis values are exhausted, explore pairwise/multi-axis combinations.
+    return sweep.build_variants(rdir, workdir / "variants", max_variants=max_variants,
+                                grid=True, skip=tried)
+
+
+def _script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) -> str:
+    script_name = manifest.get("script", "pack.bd")
+    if name != "base":
+        vpath = workdir / "variants" / name / script_name
+        if vpath.exists():
+            return vpath.read_text(encoding="utf-8")
+    spath = rdir / script_name
+    return spath.read_text(encoding="utf-8") if spath.exists() else ""
 
 
 def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                   max_new: int, skip: set[str], notes: list[str],
-                  providers_path: Path | None = None) -> list[sweep.Variant]:
+                  providers_path: Path | None = None,
+                  base_text_override: str | None = None) -> list[sweep.Variant]:
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
         return []
-    base_text = rdir.joinpath(manifest.get("script", "pack.bd")).read_text(encoding="utf-8")
+    base_text = base_text_override or rdir.joinpath(manifest.get("script", "pack.bd")).read_text(encoding="utf-8")
     out: list[sweep.Variant] = []
     for i in range(max(1, max_new)):
         # A failed model costs one call, not the round: rotate to the next model.
@@ -374,6 +574,11 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
         for p in sorted(src.iterdir()):
             if p.is_file() and p.name != "verdict.json":
                 shutil.copy2(p, best / p.name)
+        src_out = src / "out"
+        if src_out.is_dir():
+            for p in sorted(src_out.iterdir()):
+                if p.is_file() and p.name != "verdict.json":
+                    shutil.copy2(p, best / p.name)
         (best / "variant.name").write_text(winner + "\n", encoding="utf-8")
     return dest
 
@@ -385,20 +590,32 @@ def render_markdown(result: dict) -> str:
                  f"— {j.get('spend')} judge questions"
                  if j.get("provider") else "judge: no provider answered the canary (advisory-only)")
     lines += [prov_line, ""]
-    variants = sorted(result["variants"], key=lambda v: (v.get("score") is None,
-                                                        -(v.get("score") or 0),
-                                                        len(v.get("failures") or [])))
-    lines += ["| variant | origin | score | judge | notes |", "|---|---|---|---|---|"]
+    variants = sorted(
+        result["variants"],
+        key=lambda v: (
+            v.get("score") is None,
+            -(v.get("score") or 0),
+            -int(v.get("ab_wins") or 0),
+            -float(v.get("quality_score") or 0.0),
+            len(v.get("failures") or []),
+        ),
+    )
+    lines += ["| variant | origin | score | quality | judge | notes |", "|---|---|---|---|---|---|"]
     for v in variants:
         score = f"{v['score']}/{v['total']}" if v.get("score") is not None else "—"
-        fails = ", ".join(f.get("id", "?") for f in v.get("failures") or []) or "—"
-        lines.append(f"| {v['name']} | {v['origin']} | {score} | "
-                     f"{v.get('judge_status', '—')} | {fails} |")
+        qual = f"{v['quality_score']:.1f}" if v.get("quality_score") else "—"
+        if v.get("status") == "rejected":
+            note = (v.get("detail") or "rejected")[:120]
+        else:
+            fails = ", ".join(f.get("id", "?") for f in v.get("failures") or []) or "clean"
+            ab = f" (+A/B)" if v.get("ab_wins") else ""
+            note = f"{fails}{ab}"
+        lines.append(f"| {v['name']} | {v['origin']} | {score} | {qual} | "
+                     f"{v.get('judge_status', '—')} | {note} |")
     lines.append("")
     if result.get("promoted"):
         lines += [f"**Promote: `{result['winner']}`** — "
-                  f"{len([v for v in result['variants'] if v['name'] == result['winner']])} "
-                  "variant(s) scored better than the shipped pack.", ""]
+                  f"beat the shipped pack on score/A-B ranking.", ""]
     else:
         lines += ["**No change.** Nothing scored better than the shipped pack. "
                   f"{result.get('note', '')}", ""]
@@ -413,13 +630,21 @@ def render_markdown(result: dict) -> str:
 def run_castle(workdir: Path, *, providers_path: Path | None = None,
                lessons: str = "", judge_timeout: int = 180,
                verbose: bool = True) -> dict:
-    """The skill benchmark: author a castle, gate it, measure it, judge it."""
+    """The skill benchmark: author a castle, gate it (with repair retry), measure it, judge it."""
     import castle
 
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
         return {"status": "no_model", "score": 0, "lessons": []}
-    script, why = castle.author(models[0], lessons=lessons)
+
+    script = None
+    why = "no model produced a script"
+    author_model = models[0]
+    for m in models:
+        script, why = castle.author(m, lessons=lessons)
+        if script is not None:
+            author_model = m
+            break
     if script is None:
         return {"status": "no_script", "why": why, "score": 0, "lessons": []}
 
@@ -427,6 +652,14 @@ def run_castle(workdir: Path, *, providers_path: Path | None = None,
     castle.make_recipe(attempt_dir, script, "castle/v1")
     out = attempt_dir / "out"
     rc, verdict, _ = run_gate(attempt_dir, out, out / "verdict.json")
+
+    if rc not in (0, 3):
+        err = "; ".join(map(str, verdict.get("problems") or [f"gate exit {rc}"]))
+        repaired, _ = castle.author(author_model, lessons=lessons, repair_error=err)
+        if repaired is not None:
+            castle.make_recipe(attempt_dir, repaired, "castle/v1")
+            rc, verdict, _ = run_gate(attempt_dir, out, out / "verdict.json")
+
     result: dict = {"status": "judged", "script": True, "gate": verdict,
                     "score": 0, "parts": [], "judge": {}, "godot": {}}
     if rc not in (0, 3):

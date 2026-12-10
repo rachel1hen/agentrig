@@ -33,6 +33,15 @@ def _winner_score(result: dict, winner: str | None) -> tuple[int | None, list[st
     return None, []
 
 
+def _checkpoint(state_path: Path, message: str, enabled: bool) -> None:
+    if not enabled:
+        return
+    subprocess.run(
+        ["bash", str(HERE / "persist_skill.sh"), "commit", message],
+        check=False,
+    )
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="One cycle of the skill loop.")
     ap.add_argument("--state", default="skills/state.yml")
@@ -46,29 +55,31 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--providers", default=str(HERE / "providers.yml"))
     ap.add_argument("--castle-out", default="castle-report.json")
     ap.add_argument("--skip-castle", action="store_true")
+    ap.add_argument("--checkpoint", action="store_true",
+                    help="commit skills/ state after packs and castle stages via persist_skill.sh")
     args = ap.parse_args(argv)
 
     state_path = Path(args.state)
     state = skill_state.load(state_path)
-    print(f"resuming at run {state['run'] + 1}, stage {state.get('stage')}")
+    state["run"] = int(state.get("run", 0)) + 1
+    print(f"resuming at run {state['run']}, stage {state.get('stage')}")
 
     state["stage"] = "packs"
     skill_state.save(state_path, state)
     Path(args.lessons).write_text(skill_state.lessons_text(state), encoding="utf-8")
 
-    cmd = [sys.executable, str(HERE / "run_improve.py")]
+    # Run packs first (and checkpoint), then castle so a killed castle run never
+    # loses the pack results.
+    pack_cmd = [sys.executable, str(HERE / "run_improve.py")]
     for rid in PACKS:
-        cmd += ["--recipe", rid]
-    cmd += ["--providers", str(args.providers),
-            "--workdir", args.workdir, "--publish", args.publish,
-            "--rounds", str(args.rounds), "--max-variants", str(args.max_variants),
-            "--judge-timeout", str(args.judge_timeout),
-            "--lessons", args.lessons, "--castle-out", args.castle_out]
-    if not args.skip_castle:
-        cmd.append("--castle")
+        pack_cmd += ["--recipe", rid]
+    pack_cmd += ["--providers", str(args.providers),
+                 "--workdir", args.workdir, "--publish", args.publish,
+                 "--rounds", str(args.rounds), "--max-variants", str(args.max_variants),
+                 "--judge-timeout", str(args.judge_timeout)]
 
-    rc = subprocess.run(cmd).returncode
-    print(f"loop returned {rc}")
+    rc = subprocess.run(pack_cmd).returncode
+    print(f"packs loop returned {rc}")
 
     for rid in PACKS:
         report = Path(args.publish) / rid.replace("/", "_") / "report.json"
@@ -78,15 +89,30 @@ def main(argv: list[str]) -> int:
         score, changes = _winner_score(result, result.get("winner"))
         state = skill_state.merge(
             state, recipe=rid, winner=result.get("winner"),
-            winner_changes=changes, score=score)
+            winner_changes=changes, score=score, bump_run=False)
         print(f"{rid}: winner {result.get('winner')} at {score}")
 
-    castle: dict = {"score": 0, "parts": [], "lessons": []}
-    if not args.skip_castle and Path(args.castle_out).exists():
-        castle = json.loads(Path(args.castle_out).read_text(encoding="utf-8"))
-    state = skill_state.merge(
-        state, stage="castle", new_lessons=castle.get("lessons") or [], castle=castle)
     skill_state.save(state_path, state)
+    _checkpoint(state_path, f"skill: packs run {state['run']}", args.checkpoint)
+
+    castle: dict = {"score": 0, "parts": [], "lessons": []}
+    if not args.skip_castle:
+        castle_cmd = [
+            sys.executable, str(HERE / "run_improve.py"),
+            "--providers", str(args.providers),
+            "--workdir", args.workdir, "--publish", args.publish,
+            "--judge-timeout", str(args.judge_timeout),
+            "--lessons", args.lessons, "--castle", "--castle-out", args.castle_out,
+        ]
+        castle_rc = subprocess.run(castle_cmd).returncode
+        print(f"castle benchmark returned {castle_rc}")
+        if Path(args.castle_out).exists():
+            castle = json.loads(Path(args.castle_out).read_text(encoding="utf-8"))
+    state = skill_state.merge(
+        state, stage="castle", new_lessons=castle.get("lessons") or [],
+        castle=castle, bump_run=False)
+    skill_state.save(state_path, state)
+    _checkpoint(state_path, f"skill: castle run {state['run']}", args.checkpoint)
 
     print(json.dumps({"run": state["run"], "stage": state["stage"],
                       "castle_best": state["castle"]["best_score"],

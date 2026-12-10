@@ -56,6 +56,32 @@ recipes:
       REQUIRED — see motion_generators_use_tags. Local run: Blender 1
       armature, 5 actions, 24/28 bone samples moving; three.js 192/280.
 
+  - id: biped/v3
+    kind: skinned humanoid, knight in plate (81 primitives)
+    rig: skeleton + bind_skin over an authored assembly
+    clips: [idle, walk, run, slash, hit_react]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: skinned
+    notes: >-
+      Pure-.bd detail benchmark pushing raw engine primitives to 81 parts
+      (stacked dome, crest fins, faulds, vambraces, greaves, sabatons, rivets).
+
+  - id: biped/v4
+    kind: skinned humanoid, Sovereign Knight (sculpted + PBR textured)
+    rig: meshkit sculptor + skeleton + bind_skin + UV/texture graft
+    mesh_script: mesh.py
+    clips: [idle, walk, run, slash, hit_react]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: skinned
+    notes: >-
+      Flagship AgentRig 3D layer showcase: smooth beveled/lathed/lofted armor
+      (barbute helm, crest, plume, fluted cuirass, faulds, pauldrons,
+      vambaces/greaves, arched heater shield) + baked 256x256 PBR textures
+      (forged steel, blackened steel, gilded gold, chainmail, leather, cloth),
+      bound cleanly in BoneDry and grafted across GLB variants via glb_graft.py.
+
   - id: quadruped/v2
     kind: rigid quadruped, horse
     rig: rig_from_parts over an authored assembly
@@ -157,3 +183,19 @@ constraints:
       Every version directory is manifest.yml and paths strip /vN, so recipe
       outputs key on kind_version (out/biped_v2, stem biped_v2_biped_pack).
       Version-less paths silently overwrite between versions.
+  - materials_classified_by_mesh_name: >-
+      The engine exports all authored parts with material name `default_alloy`
+      at metallicFactor 0.35. verify/glb_materials.py resolves rules from
+      verify/materials.yml against both material name and owning mesh name so
+      metals (helmet, pauldron, greatsword, shield, crest) keep metallic PBR
+      values while skin, cloth, and leather become matte.
+  - godot_tscn_companion_root_path: >-
+      addons/bonedry-godot emits `path="res://<stem>.godot.glb"` at project root
+      where <stem> comes from the `.godot.tscn` filename. Godot import jobs must
+      place `.godot.tscn` and its companion `.godot.glb` in the same isolated
+      project root so multiple versions (v1/v2) do not collide or dangle.
+  - godot_state_machine_needs_nonempty_transitions: >-
+      addons/bonedry-godot emits `transitions = ["Start", "<entry>", SubResource("SMTrans_0")]`
+      even when `state_machine(..., transitions=[])` has zero transitions,
+      leaving `SMTrans_0` undeclared in `.godot.tscn`. Omit `state_machine()` on
+      single-clip rigs (or supply at least one transition).

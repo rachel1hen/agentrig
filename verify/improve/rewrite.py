@@ -132,7 +132,7 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
             {"role": "system", "content": DEFAULT_SYSTEM},
             {"role": "user", "content": build_prompt(
                 pack_text, manifest, failures, repair_error=repair_error, notes=notes)},
-        ])
+        ], max_tokens=4096)
     except ProviderError as e:
         return None, f"model unreachable: {e}"
     script = parse_script(reply)

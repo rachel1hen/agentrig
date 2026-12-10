@@ -30,8 +30,8 @@ import judge_vision  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent.parent
 PROVIDERS_YML = Path(__file__).resolve().parent / "providers.yml"
 
-# Substrings that mark an Ollama model as vision-capable.
-VISION_PATTERNS = ("vl", "vision", "moondream")
+# Substrings that mark a model as vision-capable.
+VISION_PATTERNS = ("vl", "vision", "moondream", "neva", "pixtral", "paligemma", "vila", "cosmos-reason")
 
 # Models the owner works with, as substrings of their ids rather than exact
 # slugs. The tier's list is not the list of what it provisions, and a wrong
@@ -40,10 +40,12 @@ VISION_PATTERNS = ("vl", "vision", "moondream")
 TEXT_PATTERNS = ("step", "minimax", "glm", "kimi", "nemotron", "qwen", "llama", "mistral")
 
 # Names that are provably not generative text: calibration probes, embedders,
-# rerankers, safety and guard classifiers. Each of these has answered at least
-# once with something that is not a script.
+# rerankers, reward models, OCR/parsers, safety/guard classifiers, audio/diffusion/3d.
 NOT_TEXT = ("calibration", "ising", "embed", "rerank", "nvclip", "vila", "guard",
-            "safety", "cosmos", "parakeet", "canary", "riva", "nv-", "NV-")
+            "safety", "cosmos", "parakeet", "canary", "riva", "reward", "parse",
+            "ocr", "retriever", "shield", "neva", "pixtral", "paligemma",
+            "diffusion", "flux", "image", "tts", "asr", "3d", "trellis",
+            "translate", "starcoder", "nv-", "NV-")
 
 
 class ProviderError(Exception):
@@ -157,8 +159,33 @@ def ollama_models(provider: Provider) -> list[str]:
     return sorted(m.get("name", "") for m in data.get("models", []) if m.get("name"))
 
 
+def _vision_candidates(provider: Provider) -> list[str]:
+    """Discover vision-capable models from an OpenAI `/v1/models` endpoint."""
+    if provider.model != "auto_nvidia":
+        return [provider.model]
+    prefer = [str(m) for m in (provider.config.get("prefer") or [])]
+    patterns = [str(p).lower() for p in (provider.config.get("patterns") or VISION_PATTERNS)]
+    exclude = [str(p).lower() for p in (provider.config.get("exclude") or
+               ("embed", "nvclip", "guard", "safety", "parakeet", "canary", "riva",
+                "reward", "tts", "asr", "diffusion", "flux", "image"))]
+    available = nvidia_models(provider)
+    matches = [
+        m for m in available
+        if any(p in m.lower() for p in patterns)
+        and not any(bad in m.lower() for bad in exclude)
+    ]
+    exact = [m for m in prefer if m in available]
+    rest = [m for m in matches if m not in exact]
+    return exact + rest
+
+
 def resolve_judge_model(provider: Provider) -> str:
-    """`model: auto` asks Ollama what it has and prefers a vision-capable pull."""
+    """Resolve `auto` (Ollama) or `auto_nvidia` to a concrete vision model id."""
+    if provider.model == "auto_nvidia":
+        cands = _vision_candidates(provider)
+        if cands:
+            return cands[0]
+        raise ProviderError("NVIDIA /v1/models returned no vision candidates")
     if provider.model != "auto":
         return provider.model
     names = ollama_models(provider)
@@ -205,11 +232,42 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
     if providers is None:
         providers = load_providers(providers_path)["judge"]
     canary = manifest.get("judge_canary")
+    probes: list[dict] = []
+
+    def expand_provider(p: Provider) -> list[Provider]:
+        if p.model != "auto_nvidia":
+            return [p]
+        max_try = int(p.config.get("max_probe") or 4)
+        try:
+            cands = _vision_candidates(p)[:max_try]
+        except ProviderError as e:
+            probes.append({"id": p.id, "ok": False, "skipped": True, "error": str(e)[:200]})
+            return []
+        return [
+            Provider(
+                id=f"{p.id}:{m.split('/')[-1]}",
+                kind=p.kind,
+                base_url=p.base_url,
+                model=m,
+                api_key_env=p.api_key_env,
+                extra_body=p.extra_body if "nemotron" in m.lower() else {},
+                note=p.note,
+                setup=p.setup,
+                config=p.config,
+            )
+            for m in cands
+        ]
+
+    candidates = [sub for p in providers for sub in expand_provider(p)]
+    seen_probe_keys: set[tuple[str, str]] = set()
     if not canary:
         # No canary declared: fall back to the first reachable provider, but say so
         # in the probe record — its verdicts then carry no trust signal.
-        probes = []
-        for p in providers:
+        for p in candidates:
+            pkey = (p.base_url.rstrip("/"), p.model)
+            if pkey in seen_probe_keys:
+                continue
+            seen_probe_keys.add(pkey)
             rec = probe(p, image, "Is this a flat rectangular mechanical plate "
                                   "with circular holes?", "no", timeout)
             rec["note"] = "manifest declares no canary; default probe used"
@@ -217,8 +275,11 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
             if rec["ok"]:
                 return p, probes
         return None, probes
-    probes = []
-    for p in providers:
+    for p in candidates:
+        pkey = (p.base_url.rstrip("/"), p.model)
+        if pkey in seen_probe_keys:
+            continue
+        seen_probe_keys.add(pkey)
         rec = probe(p, image, canary["q"], canary.get("want", "no"), timeout)
         rec["canary"] = True
         probes.append(rec)
@@ -246,7 +307,7 @@ class TextModel:
     model: str
 
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
-                 max_tokens: int = 1600, timeout: int = 240,
+                 max_tokens: int = 4096, timeout: int = 240,
                  retries: int = 2) -> str:
         """One chat completion through curl, body to a file.
 
@@ -259,7 +320,16 @@ class TextModel:
         model being wrong, so it is retried in-process before rotation spends a
         different model on the same prompt.
         """
-        payload = dict(self.provider.extra_body or {})
+        extra = dict(self.provider.extra_body or {})
+        # Only forward Nemotron-specific `chat_template_kwargs` if explicitly configured
+        # on the text/decider role OR the target slug is actually a Nemotron model.
+        if (
+            "chat_template_kwargs" in extra
+            and not self.provider.id.endswith("_hub")
+            and "nemotron" not in self.model.lower()
+        ):
+            extra.pop("chat_template_kwargs", None)
+        payload = extra
         payload.update(model=self.model, messages=messages,
                        temperature=temperature, max_tokens=max_tokens)
         for attempt in range(retries + 1):
@@ -337,7 +407,7 @@ def _is_capacity(message: str) -> bool:
                 "capacity", "queue"))
 
 
-_HEALTH: dict[str, str] = {}
+_HEALTH: dict[tuple[str, str], str] = {}
 
 
 def _candidates(hub: Provider, cfg: dict) -> list[str]:
@@ -357,6 +427,10 @@ def _candidates(hub: Provider, cfg: dict) -> list[str]:
         low = model.lower()
         return not any(bad in low for bad in exclude) and not _looks_vision(low)
 
+    def allowed_prefer(model: str) -> bool:
+        low = model.lower()
+        return not any(bad in low for bad in exclude)
+
     available: list[str] = []
     if cfg.get("discover", True):
         try:
@@ -366,9 +440,9 @@ def _candidates(hub: Provider, cfg: dict) -> list[str]:
     if not available:
         # Discovery is down or the provider is not NVIDIA; fall back to the
         # declared preference, which the health probe will then sort.
-        return [m for m in prefer if wanted(m)] or prefer
+        return [m for m in prefer if allowed_prefer(m)] or prefer
 
-    exact = [m for m in prefer if m in available and wanted(m)]
+    exact = [m for m in prefer if m in available and allowed_prefer(m)]
     by_pattern = [m for m in available if wanted(m)
                   and any(p in m.lower() for p in patterns)
                   and m not in exact]
@@ -378,24 +452,40 @@ def _candidates(hub: Provider, cfg: dict) -> list[str]:
     return exact + by_pattern + rest
 
 
+def _text_hub(role: str, cfg: dict, judges: list[Provider]) -> Provider | None:
+    if cfg.get("base_url"):
+        return Provider(
+            id=f"{role}_hub",
+            kind=str(cfg.get("kind") or "openai"),
+            base_url=expand_env(str(cfg["base_url"])),
+            model=str(cfg.get("model") or "auto"),
+            api_key_env=cfg.get("api_key_env"),
+            extra_body=cfg.get("extra_body"),
+        )
+    keys = [p for p in judges if p.api_key_env]
+    if keys:
+        return keys[0]
+    return judges[0] if judges else None
+
+
 def text_models(role: str = "text", providers_path: Path | None = None,
                 index: int = 0) -> list[TextModel]:
     """Candidate text/decider models for `role`, best first.
 
     Candidates come from `_candidates` (declared preference, then the owner's
     model patterns matched against what this key can reach, then anything else
-    generative), and each is given one tiny health call, because listing is not
-    provisioning — this account has been measured returning 404 for models it
-    lists. Healthy models sort first so rotation starts somewhere that answers,
-    and `rotate` shifts the starting point per round so one degraded model costs
-    one round only.
+    generative), and up to a bounded cap are health-probed, because listing is
+    not provisioning — this account has been measured returning 404 for models
+    it lists. Healthy models sort first so rotation starts somewhere that
+    answers, and `rotate` shifts the starting point per round so one degraded
+    model costs one round only.
     """
-    cfg = load_providers(providers_path).get(role) or {}
-    judges = load_providers(providers_path)["judge"]
-    keys = [p for p in judges if p.api_key_env]
-    if not keys:
+    loaded = load_providers(providers_path)
+    cfg = loaded.get(role) or {}
+    judges = loaded["judge"]
+    hub = _text_hub(role, cfg, judges)
+    if hub is None:
         return []
-    hub = keys[0]
     ordered = _candidates(hub, cfg)
     if not ordered:
         return []
@@ -408,20 +498,28 @@ def text_models(role: str = "text", providers_path: Path | None = None,
     return models
 
 
-def _healthy_first(models: list[TextModel]) -> list[TextModel]:
+def _healthy_first(models: list[TextModel], *, max_probe: int = 8,
+                   stop_after_ok: int = 3) -> list[TextModel]:
     """Answering models first, then unknown, then known-bad — in preference order.
 
     Only a *known-bad* answer (404 not provisioned, or a reply that is not a
     completion) demotes a model. A capacity or timeout failure is "unknown",
-    not "bad": a temporary blip moved MiniMax behind Step-5 on a live run, and
-    Step-5 then produced the one rewrite that dropped `rig_from_parts`.
+    not "bad". Probing is bounded by `(max_probe, stop_after_ok)` so large
+    `/v1/models` catalogs do not stall CI on dozens of serial probes.
     """
     good: list[TextModel] = []
     unknown: list[TextModel] = []
     bad: list[TextModel] = []
+    probed = 0
     for m in models:
-        if m.model not in _HEALTH:
-            _HEALTH[m.model] = m.health()
-        state = _HEALTH[m.model]
+        key = (m.provider.base_url.rstrip("/"), m.model)
+        if key not in _HEALTH:
+            if probed < max_probe and len(good) < stop_after_ok:
+                _HEALTH[key] = m.health()
+                probed += 1
+            else:
+                unknown.append(m)
+                continue
+        state = _HEALTH[key]
         (good if state == "ok" else unknown if state == "unknown" else bad).append(m)
     return good + unknown + bad

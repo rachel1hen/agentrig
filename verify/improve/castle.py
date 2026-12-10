@@ -63,7 +63,8 @@ The engine's part vocabulary is: part_box, part_cyl, part_capsule, part_gear.
 There is no cone and no boolean subtraction, so a spire is a stack of cylinders
 of decreasing radius, and a doorway is the gap left between the wall boxes either
 side of it. The script must end with pack_clips([...]) over one still clip and
-lint(swept_collision=false), and must export the formats the manifest lists.
+lint(swept_collision=false) — omit state_machine() when there is only one clip
+(zero-transition state_machine emits an undeclared SMTrans_0 in .godot.tscn).
 The clip still needs a motion operator — wind_sway on a banner is enough — or
 pack_clips() will report "3D clip 'idle' not found".
 """
@@ -76,6 +77,7 @@ MANIFEST = """# Auto-generated castle recipe: one benchmark attempt.
 
 id: {recipe_id}
 script: castle.bd
+render_mode: none
 fps: 30
 clips: [idle]
 exports:
@@ -96,23 +98,33 @@ judge_canary:
   want: "no"
 judge_questions:
   - id: castle_silhouette
+    view: contact
     q: "Does the render show a tall stone castle with a tall central keep and at least two side towers?"
     want: "yes"
   - id: not_a_mechanical_part
+    view: contact
     q: "Is the subject a single machine component such as a flange, bracket, or plate?"
     want: "no"
   - id: spires
+    view: contact
     q: "Do the towers have stepped or pointed roofs rather than open tops? Answer yes or no."
     want: "yes"
   - id: detail
+    view: contact
     q: "Does the structure show windows, doorways, crenellations or banners? Answer yes or no."
     want: "yes"
+  - id: interior_room
+    view: great_hall
+    q: "Does this interior view show open floor and wall or column space inside a room rather than being completely blocked by a flat solid wall? Answer yes or no."
+    want: "yes"
   - id: scale
+    view: contact
     q: "Is the structure the size of a large building rather than a handheld object? Answer yes or no."
     want: "yes"
   - id: frames
-    q: "How many distinct frames does this contact sheet contain? Answer with a single number."
-    want: "8"
+    view: contact
+    q: "How many distinct views or panels does this contact sheet contain? Answer with a single number."
+    want: "12"
 """
 
 
@@ -199,22 +211,24 @@ def score(gate: dict, godot: dict, judge: dict) -> tuple[int, dict]:
                        "judge_total": len(checks), "interior_m3": round(interior, 1),
                        "headroom_m": round(headroom, 2),
                        "largest_room_span_m": godot.get("largest_room_span_m"),
+                       "doorway_accessible": godot.get("doorway_accessible"),
                        "extent_m": godot.get("extent_m"),
                        "parts": detail, "vertices": godot.get("vertices")}
     return total, parts
 
 
 def find_godot() -> str | None:
-    """The Godot binary, from the job's download or the PATH, or None."""
+    """The Godot binary, from env vars or the PATH, or None."""
     import os
     import shutil
 
-    for name in ("Godot", "godot", "Godot_v4.4-stable_linux.x86_64"):
-        path = shutil.which(name) if os.sep not in name else None
+    for env_name in ("AGENTRIG_GODOT", "GODOT_BIN"):
+        for path in os.environ.get(env_name, "").split(os.pathsep):
+            if path and Path(path).exists():
+                return path
+    for name in ("Godot", "godot", "godot4", "Godot_v4.4-stable_linux.x86_64"):
+        path = shutil.which(name)
         if path:
-            return path
-    for path in os.environ.get("AGENTRIG_GODOT", "").split(";"):
-        if path and Path(path).exists():
             return path
     return None
 
@@ -315,6 +329,8 @@ def lesson(gate: dict, judge: dict, godot: dict, score: int) -> list[str]:
         if not godot.get("passable"):
             out.append(f"interior not enterable: headroom "
                        f"{godot.get('headroom_m')} m, interior {godot.get('interior_m3')} m3")
+        if godot.get("doorway_accessible") is False:
+            out.append("no walkable doorway connecting exterior to a >=3m interior room")
         if float(godot.get("interior_m3") or 0) < 500.0:
             out.append(f"interior volume only {godot.get('interior_m3')} m3 — "
                        "walls too thick or the shell is nearly solid")

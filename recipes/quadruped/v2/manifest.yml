@@ -22,7 +22,7 @@ state_machine: QuadrupedSM
 # Structural facts, checked by verify/glb_validate.py against the .glb export.
 expect:
   clips_count: 5
-  animations_min: 1
+  animations_min: 5
   # An authored assembly re-rigged with rig_from_parts exports as a RIGID
   # node hierarchy — parented meshes with animation on node transforms, and
   # zero skins and zero armatures. Same shape the proven quadruped/v1 emits.
