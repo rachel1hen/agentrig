@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "bonedry-bind"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-core",
  "serde",
@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-bind",
  "bonedry-core",
@@ -41,7 +41,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-export"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-core",
  "bonedry-render",
@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-godot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-bind",
  "bonedry-core",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-lint"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-bind",
  "bonedry-core",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-motion"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-bind",
  "bonedry-core",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-puffer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-core",
  "bonedry-motion",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-bind",
  "bonedry-core",
@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-robotics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-core",
  "serde",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-solve"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-bind",
  "bonedry-core",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-spine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-core",
  "serde",
@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-ue"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-bind",
  "bonedry-core",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-unity"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-bind",
  "bonedry-core",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-usd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-core",
  "serde",
@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "bonedry-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bonedry-cli",
  "bonedry-core",

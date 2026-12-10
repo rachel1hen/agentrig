@@ -3,12 +3,21 @@ import fs from "node:fs";
 import path from "node:path";
 import { createBoneDryWasm } from "../lib/runtime.mjs";
 
+const PKG_VERSION = JSON.parse(
+  fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
+).version;
+
 const args = process.argv.slice(2);
 if (args.length === 0) {
   console.error(
-    "BoneDry WASM CLI 0.1.0\nUsage:\n  bonedry spec [--gbnf]\n  bonedry addons\n  bonedry eval [--strict] [--out <path> ...] [script.bd | -]\n  bonedry inspect <script.bd>"
+    `BoneDry WASM CLI ${PKG_VERSION}\nUsage:\n  bonedry spec [--core | --2d | --gamedev | --robotics | --full | --gbnf]\n  bonedry addons\n  bonedry eval [--strict] [--deny-warnings] [--out <path> ...] [script.bd | -]\n  bonedry inspect <script.bd>\n  bonedry --version`
   );
   process.exit(1);
+}
+
+if (args[0] === "--version" || args[0] === "-V") {
+  console.log(`bonedry-wasm ${PKG_VERSION}`);
+  process.exit(0);
 }
 
 const rt = await createBoneDryWasm();

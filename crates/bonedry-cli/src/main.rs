@@ -10,7 +10,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 fn print_usage() {
     eprintln!(
-        "BoneDry 0.2.0 — Headless Rigging, Kinematics & Procedural Animation Engine\n\
+        concat!(
+            "BoneDry ",
+            env!("CARGO_PKG_VERSION"),
+            " — Headless Rigging, Kinematics & Procedural Animation Engine\n\
          Usage:\n\
          \tbonedry spec [--core | --2d | --gamedev | --robotics | --full | --gbnf]\n\
          \tbonedry eval [--strict] [--deny-warnings] [--json] [--in <mesh.glb | ->] [-e <code>] [--out <path | -> ...] [--format <glb|png|mjcf|urdf|usda>] [script.bd | -]\n\
@@ -18,7 +21,9 @@ fn print_usage() {
          \tbonedry inspect [--in <mesh.glb | ->] [-e <code>] [script.bd | -]\n\
          \tbonedry addons\n\
          \tbonedry mcp\n\
+         \tbonedry --version\n\
          Exit codes: 0=ok, 1=parse/eval error, 2=strict lint fail, 3=I/O error"
+        )
     );
 }
 
@@ -30,6 +35,9 @@ fn main() {
     }
 
     match args[0].as_str() {
+        "--version" | "-V" => {
+            println!("bonedry {}", env!("CARGO_PKG_VERSION"));
+        }
         "spec" => {
             if args.iter().any(|a| a == "--gbnf") {
                 print!("{}", render_gbnf());
