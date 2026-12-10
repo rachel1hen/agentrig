@@ -59,6 +59,12 @@ def main(argv: list[str]) -> int:
                     help="commit skills/ state after packs and castle stages via persist_skill.sh")
     args = ap.parse_args(argv)
 
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(line_buffering=True)
+            except Exception:  # noqa: BLE001
+                pass
     state_path = Path(args.state)
     state = skill_state.load(state_path)
     state["run"] = int(state.get("run", 0)) + 1
@@ -70,7 +76,7 @@ def main(argv: list[str]) -> int:
 
     # Run packs first (and checkpoint), then castle so a killed castle run never
     # loses the pack results.
-    pack_cmd = [sys.executable, str(HERE / "run_improve.py")]
+    pack_cmd = [sys.executable, "-u", str(HERE / "run_improve.py")]
     for rid in PACKS:
         pack_cmd += ["--recipe", rid]
     pack_cmd += ["--providers", str(args.providers),
@@ -98,7 +104,7 @@ def main(argv: list[str]) -> int:
     castle: dict = {"score": 0, "parts": [], "lessons": []}
     if not args.skip_castle:
         castle_cmd = [
-            sys.executable, str(HERE / "run_improve.py"),
+            sys.executable, "-u", str(HERE / "run_improve.py"),
             "--providers", str(args.providers),
             "--workdir", args.workdir, "--publish", args.publish,
             "--judge-timeout", str(args.judge_timeout),

@@ -20,6 +20,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  PYTHONUNBUFFERED: "1"
 
 jobs:
   # -------------------------------------------------------------- build
@@ -568,7 +569,7 @@ jobs:
           # Preference is expressed as patterns because this tier lists models it
           # does not provision; print the real list and the probe result so a
           # guess can be replaced with the ids that answer.
-          python3 verify/improve/which_models.py --providers providers.ci.yml \
+          python3 -u verify/improve/which_models.py --providers providers.ci.yml \
             --role text || true
 
       - name: Run the improve loop for both v2 packs
@@ -582,7 +583,7 @@ jobs:
           # the step; 1 and 2 (hard error, no judge provider answered the
           # canary) are the ones worth failing on.
           rc=0
-          python3 verify/improve/run_improve.py \
+          python3 -u verify/improve/run_improve.py \
             --recipe biped/v2 --recipe quadruped/v2 \
             --providers providers.ci.yml \
             --workdir improve-run --publish improve-out \
@@ -744,7 +745,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
-          python3 verify/improve/run_skill_cycle.py \
+          python3 -u verify/improve/run_skill_cycle.py \
             --state skills/state.yml --lessons lessons.txt \
             --workdir improve-run --publish improve-out \
             --rounds 2 --max-variants 6 \

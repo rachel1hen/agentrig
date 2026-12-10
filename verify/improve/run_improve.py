@@ -266,6 +266,21 @@ def _ab_prefers_candidate(provider: prov.Provider, base_img: Path, cand_img: Pat
 # ---------------------------------------------------------------------- the loop
 
 
+def _configure_live_io() -> None:
+    """Ensure piped CI logs flush line-by-line instead of block-buffering."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(line_buffering=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _log(verbose: bool, msg: str) -> None:
+    if verbose:
+        print(msg, flush=True)
+
+
 def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: int,
                    verbose: bool = True, judge_timeout: int = 180,
                    providers_path: Path | None = None) -> dict:
@@ -280,8 +295,10 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
 
     # Round 0: judge the shipped pack first, both to give the report a reference
     # and because its failures are the only feedback a rewrite can act on.
+    _configure_live_io()
+    _log(verbose, f"[{recipe_id}] gating shipped base pack...")
     base_out = workdir / "variants" / "base"
-    rc, verdict, _ = run_gate(rdir, base_out, base_out / "verdict.json")
+    rc, verdict, base_secs = run_gate(rdir, base_out, base_out / "verdict.json")
     if rc not in (0, 3):
         result["error"] = f"shipped pack no longer passes the gate: {verdict.get('problems')}"
         result["variants"].append(_base_record("base", rc, verdict))
@@ -291,11 +308,13 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     probes: list[dict] = []
     imgs = renders_of(base_out)
     if imgs:
+        _log(verbose, f"[{recipe_id}] base gate passed ({base_secs:.1f}s); probing vision judge...")
         provider, probes = prov.choose_judge(manifest, imgs[0], timeout=judge_timeout,
                                              providers_path=providers_path)
     result["judge"]["probes"] = probes
     base_judge = {"status": "not judged", "checks": []}
     if provider is not None:
+        _log(verbose, f"[{recipe_id}] judging shipped base pack via {provider.id}...")
         base_judge = prov.judge_with(provider, manifest, imgs)
         result["judge"]["provider"] = {"id": provider.id, "model": provider.model or "auto",
                                        "endpoint": provider.endpoint}
@@ -315,7 +334,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     if verbose:
         print(f"[{recipe_id}] base score {passed}/{total} "
               f"(quality {base['quality_score']}, judge {base_judge.get('status')}) "
-              f"via {provider.id if provider else 'no provider'}")
+              f"via {provider.id if provider else 'no provider'}", flush=True)
 
     if provider is None:
         result["note"] = "nothing judged — no judge provider answered the canary"
@@ -331,25 +350,28 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
 
         # Seed LLM rewrites from the best script found so far and the decider's observations.
         best_script = _script_for_variant(rdir, workdir, manifest, best_name)
+        _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to 2 llm rewrites (best={best_name} {best_score}/{total})")
         llm = _llm_variants(rdir, workdir, manifest,
                             base_failures if best_name == "base" else _failures_for(result["variants"], best_name),
                             max_new=2, skip=tried, notes=round_notes,
-                            providers_path=providers_path, base_text_override=best_script)
+                            providers_path=providers_path, base_text_override=best_script,
+                            verbose=verbose)
         candidates += llm
 
         if not candidates:
-            if verbose:
-                print(f"[{recipe_id}] round {round_no}: no new candidates")
+            _log(verbose, f"[{recipe_id}] round {round_no}: no new candidates")
             break
 
-        for v in candidates:
+        for idx, v in enumerate(candidates, 1):
             tried.add(v.name)
+            _log(verbose, f"[{recipe_id}] round {round_no}/{rounds} [{idx}/{len(candidates)}] testing {v.name} ({v.origin})...")
             _run_one(v, manifest, provider, workdir, result, verbose, judge_timeout)
             if v.score is not None and v.score > best_score:
                 best_score, best_name = v.score, v.name
             # One repair retry: feed the engine's own error back to the model that
             # wrote the rejected variant. The judge is never involved.
             if v.origin == "llm" and v.status == "rejected":
+                _log(verbose, f"[{recipe_id}] repairing rejected LLM rewrite {v.name}...")
                 fixed = _repair_llm(rdir, workdir, manifest,
                                     _failures_for(result["variants"], best_name),
                                     v, tried, round_notes, providers_path)
@@ -359,8 +381,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                     if fixed.score is not None and fixed.score > best_score:
                         best_score, best_name = fixed.score, fixed.name
 
-        if verbose:
-            print(f"[{recipe_id}] round {round_no}: best {best_name} at {best_score}/{total}")
+        _log(verbose, f"[{recipe_id}] round {round_no}: best {best_name} at {best_score}/{total}")
 
         if round_no == rounds:
             break
@@ -368,13 +389,13 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         if not models:
             result["decider"] = decide.EMPTY
             continue
+        _log(verbose, f"[{recipe_id}] running decider triage via {models[0].model}...")
         triage = decide.triage([_decider_view(v) for v in result["variants"]],
                                models[0], round_no=round_no, max_rounds=rounds)
         result["decider"] = triage
         round_notes = [str(c) for c in (triage.get("changes") or []) if c]
-        if verbose:
-            print(f"[{recipe_id}] decider: continue={triage['continue']} "
-                  f"{triage['rationale'][:120]}")
+        _log(verbose, f"[{recipe_id}] decider: continue={triage['continue']} "
+                      f"{triage['rationale'][:120]}")
         if not triage["continue"]:
             break
 
@@ -457,7 +478,7 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
     if verbose:
         print(f"[{result['recipe']}] {variant.name}: {passed}/{total} "
               f"(quality {rec['quality_score']}, judge {jrep.get('status')}) — "
-              f"{'; '.join(f['id'] for f in failures) or 'clean'}")
+              f"{'; '.join(f['id'] for f in failures) or 'clean'}", flush=True)
 
 
 def _record(variant, passed, total, failures, structural, rc, jrep=None) -> dict:
@@ -494,18 +515,21 @@ def _script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) ->
 def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                   max_new: int, skip: set[str], notes: list[str],
                   providers_path: Path | None = None,
-                  base_text_override: str | None = None) -> list[sweep.Variant]:
+                  base_text_override: str | None = None,
+                  verbose: bool = True) -> list[sweep.Variant]:
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
         return []
     base_text = base_text_override or rdir.joinpath(manifest.get("script", "pack.bd")).read_text(encoding="utf-8")
     out: list[sweep.Variant] = []
-    for i in range(max(1, max_new)):
+    n_tries = max(1, max_new)
+    for i in range(n_tries):
         # A failed model costs one call, not the round: rotate to the next model.
         model = models[i % len(models)]
+        _log(verbose, f"[{manifest.get('id')}] proposing LLM rewrite {i + 1}/{n_tries} via {model.model}...")
         script, why = rw.propose(base_text, manifest, failures, model, notes=notes)
         if script is None:
-            print(f"[{manifest.get('id')}] rewrite declined by {model.model}: {why}")
+            print(f"[{manifest.get('id')}] rewrite declined by {model.model}: {why}", flush=True)
             continue
         name = f"llm_{_short(model.model)}_{i}"
         if name in skip:
@@ -745,6 +769,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
 
+    _configure_live_io()
     workdir = Path(args.workdir).resolve()
     publish_dir = Path(args.publish).resolve()
     workdir.mkdir(parents=True, exist_ok=True)

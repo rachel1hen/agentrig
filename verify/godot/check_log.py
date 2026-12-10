@@ -11,6 +11,9 @@ known benign engine diagnostics even when every scene imports cleanly:
      `Condition "!tasks.has(p_task)" is true`)
   2. `servers/rendering/dummy/storage/texture_storage.h`
      (`Parameter "t" is null.` in `texture_2d_get`)
+  3. `scene/resources/surface_tool.cpp`
+     (`UVs are required to generate tangents.` in `generate_tangents` on
+     untextured BoneDry `.glb` exports that carry `NORMAL` without `TEXCOORD_0`)
 
 Filtering single lines with `grep -v` strips the `at:` context line and leaves
 the bare `ERROR:` line orphaned. Instead, this script pairs each error line with
@@ -41,6 +44,11 @@ def _is_benign_godot_headless_pair(err_line: str, at_line: str) -> bool:
     if "servers/rendering/dummy/storage/texture_storage.h:" in at_line and (
         'Parameter "t" is null.' in err_line
         and "texture_2d_get" in at_line
+    ):
+        return True
+    if "scene/resources/surface_tool.cpp:" in at_line and (
+        "UVs are required to generate tangents." in err_line
+        and "generate_tangents" in at_line
     ):
         return True
     return False
@@ -80,6 +88,8 @@ def _self_test() -> int:
         "   at: end_task (editor/progress_dialog.cpp:240)",
         'ERROR: Parameter "t" is null.',
         "   at: texture_2d_get (servers/rendering/dummy/storage/texture_storage.h:107)",
+        "ERROR: UVs are required to generate tangents.",
+        "   at: generate_tangents (scene/resources/surface_tool.cpp:1158)",
     ])
     assert find_real_errors(benign) == [], f"unexpected benign hit: {find_real_errors(benign)}"
 
