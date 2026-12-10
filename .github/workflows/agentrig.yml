@@ -517,6 +517,40 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      # The README shows what this repo makes, and a 3D pack is not a 2D hero
+      # image. Generate the real thing here on the runner — export, apply the
+      # material treatment, capture labelled views — and commit it locally from
+      # the artifact, so no laptop turns a fan over it.
+      - name: Render pack assets for the README
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          set -uo pipefail
+          mkdir -p pack-assets
+          for rid in biped/v2 quadruped/v2; do
+            kind="${rid%%/*}"
+            dir="pack-assets/${kind}"
+            mkdir -p "$dir"
+            python verify/run_pipeline.py --manifest "recipes/${rid}/manifest.yml" \
+              --outdir "$dir/out" --no-judge || echo "export failed for $rid"
+            glb="$dir/out/${kind}.glb"
+            [ -s "$glb" ] || { echo "no export for $rid"; continue; }
+            cp "$glb" "$dir/${kind}_v2.glb"
+            node verify/web/castle_shots.mjs --file "$glb" --outdir "$dir/views" \
+              --json "$dir/views.json" || echo "views failed for $rid"
+            cp "$dir/out/${kind}.contact.png" "$dir/contact.png" 2>/dev/null || true
+          done
+          find pack-assets -type f | sort
+
+      - name: Upload pack assets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentrig-pack-assets
+          path: pack-assets/
+          if-no-files-found: ignore
+          retention-days: 30
+
   # ------------------------------------------------------------ skill loop
   # Every 6 hours: improve the two packs, accumulate what it learned onto the
   # skill/auto branch, and author a castle with the improved skill. That branch
