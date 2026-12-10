@@ -173,6 +173,21 @@ def main(argv: list[str]) -> int:
         print(json.dumps(report, indent=2))
         return 1
 
+    # ---- our material treatment -----------------------------------------
+    # The DSL exposes color= and nothing else, so the engine writes every
+    # authored part as default_alloy at metallicFactor 0.35 and a curated
+    # palette reads as coloured plastic. The look is applied here, after the
+    # engine has written the files and before the structural gate validates
+    # what will actually ship.
+    try:
+        import glb_materials
+
+        materials = glb_materials.treat_export(outs)
+        if materials:
+            report["materials"] = materials
+    except Exception as e:  # noqa: BLE001 — cosmetic; the gate below still decides
+        report["materials_note"] = f"not applied: {type(e).__name__}: {e}"[:200]
+
     # ---- mechanical structural gate -------------------------------------
     structural_problems: list[str] = []
     for o in outs:
