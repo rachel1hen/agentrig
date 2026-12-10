@@ -14,6 +14,7 @@ engine's own error back in.
 from __future__ import annotations
 
 import ast
+import os
 import re
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from providers import ProviderError, TextModel
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 REGISTRY = ROOT / "recipes" / "registry.yml"
+SKILL_DOC = ROOT / "docs" / "agentrig" / "SKILL.md"
 
 DEFAULT_SYSTEM = """You edit AgentRig pack scripts written in the BoneDry .bd rigging DSL.
 Rules:
@@ -47,8 +49,50 @@ def registry_constraints(path: Path | None = None) -> str:
     return "\n".join(lines)
 
 
-def required_tokens(manifest: dict) -> list[str]:
-    """Operators a rewrite must keep or it is not the same rig any more."""
+def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None = None,
+                        extra_lessons: str = "") -> str:
+    """Compact generic craft rules (SKILL.md) + accumulated lessons (skills/state.yml)."""
+    import yaml
+
+    chunks: list[str] = []
+    sdoc = skill_doc or SKILL_DOC
+    if sdoc.exists():
+        txt = sdoc.read_text(encoding="utf-8", errors="replace")
+        marker = "## Authoring Paid-Asset Quality 3D Models"
+        end_marker = "## Recipe Contract"
+        if marker in txt:
+            section = txt.split(marker, 1)[1]
+            if end_marker in section:
+                section = section.split(end_marker, 1)[0]
+            chunks.append("3D craft & modeling contract (from SKILL.md):\n" + section.strip()[:2200])
+
+    state_file = skill_state
+    if state_file is None and os.environ.get("AGENTRIG_SKILL_STATE"):
+        state_file = Path(os.environ["AGENTRIG_SKILL_STATE"])
+    if state_file is None:
+        default_state = ROOT / "skills" / "state.yml"
+        if default_state.exists():
+            state_file = default_state
+    lessons: list[str] = []
+    if state_file is not None and state_file.exists():
+        try:
+            st = yaml.safe_load(state_file.read_text(encoding="utf-8")) or {}
+            lessons = [str(l) for l in (st.get("lessons") or [])[-12:] if l]
+        except Exception:  # noqa: BLE001
+            lessons = []
+    if extra_lessons:
+        for ln in extra_lessons.splitlines():
+            s = ln.lstrip("- ").strip()
+            if s and s not in lessons:
+                lessons.append(s)
+    if lessons:
+        chunks.append("Proven craft lessons learned across prior assets:\n"
+                      + "\n".join(f"- {l}" for l in lessons[-12:]))
+    return "\n\n".join(chunks)
+
+
+def required_tokens(manifest: dict, base_text: str = "") -> list[str]:
+    """Operators a rewrite must keep or it is not the same asset/rig any more."""
     rig = str(manifest.get("rig", "")).lower()
     tokens = []
     if "rig_from_parts" in rig:
@@ -59,6 +103,8 @@ def required_tokens(manifest: dict) -> list[str]:
         tokens.append("biped_rig")
     if "quadruped_rig" in rig:
         tokens.append("quadruped_rig")
+    if not tokens and "pack_clips(" in base_text:
+        tokens.append("pack_clips(")
     return tokens
 
 
@@ -81,9 +127,11 @@ def parse_script(text: str) -> str:
         start = 0
         for i, line in enumerate(lines):
             if re.match(
-                r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:assembly|load|[A-Za-z_][A-Za-z0-9_]*\s*$)",
+                r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*"
+                r"(?:assembly|load|skeleton|biped_rig|quadruped_rig|rig_from_parts|"
+                r"part_[a-z_]+|[A-Za-z_][A-Za-z0-9_]*\s*$)",
                 line,
-            ) or line.lstrip().startswith(("assembly(", "load(", "pack =", "hero =", "horse =")):
+            ) or line.lstrip().startswith(("assembly(", "load(", "skeleton(", "pack =", "hero =", "horse =")):
                 start = i
                 break
         script = "\n".join(lines[start:]).strip()
@@ -137,8 +185,9 @@ def judge_feedback(failures: list[dict], defects: list[dict] | None = None) -> s
 
 def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
                  *, defects: list[dict] | None = None,
-                 repair_error: str | None = None, notes: list[str] | None = None) -> str:
-    required = required_tokens(manifest)
+                 repair_error: str | None = None, notes: list[str] | None = None,
+                 skill_lessons: str = "") -> str:
+    required = required_tokens(manifest, pack_text)
     parts = [
         "Current pack script:",
         "```",
@@ -156,6 +205,9 @@ def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
     if repair_error:
         parts += ["", "Your previous reply was rejected by the engine with this error. "
                       "Fix exactly that and re-emit the whole script:", repair_error]
+    craft = skill_craft_context(extra_lessons=skill_lessons)
+    if craft:
+        parts += ["", craft]
     parts += ["", "Engine constraints that hold for this repo (each cost a failed run):",
               registry_constraints()]
     return "\n".join(parts)
@@ -164,20 +216,21 @@ def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
 def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextModel,
             *, defects: list[dict] | None = None,
             notes: list[str] | None = None,
-            repair_error: str | None = None) -> tuple[str | None, str]:
+            repair_error: str | None = None,
+            skill_lessons: str = "") -> tuple[str | None, str]:
     """One rewrite. Returns (script_or_None, why).
 
     The caller owns retries: it knows the engine's error, which is the only
     feedback a repair pass can act on, and it must not spend a second model call
     on a variant the engine would have rejected anyway.
     """
-    required = required_tokens(manifest)
+    required = required_tokens(manifest, pack_text)
     try:
         reply = model.complete([
             {"role": "system", "content": DEFAULT_SYSTEM},
             {"role": "user", "content": build_prompt(
                 pack_text, manifest, failures, defects=defects,
-                repair_error=repair_error, notes=notes)},
+                repair_error=repair_error, notes=notes, skill_lessons=skill_lessons)},
         ], max_tokens=4096)
     except ProviderError as e:
         return None, f"model unreachable: {e}"
@@ -195,10 +248,10 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
 MESH_SYSTEM = """You edit Python `mesh.py` sculpting scripts built with `verify/meshkit`.
 Rules:
 - Reply with ONLY the complete revised Python script. No markdown fences or prose outside Python.
-- Keep `ROOT` auto-discovery (`verify/meshkit`), CLI `--out`, `write_glb(asm, out_path)`, and canonical bone anchor positions intact so skeleton skinning continues to match.
+- Keep `ROOT` auto-discovery (`verify/meshkit`), CLI `--out`, `write_glb(asm, out_path)`, and canonical bone/joint anchor positions intact so rigging & skinning continue to match.
 - Coordinate system: right-handed Z-up meters, `+X` forward, `+Y` left, `-Y` right, `Z = 0` ground.
-- Facing contract: `extrude_poly` front is `+Z_local`. Under `rot=(90, 0, rz)`, `+Z_local` faces `(+sin(rz), -cos(rz), 0)` — keep shields/armor front faces + bosses pointing outward with gauntlet/grip behind.
-- Fix any reported visual, facing, clipping, contrast, or proportion defect decisively while preserving clean multi-part PBR craftsmanship.
+- Facing contract: `extrude_poly` front is `+Z_local`. Under `rot=(90, 0, rz)`, `+Z_local` faces `(+sin(rz), -cos(rz), 0)` — keep directional plates/emblems/front details facing outward with mounting grips/fasteners behind.
+- Fix any reported visual, facing, clipping, contrast, silhouette, or proportion defect decisively while preserving clean multi-part PBR craftsmanship (Primary -> Secondary -> Tertiary detail layering).
 """
 
 
@@ -220,7 +273,8 @@ def parse_python(text: str) -> str:
 def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
                       failures: list[dict], *, defects: list[dict] | None = None,
                       notes: list[str] | None = None,
-                      repair_error: str | None = None) -> str:
+                      repair_error: str | None = None,
+                      skill_lessons: str = "") -> str:
     parts = [
         f"Recipe: {manifest.get('id')} (`mesh_script`: {manifest.get('mesh_script')}).",
         "Current mesh.py:",
@@ -240,6 +294,9 @@ def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
         parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
     if repair_error:
         parts += ["", "Previous mesh.py failed with this error — fix it cleanly:", repair_error]
+    craft = skill_craft_context(extra_lessons=skill_lessons)
+    if craft:
+        parts += ["", craft]
     parts += ["", "Engine & meshkit spatial constraints:", registry_constraints()]
     return "\n".join(parts)
 
@@ -247,14 +304,16 @@ def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
 def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[dict],
                  model: TextModel, *, defects: list[dict] | None = None,
                  notes: list[str] | None = None,
-                 repair_error: str | None = None) -> tuple[str | None, str]:
+                 repair_error: str | None = None,
+                 skill_lessons: str = "") -> tuple[str | None, str]:
     """Propose one Python mesh.py improvement; validates syntax and required entry points."""
     try:
         reply = model.complete([
             {"role": "system", "content": MESH_SYSTEM},
             {"role": "user", "content": build_mesh_prompt(
                 mesh_text, pack_text, manifest, failures,
-                defects=defects, notes=notes, repair_error=repair_error)},
+                defects=defects, notes=notes, repair_error=repair_error,
+                skill_lessons=skill_lessons)},
         ], max_tokens=4096)
     except ProviderError as e:
         return None, f"model unreachable: {e}"

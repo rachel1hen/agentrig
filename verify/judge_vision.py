@@ -392,12 +392,15 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         next((p for p in image_paths if "three_quarter" in p.name.lower()), image_paths[0]),
     )
     rid = manifest.get("id", "3d asset")
+    desc = str(manifest.get("description") or "").strip()
+    rig_hint = str(manifest.get("rig") or "").strip()
+    ctx = f" ({desc})" if desc else (f" (rig={rig_hint})" if rig_hint else "")
     q = (
-        f"Critique the 3D quality of this `{rid}` asset across all visible angles. "
-        "Look specifically for concrete spatial, attachment, or visual craft defects:\n"
-        "1. Floating or detached props/weapons (e.g., sword hovering on shoulder/chest instead of gripped in hand)\n"
-        "2. Backwards or inside-out facing gear (e.g., shield facing inward, hand sticking in front of shield)\n"
-        "3. Missing/low-contrast details, clipping limbs, or feet/hooves off the ground\n"
+        f"Critique the 3D quality and visual fidelity of this `{rid}`{ctx} asset across all visible views. "
+        "Inspect specifically for concrete spatial, geometric, attachment, or material defects:\n"
+        "1. Floating, detached, or mis-socketed parts/accessories/props not anchored cleanly to their parent joint or mount\n"
+        "2. Backwards, inside-out, or misaligned facing features (front emblems/surfaces/panels oriented inward or hidden behind limbs/mounts)\n"
+        "3. Flat/primitive silhouette, missing secondary & tertiary surface details, weak PBR material/color contrast, interpenetrating/clipping parts, or contacts floating off the ground plane (`Z = 0`)\n"
         'Respond with JSON: {"defects": [{"part": "...", "severity": "major"|"minor", '
         '"issue": "...", "fix_hint": "..."}], "aesthetic_score": <1-10 int>, "summary": "one sentence"}'
     )

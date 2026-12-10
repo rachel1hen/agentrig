@@ -77,16 +77,63 @@ def _export_shipped(rid: str, outdir: Path) -> Path | None:
     return glb if glb.exists() and glb.stat().st_size > 0 else None
 
 
+def _ver_sort_key(rid: str) -> tuple[str, int, str]:
+    kind, _, ver = rid.partition("/")
+    num = int(ver[1:]) if ver.startswith("v") and ver[1:].isdigit() else 999
+    return (kind, num, ver)
+
+
+def discover_showcase_recipes(
+    improve_dir: Path | None = None,
+    *,
+    repo_root: Path = ROOT,
+) -> tuple[str, ...]:
+    """Auto-discover all improvable or evaluated recipes without hardcoding asset names."""
+    import yaml
+
+    found: set[str] = set()
+    if improve_dir is not None and improve_dir.is_dir():
+        for rep in improve_dir.glob("*_*/report.json"):
+            found.add(rep.parent.name.replace("_", "/", 1))
+    recipes_root = repo_root / "recipes"
+    if recipes_root.is_dir():
+        for man_path in recipes_root.glob("*/*/manifest.yml"):
+            rdir = man_path.parent
+            try:
+                man = yaml.safe_load(man_path.read_text(encoding="utf-8")) or {}
+            except Exception:  # noqa: BLE001
+                continue
+            if man.get("improve") is False:
+                continue
+            rid = str(man.get("id") or f"{rdir.parent.name}/{rdir.name}")
+            has_axes = (rdir / "improve.yml").is_file()
+            has_mesh = bool(man.get("mesh_script")) and (rdir / str(man["mesh_script"])).is_file()
+            if has_axes or man.get("improve") is True or (has_mesh and man.get("judge_questions")):
+                found.add(rid)
+    if not found:
+        return SHOWCASE_RECIPES
+    return tuple(sorted(found, key=_ver_sort_key))
+
+
+def _doc_mapping_for(key: str) -> tuple[str, str, str | None]:
+    if key in DOC_IMAGE_MAP:
+        return DOC_IMAGE_MAP[key]
+    return ("three_quarter.png", f"docs/assets/{key}.png", f"docs/assets/{key}_turnaround.png")
+
+
 def collect_showcase(
     improve_dir: Path,
     pack_dir: Path,
     *,
-    recipes: tuple[str, ...] = SHOWCASE_RECIPES,
+    recipes: tuple[str, ...] | None = None,
     render_missing: bool = True,
+    repo_root: Path = ROOT,
 ) -> list[dict]:
     """Build `pack_dir/<kind>_<ver>` choosing promoted winners over shipped baselines."""
     pack_dir.mkdir(parents=True, exist_ok=True)
     rows: list[dict] = []
+    if recipes is None:
+        recipes = discover_showcase_recipes(improve_dir, repo_root=repo_root)
 
     for rid in recipes:
         kind, ver = rid.split("/", 1)
@@ -200,7 +247,7 @@ def apply_docs(rows: list[dict], pack_dir: Path, *, repo_root: Path = ROOT, only
             dst_glb.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(glb, dst_glb)
             changed = True
-        mapping = DOC_IMAGE_MAP.get(key)
+        mapping = _doc_mapping_for(key)
         if mapping:
             shot_name, hero_rel, turn_rel = mapping
             shot_src = pdir / "views" / shot_name
@@ -237,12 +284,14 @@ def apply_docs(rows: list[dict], pack_dir: Path, *, repo_root: Path = ROOT, only
 def apply_promoted_recipes(
     improve_dir: Path,
     *,
-    recipes: tuple[str, ...] = SHOWCASE_RECIPES,
+    recipes: tuple[str, ...] | None = None,
     repo_root: Path = ROOT,
 ) -> list[str]:
     """Copy winning script files (`pack.bd`, `mesh.py`) into `recipes/<rid>` when promoted."""
     import yaml
 
+    if recipes is None:
+        recipes = discover_showcase_recipes(improve_dir, repo_root=repo_root)
     updated: list[str] = []
     for rid in recipes:
         kind, ver = rid.split("/", 1)

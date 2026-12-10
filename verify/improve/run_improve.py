@@ -51,6 +51,35 @@ def recipe_dir(recipe_id: str) -> Path:
     return RECIPES / recipe_id
 
 
+def _ver_sort_key(rid: str) -> tuple[str, int, str]:
+    kind, _, ver = rid.partition("/")
+    num = int(ver[1:]) if ver.startswith("v") and ver[1:].isdigit() else 999
+    return (kind, num, ver)
+
+
+def discover_recipes(recipes_root: Path | None = None) -> list[str]:
+    """Auto-discover improvable recipes under `recipes/<kind>/<ver>/manifest.yml`."""
+    root = Path(recipes_root) if recipes_root is not None else RECIPES
+    if not root.is_dir():
+        return []
+    found: list[str] = []
+    for man_path in root.glob("*/*/manifest.yml"):
+        rdir = man_path.parent
+        try:
+            manifest = yaml.safe_load(man_path.read_text(encoding="utf-8")) or {}
+        except Exception:  # noqa: BLE001
+            continue
+        if manifest.get("improve") is False:
+            continue
+        rid = str(manifest.get("id") or f"{rdir.parent.name}/{rdir.name}")
+        has_axes = (rdir / "improve.yml").is_file()
+        has_mesh = bool(manifest.get("mesh_script")) and (rdir / str(manifest["mesh_script"])).is_file()
+        has_judge = bool(manifest.get("judge_questions"))
+        if has_axes or manifest.get("improve") is True or (has_mesh and has_judge):
+            found.append(rid)
+    return sorted(set(found), key=_ver_sort_key)
+
+
 def run_gate(recipe_dir: Path, outdir: Path, report: Path) -> tuple[int, dict, float]:
     """Export + structural gate, no judge. One process per variant, no shared state.
 
@@ -347,7 +376,8 @@ def _log(verbose: bool, msg: str) -> None:
 
 def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: int,
                    verbose: bool = True, judge_timeout: int = 180,
-                   providers_path: Path | None = None, workers: int = 3) -> dict:
+                   providers_path: Path | None = None, workers: int = 3,
+                   skill_lessons: str = "") -> dict:
     workers = max(1, int(workers))
     kind, _, version = recipe_id.partition("/")
     rdir = recipe_dir(recipe_id)
@@ -483,7 +513,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                             max_new=2, skip=tried, notes=round_notes,
                             providers_path=providers_path, base_text_override=best_script,
                             mesh_text_override=best_mesh_script, defects=best_defects,
-                            verbose=verbose, workers=workers)
+                            verbose=verbose, workers=workers, skill_lessons=skill_lessons)
         candidates += llm
 
         if not candidates:
@@ -509,7 +539,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 _log(verbose, f"[{recipe_id}] repairing rejected LLM rewrite {v.name}...")
                 fixed = _repair_llm(rdir, workdir, manifest, cur_failures,
                                     v, skip_snap, round_notes, providers_path,
-                                    defects=base_defects)
+                                    defects=base_defects, skill_lessons=skill_lessons)
                 if fixed is not None:
                     with state_lock:
                         if fixed.name in tried:
@@ -766,7 +796,8 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                   base_text_override: str | None = None,
                   mesh_text_override: str | None = None,
                   defects: list[dict] | None = None,
-                  verbose: bool = True, workers: int = 1) -> list[sweep.Variant]:
+                  verbose: bool = True, workers: int = 1,
+                  skill_lessons: str = "") -> list[sweep.Variant]:
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
         return []
@@ -788,11 +819,11 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         if edit_mesh and mesh_text is not None:
             script, why = rw.propose_mesh(
                 mesh_text, base_text, manifest, failures, model,
-                defects=defects, notes=notes,
+                defects=defects, notes=notes, skill_lessons=skill_lessons,
             )
             return i, model.model, "mesh", script, why
         script, why = rw.propose(base_text, manifest, failures, model,
-                                 defects=defects, notes=notes)
+                                 defects=defects, notes=notes, skill_lessons=skill_lessons)
         return i, model.model, "bd", script, why
 
     pool_size = min(max(1, int(workers)), n_tries)
@@ -823,7 +854,8 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
 def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                 rejected: sweep.Variant, skip: set[str],
                 notes: list[str], providers_path: Path | None = None,
-                defects: list[dict] | None = None) -> sweep.Variant | None:
+                defects: list[dict] | None = None,
+                skill_lessons: str = "") -> sweep.Variant | None:
     """Re-prompt the model with the engine's error about the script it just wrote."""
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
@@ -839,6 +871,7 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
             code, why = rw.propose_mesh(
                 offending_mesh, pack_text, manifest, failures, model,
                 defects=defects, notes=notes, repair_error=rejected.detail,
+                skill_lessons=skill_lessons,
             )
             if code is None:
                 continue
@@ -854,7 +887,8 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
     for i in range(len(models)):
         model = models[i % len(models)]
         script, why = rw.propose(offending, manifest, failures, model,
-                                 defects=defects, notes=notes, repair_error=rejected.detail)
+                                 defects=defects, notes=notes, repair_error=rejected.detail,
+                                 skill_lessons=skill_lessons)
         if script is None:
             continue
         written = sweep.build_variants(
@@ -1080,7 +1114,7 @@ def _castle_parts(godot: dict, meshes: int) -> list[str]:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Run the self-improving loop for a recipe.")
     ap.add_argument("--recipe", action="append", default=[],
-                    help="recipe id, e.g. biped/v2 (repeatable)")
+                    help="recipe id, e.g. biped/v2, or 'auto' to discover all recipes (repeatable)")
     ap.add_argument("--workdir", default="improve-run",
                     help="scratch dir for variant recipes (inside it, everything is kept)")
     ap.add_argument("--publish", default="improve-out",
@@ -1093,7 +1127,8 @@ def main(argv: list[str]) -> int:
                     help="max remote NVIDIA NIM HTTP requests per 60s (default: 36)")
     ap.add_argument("--judge-timeout", type=int, default=180)
     ap.add_argument("--providers", help="providers.yml override (job-scoped rung lists)")
-    ap.add_argument("--lessons", help="lessons text to seed the castle authoring prompt")
+    ap.add_argument("--lessons", help="lessons text to seed rewrites and the skill benchmark")
+    ap.add_argument("--skill-state", help="skills/state.yml path to inject accumulated lessons into rewrites")
     ap.add_argument("--castle", action="store_true",
                     help="also run the castle skill benchmark")
     ap.add_argument("--castle-out", help="write the castle report JSON here")
@@ -1107,13 +1142,28 @@ def main(argv: list[str]) -> int:
     workdir.mkdir(parents=True, exist_ok=True)
     providers_path = Path(args.providers) if args.providers else None
 
+    if args.skill_state:
+        import os
+        os.environ["AGENTRIG_SKILL_STATE"] = str(Path(args.skill_state).resolve())
+    lessons_text = Path(args.lessons).read_text(encoding="utf-8") if args.lessons and Path(args.lessons).exists() else ""
+
+    selected = list(args.recipe)
+    if (not selected and not args.castle) or selected == ["auto"]:
+        selected = discover_recipes()
+    elif "auto" in selected:
+        expanded: list[str] = []
+        for item in selected:
+            expanded += discover_recipes() if item == "auto" else [item]
+        selected = list(dict.fromkeys(expanded))
+
     overall = 0
-    for rid in args.recipe:
+    for rid in selected:
         try:
             result = improve_recipe(rid, workdir / rid.replace("/", "_"),
                                     rounds=args.rounds, max_variants=args.max_variants,
                                     verbose=not args.quiet, judge_timeout=args.judge_timeout,
-                                    providers_path=providers_path, workers=args.workers)
+                                    providers_path=providers_path, workers=args.workers,
+                                    skill_lessons=lessons_text)
         except Exception as e:  # noqa: BLE001 — one recipe's failure must not sink the run
             result = {"recipe": rid, "error": f"{type(e).__name__}: {e}",
                       "variants": [], "winner": None, "promoted": False,

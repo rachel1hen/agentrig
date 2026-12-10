@@ -33,11 +33,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 
-# Files the authoring model gets to read, in order. The registry's constraints
-# and the two proven packs are the skill; the manifest of each pack is what an
-# agent reads to know how to declare expectations for a new recipe.
+# Files the authoring model gets to read, in order: the learned engine
+# constraints, the AgentRig craft contract (SKILL.md), and discovered example
+# packs so the skill generalizes beyond any two starter packs.
 SKILL_SOURCES = [
     ROOT / "recipes" / "registry.yml",
+    ROOT / "docs" / "agentrig" / "SKILL.md",
     ROOT / "recipes" / "biped" / "v2" / "manifest.yml",
     ROOT / "recipes" / "biped" / "v2" / "biped_pack.bd",
     ROOT / "recipes" / "quadruped" / "v2" / "manifest.yml",

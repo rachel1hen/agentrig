@@ -604,19 +604,24 @@ jobs:
           python3 -u verify/improve/which_models.py --providers providers.ci.yml \
             --role text || true
 
-      - name: Run the improve loop for v2 packs + biped/v4
+      - name: Run the improve loop (auto-discovered recipes)
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
+          git config --global --add safe.directory "$PWD" 2>/dev/null || true
+          git fetch --quiet origin skill/auto 2>/dev/null || true
+          git show origin/skill/auto:skills/state.yml > skill-state.yml 2>/dev/null || rm -f skill-state.yml
           # 0 = a variant beat the shipped pack, 4 = nothing did. Both are the
           # job working, so the code is captured rather than allowed to abort
           # the step; 1 and 2 (hard error, no judge provider answered the
           # canary) are the ones worth failing on.
           rc=0
           python3 -u verify/improve/run_improve.py \
-            --recipe biped/v2 --recipe quadruped/v2 --recipe biped/v4 \
+            --recipe auto \
+            --skill-state skill-state.yml \
             --providers providers.ci.yml \
             --workdir improve-run --publish improve-out \
             --rounds 2 --max-variants 8 \

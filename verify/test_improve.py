@@ -1263,6 +1263,87 @@ def test_sync_readme_assets_promotes_winner(tmp: Path) -> None:
     print("  sync_readme_assets + apply_promoted_recipes + skill_cycle --reuse-packs: verified")
 
 
+def test_generic_asset_discovery_and_skill_feedback(tmp: Path) -> None:
+    """Any new recipe category is auto-discovered, showcased, and inherits SKILL.md + state lessons."""
+    import yaml
+    import rewrite as rw
+    import skill_state
+    import sync_readme_assets as sra
+
+    repo = tmp / "generic_repo"
+    # 1. Auto-discovery across arbitrary categories (dragon/v1 with mesh.py, mech/v2 with improve.yml)
+    d1 = repo / "recipes" / "dragon" / "v1"
+    d1.mkdir(parents=True, exist_ok=True)
+    (d1 / "manifest.yml").write_text(yaml.safe_dump({
+        "id": "dragon/v1", "rig": "prop", "script": "dragon.bd",
+        "mesh_script": "mesh.py",
+        "judge_questions": [{"id": "silhouette", "q": "looks like dragon?", "want": "yes"}],
+    }), encoding="utf-8")
+    (d1 / "mesh.py").write_text("def main():\n    pass\n", encoding="utf-8")
+
+    m2 = repo / "recipes" / "mech" / "v2"
+    m2.mkdir(parents=True, exist_ok=True)
+    (m2 / "manifest.yml").write_text(yaml.safe_dump({"id": "mech/v2"}), encoding="utf-8")
+    (m2 / "improve.yml").write_text("axes: []\n", encoding="utf-8")
+
+    # Legacy stickfigure (no improve.yml/mesh.py) and opt-out (improve: false) should be skipped.
+    b1 = repo / "recipes" / "biped" / "v1"
+    b1.mkdir(parents=True, exist_ok=True)
+    (b1 / "manifest.yml").write_text(yaml.safe_dump({"id": "biped/v1"}), encoding="utf-8")
+    opt_out = repo / "recipes" / "prop" / "v1"
+    opt_out.mkdir(parents=True, exist_ok=True)
+    (opt_out / "manifest.yml").write_text(yaml.safe_dump({"id": "prop/v1", "improve": False}), encoding="utf-8")
+    (opt_out / "improve.yml").write_text("axes: []\n", encoding="utf-8")
+
+    discovered = run_improve.discover_recipes(repo / "recipes")
+    assert discovered == ["dragon/v1", "mech/v2"], discovered
+
+    # 2. Showcase auto-discovers dragon/v1 and maps docs/assets/dragon_v1*.png dynamically
+    imp = repo / "improve_out"
+    dbest = imp / "dragon_v1" / "best"
+    (dbest / "renders" / "shots").mkdir(parents=True, exist_ok=True)
+    (dbest / "dragon.glb").write_bytes(b"DRAGON_GLB")
+    (dbest / "dragon.contact.png").write_bytes(b"DRAGON_TURNAROUND")
+    (dbest / "renders" / "shots" / "three_quarter.png").write_bytes(b"DRAGON_HERO")
+    (imp / "dragon_v1" / "report.json").write_text(json.dumps({
+        "recipe": "dragon/v1", "promoted": True, "winner": "llm_mesh_0",
+        "variants": [{
+            "name": "llm_mesh_0", "status": "judged", "score": 7, "total": 7,
+            "quality_score": 98.5, "aesthetic_score": 9,
+            "changes": ["sculpted horned snout + layered wing membranes"],
+            "structural": {"glb": {"socket_warnings": ["tail socket check"]}},
+            "visual_defects": [{"part": "wings", "severity": "minor", "issue": "thin rim", "fix_hint": "thicken leading spar"}],
+        }],
+    }), encoding="utf-8")
+
+    (repo / "README.md").write_text(
+        "# Demo\n<!-- AGENTRIG_SHOWCASE:START -->\nold\n<!-- AGENTRIG_SHOWCASE:END -->\n",
+        encoding="utf-8",
+    )
+    rows = sra.collect_showcase(imp, repo / "pack_assets", render_missing=False, repo_root=repo)
+    assert [r["recipe"] for r in rows] == ["dragon/v1", "mech/v2"], rows
+    assert sra.apply_docs(rows, repo / "pack_assets", repo_root=repo, only_promoted=True) is True
+    assert (repo / "docs" / "assets" / "dragon_v1.png").read_bytes() == b"DRAGON_HERO"
+    assert (repo / "docs" / "assets" / "dragon_v1_turnaround.png").read_bytes() == b"DRAGON_TURNAROUND"
+    assert (repo / "docs" / "assets" / "models" / "dragon_v1.glb").read_bytes() == b"DRAGON_GLB"
+
+    # 3. Lesson distillation + SKILL.md craft injection + generalized parse_script
+    lessons = skill_state.extract_lessons(json.loads((imp / "dragon_v1" / "report.json").read_text(encoding="utf-8")))
+    assert any("dragon/v1" in l and "sculpted horned snout" in l for l in lessons), lessons
+    prompt_txt = rw.build_prompt(
+        "dragon = skeleton()\n  | pack_clips([])\n",
+        {"id": "dragon/v1", "rig": "prop"},
+        [],
+        skill_lessons="- thicken wing leading spars for silhouette contrast",
+    )
+    assert "Authoring Paid-Asset Quality" in prompt_txt or "SKILL.md" in prompt_txt, prompt_txt[:300]
+    assert "thicken wing leading spars" in prompt_txt, prompt_txt
+    assert rw.required_tokens({"rig": "prop"}, "dragon = skeleton()\n| pack_clips([])") == ["pack_clips("]
+    parsed = rw.parse_script("Sure!\ndragon = skeleton()\n  | bone('root', head=(0,0,0), tail=(0,0,1))")
+    assert parsed.startswith("dragon = skeleton()"), parsed
+    print("  generic recipe discovery, dynamic showcase & skill-feedback loop: verified")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -1310,6 +1391,8 @@ def main() -> int:
              test_socket_audit_critique_and_mesh_rewrite, (tmp,)),
             ("sync readme showcase assets",
              test_sync_readme_assets_promotes_winner, (tmp,)),
+            ("generic recipe discovery and skill feedback",
+             test_generic_asset_discovery_and_skill_feedback, (tmp,)),
         ]:
             try:
                 fn(*args)
