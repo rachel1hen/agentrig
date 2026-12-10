@@ -25,7 +25,9 @@ sys.path.insert(0, str(ROOT / "verify"))
 sys.path.insert(0, str(ROOT / "verify" / "improve"))
 
 import castle  # noqa: E402
+import concurrent.futures
 import glb_materials  # noqa: E402
+import time
 import providers as providers_mod  # noqa: E402
 import rewrite as rewrite_mod  # noqa: E402
 import run_improve  # noqa: E402
@@ -804,6 +806,24 @@ def test_meshkit_and_glb_graft(tmp: Path) -> None:
     print("  meshkit + glb_graft: sculpted 4 parts, 6 PBR textures restored cleanly")
 
 
+def test_parse_script_sanitizes_floats_and_prose() -> None:
+    raw = (
+        "Sure! Here is the updated script:\n"
+        "hero_body = assembly()\n"
+        '  | part_box("x", size=(.5, -.25, 1.0), color=(0.2, 0.2, 0.2))\n'
+        'pack = pack_clips([idle])\n'
+        "  | lint(swept_collision=false)\n"
+        "\nHope this helps! Improved {geometry} @neck.\n"
+    )
+    parsed = rewrite_mod.parse_script(raw)
+    want_start = "hero_body = assembly()"
+    assert parsed.startswith(want_start), parsed
+    assert "(0.5, -0.25, 1.0)" in parsed, parsed
+    assert "Hope this helps" not in parsed, parsed
+    assert "{" not in parsed and "@" not in parsed, parsed
+    print("  rewrite parse_script: strips prose and normalizes .5 -> 0.5 cleanly")
+
+
 def test_judge_vision_capacity_retry(tmp: Path) -> None:
     """judge_vision retries transient 503 capacity errors and falls back to reasoning_content."""
     import judge_vision as jv
@@ -923,6 +943,152 @@ def test_providers_vision_auto_and_extra_body_isolation(tmp: Path) -> None:
     print("  providers: auto_nvidia VLM fallback, reward/parse filtered, extra_body isolated")
 
 
+def test_rate_limiter_and_parallel_variants(tmp: Path, port: int) -> None:
+    """RateLimiter enforces remote RPM across threads, skips localhost, and workers=3 is race-free."""
+    import judge_vision as jv
+
+    limiter = jv.RateLimiter(max_calls=4, window_s=0.16)
+    for local_url in ("http://127.0.0.1:9999/v1/chat/completions", "http://localhost:11434/v1/chat"):
+        for _ in range(10):
+            assert limiter.acquire(local_url) == 0.0, f"localhost {local_url} should never be throttled"
+
+    remote_url = "https://integrate.api.nvidia.com/v1/chat/completions"
+    stamps: list[float] = []
+    stamps_lock = threading.Lock()
+
+    def _hit(_i: int) -> None:
+        limiter.acquire(remote_url)
+        with stamps_lock:
+            stamps.append(time.monotonic())
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(_hit, range(8)))
+    stamps.sort()
+    assert len(stamps) == 8, len(stamps)
+    # In any 0.14s slice (< window_s=0.16s), no more than max_calls=4 remote calls may happen.
+    for i in range(len(stamps) - 4):
+        span = stamps[i + 4] - stamps[i]
+        assert span >= 0.14, f"burst exceeded 4 calls in window: span={span:.3f}s ({stamps})"
+
+    yml = _fake_providers_yml(tmp / "parallel_providers.yml", port)
+    workdir = tmp / "parallel_e2e"
+    result = run_improve.improve_recipe(
+        "biped/v2", workdir, rounds=1, max_variants=4, verbose=False,
+        providers_path=yml, judge_timeout=60, workers=3,
+    )
+    names = [v["name"] for v in result["variants"]]
+    assert "base" in names and len(names) == len(set(names)), f"duplicate/missing variants: {names}"
+    assert len(names) >= 5, f"expected base + 4 variants, got {names}"
+    judged = [v for v in result["variants"] if v.get("status") == "judged"]
+    assert judged and result.get("ranking"), result
+    expected_spend = sum(
+        (v.get("total") or 0) for v in judged
+    )
+    assert result["judge"]["spend"] >= expected_spend, (result["judge"]["spend"], expected_spend)
+    print(f"  rate limiter & parallel workers=3: 8 remote calls capped properly, "
+          f"{len(names)} variants ranked cleanly")
+
+
+def test_secondary_vlm_and_decision_arbiter(tmp: Path) -> None:
+    """Secondary VLM discovery skips primary and Decision arbiter reconciles split A/B votes."""
+    import decide as decide_mod
+    import yaml
+
+    class DualVLMServer(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):  # noqa: N802
+            payload = json.dumps({"data": [
+                {"id": "nvidia/nemotron-3.5-super-vl-120b-a12b"},
+                {"id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"},
+                {"id": "moonshotai/kimi-k3.1-pro"},
+            ]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self):  # noqa: N802
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            txt = json.dumps(req)
+            if "promotion arbiter" in txt.lower():
+                ans = json.dumps({"decision": "promote", "confidence": "high",
+                                  "rationale": "higher quality score with primary VLM support"})
+            elif "triaging automated variants" in txt.lower():
+                ans = json.dumps({"keep": ["v1"], "changes": ["widen cape_width"],
+                                  "continue": True, "rationale": "v1 preserved clean silhouette"})
+            elif "explaining an automated 3d asset-ranking" in txt.lower():
+                ans = "Variant v1 won with cleaner silhouette and higher quality score."
+            elif "plate" in txt.lower():
+                ans = "no"
+            else:
+                ans = "ok"
+            body = json.dumps({"choices": [{"message": {"role": "assistant", "content": ans}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv, port = _serve(DualVLMServer)
+    try:
+        yml = tmp / "dual_vlm.yml"
+        yml.write_text(yaml.safe_dump({
+            "version": 1,
+            "judge": [
+                {"id": "primary_vl", "kind": "openai", "base_url": f"http://127.0.0.1:{port}/v1",
+                 "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                 "extra_body": {"chat_template_kwargs": {"thinking": False}}},
+                {"id": "auto_nim", "kind": "openai", "base_url": f"http://127.0.0.1:{port}/v1",
+                 "model": "auto_nvidia",
+                 "prefer": [
+                     "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+                     "moonshotai/kimi-k3.1-pro",
+                 ],
+                 "extra_body": {"chat_template_kwargs": {"thinking": False}}},
+            ],
+            "decider": {"prefer": ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"], "discover": True},
+        }), encoding="utf-8")
+        img = tmp / "dual.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+        manifest = {"judge_canary": {"q": "Is this a flat rectangular plate?", "want": "no"}}
+        primary, _ = providers_mod.choose_judge(manifest, img, providers_path=yml)
+        assert primary is not None and primary.model == "nvidia/nemotron-3.5-super-vl-120b-a12b", primary
+        secondary, _ = providers_mod.choose_secondary_judge(manifest, img, primary, providers_path=yml)
+        assert secondary is not None and secondary.model == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", secondary
+
+        dec_model = providers_mod.text_models("decider", providers_path=yml)[0]
+        tri = decide_mod.triage(
+            [{"name": "v1", "score": 7, "total": 7, "quality_score": 95.0,
+              "changes": ["cape_width=0.72"], "status": "judged", "failures": []}],
+            dec_model, round_no=1, max_rounds=2, axes=["cape_width", "skin_res"],
+        )
+        assert tri["keep"] == ["v1"] and "silhouette" in tri["rationale"], tri
+
+        arb = decide_mod.arbitrate_promotion(
+            {"name": "base", "score": 7, "total": 7, "quality_score": 90.0, "status": "judged", "failures": []},
+            {"name": "v1", "score": 7, "total": 7, "quality_score": 95.0, "status": "judged", "failures": []},
+            [
+                {"judge": primary.id, "model": primary.model, "prefers_candidate": True, "pick_ab": "right", "pick_ba": "left"},
+                {"judge": secondary.id, "model": secondary.model, "prefers_candidate": False, "pick_ab": "left", "pick_ba": "left"},
+            ],
+            dec_model,
+        )
+        assert arb["decision"] == "promote" and arb["confidence"] == "high", arb
+        exp = decide_mod.explain(
+            [{"name": "v1", "score": 7, "total": 7, "quality_score": 95.0, "ab_wins": 1, "status": "judged", "failures": []}],
+            dec_model,
+        )
+        assert "v1" in exp, exp
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    print("  2nd VLM + decision arbiter: nano-omni selected cleanly, triage/arbitrate/explain verified")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -956,10 +1122,16 @@ def main() -> int:
              test_skill_state_cycle_run_count, (tmp,)),
             ("meshkit and glb_graft round-trip",
              test_meshkit_and_glb_graft, (tmp,)),
+            ("rewrite parse_script sanitization",
+             test_parse_script_sanitizes_floats_and_prose, ()),
             ("judge vision capacity retry",
              test_judge_vision_capacity_retry, (tmp,)),
             ("providers auto_nvidia vision fallback and filter isolation",
              test_providers_vision_auto_and_extra_body_isolation, (tmp,)),
+            ("rate limiter and parallel workers",
+             test_rate_limiter_and_parallel_variants, (tmp, port)),
+            ("secondary VLM and decision arbiter",
+             test_secondary_vlm_and_decision_arbiter, (tmp,)),
         ]:
             try:
                 fn(*args)

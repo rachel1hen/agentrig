@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,7 +32,10 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 PROVIDERS_YML = Path(__file__).resolve().parent / "providers.yml"
 
 # Substrings that mark a model as vision-capable.
-VISION_PATTERNS = ("vl", "vision", "moondream", "neva", "pixtral", "paligemma", "vila", "cosmos-reason")
+VISION_PATTERNS = (
+    "vl", "vision", "omni", "kimi", "bolt", "moondream",
+    "neva", "pixtral", "paligemma", "vila", "cosmos-reason",
+)
 
 # Models the owner works with, as substrings of their ids rather than exact
 # slugs. The tier's list is not the list of what it provisions, and a wrong
@@ -124,6 +128,7 @@ def load_providers(path: Path | None = None) -> dict:
 
 
 def _curl_json_get(url: str, api_key: str, timeout: int = 30) -> dict:
+    judge_vision.acquire_rate_limit(url)
     cmd = ["curl", "-sS", "--max-time", str(timeout), url,
            "-H", f"Authorization: Bearer {api_key}"]
     try:
@@ -223,7 +228,8 @@ def probe(provider: Provider, image: Path, question: str, want,
 
 def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None = None,
                  timeout: int = judge_vision.TIMEOUT_S,
-                 providers_path: Path | None = None) -> tuple[Provider | None, list[dict]]:
+                 providers_path: Path | None = None,
+                 exclude_models: set[str] | None = None) -> tuple[Provider | None, list[dict]]:
     """First provider that answers the manifest canary correctly wins the run.
 
     Returns (provider_or_None, probe_records). A None provider means no one passed:
@@ -233,6 +239,7 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
         providers = load_providers(providers_path)["judge"]
     canary = manifest.get("judge_canary")
     probes: list[dict] = []
+    excluded = {m.lower() for m in (exclude_models or ())}
 
     def expand_provider(p: Provider) -> list[Provider]:
         if p.model != "auto_nvidia":
@@ -264,6 +271,8 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
         # No canary declared: fall back to the first reachable provider, but say so
         # in the probe record — its verdicts then carry no trust signal.
         for p in candidates:
+            if p.model.lower() in excluded:
+                continue
             pkey = (p.base_url.rstrip("/"), p.model)
             if pkey in seen_probe_keys:
                 continue
@@ -276,6 +285,8 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
                 return p, probes
         return None, probes
     for p in candidates:
+        if p.model.lower() in excluded:
+            continue
         pkey = (p.base_url.rstrip("/"), p.model)
         if pkey in seen_probe_keys:
             continue
@@ -286,6 +297,21 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
         if rec["ok"]:
             return p, probes
     return None, probes
+
+
+def choose_secondary_judge(manifest: dict, image: Path, primary: Provider,
+                           providers: list[Provider] | None = None,
+                           timeout: int = judge_vision.TIMEOUT_S,
+                           providers_path: Path | None = None) -> tuple[Provider | None, list[dict]]:
+    """Find a distinct canary-verified 2nd VLM for tie-breaking and dispute checks."""
+    try:
+        primary_model = resolve_judge_model(primary)
+    except ProviderError:
+        primary_model = primary.model
+    return choose_judge(
+        manifest, image, providers=providers, timeout=timeout,
+        providers_path=providers_path, exclude_models={primary_model},
+    )
 
 
 def judge_with(provider: Provider, manifest: dict, renders: list[Path],
@@ -307,7 +333,7 @@ class TextModel:
     model: str
 
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
-                 max_tokens: int = 4096, timeout: int = 240,
+                 max_tokens: int = 4096, timeout: int = 90,
                  retries: int = 2) -> str:
         """One chat completion through curl, body to a file.
 
@@ -337,6 +363,9 @@ class TextModel:
                 resp = self._post(payload, timeout)
                 break
             except ProviderError as e:
+                if "timed out" in str(e).lower() or "curl exited 28" in str(e).lower():
+                    with _HEALTH_LOCK:
+                        _HEALTH[(self.provider.base_url.rstrip("/"), self.model)] = "bad"
                 if not _is_capacity(str(e)):
                     raise
                 if attempt < retries:
@@ -408,6 +437,7 @@ def _is_capacity(message: str) -> bool:
 
 
 _HEALTH: dict[tuple[str, str], str] = {}
+_HEALTH_LOCK = threading.Lock()
 
 
 def _candidates(hub: Provider, cfg: dict) -> list[str]:
@@ -513,13 +543,16 @@ def _healthy_first(models: list[TextModel], *, max_probe: int = 8,
     probed = 0
     for m in models:
         key = (m.provider.base_url.rstrip("/"), m.model)
-        if key not in _HEALTH:
+        with _HEALTH_LOCK:
+            state = _HEALTH.get(key)
+        if state is None:
             if probed < max_probe and len(good) < stop_after_ok:
-                _HEALTH[key] = m.health()
+                state = m.health()
+                with _HEALTH_LOCK:
+                    _HEALTH[key] = state
                 probed += 1
             else:
                 unknown.append(m)
                 continue
-        state = _HEALTH[key]
         (good if state == "ok" else unknown if state == "unknown" else bad).append(m)
     return good + unknown + bad

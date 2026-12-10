@@ -23,7 +23,7 @@ sys.path.insert(0, str(HERE))
 
 import skill_state  # noqa: E402
 
-PACKS = ["biped/v2", "quadruped/v2"]
+PACKS = ["biped/v2", "quadruped/v2", "biped/v4"]
 
 
 def _winner_score(result: dict, winner: str | None) -> tuple[int | None, list[str]]:
@@ -51,6 +51,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--publish", default="improve-out")
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--max-variants", type=int, default=6)
+    ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--max-rpm", type=float, default=36.0)
     ap.add_argument("--judge-timeout", type=int, default=180)
     ap.add_argument("--providers", default=str(HERE / "providers.yml"))
     ap.add_argument("--castle-out", default="castle-report.json")
@@ -82,6 +84,7 @@ def main(argv: list[str]) -> int:
     pack_cmd += ["--providers", str(args.providers),
                  "--workdir", args.workdir, "--publish", args.publish,
                  "--rounds", str(args.rounds), "--max-variants", str(args.max_variants),
+                 "--workers", str(args.workers), "--max-rpm", str(args.max_rpm),
                  "--judge-timeout", str(args.judge_timeout)]
 
     rc = subprocess.run(pack_cmd).returncode
@@ -107,6 +110,7 @@ def main(argv: list[str]) -> int:
             sys.executable, "-u", str(HERE / "run_improve.py"),
             "--providers", str(args.providers),
             "--workdir", args.workdir, "--publish", args.publish,
+            "--max-rpm", str(args.max_rpm),
             "--judge-timeout", str(args.judge_timeout),
             "--lessons", args.lessons, "--castle", "--castle-out", args.castle_out,
         ]

@@ -141,6 +141,7 @@ pub const OPERATOR_NAMES: &[&str] = &[
     "quadruped_rig",
     "ragdoll_2d",
     "ragdoll_death",
+    "refine_skin",
     "retarget",
     "rig_2d",
     "rig_from_parts",
@@ -199,7 +200,7 @@ Sources & Presets:
 Rigging & Constraints (world coords):
   rig_from_parts(root="base", name="r", density=2700) | auto_inertia(density=2700)
   skeleton("r") | bone("n", parent="p", head=(x,y,z), tail=(x,y,z), tag="leg_L")
-  bind_skin(mesh="p", res=48, mode="cor"|"dqs"|"lbs") | bake_twist_bones(limb="forearm_L", count=2)
+  bind_skin(mesh="p", res=48, mode="cor"|"dqs"|"lbs") | bake_twist_bones(limb="forearm_L", count=2) | refine_skin(gate=true)
   joint("j", parent="a", child="b", type="hinge"|"slider"|"ball"|"fixed", anchor=(x,y,z), axis=(0,0,1), range=(lo,hi))
   loop_connect("c", a="l1", b="l2", at=(x,y,z)) | piston("p", base="a", base_anchor=..., target="b", target_anchor=..., stroke=(lo,hi))
   gear_couple("g", master="j1", slave="j2", ratio=-2.0) | tendon("t", via=[("l",(x,y,z)),...]) | contact_exclude("a","b")

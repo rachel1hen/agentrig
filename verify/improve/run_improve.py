@@ -16,12 +16,14 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -225,24 +227,29 @@ def _stitch_side_by_side(left_png: Path, right_png: Path, dest: Path) -> bool:
     return True
 
 
-def _ab_prefers_candidate(provider: prov.Provider, base_img: Path, cand_img: Path,
-                          workdir: Path, timeout: int) -> bool:
-    """Position-debiased VLM pairwise comparison: candidate wins only if picked in both orders."""
+def _ab_vote(provider: prov.Provider, base_img: Path, cand_img: Path,
+             workdir: Path, timeout: int) -> dict:
+    """Position-debiased VLM pairwise comparison vote record."""
+    model = provider.model or "auto"
     try:
         model = prov.resolve_judge_model(provider)
         key = provider.api_key()
     except Exception:  # noqa: BLE001
-        return False
+        return {"judge": provider.id, "model": model, "prefers_candidate": False,
+                "pick_ab": None, "pick_ba": None, "error": "provider unavailable"}
 
     q = ("This image shows two 3D render contact sheets side by side: LEFT and RIGHT. "
          "Which side looks cleaner, better proportioned, and visually higher quality? "
          "Answer with exactly one word: left or right.")
-    pair_ab = workdir / "_ab_base_cand.png"
-    pair_ba = workdir / "_ab_cand_base.png"
+    tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{cand_img.parent.parent.name}_{provider.id}")
+    pair_ab = workdir / f"_ab_{tag}_base_cand.png"
+    pair_ba = workdir / f"_ab_{tag}_cand_base.png"
     if not _stitch_side_by_side(base_img, cand_img, pair_ab):
-        return False
+        return {"judge": provider.id, "model": model, "prefers_candidate": False,
+                "pick_ab": None, "pick_ba": None, "error": "stitch failed"}
     if not _stitch_side_by_side(cand_img, base_img, pair_ba):
-        return False
+        return {"judge": provider.id, "model": model, "prefers_candidate": False,
+                "pick_ab": None, "pick_ba": None, "error": "stitch failed"}
     try:
         ans_ab = judge_vision.ask_image(
             pair_ab, q, key, model=model, want="left or right",
@@ -252,15 +259,57 @@ def _ab_prefers_candidate(provider: prov.Provider, base_img: Path, cand_img: Pat
             pair_ba, q, key, model=model, want="left or right",
             timeout=timeout, endpoint=provider.endpoint, extra_body=provider.extra_body,
         ).strip().lower()
-    except Exception:  # noqa: BLE001
-        return False
+    except Exception as e:  # noqa: BLE001
+        return {"judge": provider.id, "model": model, "prefers_candidate": False,
+                "pick_ab": None, "pick_ba": None, "error": str(e)[:120]}
     pick_ab = "right" if re.search(r"\bright\b", ans_ab) and not re.search(r"\bleft\b", ans_ab) else (
         "left" if re.search(r"\bleft\b", ans_ab) and not re.search(r"\bright\b", ans_ab) else None
     )
     pick_ba = "left" if re.search(r"\bleft\b", ans_ba) and not re.search(r"\bright\b", ans_ba) else (
         "right" if re.search(r"\bright\b", ans_ba) and not re.search(r"\bleft\b", ans_ba) else None
     )
-    return pick_ab == "right" and pick_ba == "left"
+    return {"judge": provider.id, "model": model,
+            "prefers_candidate": (pick_ab == "right" and pick_ba == "left"),
+            "pick_ab": pick_ab, "pick_ba": pick_ba}
+
+
+def _ab_prefers_candidate(provider: prov.Provider, base_img: Path, cand_img: Path,
+                          workdir: Path, timeout: int) -> bool:
+    """Position-debiased VLM pairwise comparison: candidate wins only if picked in both orders."""
+    return bool(_ab_vote(provider, base_img, cand_img, workdir, timeout).get("prefers_candidate"))
+
+
+def _second_opinion_on_failures(sec_provider: prov.Provider | None, manifest: dict,
+                                imgs: list[Path], failures: list[dict],
+                                timeout: int) -> tuple[list[dict], int]:
+    """Re-verify 1-2 failed judge questions on the 2nd VLM for dispute visibility."""
+    if sec_provider is None or not imgs or not (1 <= len(failures) <= 2):
+        return [], 0
+    qmap = {q.get("id", q["q"][:40]): q for q in (manifest.get("judge_questions") or [])}
+    try:
+        model = prov.resolve_judge_model(sec_provider)
+        key = sec_provider.api_key()
+    except Exception:  # noqa: BLE001
+        return [], 0
+    notes: list[dict] = []
+    calls = 0
+    for f in failures:
+        q = qmap.get(f.get("id"))
+        if not q:
+            continue
+        calls += 1
+        try:
+            got = judge_vision.ask_image(
+                imgs[0], q["q"], key, model=model, want=q.get("want"),
+                timeout=timeout, endpoint=sec_provider.endpoint, extra_body=sec_provider.extra_body,
+            )
+            ok, reason = judge_vision.answer_matches(got, q.get("want", ""))
+            notes.append({"id": f["id"], "ok": ok, "want": q.get("want"),
+                          "got": got[:120], "note": reason, "model": model})
+        except Exception as e:  # noqa: BLE001
+            notes.append({"id": f["id"], "ok": False, "want": q.get("want"),
+                          "got": None, "note": str(e)[:120], "model": model})
+    return notes, calls
 
 
 # ---------------------------------------------------------------------- the loop
@@ -283,7 +332,8 @@ def _log(verbose: bool, msg: str) -> None:
 
 def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: int,
                    verbose: bool = True, judge_timeout: int = 180,
-                   providers_path: Path | None = None) -> dict:
+                   providers_path: Path | None = None, workers: int = 3) -> dict:
+    workers = max(1, int(workers))
     kind, _, version = recipe_id.partition("/")
     rdir = recipe_dir(recipe_id)
     manifest = yaml.safe_load((rdir / "manifest.yml").read_text(encoding="utf-8"))
@@ -305,16 +355,30 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         return result
 
     provider = None
+    secondary_provider = None
     probes: list[dict] = []
     imgs = renders_of(base_out)
     if imgs:
         _log(verbose, f"[{recipe_id}] base gate passed ({base_secs:.1f}s); probing vision judge...")
         provider, probes = prov.choose_judge(manifest, imgs[0], timeout=judge_timeout,
                                              providers_path=providers_path)
+        if provider is not None:
+            secondary_provider, sec_probes = prov.choose_secondary_judge(
+                manifest, imgs[0], provider, timeout=min(judge_timeout, 45),
+                providers_path=providers_path,
+            )
+            result["judge"]["secondary_probes"] = sec_probes
+            if secondary_provider is not None:
+                result["judge"]["secondary_provider"] = {
+                    "id": secondary_provider.id,
+                    "model": secondary_provider.model or "auto",
+                    "endpoint": secondary_provider.endpoint,
+                }
     result["judge"]["probes"] = probes
     base_judge = {"status": "not judged", "checks": []}
     if provider is not None:
-        _log(verbose, f"[{recipe_id}] judging shipped base pack via {provider.id}...")
+        sec_tag = f" (2nd VLM: {secondary_provider.id})" if secondary_provider else ""
+        _log(verbose, f"[{recipe_id}] judging shipped base pack via {provider.id}{sec_tag}...")
         base_judge = prov.judge_with(provider, manifest, imgs)
         result["judge"]["provider"] = {"id": provider.id, "model": provider.model or "auto",
                                        "endpoint": provider.endpoint}
@@ -325,61 +389,101 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     passed, total, base_failures = (
         score_variant(base_judge) if base_judge.get("checks") else (None, None, [])
     )
+    base_sec_opinion, sec_calls = _second_opinion_on_failures(
+        secondary_provider, manifest, imgs, base_failures, min(judge_timeout, 45),
+    )
+    result["judge"]["spend"] += sec_calls
     base = {"name": "base", "origin": "shipped", "changes": [], "status": "judged",
             "score": passed, "total": total, "failures": base_failures,
+            "second_opinion": base_sec_opinion,
             "ab_wins": 0, "quality_score": quality_score(verdict, passed, total),
             "judge_status": base_judge.get("status"), "exports": [p.name for p in variant_exports(base_out)],
             "structural": _structural(verdict)}
     result["variants"].append(base)
     if verbose:
+        dispute_note = ""
+        passed_2nd = [s["id"] for s in base_sec_opinion if s.get("ok")]
+        if passed_2nd:
+            dispute_note = f" [2nd VLM passed: {','.join(passed_2nd)}]"
         print(f"[{recipe_id}] base score {passed}/{total} "
               f"(quality {base['quality_score']}, judge {base_judge.get('status')}) "
-              f"via {provider.id if provider else 'no provider'}", flush=True)
+              f"via {provider.id if provider else 'no provider'}{dispute_note}", flush=True)
 
     if provider is None:
         result["note"] = "nothing judged — no judge provider answered the canary"
         return result
 
+    improve_yml = rdir / "improve.yml"
+    axis_names: list[str] = []
+    if improve_yml.exists():
+        raw_axes = yaml.safe_load(improve_yml.read_text(encoding="utf-8")).get("axes")
+        if isinstance(raw_axes, dict):
+            axis_names = [str(k) for k in raw_axes.keys()]
+        elif isinstance(raw_axes, list):
+            axis_names = [str(a.get("id") or a.get("name")) for a in raw_axes if isinstance(a, dict) and (a.get("id") or a.get("name"))]
     tried: set[str] = {"base"}
     best_score = passed or 0
     best_name = "base"
     round_notes: list[str] = []
+    state_lock = threading.Lock()
+    decider_model = None
     for round_no in range(1, rounds + 1):
         result["rounds_run"] = round_no
         candidates = _grid_round(rdir, workdir, max_variants, tried, grid=(round_no > 1))
 
         # Seed LLM rewrites from the best script found so far and the decider's observations.
         best_script = _script_for_variant(rdir, workdir, manifest, best_name)
-        _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to 2 llm rewrites (best={best_name} {best_score}/{total})")
+        _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to 2 llm rewrites (best={best_name} {best_score}/{total}, workers={workers})")
         llm = _llm_variants(rdir, workdir, manifest,
                             base_failures if best_name == "base" else _failures_for(result["variants"], best_name),
                             max_new=2, skip=tried, notes=round_notes,
                             providers_path=providers_path, base_text_override=best_script,
-                            verbose=verbose)
+                            verbose=verbose, workers=workers)
         candidates += llm
 
         if not candidates:
             _log(verbose, f"[{recipe_id}] round {round_no}: no new candidates")
             break
 
-        for idx, v in enumerate(candidates, 1):
+        for v in candidates:
             tried.add(v.name)
+
+        def _eval_candidate(item: tuple[int, sweep.Variant]) -> None:
+            nonlocal best_score, best_name
+            idx, v = item
             _log(verbose, f"[{recipe_id}] round {round_no}/{rounds} [{idx}/{len(candidates)}] testing {v.name} ({v.origin})...")
-            _run_one(v, manifest, provider, workdir, result, verbose, judge_timeout)
-            if v.score is not None and v.score > best_score:
-                best_score, best_name = v.score, v.name
+            _run_one(v, manifest, provider, workdir, result, verbose, judge_timeout, lock=state_lock)
             # One repair retry: feed the engine's own error back to the model that
             # wrote the rejected variant. The judge is never involved.
+            fixed = None
             if v.origin == "llm" and v.status == "rejected":
+                with state_lock:
+                    cur_best = best_name
+                    skip_snap = set(tried)
+                    cur_failures = _failures_for(result["variants"], cur_best)
                 _log(verbose, f"[{recipe_id}] repairing rejected LLM rewrite {v.name}...")
-                fixed = _repair_llm(rdir, workdir, manifest,
-                                    _failures_for(result["variants"], best_name),
-                                    v, tried, round_notes, providers_path)
+                fixed = _repair_llm(rdir, workdir, manifest, cur_failures,
+                                    v, skip_snap, round_notes, providers_path)
                 if fixed is not None:
-                    tried.add(fixed.name)
-                    _run_one(fixed, manifest, provider, workdir, result, verbose, judge_timeout)
-                    if fixed.score is not None and fixed.score > best_score:
-                        best_score, best_name = fixed.score, fixed.name
+                    with state_lock:
+                        if fixed.name in tried:
+                            fixed = None
+                        else:
+                            tried.add(fixed.name)
+            if fixed is not None:
+                _run_one(fixed, manifest, provider, workdir, result, verbose, judge_timeout, lock=state_lock)
+            with state_lock:
+                for cand in (v, fixed):
+                    if cand is not None and cand.score is not None and cand.score > best_score:
+                        best_score, best_name = cand.score, cand.name
+
+        pool_size = min(workers, len(candidates))
+        if pool_size <= 1:
+            for idx, v in enumerate(candidates, 1):
+                _eval_candidate((idx, v))
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=pool_size) as pool:
+                list(pool.map(_eval_candidate, enumerate(candidates, 1)))
 
         _log(verbose, f"[{recipe_id}] round {round_no}: best {best_name} at {best_score}/{total}")
 
@@ -389,28 +493,75 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         if not models:
             result["decider"] = decide.EMPTY
             continue
-        _log(verbose, f"[{recipe_id}] running decider triage via {models[0].model}...")
+        decider_model = models[0]
+        _log(verbose, f"[{recipe_id}] running decider triage via {decider_model.model}...")
         triage = decide.triage([_decider_view(v) for v in result["variants"]],
-                               models[0], round_no=round_no, max_rounds=rounds)
+                               decider_model, round_no=round_no, max_rounds=rounds,
+                               axes=axis_names)
         result["decider"] = triage
         round_notes = [str(c) for c in (triage.get("changes") or []) if c]
+        for keep_name in (triage.get("keep") or []):
+            kept = next((v for v in result["variants"] if v.get("name") == keep_name), None)
+            if kept and kept.get("status") == "judged" and (kept.get("score") or 0) >= best_score:
+                best_name = keep_name
+                break
         _log(verbose, f"[{recipe_id}] decider: continue={triage['continue']} "
                       f"{triage['rationale'][:120]}")
         if not triage["continue"]:
             break
 
-    # ---- pairwise A/B tie-breaker when variants tie base at full score ------
+    # ---- 2nd VLM targeted check on top near-miss + dual-VLM A/B + arbitration ---
+    top_pre = sorted(
+        (v for v in result["variants"] if v.get("score") is not None and v.get("name") != "base"),
+        key=lambda v: (-v["score"], -float(v.get("quality_score") or 0.0)),
+    )
+    if secondary_provider is not None and top_pre:
+        cand0 = top_pre[0]
+        if 1 <= len(cand0.get("failures") or []) <= 2:
+            c0_imgs = renders_of(workdir / "variants" / cand0["name"] / "out")
+            sec_notes, sec_calls = _second_opinion_on_failures(
+                secondary_provider, manifest, c0_imgs, cand0["failures"], min(judge_timeout, 45),
+            )
+            result["judge"]["spend"] += sec_calls
+            if sec_notes:
+                cand0["second_opinion"] = sec_notes
+
     base_img = imgs[0] if imgs else None
     if base_img is not None and total and best_score == total:
         tied = [v for v in result["variants"]
                 if v.get("name") != "base" and v.get("score") == total and v.get("status") == "judged"]
         tied.sort(key=lambda v: -float(v.get("quality_score") or 0.0))
+        if decider_model is None:
+            d_models = prov.text_models("decider", providers_path=providers_path)
+            decider_model = d_models[0] if d_models else None
         for cand in tied[:2]:
             c_imgs = renders_of(workdir / "variants" / cand["name"] / "out")
-            if c_imgs and _ab_prefers_candidate(provider, base_img, c_imgs[0], workdir, judge_timeout):
+            if not c_imgs:
+                continue
+            votes = [_ab_vote(provider, base_img, c_imgs[0], workdir, judge_timeout)]
+            result["judge"]["spend"] += 2
+            if secondary_provider is not None:
+                votes.append(_ab_vote(secondary_provider, base_img, c_imgs[0],
+                                      workdir, min(judge_timeout, 45)))
+                result["judge"]["spend"] += 2
+            cand["ab_verdicts"] = votes
+            yes_votes = sum(1 for vt in votes if vt.get("prefers_candidate"))
+            won = False
+            if len(votes) == 1:
+                won = yes_votes == 1
+            elif yes_votes == len(votes):
+                won = True
+            elif yes_votes > 0 and decider_model is not None:
+                arb = decide.arbitrate_promotion(
+                    _decider_view(base), _decider_view(cand), votes, decider_model,
+                )
+                cand["arbitration"] = arb
+                won = (arb.get("decision") == "promote")
+                _log(verbose, f"[{recipe_id}] A/B tie arbiter on {cand['name']}: "
+                              f"{arb.get('decision')} ({arb.get('rationale', '')[:100]})")
+            if won:
                 cand["ab_wins"] = 1
                 cand["quality_score"] = round(float(cand.get("quality_score") or 0.0) + 5.0, 2)
-                result["judge"]["spend"] += 2
 
     # ---- rank and pick the winner -------------------------------------------
     ranked = sorted(
@@ -432,6 +583,11 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     elif ranked:
         result["winner"] = "base"
         result["note"] = "no variant scored better than the shipped pack"
+    if decider_model is None:
+        d_models = prov.text_models("decider", providers_path=providers_path)
+        decider_model = d_models[0] if d_models else None
+    if decider_model is not None and ranked:
+        result["explanation"] = decide.explain([_decider_view(v) for v in ranked], decider_model)
     return result
 
 
@@ -454,7 +610,8 @@ def _base_record(name: str, rc: int, verdict: dict) -> dict:
 
 
 def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
-             result: dict, verbose: bool, judge_timeout: int) -> None:
+             result: dict, verbose: bool, judge_timeout: int,
+             lock: threading.Lock | None = None) -> None:
     out = variant.recipe_dir / "out"
     rc, verdict, secs = run_gate(variant.recipe_dir, out, out / "verdict.json")
     if rc != 0:
@@ -463,18 +620,29 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
                           + "; ".join(map(str, (verdict.get("problems") or [f"exit {rc}"])[:2]))
                           [:300])
         if verbose:
-            print(f"[{result['recipe']}] {variant.name}: REJECTED — {variant.detail[:120]}")
-        result["variants"].append(_record(variant, None, None, {}, _structural(verdict), rc))
+            print(f"[{result['recipe']}] {variant.name}: REJECTED — {variant.detail[:120]}", flush=True)
+        rec = _record(variant, None, None, {}, _structural(verdict), rc)
+        if lock is not None:
+            with lock:
+                result["variants"].append(rec)
+        else:
+            result["variants"].append(rec)
         return
     imgs = renders_of(out)
     jrep = (prov.judge_with(provider, manifest, imgs, timeout=judge_timeout) if imgs
             else {"status": "FAIL", "checks": [], "error": "no render to judge"})
-    result["judge"]["spend"] += len(manifest.get("judge_questions") or [])
+    spend_delta = len(manifest.get("judge_questions") or [])
     passed, total, failures = score_variant(jrep)
     variant.status, variant.score, variant.judge = "judged", passed, jrep
     rec = _record(variant, passed, total, failures, _structural(verdict), 0, jrep)
     rec["quality_score"] = quality_score(verdict, passed, total)
-    result["variants"].append(rec)
+    if lock is not None:
+        with lock:
+            result["judge"]["spend"] += spend_delta
+            result["variants"].append(rec)
+    else:
+        result["judge"]["spend"] += spend_delta
+        result["variants"].append(rec)
     if verbose:
         print(f"[{result['recipe']}] {variant.name}: {passed}/{total} "
               f"(quality {rec['quality_score']}, judge {jrep.get('status')}) — "
@@ -516,27 +684,38 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                   max_new: int, skip: set[str], notes: list[str],
                   providers_path: Path | None = None,
                   base_text_override: str | None = None,
-                  verbose: bool = True) -> list[sweep.Variant]:
+                  verbose: bool = True, workers: int = 1) -> list[sweep.Variant]:
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
         return []
     base_text = base_text_override or rdir.joinpath(manifest.get("script", "pack.bd")).read_text(encoding="utf-8")
     out: list[sweep.Variant] = []
     n_tries = max(1, max_new)
-    for i in range(n_tries):
+
+    def _propose_one(i: int) -> tuple[int, str, str | None, str]:
         # A failed model costs one call, not the round: rotate to the next model.
         model = models[i % len(models)]
         _log(verbose, f"[{manifest.get('id')}] proposing LLM rewrite {i + 1}/{n_tries} via {model.model}...")
         script, why = rw.propose(base_text, manifest, failures, model, notes=notes)
+        return i, model.model, script, why
+
+    pool_size = min(max(1, int(workers)), n_tries)
+    if pool_size <= 1:
+        proposals = [_propose_one(i) for i in range(n_tries)]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=pool_size) as pool:
+            proposals = list(pool.map(_propose_one, range(n_tries)))
+
+    for i, model_id, script, why in proposals:
         if script is None:
-            print(f"[{manifest.get('id')}] rewrite declined by {model.model}: {why}", flush=True)
+            print(f"[{manifest.get('id')}] rewrite declined by {model_id}: {why}", flush=True)
             continue
-        name = f"llm_{_short(model.model)}_{i}"
+        name = f"llm_{_short(model_id)}_{i}"
         if name in skip:
             continue
         out += sweep.build_variants(
             rdir, workdir / "variants", max_variants=1, include_axes=False,
-            rewrites=[(name, script, [f"rewrite by {model.model}"])], skip=set())
+            rewrites=[(name, script, [f"rewrite by {model_id}"])], skip=set())
     return out
 
 
@@ -578,9 +757,18 @@ def _failures_for(variants: list[dict], name: str) -> list[dict]:
 
 
 def _decider_view(v: dict) -> dict:
-    return {"name": v["name"], "score": v.get("score"), "total": v.get("total"),
-            "status": v.get("status"), "detail": v.get("detail", ""),
-            "failures": v.get("failures") or []}
+    return {
+        "name": v["name"],
+        "score": v.get("score"),
+        "total": v.get("total"),
+        "quality_score": v.get("quality_score"),
+        "ab_wins": v.get("ab_wins", 0),
+        "changes": list(v.get("changes") or []),
+        "status": v.get("status"),
+        "detail": v.get("detail", ""),
+        "failures": v.get("failures") or [],
+        "second_opinion": v.get("second_opinion") or [],
+    }
 
 
 # ----------------------------------------------------------------------- publish
@@ -613,6 +801,8 @@ def render_markdown(result: dict) -> str:
     prov_line = (f"judge: `{j['provider']['id']}` ({j['provider']['model']}) "
                  f"— {j.get('spend')} judge questions"
                  if j.get("provider") else "judge: no provider answered the canary (advisory-only)")
+    if j.get("secondary_provider"):
+        prov_line += f" | 2nd VLM: `{j['secondary_provider']['id']}` ({j['secondary_provider']['model']})"
     lines += [prov_line, ""]
     variants = sorted(
         result["variants"],
@@ -646,6 +836,8 @@ def render_markdown(result: dict) -> str:
     dec = result.get("decider")
     if dec:
         lines += [f"> decider: {dec.get('rationale', '')}", ""]
+    if result.get("explanation"):
+        lines += [f"> summary: {result['explanation']}", ""]
     lines += ["Rejected variants carry their engine error in the table above and in "
               "`report.json`; every artifact was produced on a GitHub runner.", ""]
     return "\n".join(lines)
@@ -760,6 +952,10 @@ def main(argv: list[str]) -> int:
                     help="where the ranked reports and best exports go")
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--max-variants", type=int, default=6)
+    ap.add_argument("--workers", type=int, default=3,
+                    help="parallel variant workers per round (default: 3)")
+    ap.add_argument("--max-rpm", type=float, default=36.0,
+                    help="max remote NVIDIA NIM HTTP requests per 60s (default: 36)")
     ap.add_argument("--judge-timeout", type=int, default=180)
     ap.add_argument("--providers", help="providers.yml override (job-scoped rung lists)")
     ap.add_argument("--lessons", help="lessons text to seed the castle authoring prompt")
@@ -770,6 +966,7 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
 
     _configure_live_io()
+    judge_vision.configure_rate_limit(args.max_rpm)
     workdir = Path(args.workdir).resolve()
     publish_dir = Path(args.publish).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
@@ -781,7 +978,7 @@ def main(argv: list[str]) -> int:
             result = improve_recipe(rid, workdir / rid.replace("/", "_"),
                                     rounds=args.rounds, max_variants=args.max_variants,
                                     verbose=not args.quiet, judge_timeout=args.judge_timeout,
-                                    providers_path=providers_path)
+                                    providers_path=providers_path, workers=args.workers)
         except Exception as e:  # noqa: BLE001 — one recipe's failure must not sink the run
             result = {"recipe": rid, "error": f"{type(e).__name__}: {e}",
                       "variants": [], "winner": None, "promoted": False,

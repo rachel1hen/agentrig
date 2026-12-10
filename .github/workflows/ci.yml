@@ -25,7 +25,7 @@ jobs:
           node-version: 22
 
       - name: Install Python external-judge deps
-        run: python3 -m pip install --quiet pygltflib trimesh tiktoken
+        run: python3 -m pip install --quiet pygltflib trimesh tiktoken numpy scipy
 
       - name: Run full Rust workspace tests
         run: cargo test --workspace --release

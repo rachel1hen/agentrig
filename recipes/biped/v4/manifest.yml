@@ -12,12 +12,12 @@ script: biped_pack.bd
 render_mode: character
 fps: 30
 
-clips: [idle, walk, run, slash, hit_react]
+clips: [idle, walk, run, slash, hit_react, walk_guard, sprint, slash_heavy]
 state_machine: HumanoidSM
 
 expect:
-  clips_count: 5
-  animations_min: 5
+  clips_count: 8
+  animations_min: 8
   rig_mode: skinned
 
 exports:
@@ -40,6 +40,10 @@ judge_questions:
     view: beauty
     q: "Does the render show an upright armored humanoid knight standing cleanly on two legs?"
     want: "yes"
+  - id: not_a_mechanical_part
+    view: beauty
+    q: "Is the subject a rigid mechanical component such as a flange, bracket, or plate?"
+    want: "no"
   - id: sculpted_silhouette
     view: upper_closeup
     q: "Does the character have sculpted or contoured 3D armor plates (helmet with crest, shoulder pauldrons, chest plate) rather than plain flat rectangles?"
@@ -48,13 +52,13 @@ judge_questions:
     view: three_quarter
     q: "Is the character carrying both a shield and a sword?"
     want: "yes"
-  - id: pose_motion
-    view: beauty
-    q: "Do the multi-view frames show clear differences between idle standing and walking or attacking poses?"
+  - id: helmet_crest_or_plume
+    view: upper_closeup
+    q: "Does the knight's helmet wear a top crest or trailing red plume?"
     want: "yes"
   - id: frame_count
     view: beauty
-    q: "How many distinct camera views or panels are shown in this sheet? Answer with a single number."
+    q: "How many distinct frames does this animation contact sheet contain? Answer with a single number."
     want: "8"
   - id: coherent_body
     view: beauty

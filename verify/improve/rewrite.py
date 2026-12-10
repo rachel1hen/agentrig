@@ -24,10 +24,10 @@ REGISTRY = ROOT / "recipes" / "registry.yml"
 DEFAULT_SYSTEM = """You edit AgentRig pack scripts written in the BoneDry .bd rigging DSL.
 Rules:
 - Reply with ONLY the complete revised script. No prose, no explanation, no markdown fences.
-- Keep every operator, clip id and export the current script has; change what the
-  feedback asks for and nothing else.
-- Numbers stay in the same ranges unless the feedback is about that number.
-- A shorter diff is better than a clever one.
+- BoneDry-Pipe syntax: chain every operator with `|` (never `.op()`), always put a leading zero on floats (`0.5`, never `.5`), and NEVER emit `{...}`, `@`, `...` placeholders, or prose outside `//` comments.
+- Keep EVERY required structural operator verbatim (such as skeleton(), bind_skin(), rig_from_parts(), bone(), pack_clips(), state_machine()) and keep all existing clips.
+- If judge checks are failing, fix those visual issues decisively (larger silhouette contrast, richer armor/mane/saddle detail).
+- If all judge checks already pass, upgrade visual craft and richness so this version beats the baseline in a blind A/B comparison (stronger hero silhouette, extra armor/tack detail parts cleanly jointed or bound, dynamic cape/hair/weapon proportions) while keeping strict lint clean.
 """
 
 
@@ -74,14 +74,47 @@ def parse_script(text: str) -> str:
     text = (text or "").strip()
     blocks = re.findall(r"```(?:[a-zA-Z0-9_+-]*)\n(.*?)```", text, re.S)
     if blocks:
-        return max(blocks, key=len).strip()
+        script = max(blocks, key=len).strip()
+    else:
+        lines = text.splitlines()
+        start = 0
+        for i, line in enumerate(lines):
+            if re.match(
+                r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:assembly|load|[A-Za-z_][A-Za-z0-9_]*\s*$)",
+                line,
+            ) or line.lstrip().startswith(("assembly(", "load(", "pack =", "hero =", "horse =")):
+                start = i
+                break
+        script = "\n".join(lines[start:]).strip()
 
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if re.match(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*(assembly|[A-Za-z_][A-Za-z0-9_]*\s*$)",
-                    line) or line.lstrip().startswith(("assembly(", "pack =", "hero =")):
-            return "\n".join(lines[i:]).strip()
-    return text
+    # Drop trailing LLM commentary after the last DSL statement (e.g. after `| lint(...)`).
+    out_lines = script.splitlines()
+    last_code = len(out_lines)
+    for j in range(len(out_lines) - 1, -1, -1):
+        s = out_lines[j].strip()
+        if not s or s.startswith("//"):
+            continue
+        if (
+            s.startswith("|")
+            or s.endswith((")", "]"))
+            or re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=", s)
+        ):
+            last_code = j + 1
+            break
+    script = "\n".join(out_lines[:last_code]).strip()
+
+    # BoneDry's lexer rejects leading-dot floats like `.5` or `-.5` outside strings;
+    # normalize only numeric tokens outside quotes/comments (`= .5`, `(.5`, `, .5`, `-.5`).
+    fixed_lines: list[str] = []
+    for ln in script.splitlines():
+        if ln.lstrip().startswith("//"):
+            fixed_lines.append(ln)
+            continue
+        parts = re.split(r'("(?:[^"\\]|\\.)*")', ln)
+        for idx in range(0, len(parts), 2):
+            parts[idx] = re.sub(r"(?<![\dA-Za-z_])\.(\d+)", r"0.\1", parts[idx])
+        fixed_lines.append("".join(parts))
+    return "\n".join(fixed_lines)
 
 
 def judge_feedback(failures: list[dict]) -> str:
@@ -97,6 +130,7 @@ def judge_feedback(failures: list[dict]) -> str:
 
 def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
                  *, repair_error: str | None = None, notes: list[str] | None = None) -> str:
+    required = required_tokens(manifest)
     parts = [
         "Current pack script:",
         "```",
@@ -107,6 +141,8 @@ def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
         "The vision judge is failing these questions about the render:",
         judge_feedback(failures),
     ]
+    if required:
+        parts.append("Required operators you MUST keep verbatim: " + ", ".join(required))
     if notes:
         parts += ["", "The decision model's observations:"] + [f"- {n}" for n in notes]
     if repair_error:

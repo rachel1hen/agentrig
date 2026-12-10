@@ -1,6 +1,6 @@
 use bonedry_core::{
-    EqualityConstraint, ExportArtifact, ExportContext, ExporterAddon, JointKind, Quat, RigGraph,
-    Vec3,
+    EqualityConstraint, ExportArtifact, ExportContext, ExporterAddon, JointKind, LinkId, Quat,
+    RigGraph, Transform, Vec3,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -46,8 +46,31 @@ fn quat_to_rpy(q: Quat) -> (f64, f64, f64) {
     (roll, pitch, yaw)
 }
 
+/// Shortest round-trip decimal for `x`: the parser reads back the exact same f64.
+fn fmt_f(x: f64) -> String {
+    if x == 0.0 {
+        "0".into()
+    } else {
+        format!("{x}")
+    }
+}
+
 fn fmt_vec3(v: Vec3) -> String {
-    format!("{:.6} {:.6} {:.6}", v.x, v.y, v.z)
+    format!("{} {} {}", fmt_f(v.x), fmt_f(v.y), fmt_f(v.z))
+}
+
+/// URDF link frame for `link`.
+///
+/// URDF rotates a joint about the origin of its child link frame, so every
+/// non-root link frame sits at its incoming joint's anchor, keeping the
+/// link's rest orientation. The root keeps its rest pose. Inertial, visual and
+/// collision origins are shifted by `-anchor_child` to compensate.
+fn urdf_link_frame(rig: &RigGraph, link: LinkId, incoming_anchor: &[Option<Vec3>]) -> Transform {
+    let rw = rig.links[link.0].rest_world;
+    match incoming_anchor[link.0] {
+        Some(anchor_child) => Transform::from_pos_rot(rw.transform_point(anchor_child), rw.rot),
+        None => Transform::from_pos_rot(rw.pos, rw.rot),
+    }
 }
 
 /// Emit ROS 2 `.urdf` spanning tree + explicit `UrdfLossReport` documenting every dropped or
@@ -60,8 +83,16 @@ pub fn emit_urdf_with_loss_report(rig: &RigGraph) -> (String, UrdfLossReport) {
     let _ = writeln!(xml, "<?xml version=\"1.0\"?>");
     let _ = writeln!(xml, "<robot name=\"{}\">", xml_escape(&rig.name));
 
+    let (tree_joints, loop_joints) = rig.partition_spanning_tree();
+    let mut incoming_anchor: Vec<Option<Vec3>> = vec![None; rig.links.len()];
+    for &jid in &tree_joints {
+        let j = &rig.joints[jid.0];
+        incoming_anchor[j.child.0] = Some(j.anchor_child);
+    }
+
     // 1. Links with exact symmetric 3x3 inertia tensor about CoM
-    for link in &rig.links {
+    for (li, link) in rig.links.iter().enumerate() {
+        let shift = -incoming_anchor[li].unwrap_or(Vec3::ZERO);
         let mp = &link.inertial;
         let i = mp.inertia_com;
         let _ = writeln!(xml, "  <link name=\"{}\">", xml_escape(&link.name));
@@ -69,7 +100,7 @@ pub fn emit_urdf_with_loss_report(rig: &RigGraph) -> (String, UrdfLossReport) {
         let _ = writeln!(
             xml,
             "      <origin xyz=\"{}\" rpy=\"0 0 0\"/>",
-            fmt_vec3(mp.com_local)
+            fmt_vec3(mp.com_local + shift)
         );
         let _ = writeln!(xml, "      <mass value=\"{:.6}\"/>", mp.mass.max(1e-6));
         let _ = writeln!(
@@ -85,7 +116,7 @@ pub fn emit_urdf_with_loss_report(rig: &RigGraph) -> (String, UrdfLossReport) {
         let _ = writeln!(xml, "    </inertial>");
         if let Some(ref mesh) = link.mesh {
             let ext = mesh.aabb().extents().max(Vec3::splat(1e-4));
-            let ctr = mesh.aabb().center();
+            let ctr = mesh.aabb().center() + shift;
             let c = mesh.material.base_color;
             let _ = writeln!(xml, "    <visual>");
             let _ = writeln!(xml, "      <origin xyz=\"{}\" rpy=\"0 0 0\"/>", fmt_vec3(ctr));
@@ -113,7 +144,7 @@ pub fn emit_urdf_with_loss_report(rig: &RigGraph) -> (String, UrdfLossReport) {
             } else {
                 for (hi, hull) in link.collision_hulls.iter().enumerate() {
                     let h_ext = hull.aabb().extents().max(Vec3::splat(1e-4));
-                    let h_ctr = hull.aabb().center();
+                    let h_ctr = hull.aabb().center() + shift;
                     let _ = writeln!(
                         xml,
                         "    <collision name=\"UCX_{}_{:02}\">",
@@ -173,12 +204,13 @@ pub fn emit_urdf_with_loss_report(rig: &RigGraph) -> (String, UrdfLossReport) {
     }
 
     // 2. Spanning-tree joints
-    let (tree_joints, loop_joints) = rig.partition_spanning_tree();
     for jid in tree_joints {
         let j = &rig.joints[jid.0];
         let p = &rig.links[j.parent.0];
         let c = &rig.links[j.child.0];
-        let rel = p.rest_world.inverse_rigid().compose(&c.rest_world);
+        let rel = urdf_link_frame(rig, j.parent, &incoming_anchor)
+            .inverse_rigid()
+            .compose(&urdf_link_frame(rig, j.child, &incoming_anchor));
         let (rr, rp, ry) = quat_to_rpy(rel.rot);
 
         let urdf_type = match j.kind {
@@ -206,11 +238,11 @@ pub fn emit_urdf_with_loss_report(rig: &RigGraph) -> (String, UrdfLossReport) {
         let _ = writeln!(xml, "    <child link=\"{}\"/>", xml_escape(&c.name));
         let _ = writeln!(
             xml,
-            "    <origin xyz=\"{}\" rpy=\"{:.6} {:.6} {:.6}\"/>",
+            "    <origin xyz=\"{}\" rpy=\"{} {} {}\"/>",
             fmt_vec3(rel.pos),
-            rr,
-            rp,
-            ry
+            fmt_f(rr),
+            fmt_f(rp),
+            fmt_f(ry)
         );
         if urdf_type != "fixed" {
             let _ = writeln!(xml, "    <axis xyz=\"{}\"/>", fmt_vec3(j.axis_child));
@@ -221,8 +253,8 @@ pub fn emit_urdf_with_loss_report(rig: &RigGraph) -> (String, UrdfLossReport) {
                 let eff = j.max_torque.unwrap_or(100.0);
                 let _ = writeln!(
                     xml,
-                    "    <limit lower=\"{:.6}\" upper=\"{:.6}\" effort=\"{:.3}\" velocity=\"10.0\"/>",
-                    lo, hi, eff
+                    "    <limit lower=\"{}\" upper=\"{}\" effort=\"{:.3}\" velocity=\"10.0\"/>",
+                    fmt_f(lo), fmt_f(hi), eff
                 );
             }
             _ => {}

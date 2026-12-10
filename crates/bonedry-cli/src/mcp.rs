@@ -110,6 +110,10 @@ pub fn handle_tool_call(engine: &mut BoneDryEngine, params: &Value) -> Result<Va
                 }
                 "reset" => {
                     engine.store.reset();
+                    engine.last_lint = None;
+                    engine.last_telemetry = None;
+                    engine.captured_outputs.clear();
+                    engine.virtual_inputs.clear();
                     Ok(json!({ "ok": true }))
                 }
                 other => Err(format!("unknown tx action '{other}'")),

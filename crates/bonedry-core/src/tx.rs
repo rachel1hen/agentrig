@@ -90,11 +90,29 @@ impl TxStore {
     }
 
     pub fn reset(&mut self) {
-        self.undo_stack.push(self.current.clone());
         self.current = SceneState::default();
+        self.undo_stack.clear();
+        self.checkpoints.clear();
     }
 
     pub fn checkpoint_names(&self) -> Vec<String> {
         self.checkpoints.keys().cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_clears_scene_undo_and_checkpoints() {
+        let mut store = TxStore::new();
+        store.current.units_scale = 2.5;
+        store.push_undo();
+        store.checkpoint("saved");
+        store.reset();
+        assert!((store.current.units_scale - 1.0).abs() < f64::EPSILON);
+        assert!(store.checkpoint_names().is_empty());
+        assert!(store.undo().is_err());
     }
 }

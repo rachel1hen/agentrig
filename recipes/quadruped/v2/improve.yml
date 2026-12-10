@@ -22,9 +22,9 @@ axes:
 
   - id: mane_length
     why: 'Mane length on the neck: the judge''s mane question reads it directly.'
-    find: 'width=0\.09, length=0\.35'
-    sub: 'width=0.09, length={v}'
-    values: [0.25, 0.5]
+    find: 'width=0\.20, length=0\.46'
+    sub: 'width=0.20, length={v}'
+    values: [0.35, 0.60]
 
   - id: tuft_length
     why: 'Tail tuft length.'

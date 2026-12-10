@@ -1,0 +1,441 @@
+{
+  "rig": "sdls_robot_arm",
+  "engines": {
+    "pinocchio": "4.1.0",
+    "mujoco": "4.1.0",
+    "numpy": "2.5.5"
+  },
+  "tolerances": {
+    "fk_m": 1e-09,
+    "jacobian": 1e-09,
+    "w_rel": 1e-07
+  },
+  "iso9283": {
+    "cube": {
+      "center": [
+        0.30000000000000016,
+        0.0,
+        0.30500000000000016
+      ],
+      "side": 0.1340750783878005
+    },
+    "cycle_order": [
+      "P1",
+      "P5",
+      "P4",
+      "P3",
+      "P2"
+    ],
+    "poses": [
+      {
+        "pose": "P1",
+        "commanded_m": [
+          0.30000000000000016,
+          0.0,
+          0.30500000000000016
+        ],
+        "AP_P_m": 1.7922948002946787e-06,
+        "RP_l_m": 1.0594108098262672e-06,
+        "ik_failures": 0,
+        "cycles": 30,
+        "mean_iterations": 5.933333333333334,
+        "w": 0.009894725157249196
+      },
+      {
+        "pose": "P2",
+        "commanded_m": [
+          0.3536300313551204,
+          -0.0536300313551202,
+          0.2513699686448799
+        ],
+        "AP_P_m": 1.4963598134937937e-09,
+        "RP_l_m": 1.2888423398670576e-16,
+        "ik_failures": 0,
+        "cycles": 30,
+        "mean_iterations": 5.0,
+        "w": 0.007366541806533268
+      },
+      {
+        "pose": "P3",
+        "commanded_m": [
+          0.3536300313551204,
+          0.0536300313551202,
+          0.2513699686448799
+        ],
+        "AP_P_m": 3.7443657975762914e-07,
+        "RP_l_m": 3.35178053952074e-16,
+        "ik_failures": 0,
+        "cycles": 30,
+        "mean_iterations": 6.0,
+        "w": 0.007366541806533268
+      },
+      {
+        "pose": "P4",
+        "commanded_m": [
+          0.24636996864487995,
+          0.0536300313551202,
+          0.3586300313551204
+        ],
+        "AP_P_m": 2.0228278539249473e-06,
+        "RP_l_m": 6.896416863308706e-15,
+        "ik_failures": 0,
+        "cycles": 30,
+        "mean_iterations": 4.0,
+        "w": 0.008373956717236248
+      },
+      {
+        "pose": "P5",
+        "commanded_m": [
+          0.24636996864487995,
+          -0.0536300313551202,
+          0.3586300313551204
+        ],
+        "AP_P_m": 3.3201194172478547e-07,
+        "RP_l_m": 1.3081698681919602e-10,
+        "ik_failures": 0,
+        "cycles": 30,
+        "mean_iterations": 4.0,
+        "w": 0.008373956717236248
+      }
+    ]
+  },
+  "fk_jacobian": [
+    {
+      "engine": "pinocchio/urdf",
+      "samples": 640,
+      "max_error": {
+        "link_pos_m": 2.790263751007313e-16,
+        "link_rot_rad": 8.47372910852859e-16,
+        "tip_m": 3.3436991870863195e-16,
+        "jac": 3.3306690738754696e-16,
+        "w_rel": 2.119957221574623e-12
+      },
+      "worst_sample": {
+        "link_pos_m": "map_closed_form:wrist",
+        "link_rot_rad": "map_closed_form:wrist",
+        "tip_m": "random_100",
+        "jac": "map_closed_form",
+        "w_rel": "singular_stretched_1"
+      },
+      "fk_pass": true,
+      "jacobian_pass": true,
+      "rest_calibration": {
+        "mount": {
+          "translation_m": [
+            0.0,
+            0.0,
+            0.03
+          ],
+          "rotation_rad": 0.0
+        },
+        "links": {
+          "base": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_rad": 0.0
+          },
+          "elbow": {
+            "translation_m": [
+              0.12,
+              0.0,
+              -5.551115123125783e-17
+            ],
+            "rotation_rad": 0.0
+          },
+          "shoulder": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.12
+            ],
+            "rotation_rad": 0.0
+          },
+          "wrist": {
+            "translation_m": [
+              0.07,
+              0.0,
+              -5.551115123125783e-17
+            ],
+            "rotation_rad": 0.0
+          }
+        }
+      }
+    },
+    {
+      "engine": "mujoco/mjcf",
+      "samples": 640,
+      "max_error": {
+        "link_pos_m": 2.559172818926429e-16,
+        "link_rot_rad": 9.146715081611623e-16,
+        "tip_m": 3.3422138886441676e-16,
+        "jac": 3.3306690738754696e-16,
+        "w_rel": 1.9403201281104576e-12
+      },
+      "worst_sample": {
+        "link_pos_m": "map_closed_form:wrist",
+        "link_rot_rad": "map_closed_form:wrist",
+        "tip_m": "map_closed_form",
+        "jac": "random_144",
+        "w_rel": "singular_stretched_1"
+      },
+      "fk_pass": true,
+      "jacobian_pass": true,
+      "rest_calibration": {
+        "mount": {
+          "translation_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation_rad": 0.0
+        },
+        "links": {
+          "base": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_rad": 0.0
+          },
+          "elbow": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_rad": 0.0
+          },
+          "shoulder": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_rad": 0.0
+          },
+          "wrist": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_rad": 0.0
+          }
+        }
+      },
+      "link_offset_max": 0.0,
+      "uncalibrated_max_error": 9.146715081611623e-16,
+      "uncalibrated_pass": true
+    },
+    {
+      "engine": "pinocchio/mjcf",
+      "samples": 640,
+      "max_error": {
+        "link_pos_m": 2.790263751007313e-16,
+        "link_rot_rad": 8.47372910852859e-16,
+        "tip_m": 3.346577886911582e-16,
+        "jac": 3.3306690738754696e-16,
+        "w_rel": 2.106049891533532e-12
+      },
+      "worst_sample": {
+        "link_pos_m": "map_closed_form:wrist",
+        "link_rot_rad": "map_closed_form:wrist",
+        "tip_m": "random_100",
+        "jac": "map_closed_form",
+        "w_rel": "singular_stretched_2"
+      },
+      "fk_pass": true,
+      "jacobian_pass": true,
+      "rest_calibration": {
+        "mount": {
+          "translation_m": [
+            0.0,
+            0.0,
+            0.03
+          ],
+          "rotation_rad": 0.0
+        },
+        "links": {
+          "base": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_rad": 0.0
+          },
+          "elbow": {
+            "translation_m": [
+              0.0,
+              0.0,
+              -5.551115123125783e-17
+            ],
+            "rotation_rad": 0.0
+          },
+          "shoulder": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_rad": 0.0
+          },
+          "wrist": {
+            "translation_m": [
+              0.0,
+              0.0,
+              -5.551115123125783e-17
+            ],
+            "rotation_rad": 0.0
+          }
+        }
+      },
+      "link_offset_max": 5.551115123125783e-17,
+      "uncalibrated_max_error": 0.03000000000000025,
+      "uncalibrated_pass": true
+    },
+    {
+      "engine": "mujoco/urdf",
+      "samples": 640,
+      "max_error": {
+        "link_pos_m": 2.8177377798042847e-16,
+        "link_rot_rad": 9.146715081611623e-16,
+        "tip_m": 2.951477914487336e-16,
+        "jac": 4.440892098500626e-16,
+        "w_rel": 1.2116267064438033e-12
+      },
+      "worst_sample": {
+        "link_pos_m": "map_closed_form:wrist",
+        "link_rot_rad": "map_closed_form:wrist",
+        "tip_m": "map_closed_form",
+        "jac": "random_187",
+        "w_rel": "singular_stretched_2"
+      },
+      "fk_pass": true,
+      "jacobian_pass": true,
+      "rest_calibration": {
+        "mount": {
+          "translation_m": [
+            0.0,
+            0.0,
+            0.03
+          ],
+          "rotation_rad": 0.0
+        },
+        "links": {
+          "base": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_rad": 0.0
+          },
+          "elbow": {
+            "translation_m": [
+              0.12,
+              0.0,
+              -5.551115123125783e-17
+            ],
+            "rotation_rad": 0.0
+          },
+          "shoulder": {
+            "translation_m": [
+              0.0,
+              0.0,
+              0.12
+            ],
+            "rotation_rad": 0.0
+          },
+          "wrist": {
+            "translation_m": [
+              0.07,
+              0.0,
+              -5.551115123125783e-17
+            ],
+            "rotation_rad": 0.0
+          }
+        }
+      }
+    }
+  ],
+  "manipulability_map": {
+    "n_reachable_targets": 11364,
+    "grid_step_m": 0.025,
+    "overall_ik_failure_rate": 0.05966209081309398,
+    "mujoco_vs_bonedry_w_max_rel": 1.6315795347886334e-12,
+    "singularity_gate": {
+      "decile_failure_rate": [
+        0.13556338028169015,
+        0.14084507042253522,
+        0.07563764291996482,
+        0.056338028169014086,
+        0.03430079155672823,
+        0.0448943661971831,
+        0.029049295774647887,
+        0.044854881266490766,
+        0.02464788732394366,
+        0.010554089709762533
+      ],
+      "decile_failure_rate_away_from_limits": [
+        0.1425800193986421,
+        0.14742967992240544,
+        0.08139534883720931,
+        0.06207565470417071,
+        0.045542635658914726,
+        0.04364694471387003,
+        0.049466537342386034,
+        0.029069767441860465,
+        0.02424830261881668,
+        0.009689922480620155
+      ],
+      "spearman_w_failed": -0.16099195229247173,
+      "failures_rise_ready_start": true,
+      "local_start_decile_mean_iterations": [
+        5.09330985915493,
+        4.348591549295775,
+        4.142480211081794,
+        4.0625,
+        4.021987686895339,
+        3.995598591549296,
+        3.9973591549295775,
+        3.988566402814424,
+        3.988556338028169,
+        3.988566402814424
+      ],
+      "local_start_spearman_w_iterations": -0.3669307110102665,
+      "iterations_rise_local_start": true,
+      "pass": true,
+      "local_start_failure_rate": 0.0,
+      "by_singularity_kind": {
+        "shoulder_rho_lt_3cm": {
+          "n": 60,
+          "failure_rate": 0.16666666666666666,
+          "local_start_mean_iterations": 4.25
+        },
+        "wrist_lt_15deg": {
+          "n": 408,
+          "failure_rate": 0.07107843137254902,
+          "local_start_mean_iterations": 6.517156862745098
+        },
+        "neither": {
+          "n": 10896,
+          "failure_rate": 0.058645374449339205,
+          "local_start_mean_iterations": 4.074063876651983
+        }
+      }
+    },
+    "bonedry_internal_gate": {
+      "failures_rise_ready_start": true,
+      "iterations_rise_local_start": true,
+      "pass": true,
+      "rule": "ready-pose start: fail(lowest w decile) > mean fail(top 5 deciles) and >= 2x, Spearman(w, failed) < 0, lowest > highest decile >10 deg from joint limits; local start: Spearman(w, iterations) < 0 and lowest-w decile needs more iterations than highest"
+    }
+  },
+  "failures": [],
+  "pass": true
+}

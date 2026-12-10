@@ -2,7 +2,8 @@ use crate::engine_2d::{eval_call_2d, finalize_clip_builder_2d, is_2d_call};
 use bonedry_bind::{
     bake_twist_bones, bind_geodesic_voxel, bind_rigid_assembly, build_chest_prop_3d,
     build_door_prop_3d, build_quadruped_rig_3d, build_rootcause_tree_rig, build_rope_3d,
-    build_standard_biped_rig, build_weapon_prop_3d, recompute_rig_inertia, GvbConfig, PartInput,
+    build_standard_biped_rig, build_weapon_prop_3d, recompute_rig_inertia, refine_skin, GvbConfig,
+    PartInput, RefineConfig, RefineMethod,
     PartInput2D, TwistBakeSpec,
 };
 use bonedry_core::dsl::{parse_program, Arg, CallExpr, PipeExpr, Stmt, Value};
@@ -31,6 +32,7 @@ use bonedry_solve::{
     CollisionResolveConfig, SdlsConfig, XpbdConfig,
 };
 use serde::Serialize;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
@@ -103,6 +105,26 @@ pub struct EvalOutput {
     /// 0-token-when-clean: omitted completely from JSON when clean!
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lint: Option<LintReport>,
+    /// One entry per skinned mesh processed by `refine_skin()` (omitted when unused).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skin_refine: Vec<SkinRefineSummary>,
+}
+
+/// Compact `refine_skin()` outcome: whether the gate kept new weights, and why.
+#[derive(Debug, Clone, Serialize)]
+pub struct SkinRefineSummary {
+    pub mesh: String,
+    pub applied: bool,
+    pub iterations: usize,
+    pub fragility_reduction_pct: f64,
+    pub arap_reduction_pct: f64,
+    pub area_reduction_pct: f64,
+    pub global_amplitude_ratio: f64,
+    pub high_motion_amplitude_ratio: f64,
+    /// `method="pis"`: the gated smoothing baseline's fragility reduction it had to beat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline_fragility_reduction_pct: Option<f64>,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +145,8 @@ pub struct BoneDryEngine {
     /// When true alongside `strict`, lint warnings also fail evaluation with exit code 2.
     pub deny_warnings: bool,
     pub captured_outputs: Vec<ExportArtifact>,
+    /// `refine_skin()` outcomes of the script being evaluated.
+    skin_refine_log: RefCell<Vec<SkinRefineSummary>>,
 }
 
 impl Default for BoneDryEngine {
@@ -172,6 +196,7 @@ impl BoneDryEngine {
             memory_only: cfg!(target_arch = "wasm32"),
             deny_warnings: false,
             captured_outputs: Vec::new(),
+            skin_refine_log: RefCell::new(Vec::new()),
         }
     }
 
@@ -253,6 +278,7 @@ impl BoneDryEngine {
         extra_out: &[PathBuf],
         base_dir: Option<&Path>,
     ) -> Result<EvalOutput, String> {
+        self.skin_refine_log.borrow_mut().clear();
         let prog = parse_program(code)?;
         self.store.push_undo();
 
@@ -411,6 +437,7 @@ impl BoneDryEngine {
                 max_loop_residual_m: active_clip.map(|c| c.max_loop_residual_m),
                 exported: exported_paths,
                 lint: lint_out,
+                skin_refine: self.skin_refine_log.take(),
             });
         }
 
@@ -445,6 +472,7 @@ impl BoneDryEngine {
             max_loop_residual_m: active_clip.map(|c| c.max_loop_residual_m),
             exported: exported_paths,
             lint: lint_out,
+            skin_refine: self.skin_refine_log.take(),
         })
     }
 
@@ -1344,6 +1372,59 @@ impl BoneDryEngine {
                         &cfg,
                     )?;
                     rig.skinned_meshes.push(sm);
+                }
+                Ok(RuntimeVal::Rig(rig))
+            }
+            "refine_skin" => {
+                let mut rig = expect_rig(input, "refine_skin()")?;
+                let method = get_kw(&call.args, "method")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("smooth");
+                let method = match method {
+                    "smooth" => RefineMethod::Smooth,
+                    "pis" => RefineMethod::Pis,
+                    _ => {
+                        return Err(format!(
+                            "refine_skin(): unknown method '{method}' (supported: \"smooth\", \"pis\")"
+                        ))
+                    }
+                };
+                let gate = get_kw(&call.args, "gate")
+                    .map(|v| v.as_bool())
+                    .transpose()?
+                    .unwrap_or(true);
+                let iters = get_kw(&call.args, "iters")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(32.0);
+                if !(1.0..=4096.0).contains(&iters) {
+                    return Err(format!("refine_skin(): iters={iters} must be in 1..=4096"));
+                }
+                if rig.skinned_meshes.is_empty() {
+                    return Err("refine_skin() requires a skinned rig (run bind_skin() first)".into());
+                }
+                let cfg = RefineConfig {
+                    method,
+                    gate,
+                    max_iterations: iters as usize,
+                    ..RefineConfig::default()
+                };
+                for i in 0..rig.skinned_meshes.len() {
+                    let (sm, rep) = refine_skin(&rig, &rig.skinned_meshes[i], &cfg);
+                    rig.skinned_meshes[i] = sm;
+                    self.skin_refine_log.borrow_mut().push(SkinRefineSummary {
+                        mesh: rep.mesh,
+                        applied: rep.applied,
+                        iterations: rep.iterations,
+                        fragility_reduction_pct: rep.fragility_reduction_pct,
+                        arap_reduction_pct: rep.arap_reduction_pct,
+                        area_reduction_pct: rep.area_reduction_pct,
+                        global_amplitude_ratio: rep.motion.global_amplitude_ratio,
+                        high_motion_amplitude_ratio: rep.motion.high_motion_amplitude_ratio,
+                        baseline_fragility_reduction_pct: rep.baseline_fragility_reduction_pct,
+                        reason: rep.reason,
+                    });
                 }
                 Ok(RuntimeVal::Rig(rig))
             }
