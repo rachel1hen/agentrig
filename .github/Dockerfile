@@ -65,8 +65,10 @@ ENV PATH=/opt/blender:$PATH
 # --- chromium for playwright ---------------------------------------------
 # The oracle and the pack-asset capture both drive headless Chromium. Playwright
 # is installed per checkout (its browser revision is pinned by the lockfile),
-# but the system libraries it links against are not.
-RUN npx --yes playwright@1.49.0 install-deps --with-deps chromium \
+# but the system libraries it links against are not. apt-get update is needed
+# because the layer above purges the package lists.
+RUN apt-get update \
+    && npx --yes playwright@1.49.0 install-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
 # --- llama.cpp toolchain (build is cached, not baked) --------------------
