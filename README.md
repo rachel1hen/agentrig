@@ -22,11 +22,14 @@ layer around it, and it changes nothing in `crates/`:
   in its own manifest — with a canary question whose expected answer is false
   for the real subject, so a rubber-stamping judge reads as INCONCLUSIVE rather
   than as a pass — and then imported in Blender 4/5, Godot 4 and three.js.
-- **Four recipe packs.** `biped/v1` (skinned reference rig), `quadruped/v1`
+- **Six recipe packs.** `biped/v1` (skinned reference rig), `quadruped/v1`
   (rigid), `biped/v2` (an armored knight: tagged skeleton + `bind_skin`, engine
-  greatsword and shield, cloth cape and hair) and `quadruped/v2` (a horse with
-  saddle, mane and tail, authored against the gait generator's exact link
-  names). All four pass every gate.
+  greatsword and shield, cloth cape and hair), `biped/v3` (an 81-part plate
+  knight authored part by part on the same 14-bone rig), `biped/v4` (the
+  Sovereign Knight: geometry sculpted by [`verify/meshkit/`](verify/meshkit/) with the
+  PBR texture graft) and `quadruped/v2` (a horse with saddle, blanket, mane and
+  tail). v1–v3 pass every gate with clean judge scores; v4 and the horse still
+  carry known failures the improve loop is working on.
 - **A record of what the engine actually does.** [`recipes/registry.yml`](recipes/registry.yml)
   lists constraints that were each learned by a failed run — `equip()` is
   presets-only, `part_*` needs an assembly, the motion generators find links by
@@ -349,6 +352,41 @@ Build a minimal core-only binary (excluding all engine/robotics addons) with `ca
 - [**Hullyeah**](https://github.com/wrong-nebula/hullyeah) — `~913 KB` pure-Rust mesh conditioner, PBR ORM baker, QEM LOD & `UCX_*` convex decomposition engine
 - **HypBR** — physically calibrated procedural PBR materials
 - **RootCause** — headless procedural nature engine (shared biomechanical `tree_rig` & `wind_sway` contracts)
+
+---
+
+## What the layer produces
+
+Every image and model below was generated on CI, not by hand: the `improve-loop`
+job exports the packs, applies the material treatment, captures eight labelled
+studio views per model in headless Chromium
+([`verify/web/render_shots.mjs`](verify/web/render_shots.mjs)) and uploads them as a
+run artifact. The verdicts behind them ship in the same run
+(`agentrig-verdicts`): `biped/v1`, `biped/v2` and `biped/v3` pass the structural
+gate and the vision judge with zero question failures; `biped/v4` and
+`quadruped/v2` still carry known gaps (the horse reads dark from most angles)
+that the loop is expected to chew on.
+
+<p align="center">
+  <img src="docs/assets/biped_v4_knight.png" alt="biped/v4 Sovereign Knight — sculpted by verify/meshkit, PBR-grafted, rendered on CI" width="45%" />
+  <img src="docs/assets/biped_v2_knight.png" alt="biped/v2 armored knight — judged PASS, 7/7 questions" width="45%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/biped_v4_turnaround.png" alt="biped/v4 eight-view turnaround" width="90%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/quadruped_v2_horse.png" alt="quadruped/v2 horse — weakest of the six packs, a standing target for the improve loop" width="45%" />
+</p>
+
+The skinned, animated models themselves ship with the run too
+(`agentrig-pack-assets`), and the current best of each is committed under
+[`docs/assets/models/`](docs/assets/models/) — skinned GLBs with 5 clips and
+PBR materials, every per-engine variant validated by the gate. Open one in any
+glTF viewer (or with our own harness,
+`node verify/web/run_web_import.mjs --file ... --rig skinned`) and turn it
+around; these are the 3D artifacts the 2D pipeline images only hint at.
 
 ## License
 

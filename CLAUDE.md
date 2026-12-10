@@ -208,8 +208,17 @@ so it is retried in-process before rotation spends a different model.
 - `state_machine(..., transitions=[])` emits an undeclared `SubResource("SMTrans_0")`
   in `.godot.tscn` (upstream `bonedry-godot` bug); single-clip scripts (such as
   castles) must omit `state_machine()` to pass `check_godot_tscn`.
-- We are ahead of `wrong-nebula/bonedry` (`origin/main`: 22 ahead / 4 behind;
-  `dev/agentrig-skill-loop`: 28 ahead / 4 behind before this commit). The pull
-  is conflict-free (nothing under `crates/` differs from the merge-base) but
-  touches `glb_export.rs` and `dsl_spec.rs`, which our exports depend on. It is
-  a gated pull: merge, run the full CI, keep only if green.
+- We are ahead of `wrong-nebula/bonedry` (re-verified 2026-12-10: local
+  `origin/main` is 12 ahead / 4 behind `upstream/main`; the 4 upstream commits
+  are a skinning-quality series: independent GLB skin-metrics oracle, a gated
+  `refine_skin` op, a PIS refiner port whose Phase-0 sweep honestly failed, and
+  a tx-reset fix). The merge is conflict-free (`git merge-tree --write-tree`
+  clean) and only additive for our exports — `glb_export.rs` adds a
+  `bonedry_parent` entry under `extras` per link node, `dsl_spec.rs` registers
+  `refine_skin`. It is a gated pull: merge, run the full CI, keep only if green.
+- **CI state as of 2026-12-10 (run 48520941144, all green):** the recipe-gate
+  artifact fetch was fixed by named downloads + `merge-multiple`; Godot
+  untextured-tangent handling landed in 0f57bb6. `biped/v3` judged PASS 7/7
+  (nemotron-3.5-super-vl). The README now carries a CI-rendered showcase
+  (`docs/assets/*.png` + `docs/assets/models/*.glb`) — refresh these only when
+  a newer run's renders are meaningfully better, never per-run.
