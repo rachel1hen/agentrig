@@ -395,10 +395,10 @@ jobs:
   docker-publish:
     name: publish verification image
     runs-on: ubuntu-latest
-    if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main' ||
-      github.event_name == 'workflow_dispatch' ||
-      contains(github.event.head_commit.modified, '.github/Dockerfile')
+    # Anything but the cron: a PR must prove the image still builds before it is
+    # merged, and `head_commit` does not exist on pull_request events, so gating
+    # on it silently skipped every PR.
+    if: github.event_name != 'schedule'
     permissions:
       contents: read
       packages: write
@@ -417,8 +417,9 @@ jobs:
           file: .github/Dockerfile
           push: true
           tags: |
-            ghcr.io/rachel1hen/agentrig-ci:latest
             ghcr.io/rachel1hen/agentrig-ci:${{ github.sha }}
+            ghcr.io/rachel1hen/agentrig-ci:pr-${{ github.event.pull_request.number || github.run_id }}
+            ${{ github.event_name == 'push' && 'ghcr.io/rachel1hen/agentrig-ci:latest' || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
