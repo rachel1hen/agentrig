@@ -182,18 +182,26 @@ def build_knight(out_path: Path) -> None:
     ], material=dark_steel, segs=18, crease_deg=42.0))
 
     # ---- Sculpted Beveled Heraldic Heater Shield mounted on Left Forearm
+    # Normal for rot=(90, 0, 142) points outward (+Y) and forward (+X): n = (0.616, 0.788, 0),
+    # keeping the sculpted shield face forward/outward and gauntlet_L behind the grip.
     shield_poly = [
         (-0.20, 0.25), (0.0, 0.27), (0.20, 0.25),
         (0.19, -0.02), (0.11, -0.22), (0.0, -0.34),
         (-0.11, -0.22), (-0.19, -0.02),
     ]
     shield_rim_poly = [(x * 1.07, y * 1.05) for (x, y) in shield_poly]
+    scx, scy, scz = 0.068, 0.545, 0.955
+    snx, sny = math.sin(math.radians(142.0)), -math.cos(math.radians(142.0))
     asm.add(extrude_poly("heater_shield", shield_poly, depth=0.030, bevel=0.006, arch_bend_x=-0.10,
-                         at=(0.045, 0.56, 0.99), rot=(90.0, 0.0, 52.0), material=wood))
+                         at=(scx, scy, scz), rot=(90.0, 0.0, 142.0), material=wood))
     asm.add(extrude_poly("shield_rim", shield_rim_poly, depth=0.020, bevel=0.005, arch_bend_x=-0.10,
-                         at=(0.038, 0.550, 0.99), rot=(90.0, 0.0, 52.0), material=gold))
+                         at=(scx - 0.004 * snx, scy - 0.004 * sny, scz), rot=(90.0, 0.0, 142.0), material=gold))
     asm.add(sphere("shield_boss", r=0.055, scale=(0.55, 1.0, 1.0),
-                   at=(0.088, 0.592, 1.01), material=steel, rings=10, segs=18))
+                   at=(scx + 0.018 * snx, scy + 0.018 * sny, scz + 0.015),
+                   rot=(0.0, 0.0, 52.0), material=steel, rings=10, segs=18))
+    asm.add(box_beveled("shield_grip", (0.022, 0.030, 0.14), bevel=0.004,
+                        at=(scx - 0.032 * snx, scy - 0.032 * sny, 0.90),
+                        rot=(0.0, 0.0, 52.0), material=leather))
 
     write_glb(asm, out_path)
     print(f"wrote {len(asm.parts)} sculpted parts to {out_path}")
