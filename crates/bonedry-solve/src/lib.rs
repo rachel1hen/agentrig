@@ -6,6 +6,7 @@ pub mod fk;
 pub mod groom3d;
 pub mod ik_2bone;
 pub mod ik_sdls;
+pub mod manipulability;
 pub mod xpbd;
 
 pub use cloth3d::{simulate_cloth_3d, ClothSim3DConfig};
@@ -27,4 +28,8 @@ pub use fabrik::{solve_fabrik_chain, solve_fabrik_multi_branch, FabrikConfig, Fa
 pub use fk::{evaluate_fk_chain, ChainDof};
 pub use ik_2bone::{solve_two_bone_ik, TwoBoneResult};
 pub use ik_sdls::{solve_sdls_ik, EffectorTarget, SdlsConfig, SdlsResult, SecondaryTask};
+pub use manipulability::{
+    active_dofs, position_jacobian, position_manipulability, yoshikawa, Manipulability,
+    PositionJacobian,
+};
 pub use xpbd::{JointDrive, XpbdConfig, XpbdSolver, XpbdStepReport};

@@ -21,6 +21,14 @@ Every single artifact produced by BoneDry, Python, and Blender is graded symmetr
 | **T4** | Collision-Free Swept Arm Actuation | Static post at `(0.20, 0.16, 0.14)`, arm sweep `≥ 45°`, **zero** collisions across all frames + 4× SLERP substeps via exact 3D Convex Hull Separating Axis Theorem (SAT) |
 | **T5** | 16-Joint Skinned Biped Walk Cycle | Valid glTF 2.0 skin (`≥ 10` joints), finite `inverseBindMatrices`, normalized `WEIGHTS_0` (`∑w = 1`), joint motion `≥ 5 cm`, seamless loop |
 
+**Skinning quality (`SKINQ`, metrics only, no pass/fail).** `python3 bench/oracle.py SKINQ initial.glb [final.glb]` recomputes, from the exported weights alone, the metrics of [`skin_metrics.rs`](../crates/bonedry-bind/src/skin_metrics.rs). Both follow the evaluation code of PIS (Yin, Lei & Liu, NeurIPS 2026):
+
+- **Fragility:** per-vertex edge-stretch variance `+ 0.5 ×` normal `(1 − cos)` variance over random poses (default 16 poses, `±0.5 rad` per non-root joint, LBS).
+- **Surface distortion:** ARAP membrane energy, Jacobian σ-ratio and `|log area change|` from each face's 3×2 tangent deformation gradient.
+- **Motion preservation (with `final.glb`):** global, high-motion, blend and part amplitude ratios, direction cosine and NRMTE of the second weighting against the first (default 64 poses).
+
+Poses come from a SplitMix64 stream shared with Rust, and bone parents come from each node's `extras.bonedry_parent`. The Rust test `skin_metrics_oracle` asserts that both sides agree within float32 tolerance.
+
 > **Fairness Note on Quaternion Antipodal Flips:** Headless Blender 5.3.0's glTF 2.0 exporter re-canonicalizes quaternions to `w ≥ 0`, injecting antipodal flips at `±180°` crossings even when fed hemisphere-continuous inputs. Because glTF 2.0 allows antipodal quaternions under shortest-path SLERP, `oracle.py` reports `quat_flips` transparently without penalizing Blender's pass/fail score.
 
 ---
@@ -93,6 +101,42 @@ Every saved script (`turn_1..turn_3`) was independently re-executed in a clean t
 1. **+41.7 pp Blind `Pass@1` Lift (`33.3% → 75.0%`) and `100%` `Pass@1` on `pro`:** Even with **zero pretraining exposure** to `BoneDry-Pipe` and full `--strict` lint enabled, `pro` solved all 4 tasks on Turn 1 (`4/4`, `473` mean tokens vs `7,032` in Python/Blender — **14.9× fewer tokens**).
 2. **+75 pp Small-Model Lift (`0% → 75%` `Pass@3`, `0% → 50%` `Pass@1` on `flash_lite`):** Raw Python/Blender requires `119–540` lines of manual glTF binary packing, off-origin pivot math, 3-DOF IK, and collision checks (`0/4` on `flash_lite`). Under BoneDry-Pipe's `16`-line DSL, `flash_lite` solved `T2` and `T3` on Turn 1 and `T4` on Turn 2 (`3/4`).
 3. **Driven by Ablation Diagnostics:** Initial v1 ablation (`25.0%` Pass@1, `83.3%` Pass@3) exposed 5 real engine/UX issues — missing `gear_couple` tooth contact exclusion, `Fixed`-child grandparent shaft contact, `loop_connect` lacking world-pin `at=(x,y,z)` shorthand, `actuate` defaulting `0→360` loops to ping-pong, and `LDLJ` dividing by `< 1 mm` XPBD jitter on spinning gears. Fixing those lifted blind `Pass@1` from `25% → 75%` (`+50 pp`), `Pass@3` from `83.3% → 91.7%`, and cut cumulative tokens from `1,027 → 608`. An exact anisotropic rotational broadphase bound (`|Δr · e_k| ≤ 2 r_max sin(θ/2) √(1 − u_k²)`) simultaneously sped up `T2` with full swept CCD enabled from `693 ms → 20.8 ms` (**33.3× faster**).
+
+---
+
+## 3. ISO 9283 Cube Test & Manipulability Map (`ik_robot_arm.bd`)
+
+Two robotics yardsticks applied to [`examples/ik_robot_arm.bd`](../examples/ik_robot_arm.bd) (3-DOF yaw–pitch–wrist arm). The experiment is [`crates/bonedry-cli/tests/iso9283_manipulability.rs`](../crates/bonedry-cli/tests/iso9283_manipulability.rs); the outside check is [`verify_iso9283.py`](verify_iso9283.py) → [`results/iso9283_manipulability.json`](results/iso9283_manipulability.json).
+
+* **[ISO 9283](https://www.iso.org/standard/22244.html) pose test, position part only.** IK targets are position-only, so AP_a/b/c and RP_a/b/c don't apply. The cube is the largest axis-aligned one in the workspace; ties go to the best-conditioned one. It ends up 134 mm on a side, centred at (0.30, 0, 0.305) m. Five poses sit on the C1–C2–C7–C8 diagonal plane (P2–P5 inset 10 % of the diagonal from the corners). Each of 30 cycles runs P1 → P5 → P4 → P3 → P2, with `solve_sdls_ik` (default 60 iterations, 1e-5 m tolerance) warm-started from the previous pose. AP_P and RP_l are measured at the FK of the returned joints.
+* **[Yoshikawa manipulability](https://doi.org/10.1177/027836498500400201)** `w = σ₁σ₂σ₃` of the tip's position Jacobian (`bonedry_solve::position_manipulability`, existing Jacobi SVD), over 11,364 reachable targets on a 25 mm grid. Every target is solved twice: from a fixed ready pose (yaw 0°, pitch −30°, wrist 60°), and from the exact solution moved 0.25 rad in a seeded random joint direction (the *local* control).
+* **Outside check:** `bonedry eval --format urdf` and `--format mjcf` are loaded into **Pinocchio 4.1** and **MuJoCo 4.1**, each on both files. FK, tip Jacobians and `w` are recomputed at 640 configurations: 150 ISO poses, the map, 200 random, and 5 singular. It **fails** if FK differs by more than `1e-9 m` or if IK failures don't rise toward singularities.
+
+| ISO pose | AP_P | RP_l | IK failures | w |
+|---|---:|---:|---:|---:|
+| P1 (centre) | 1.79 µm | 1.06 µm | 0 / 30 | 9.9e-3 |
+| P2 | 1.5 nm | 1e-16 m | 0 / 30 | 7.4e-3 |
+| P3 | 0.37 µm | 3e-16 m | 0 / 30 | 7.4e-3 |
+| P4 | 2.02 µm | 7e-15 m | 0 / 30 | 8.4e-3 |
+| P5 | 0.33 µm | 1.3e-10 m | 0 / 30 | 8.4e-3 |
+
+AP_P is bounded by the SDLS stopping tolerance (1e-5 m). RP_l measures only warm-start hysteresis: the solver is deterministic, so there is no servo noise to measure.
+
+| Engine / file | Max link Δ | Max tip Δ | Max Jacobian Δ | `w` rel. Δ |
+|---|---:|---:|---:|---:|
+| Pinocchio / URDF | 2.8e-16 m | 3.3e-16 m | 3.3e-16 | 2.1e-12 |
+| MuJoCo / MJCF (no calibration) | 2.6e-16 m | 3.3e-16 m | 3.3e-16 | 1.9e-12 |
+| Pinocchio / MJCF | 2.8e-16 m | 3.4e-16 m | 3.3e-16 | 2.1e-12 |
+| MuJoCo / URDF | 2.8e-16 m | 3.0e-16 m | 4.4e-16 | 1.2e-12 |
+
+**Singularities.** From the ready pose, the IK failure rate falls from **13.6 %** in the lowest-`w` decile to **1.1 %** in the highest (Spearman ρ(w, failed) = −0.16). The trend holds >10° from every joint limit. The local control separates the two effects. From a nearby start SDLS converges on **100 %** of targets, singular ones included, but needs more iterations as `w` falls (5.1 vs 4.0; ρ(w, iterations) = −0.37; 6.5 iterations near the stretched-wrist singularity). Singularities therefore slow SDLS rather than defeat it. Most ready-pose failures are long ~180° yaw moves (the cyan patches at −x), and those overlap the low-`w` region around the yaw axis.
+
+![ISO 9283 cube and manipulability map](results/iso9283_manipulability.png)
+
+```bash
+uv run --no-project --python 3.12 --with pin --with mujoco --with numpy --with matplotlib \
+    python -I bench/verify_iso9283.py
+```
 
 ---
 

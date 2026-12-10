@@ -663,6 +663,334 @@ def grade_t5_biped_skin(glb_path: Path):
     }
 
 
+# =============================================================================
+# Skinning-quality metrics recomputed from an exported .glb (numpy only).
+# Independent mirror of crates/bonedry-bind/src/skin_metrics.rs, which follows the
+# PIS reference evaluation code (Yin, Lei & Liu, NeurIPS 2026, MIT):
+#   fragility  = per-vertex edge-stretch variance + 0.5 * normal (1 - cos) variance
+#   surface    = per-face 3x2 tangent gradient -> ARAP membrane, sigma-ratio, |log area|
+#   motion     = amplitude ratios / direction cosine / NRMTE between two weightings
+# Random poses: every non-root skin joint gets a uniform-random axis and an angle in
+# U(-max_angle, max_angle) about its rest head, propagated down the bone tree, then LBS.
+# The SplitMix64 stream and draw order (angle, cos_polar, azimuth per joint) match Rust.
+# =============================================================================
+_MASK64 = (1 << 64) - 1
+_FRAGILITY_ALPHA = 0.5
+# glTF Y-up -> BoneDry Z-up: v_z = C^T v_y with C mapping (x, y, z)_z -> (x, z, -y)_y.
+_C_ZUP_TO_Y = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])
+
+
+class SplitMix64:
+    def __init__(self, seed: int):
+        self.state = seed & _MASK64
+
+    def next_u64(self) -> int:
+        self.state = (self.state + 0x9E3779B97F4A7C15) & _MASK64
+        z = self.state
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & _MASK64
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & _MASK64
+        return z ^ (z >> 31)
+
+    def next_f64(self) -> float:
+        return (self.next_u64() >> 11) * (1.0 / (1 << 53))
+
+
+def _rodrigues(axis, angle):
+    x, y, z = axis
+    K = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+    return np.eye(3) + math.sin(angle) * K + (1.0 - math.cos(angle)) * (K @ K)
+
+
+def _to_zup4(M_y):
+    C4 = np.eye(4)
+    C4[:3, :3] = _C_ZUP_TO_Y
+    return C4.T @ M_y @ C4
+
+
+def load_skinned_glb(path: Path):
+    """Return one dict per skinned mesh node, all in BoneDry Z-up (no animation applied)."""
+    gltf, _, read_acc = parse_glb(path)
+    nodes = gltf.get("nodes", [])
+    parent = {}
+    for i, n in enumerate(nodes):
+        for c in n.get("children", []):
+            parent[c] = i
+
+    def world_rest_yup(i):
+        M = _node_local_matrix(nodes[i])
+        while i in parent:
+            i = parent[i]
+            M = _node_local_matrix(nodes[i]) @ M
+        return M
+
+    by_name = {n.get("name"): i for i, n in enumerate(nodes)}
+    out = []
+    for n in nodes:
+        if "skin" not in n or "mesh" not in n:
+            continue
+        skin = gltf["skins"][n["skin"]]
+        jnodes = list(skin["joints"])
+        prim = gltf["meshes"][n["mesh"]]["primitives"][0]
+        attrs = prim["attributes"]
+        pos = read_acc(attrs["POSITION"]).astype(np.float64) @ _C_ZUP_TO_Y  # row-vector C^T
+        faces = read_acc(prim["indices"]).astype(np.int64).reshape(-1, 3)
+        joints = read_acc(attrs["JOINTS_0"]).astype(np.int64)
+        weights = read_acc(attrs["WEIGHTS_0"]).astype(np.float64)
+        ibm_y = read_acc(skin["inverseBindMatrices"]).astype(np.float64).reshape(-1, 4, 4).transpose(0, 2, 1)
+        ibm = np.stack([_to_zup4(m) for m in ibm_y])
+        rest_world = np.stack([_to_zup4(world_rest_yup(j)) for j in jnodes])
+
+        # Skin-joint parent: nearest ancestor (via extras.bonedry_parent) that is a skin joint.
+        skin_index = {ni: k for k, ni in enumerate(jnodes)}
+        parents = []
+        for ni in jnodes:
+            p, guard = None, 0
+            cur = nodes[ni].get("extras", {}).get("bonedry_parent")
+            while cur is not None and guard <= len(nodes):
+                ci = by_name.get(cur)
+                if ci is None:
+                    break
+                if ci in skin_index:
+                    p = skin_index[ci]
+                    break
+                cur = nodes[ci].get("extras", {}).get("bonedry_parent")
+                guard += 1
+            parents.append(p)
+
+        out.append({
+            "name": n.get("name", ""),
+            "positions": pos,
+            "faces": faces,
+            "joints": joints,
+            "weights": weights,
+            "ibm": ibm,
+            "rest_world": rest_world,
+            "parents": parents,
+        })
+    return out
+
+
+def sample_skin_poses(rest_world, parents, n_poses=16, max_angle=0.5, seed=0):
+    """(n_poses, J, 4, 4) posed world transforms of the skin joints."""
+    J = len(parents)
+    depth = []
+    for k in range(J):
+        d, c = 0, k
+        while parents[c] is not None and d <= J:
+            c, d = parents[c], d + 1
+        depth.append(d)
+    order = sorted(range(J), key=lambda k: (depth[k], k))
+    rng = SplitMix64(seed)
+    poses = np.empty((n_poses, J, 4, 4))
+    for b in range(n_poses):
+        rots = []
+        for k in range(J):
+            angle = (2.0 * rng.next_f64() - 1.0) * max_angle
+            z = 2.0 * rng.next_f64() - 1.0
+            phi = 2.0 * math.pi * rng.next_f64()
+            r = math.sqrt(max(1.0 - z * z, 0.0))
+            rots.append(_rodrigues((r * math.cos(phi), r * math.sin(phi), z), angle))
+        for k in order:
+            p = parents[k]
+            if p is None:
+                poses[b, k] = rest_world[k]
+            else:
+                R4 = np.eye(4)
+                R4[:3, :3] = rots[k]
+                poses[b, k] = poses[b, p] @ np.linalg.inv(rest_world[p]) @ rest_world[k] @ R4
+    return poses
+
+
+def lbs(positions, joints, weights, joint_world, ibm):
+    skin = joint_world @ ibm  # (J, 4, 4)
+    ph = np.concatenate([positions, np.ones((len(positions), 1))], axis=1)
+    out = np.zeros((len(positions), 3))
+    for k in range(joints.shape[1]):
+        M = skin[joints[:, k]]  # (V, 4, 4)
+        out += weights[:, k:k + 1] * np.einsum("vij,vj->vi", M, ph)[:, :3]
+    return out
+
+
+def _unique_edges(faces):
+    e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    e = np.sort(e, axis=1)
+    e = e[e[:, 0] != e[:, 1]]
+    return np.unique(e, axis=0)
+
+
+def _normalize(v, eps):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), eps)
+
+
+def fragility_per_vertex(rest, faces, posed):
+    nv = len(rest)
+    edges = _unique_edges(faces)
+    i, j = edges[:, 0], edges[:, 1]
+    rest_len = np.maximum(np.linalg.norm(rest[i] - rest[j], axis=1), 1e-6)
+    stretch = np.clip(np.linalg.norm(posed[:, i] - posed[:, j], axis=2) / rest_len, 0.0, 5.0)
+    var_e = stretch.var(axis=0)  # population variance over poses
+    s_sum = np.zeros(nv)
+    deg = np.zeros(nv)
+    np.add.at(s_sum, i, var_e)
+    np.add.at(s_sum, j, var_e)
+    np.add.at(deg, i, 1.0)
+    np.add.at(deg, j, 1.0)
+    stretch_var = s_sum / np.maximum(deg, 1.0)
+
+    a, b, c = posed[:, faces[:, 0]], posed[:, faces[:, 1]], posed[:, faces[:, 2]]
+    fn = _normalize(np.cross(b - a, c - a), 1e-8)
+    vn = np.zeros_like(posed)
+    for k in range(3):
+        np.add.at(vn, (slice(None), faces[:, k]), fn)
+    vn = _normalize(vn, 1e-12)
+    vn_mean = _normalize(vn.mean(axis=0), 1e-12)
+    normal_var = (1.0 - np.clip(np.sum(vn * vn_mean[None], axis=2), -1.0, 1.0)).mean(axis=0)
+    return stretch_var + _FRAGILITY_ALPHA * normal_var, stretch_var, normal_var
+
+
+def _bbox_diag(p):
+    return float(np.linalg.norm(p.max(axis=0) - p.min(axis=0))) if len(p) else 0.0
+
+
+def surface_metrics(rest, faces, posed):
+    e1 = rest[faces[:, 1]] - rest[faces[:, 0]]
+    e2 = rest[faces[:, 2]] - rest[faces[:, 0]]
+    e3 = rest[faces[:, 2]] - rest[faces[:, 1]]
+    doubled = np.linalg.norm(np.cross(e1, e2), axis=1)
+    denom = np.maximum((e1 ** 2).sum(1) + (e2 ** 2).sum(1) + (e3 ** 2).sum(1), 1e-20)
+    keep = 2.0 * math.sqrt(3.0) * doubled / denom > 1e-4
+    f, e1, e2 = faces[keep], e1[keep], e2[keep]
+    u = _normalize(e1, 1e-12)
+    n = _normalize(np.cross(e1, e2), 1e-12)
+    v = np.cross(n, u)
+    A = np.sum(e1 * u, 1) + 1e-10
+    B = np.sum(e2 * u, 1)
+    Cc = np.sum(e1 * v, 1)
+    D = np.sum(e2 * v, 1) + 1e-10
+    det = A * D - B * Cc
+    i00, i01, i10, i11 = D / det, -B / det, -Cc / det, A / det
+
+    p1 = posed[:, f[:, 1]] - posed[:, f[:, 0]]
+    p2 = posed[:, f[:, 2]] - posed[:, f[:, 0]]
+    g0 = p1 * i00[None, :, None] + p2 * i10[None, :, None]
+    g1 = p1 * i01[None, :, None] + p2 * i11[None, :, None]
+    a, b, d = (g0 * g0).sum(2), (g0 * g1).sum(2), (g1 * g1).sum(2)
+    mean = 0.5 * (a + d)
+    disc = np.sqrt(0.25 * (a - d) ** 2 + b * b)
+    s1 = np.sqrt(np.maximum(mean + disc, 0.0))
+    s2 = np.sqrt(np.maximum(mean - disc, 0.0))
+
+    edges = _unique_edges(faces)
+    rl = np.maximum(np.linalg.norm(rest[edges[:, 0]] - rest[edges[:, 1]], axis=1), 1e-12)
+    ok = rl > 1e-7 * _bbox_diag(rest)
+    edges, rl = edges[ok], rl[ok]
+    strain = np.abs(np.linalg.norm(posed[:, edges[:, 0]] - posed[:, edges[:, 1]], axis=2) / rl - 1.0).ravel()
+
+    has = s1.size > 0
+    return {
+        "arap_membrane": float(np.mean(0.5 * ((s1 - 1.0) ** 2 + (s2 - 1.0) ** 2))) if has else 0.0,
+        "jacobian_anisotropy": float(np.mean(s1 / np.maximum(s2, 1e-8))) if has else 0.0,
+        "log_area_change": float(np.mean(np.abs(np.log(np.maximum(s1 * s2, 1e-8))))) if has else 0.0,
+        "edge_strain_mean": float(strain.mean()) if strain.size else 0.0,
+        "edge_strain_p95": float(np.quantile(strain, 0.95)) if strain.size else 0.0,
+        "valid_faces": int(keep.sum()),
+        "total_faces": int(len(faces)),
+    }
+
+
+def _stats(x):
+    if len(x) == 0:
+        return {"mean": 0.0, "median": 0.0, "p90": 0.0, "max": 0.0}
+    return {"mean": float(np.mean(x)), "median": float(np.median(x)),
+            "p90": float(np.quantile(x, 0.9)), "max": float(np.max(x))}
+
+
+def _deform_all(sm, poses):
+    return np.stack([lbs(sm["positions"], sm["joints"], sm["weights"], P, sm["ibm"]) for P in poses])
+
+
+def skin_quality(sm, n_poses=16, max_angle=0.5, seed=0):
+    rest = lbs(sm["positions"], sm["joints"], sm["weights"], sm["rest_world"], sm["ibm"])
+    poses = sample_skin_poses(sm["rest_world"], sm["parents"], n_poses, max_angle, seed)
+    posed = _deform_all(sm, poses)
+    frag, stretch, normal = fragility_per_vertex(rest, sm["faces"], posed)
+    return {
+        "mesh": sm["name"],
+        "vertices": int(len(rest)),
+        "joints": int(len(sm["parents"])),
+        "pose": {"n_poses": n_poses, "max_angle": max_angle, "seed": seed},
+        "fragility": _stats(frag),
+        "stretch_var_mean": float(stretch.mean()) if len(stretch) else 0.0,
+        "normal_var_mean": float(normal.mean()) if len(normal) else 0.0,
+        "surface": surface_metrics(rest, sm["faces"], posed),
+    }
+
+
+def _dense_weights(sm):
+    J = len(sm["parents"])
+    W = np.zeros((len(sm["positions"]), J))
+    for k in range(sm["joints"].shape[1]):
+        np.add.at(W, (np.arange(len(W)), sm["joints"][:, k]), sm["weights"][:, k])
+    return W
+
+
+def motion_preservation(sm0, sm1, n_poses=64, max_angle=0.5, seed=0):
+    rest = lbs(sm0["positions"], sm0["joints"], sm0["weights"], sm0["rest_world"], sm0["ibm"])
+    poses = sample_skin_poses(sm0["rest_world"], sm0["parents"], n_poses, max_angle, seed)
+    x0, x1 = _deform_all(sm0, poses), _deform_all(sm1, poses)
+    w0, w1 = _dense_weights(sm0), _dense_weights(sm1)
+    d0, d1 = x0 - rest[None], x1 - rest[None]
+    a0 = np.sqrt((d0 ** 2).sum(axis=(0, 2)))
+    a1 = np.sqrt((d1 ** 2).sum(axis=(0, 2)))
+    valid = a0 > 1e-5 * _bbox_diag(rest)
+    if not valid.any():
+        valid = np.ones_like(valid)
+    q75 = np.quantile(a0[valid], 0.75)
+    high = valid & (a0 >= q75)
+    blend = valid & (w0.max(axis=1) < 0.9)
+    if not blend.any():
+        blend = valid
+
+    def ratio(mask):
+        den = float((a0[mask] ** 2).sum())
+        return math.sqrt(float((a1[mask] ** 2).sum()) / den) if den > 0 else 1.0
+
+    arg = w0.argmax(axis=1)
+    part = []
+    for j in range(w0.shape[1]):
+        g = arg == j
+        if g.sum() >= 8:
+            c0 = np.sqrt((d0[:, g].mean(axis=1) ** 2).sum())
+            c1 = np.sqrt((d1[:, g].mean(axis=1) ** 2).sum())
+            part.append(c1 / max(c0, 1e-12))
+    cos = (d0 * d1).sum(axis=(0, 2)) / np.maximum(a0 * a1, 1e-12)
+    disp_sq = float((a0 ** 2).sum())
+    return {
+        "global_amplitude_ratio": ratio(np.ones_like(valid)),
+        "high_motion_amplitude_ratio": ratio(high),
+        "blend_amplitude_ratio": ratio(blend),
+        "vertex_median_amplitude_ratio": float(np.median(a1[valid] / np.maximum(a0[valid], 1e-12))),
+        "part_centroid_amplitude_ratio": float(np.median(part)) if part else 1.0,
+        "direction_cosine": float(cos[valid].mean()),
+        "high_motion_direction_cosine": float(cos[high].mean()) if high.any() else 1.0,
+        "trajectory_nrmte": math.sqrt(float(((x1 - x0) ** 2).sum()) / disp_sq) if disp_sq > 0 else 0.0,
+        "weight_l1_change": float(np.abs(w1 - w0).mean()) if w0.size else 0.0,
+    }
+
+
+def skin_quality_from_glb(glb_path: Path, final_glb: Path = None, n_poses=16, motion_poses=64,
+                          max_angle=0.5, seed=0):
+    """Metrics for every skinned mesh in `glb_path`; with `final_glb`, also motion preservation
+    of its weights relative to `glb_path` (same mesh order, mesh and skeleton)."""
+    initial = load_skinned_glb(glb_path)
+    reports = [skin_quality(sm, n_poses, max_angle, seed) for sm in initial]
+    if final_glb is not None:
+        final = load_skinned_glb(final_glb)
+        for rep, s0, s1 in zip(reports, initial, final):
+            rep["motion"] = motion_preservation(s0, s1, motion_poses, max_angle, seed)
+    return {"pass": bool(reports), "skins": reports}
+
+
 if __name__ == "__main__":
     task = sys.argv[1]
     glb = Path(sys.argv[2])
@@ -673,6 +1001,8 @@ if __name__ == "__main__":
         "T3": lambda: grade_t3_ik_arm(glb),
         "T4": lambda: grade_t4_swept_collision_safe(glb),
         "T5": lambda: grade_t5_biped_skin(glb),
+        # Skinning-quality metrics (fragility / ARAP / area / sigma-ratio; motion vs `extra`).
+        "SKINQ": lambda: skin_quality_from_glb(glb, extra),
     }[task]
     res = fn()
     print(json.dumps(res, indent=2, default=lambda o: bool(o) if isinstance(o, np.bool_) else float(o) if isinstance(o, np.floating) else int(o) if isinstance(o, np.integer) else str(o)))
