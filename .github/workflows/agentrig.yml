@@ -585,7 +585,8 @@ jobs:
             --recipe biped/v2 --recipe quadruped/v2 --recipe biped/v4 \
             --providers providers.ci.yml \
             --workdir improve-run --publish improve-out \
-            --rounds 2 --max-variants 8 || rc=$?
+            --rounds 2 --max-variants 8 \
+            --workers 3 --max-rpm 36 || rc=$?
           echo "loop exit $rc"
           case "$rc" in
             0) echo "a variant scored better than the shipped pack" ;;
@@ -747,6 +748,7 @@ jobs:
             --state skills/state.yml --lessons lessons.txt \
             --workdir improve-run --publish improve-out \
             --rounds 2 --max-variants 6 \
+            --workers 3 --max-rpm 36 \
             --providers verify/improve/providers.yml \
             --checkpoint
 

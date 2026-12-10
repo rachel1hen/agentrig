@@ -16,12 +16,14 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -237,8 +239,9 @@ def _ab_prefers_candidate(provider: prov.Provider, base_img: Path, cand_img: Pat
     q = ("This image shows two 3D render contact sheets side by side: LEFT and RIGHT. "
          "Which side looks cleaner, better proportioned, and visually higher quality? "
          "Answer with exactly one word: left or right.")
-    pair_ab = workdir / "_ab_base_cand.png"
-    pair_ba = workdir / "_ab_cand_base.png"
+    tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", cand_img.parent.parent.name)
+    pair_ab = workdir / f"_ab_{tag}_base_cand.png"
+    pair_ba = workdir / f"_ab_{tag}_cand_base.png"
     if not _stitch_side_by_side(base_img, cand_img, pair_ab):
         return False
     if not _stitch_side_by_side(cand_img, base_img, pair_ba):
@@ -283,7 +286,8 @@ def _log(verbose: bool, msg: str) -> None:
 
 def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: int,
                    verbose: bool = True, judge_timeout: int = 180,
-                   providers_path: Path | None = None) -> dict:
+                   providers_path: Path | None = None, workers: int = 3) -> dict:
+    workers = max(1, int(workers))
     kind, _, version = recipe_id.partition("/")
     rdir = recipe_dir(recipe_id)
     manifest = yaml.safe_load((rdir / "manifest.yml").read_text(encoding="utf-8"))
@@ -344,42 +348,64 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     best_score = passed or 0
     best_name = "base"
     round_notes: list[str] = []
+    state_lock = threading.Lock()
     for round_no in range(1, rounds + 1):
         result["rounds_run"] = round_no
         candidates = _grid_round(rdir, workdir, max_variants, tried, grid=(round_no > 1))
 
         # Seed LLM rewrites from the best script found so far and the decider's observations.
         best_script = _script_for_variant(rdir, workdir, manifest, best_name)
-        _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to 2 llm rewrites (best={best_name} {best_score}/{total})")
+        _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to 2 llm rewrites (best={best_name} {best_score}/{total}, workers={workers})")
         llm = _llm_variants(rdir, workdir, manifest,
                             base_failures if best_name == "base" else _failures_for(result["variants"], best_name),
                             max_new=2, skip=tried, notes=round_notes,
                             providers_path=providers_path, base_text_override=best_script,
-                            verbose=verbose)
+                            verbose=verbose, workers=workers)
         candidates += llm
 
         if not candidates:
             _log(verbose, f"[{recipe_id}] round {round_no}: no new candidates")
             break
 
-        for idx, v in enumerate(candidates, 1):
+        for v in candidates:
             tried.add(v.name)
+
+        def _eval_candidate(item: tuple[int, sweep.Variant]) -> None:
+            nonlocal best_score, best_name
+            idx, v = item
             _log(verbose, f"[{recipe_id}] round {round_no}/{rounds} [{idx}/{len(candidates)}] testing {v.name} ({v.origin})...")
-            _run_one(v, manifest, provider, workdir, result, verbose, judge_timeout)
-            if v.score is not None and v.score > best_score:
-                best_score, best_name = v.score, v.name
+            _run_one(v, manifest, provider, workdir, result, verbose, judge_timeout, lock=state_lock)
             # One repair retry: feed the engine's own error back to the model that
             # wrote the rejected variant. The judge is never involved.
+            fixed = None
             if v.origin == "llm" and v.status == "rejected":
+                with state_lock:
+                    cur_best = best_name
+                    skip_snap = set(tried)
+                    cur_failures = _failures_for(result["variants"], cur_best)
                 _log(verbose, f"[{recipe_id}] repairing rejected LLM rewrite {v.name}...")
-                fixed = _repair_llm(rdir, workdir, manifest,
-                                    _failures_for(result["variants"], best_name),
-                                    v, tried, round_notes, providers_path)
+                fixed = _repair_llm(rdir, workdir, manifest, cur_failures,
+                                    v, skip_snap, round_notes, providers_path)
                 if fixed is not None:
-                    tried.add(fixed.name)
-                    _run_one(fixed, manifest, provider, workdir, result, verbose, judge_timeout)
-                    if fixed.score is not None and fixed.score > best_score:
-                        best_score, best_name = fixed.score, fixed.name
+                    with state_lock:
+                        if fixed.name in tried:
+                            fixed = None
+                        else:
+                            tried.add(fixed.name)
+            if fixed is not None:
+                _run_one(fixed, manifest, provider, workdir, result, verbose, judge_timeout, lock=state_lock)
+            with state_lock:
+                for cand in (v, fixed):
+                    if cand is not None and cand.score is not None and cand.score > best_score:
+                        best_score, best_name = cand.score, cand.name
+
+        pool_size = min(workers, len(candidates))
+        if pool_size <= 1:
+            for idx, v in enumerate(candidates, 1):
+                _eval_candidate((idx, v))
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=pool_size) as pool:
+                list(pool.map(_eval_candidate, enumerate(candidates, 1)))
 
         _log(verbose, f"[{recipe_id}] round {round_no}: best {best_name} at {best_score}/{total}")
 
@@ -454,7 +480,8 @@ def _base_record(name: str, rc: int, verdict: dict) -> dict:
 
 
 def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
-             result: dict, verbose: bool, judge_timeout: int) -> None:
+             result: dict, verbose: bool, judge_timeout: int,
+             lock: threading.Lock | None = None) -> None:
     out = variant.recipe_dir / "out"
     rc, verdict, secs = run_gate(variant.recipe_dir, out, out / "verdict.json")
     if rc != 0:
@@ -463,18 +490,29 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
                           + "; ".join(map(str, (verdict.get("problems") or [f"exit {rc}"])[:2]))
                           [:300])
         if verbose:
-            print(f"[{result['recipe']}] {variant.name}: REJECTED — {variant.detail[:120]}")
-        result["variants"].append(_record(variant, None, None, {}, _structural(verdict), rc))
+            print(f"[{result['recipe']}] {variant.name}: REJECTED — {variant.detail[:120]}", flush=True)
+        rec = _record(variant, None, None, {}, _structural(verdict), rc)
+        if lock is not None:
+            with lock:
+                result["variants"].append(rec)
+        else:
+            result["variants"].append(rec)
         return
     imgs = renders_of(out)
     jrep = (prov.judge_with(provider, manifest, imgs, timeout=judge_timeout) if imgs
             else {"status": "FAIL", "checks": [], "error": "no render to judge"})
-    result["judge"]["spend"] += len(manifest.get("judge_questions") or [])
+    spend_delta = len(manifest.get("judge_questions") or [])
     passed, total, failures = score_variant(jrep)
     variant.status, variant.score, variant.judge = "judged", passed, jrep
     rec = _record(variant, passed, total, failures, _structural(verdict), 0, jrep)
     rec["quality_score"] = quality_score(verdict, passed, total)
-    result["variants"].append(rec)
+    if lock is not None:
+        with lock:
+            result["judge"]["spend"] += spend_delta
+            result["variants"].append(rec)
+    else:
+        result["judge"]["spend"] += spend_delta
+        result["variants"].append(rec)
     if verbose:
         print(f"[{result['recipe']}] {variant.name}: {passed}/{total} "
               f"(quality {rec['quality_score']}, judge {jrep.get('status')}) — "
@@ -516,27 +554,38 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                   max_new: int, skip: set[str], notes: list[str],
                   providers_path: Path | None = None,
                   base_text_override: str | None = None,
-                  verbose: bool = True) -> list[sweep.Variant]:
+                  verbose: bool = True, workers: int = 1) -> list[sweep.Variant]:
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
         return []
     base_text = base_text_override or rdir.joinpath(manifest.get("script", "pack.bd")).read_text(encoding="utf-8")
     out: list[sweep.Variant] = []
     n_tries = max(1, max_new)
-    for i in range(n_tries):
+
+    def _propose_one(i: int) -> tuple[int, str, str | None, str]:
         # A failed model costs one call, not the round: rotate to the next model.
         model = models[i % len(models)]
         _log(verbose, f"[{manifest.get('id')}] proposing LLM rewrite {i + 1}/{n_tries} via {model.model}...")
         script, why = rw.propose(base_text, manifest, failures, model, notes=notes)
+        return i, model.model, script, why
+
+    pool_size = min(max(1, int(workers)), n_tries)
+    if pool_size <= 1:
+        proposals = [_propose_one(i) for i in range(n_tries)]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=pool_size) as pool:
+            proposals = list(pool.map(_propose_one, range(n_tries)))
+
+    for i, model_id, script, why in proposals:
         if script is None:
-            print(f"[{manifest.get('id')}] rewrite declined by {model.model}: {why}", flush=True)
+            print(f"[{manifest.get('id')}] rewrite declined by {model_id}: {why}", flush=True)
             continue
-        name = f"llm_{_short(model.model)}_{i}"
+        name = f"llm_{_short(model_id)}_{i}"
         if name in skip:
             continue
         out += sweep.build_variants(
             rdir, workdir / "variants", max_variants=1, include_axes=False,
-            rewrites=[(name, script, [f"rewrite by {model.model}"])], skip=set())
+            rewrites=[(name, script, [f"rewrite by {model_id}"])], skip=set())
     return out
 
 
@@ -760,6 +809,10 @@ def main(argv: list[str]) -> int:
                     help="where the ranked reports and best exports go")
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--max-variants", type=int, default=6)
+    ap.add_argument("--workers", type=int, default=3,
+                    help="parallel variant workers per round (default: 3)")
+    ap.add_argument("--max-rpm", type=float, default=36.0,
+                    help="max remote NVIDIA NIM HTTP requests per 60s (default: 36)")
     ap.add_argument("--judge-timeout", type=int, default=180)
     ap.add_argument("--providers", help="providers.yml override (job-scoped rung lists)")
     ap.add_argument("--lessons", help="lessons text to seed the castle authoring prompt")
@@ -770,6 +823,7 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
 
     _configure_live_io()
+    judge_vision.configure_rate_limit(args.max_rpm)
     workdir = Path(args.workdir).resolve()
     publish_dir = Path(args.publish).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
@@ -781,7 +835,7 @@ def main(argv: list[str]) -> int:
             result = improve_recipe(rid, workdir / rid.replace("/", "_"),
                                     rounds=args.rounds, max_variants=args.max_variants,
                                     verbose=not args.quiet, judge_timeout=args.judge_timeout,
-                                    providers_path=providers_path)
+                                    providers_path=providers_path, workers=args.workers)
         except Exception as e:  # noqa: BLE001 — one recipe's failure must not sink the run
             result = {"recipe": rid, "error": f"{type(e).__name__}: {e}",
                       "variants": [], "winner": None, "promoted": False,

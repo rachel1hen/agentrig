@@ -19,22 +19,85 @@ Requires: curl on PATH, and NVIDIA_API_KEY in the environment or in a local
 
 from __future__ import annotations
 
+from collections import deque
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 TIMEOUT_S = 180
+DEFAULT_MAX_RPM = float(os.environ.get("AGENTRIG_MAX_RPM", "36") or "36")
 
 # The model is a reasoner: without this it returns content=null and puts the
 # whole answer in reasoning_content, silently consuming max_tokens.
 THINKING_OFF = {"chat_template_kwargs": {"thinking": False}}
+
+_LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1", "[::1]"})
+
+
+def is_remote_endpoint(url: str) -> bool:
+    """Return True when `url` targets a non-local API host that needs rate-limiting."""
+    host = (urlparse(url).hostname or "").strip().lower()
+    return host not in _LOCAL_HOSTS
+
+
+class RateLimiter:
+    """Thread-safe sliding-window request rate limiter for remote API calls."""
+
+    def __init__(self, max_calls: float = DEFAULT_MAX_RPM, window_s: float = 60.0) -> None:
+        self._lock = threading.Lock()
+        self._times: deque[float] = deque()
+        self._max_calls = float(max_calls)
+        self._window_s = float(window_s)
+
+    def configure(self, max_calls: float, window_s: float | None = None) -> None:
+        """Update the allowed calls per window without blocking active waiters."""
+        with self._lock:
+            self._max_calls = float(max_calls)
+            if window_s is not None:
+                self._window_s = float(window_s)
+
+    def acquire(self, url: str = ENDPOINT, *, bypass_local: bool = True) -> float:
+        """Wait until one request slot is free within the sliding window; returns seconds waited."""
+        if bypass_local and not is_remote_endpoint(url):
+            return 0.0
+        waited = 0.0
+        while True:
+            with self._lock:
+                if self._max_calls <= 0:
+                    return waited
+                limit = max(1, int(self._max_calls))
+                now = time.monotonic()
+                cutoff = now - self._window_s
+                while self._times and self._times[0] <= cutoff:
+                    self._times.popleft()
+                if len(self._times) < limit:
+                    self._times.append(now)
+                    return waited
+                sleep_for = max(0.01, (self._times[0] + self._window_s) - now + 0.01)
+            time.sleep(sleep_for)
+            waited += sleep_for
+
+
+_REMOTE_LIMITER = RateLimiter()
+
+
+def configure_rate_limit(max_rpm: float) -> None:
+    """Configure the process-wide remote API rate limit (requests per 60s)."""
+    _REMOTE_LIMITER.configure(max_rpm, 60.0)
+
+
+def acquire_rate_limit(endpoint: str = ENDPOINT) -> float:
+    """Acquire a request slot for `endpoint` (no-op for localhost)."""
+    return _REMOTE_LIMITER.acquire(endpoint)
 
 
 class JudgeError(Exception):
@@ -66,6 +129,7 @@ def load_api_key() -> str:
 
 def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
                endpoint: str = ENDPOINT) -> dict:
+    acquire_rate_limit(endpoint)
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as fh:
         json.dump(payload, fh)
         body_path = fh.name

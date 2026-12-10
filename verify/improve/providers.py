@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -124,6 +125,7 @@ def load_providers(path: Path | None = None) -> dict:
 
 
 def _curl_json_get(url: str, api_key: str, timeout: int = 30) -> dict:
+    judge_vision.acquire_rate_limit(url)
     cmd = ["curl", "-sS", "--max-time", str(timeout), url,
            "-H", f"Authorization: Bearer {api_key}"]
     try:
@@ -338,7 +340,8 @@ class TextModel:
                 break
             except ProviderError as e:
                 if "timed out" in str(e).lower() or "curl exited 28" in str(e).lower():
-                    _HEALTH[(self.provider.base_url.rstrip("/"), self.model)] = "bad"
+                    with _HEALTH_LOCK:
+                        _HEALTH[(self.provider.base_url.rstrip("/"), self.model)] = "bad"
                 if not _is_capacity(str(e)):
                     raise
                 if attempt < retries:
@@ -410,6 +413,7 @@ def _is_capacity(message: str) -> bool:
 
 
 _HEALTH: dict[tuple[str, str], str] = {}
+_HEALTH_LOCK = threading.Lock()
 
 
 def _candidates(hub: Provider, cfg: dict) -> list[str]:
@@ -515,13 +519,16 @@ def _healthy_first(models: list[TextModel], *, max_probe: int = 8,
     probed = 0
     for m in models:
         key = (m.provider.base_url.rstrip("/"), m.model)
-        if key not in _HEALTH:
+        with _HEALTH_LOCK:
+            state = _HEALTH.get(key)
+        if state is None:
             if probed < max_probe and len(good) < stop_after_ok:
-                _HEALTH[key] = m.health()
+                state = m.health()
+                with _HEALTH_LOCK:
+                    _HEALTH[key] = state
                 probed += 1
             else:
                 unknown.append(m)
                 continue
-        state = _HEALTH[key]
         (good if state == "ok" else unknown if state == "unknown" else bad).append(m)
     return good + unknown + bad

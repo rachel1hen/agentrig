@@ -25,7 +25,9 @@ sys.path.insert(0, str(ROOT / "verify"))
 sys.path.insert(0, str(ROOT / "verify" / "improve"))
 
 import castle  # noqa: E402
+import concurrent.futures
 import glb_materials  # noqa: E402
+import time
 import providers as providers_mod  # noqa: E402
 import rewrite as rewrite_mod  # noqa: E402
 import run_improve  # noqa: E402
@@ -941,6 +943,52 @@ def test_providers_vision_auto_and_extra_body_isolation(tmp: Path) -> None:
     print("  providers: auto_nvidia VLM fallback, reward/parse filtered, extra_body isolated")
 
 
+def test_rate_limiter_and_parallel_variants(tmp: Path, port: int) -> None:
+    """RateLimiter enforces remote RPM across threads, skips localhost, and workers=3 is race-free."""
+    import judge_vision as jv
+
+    limiter = jv.RateLimiter(max_calls=4, window_s=0.16)
+    for local_url in ("http://127.0.0.1:9999/v1/chat/completions", "http://localhost:11434/v1/chat"):
+        for _ in range(10):
+            assert limiter.acquire(local_url) == 0.0, f"localhost {local_url} should never be throttled"
+
+    remote_url = "https://integrate.api.nvidia.com/v1/chat/completions"
+    stamps: list[float] = []
+    stamps_lock = threading.Lock()
+
+    def _hit(_i: int) -> None:
+        limiter.acquire(remote_url)
+        with stamps_lock:
+            stamps.append(time.monotonic())
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(_hit, range(8)))
+    stamps.sort()
+    assert len(stamps) == 8, len(stamps)
+    # In any 0.14s slice (< window_s=0.16s), no more than max_calls=4 remote calls may happen.
+    for i in range(len(stamps) - 4):
+        span = stamps[i + 4] - stamps[i]
+        assert span >= 0.14, f"burst exceeded 4 calls in window: span={span:.3f}s ({stamps})"
+
+    yml = _fake_providers_yml(tmp / "parallel_providers.yml", port)
+    workdir = tmp / "parallel_e2e"
+    result = run_improve.improve_recipe(
+        "biped/v2", workdir, rounds=1, max_variants=4, verbose=False,
+        providers_path=yml, judge_timeout=60, workers=3,
+    )
+    names = [v["name"] for v in result["variants"]]
+    assert "base" in names and len(names) == len(set(names)), f"duplicate/missing variants: {names}"
+    assert len(names) >= 5, f"expected base + 4 variants, got {names}"
+    judged = [v for v in result["variants"] if v.get("status") == "judged"]
+    assert judged and result.get("ranking"), result
+    expected_spend = sum(
+        (v.get("total") or 0) for v in judged
+    )
+    assert result["judge"]["spend"] >= expected_spend, (result["judge"]["spend"], expected_spend)
+    print(f"  rate limiter & parallel workers=3: 8 remote calls capped properly, "
+          f"{len(names)} variants ranked cleanly")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -980,6 +1028,8 @@ def main() -> int:
              test_judge_vision_capacity_retry, (tmp,)),
             ("providers auto_nvidia vision fallback and filter isolation",
              test_providers_vision_auto_and_extra_body_isolation, (tmp,)),
+            ("rate limiter and parallel workers",
+             test_rate_limiter_and_parallel_variants, (tmp, port)),
         ]:
             try:
                 fn(*args)
