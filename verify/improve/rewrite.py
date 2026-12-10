@@ -24,10 +24,9 @@ REGISTRY = ROOT / "recipes" / "registry.yml"
 DEFAULT_SYSTEM = """You edit AgentRig pack scripts written in the BoneDry .bd rigging DSL.
 Rules:
 - Reply with ONLY the complete revised script. No prose, no explanation, no markdown fences.
-- Keep every operator, clip id and export the current script has; change what the
-  feedback asks for and nothing else.
-- Numbers stay in the same ranges unless the feedback is about that number.
-- A shorter diff is better than a clever one.
+- Keep EVERY required structural operator verbatim (such as skeleton(), bind_skin(), rig_from_parts(), bone(), pack_clips(), state_machine()) and keep all existing clips.
+- If judge checks are failing, fix those visual issues decisively (larger silhouette contrast, richer armor/mane/saddle detail).
+- If all judge checks already pass, upgrade visual craft and richness so this version beats the baseline in a blind A/B comparison (stronger hero silhouette, extra armor/tack detail parts cleanly jointed or bound, dynamic cape/hair/weapon proportions) while keeping strict lint clean.
 """
 
 
@@ -97,6 +96,7 @@ def judge_feedback(failures: list[dict]) -> str:
 
 def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
                  *, repair_error: str | None = None, notes: list[str] | None = None) -> str:
+    required = required_tokens(manifest)
     parts = [
         "Current pack script:",
         "```",
@@ -107,6 +107,8 @@ def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
         "The vision judge is failing these questions about the render:",
         judge_feedback(failures),
     ]
+    if required:
+        parts.append("Required operators you MUST keep verbatim: " + ", ".join(required))
     if notes:
         parts += ["", "The decision model's observations:"] + [f"- {n}" for n in notes]
     if repair_error:

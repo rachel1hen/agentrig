@@ -307,7 +307,7 @@ class TextModel:
     model: str
 
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
-                 max_tokens: int = 4096, timeout: int = 240,
+                 max_tokens: int = 4096, timeout: int = 90,
                  retries: int = 2) -> str:
         """One chat completion through curl, body to a file.
 
@@ -337,6 +337,8 @@ class TextModel:
                 resp = self._post(payload, timeout)
                 break
             except ProviderError as e:
+                if "timed out" in str(e).lower() or "curl exited 28" in str(e).lower():
+                    _HEALTH[(self.provider.base_url.rstrip("/"), self.model)] = "bad"
                 if not _is_capacity(str(e)):
                     raise
                 if attempt < retries:

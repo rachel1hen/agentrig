@@ -23,7 +23,7 @@ sys.path.insert(0, str(HERE))
 
 import skill_state  # noqa: E402
 
-PACKS = ["biped/v2", "quadruped/v2"]
+PACKS = ["biped/v2", "quadruped/v2", "biped/v4"]
 
 
 def _winner_score(result: dict, winner: str | None) -> tuple[int | None, list[str]]:

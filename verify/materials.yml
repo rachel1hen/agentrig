@@ -21,12 +21,12 @@ styles:
         roughness: 0.24
         desaturate: 0.04
       - name: forged_metal
-        match: [steel, iron, metal, blade, sword, greatsword, axe, helmet, pauldron, armor, shield, hilt, guard, plate, fauld, mail, rerebrace, vambrace, gauntlet, cuisse, greave, sabaton, visor, bevor]
+        match: [steel, iron, metal, blade, sword, greatsword, axe, helmet, pauldron, armor, shield, hilt, guard, plate, fauld, mail, rerebrace, vambrace, gauntlet, cuisse, greave, sabaton, visor, bevor, gorget, stirrup]
         metallic: 0.85
         roughness: 0.28
         desaturate: 0.05
       - name: leather_wood
-        match: [leather, jerkin, boot, foot, saddle, pommel, cantle, handle, shaft, wood, hoof, shin, strap, belt, cuff]
+        match: [leather, jerkin, boot, foot, saddle, pommel, cantle, handle, shaft, wood, hoof, shin, strap, belt, cuff, bridle, girth, crupper, rein, muzzle]
         metallic: 0.0
         roughness: 0.76
         desaturate: 0.12

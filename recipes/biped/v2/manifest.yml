@@ -18,13 +18,13 @@ rig: skeleton_bind_skin
 script: biped_pack.bd
 fps: 30
 
-clips: [idle, walk, run, slash, hit_react]
+clips: [idle, walk, run, slash, hit_react, walk_guard, sprint, slash_heavy]
 state_machine: HumanoidSM
 
 # Structural facts, checked by verify/glb_validate.py against the .glb export.
 expect:
-  clips_count: 5
-  animations_min: 5
+  clips_count: 8
+  animations_min: 8
   # bind_skin() binds the authored parts to the tagged skeleton, so this
   # export must carry real skinning, like biped/v1's.
   rig_mode: skinned

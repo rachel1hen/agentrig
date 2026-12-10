@@ -534,12 +534,10 @@ jobs:
           text:
             prefer:
               - minimaxai/minimax-m3.1-flash
-              - stepfun-ai/step-5-preview
-              - moonshotai/kimi-k3.1-pro
               - nvidia/nemotron-3-ultra-550b-a55b
-              - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
               - z-ai/glm-5.3-flash
-            patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
+              - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+            patterns: [minimax, glm, nemotron, qwen, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -550,9 +548,9 @@ jobs:
             prefer:
               - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
               - minimaxai/minimax-m3.1-flash
-              - stepfun-ai/step-5-preview
-              - moonshotai/kimi-k3.1-pro
-            patterns: [step, minimax, glm, kimi, nemotron, qwen, llama, mistral]
+              - nvidia/nemotron-3-ultra-550b-a55b
+              - z-ai/glm-5.3-flash
+            patterns: [nemotron, minimax, glm, qwen, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -572,7 +570,7 @@ jobs:
           python3 -u verify/improve/which_models.py --providers providers.ci.yml \
             --role text || true
 
-      - name: Run the improve loop for both v2 packs
+      - name: Run the improve loop for v2 packs + biped/v4
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
@@ -584,10 +582,10 @@ jobs:
           # canary) are the ones worth failing on.
           rc=0
           python3 -u verify/improve/run_improve.py \
-            --recipe biped/v2 --recipe quadruped/v2 \
+            --recipe biped/v2 --recipe quadruped/v2 --recipe biped/v4 \
             --providers providers.ci.yml \
             --workdir improve-run --publish improve-out \
-            --rounds 2 --max-variants 6 || rc=$?
+            --rounds 2 --max-variants 8 || rc=$?
           echo "loop exit $rc"
           case "$rc" in
             0) echo "a variant scored better than the shipped pack" ;;
