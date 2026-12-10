@@ -135,7 +135,7 @@ jobs:
     needs: [wasm, native, docker-publish]
     if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     permissions:
-      contents: read
+      contents: write
       packages: read
     # In the verification container so the judge gets the three.js beauty
     # renders (engine contact sheets are blank for quadrupeds); falls back to
@@ -147,12 +147,6 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
 
       - name: Fetch native linux binary
         uses: actions/download-artifact@v4
@@ -175,8 +169,21 @@ jobs:
           ls -l target/release/bonedry npm/wasm/bonedry.wasm
           ./target/release/bonedry spec --core | head -5
 
-      - name: Install verifier dependencies
-        run: python -m pip install --quiet numpy pyyaml
+      - name: Install the three.js view-capture lane
+        working-directory: verify/web
+        run: npm ci
+
+      - name: Cache Playwright Chromium browser
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
+
+      - name: Install headless Chromium for beauty renders
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        working-directory: verify/web
+        run: npx playwright install chromium
 
       - name: Run every recipe through the gate
         shell: bash
@@ -193,7 +200,7 @@ jobs:
             # and verdict records from overwriting each other.
             stem="$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
             echo "::group::recipe $stem"
-            python verify/run_pipeline.py --manifest "$m" --outdir "out/$stem" --report "out/$stem.verdict.json" || rc=1
+            python3 verify/run_pipeline.py --manifest "$m" --outdir "out/$stem" --report "out/$stem.verdict.json" || rc=1
             echo "::endgroup::"
           done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
           exit $rc
@@ -242,7 +249,7 @@ jobs:
     needs: [native, docker-publish]
     if: always() && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     permissions:
-      contents: read
+      contents: write
       packages: read
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
@@ -282,7 +289,7 @@ jobs:
     needs: [native, docker-publish]
     if: always() && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     permissions:
-      contents: read
+      contents: write
       packages: read
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
@@ -363,7 +370,7 @@ jobs:
     needs: [native, docker-publish]
     if: always() && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     permissions:
-      contents: read
+      contents: write
       packages: read
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
@@ -464,7 +471,7 @@ jobs:
     if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && needs.native.result == 'success' && needs.wasm.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: read
     concurrency:
       # A sweep must not cancel the merge gate, and the gate must not cancel it.
@@ -622,28 +629,38 @@ jobs:
       # image. Generate the real thing here on the runner — export, apply the
       # material treatment, capture labelled views — and commit it locally from
       # the artifact, so no laptop turns a fan over it.
-      - name: Render pack assets for the README
+      - name: Render best pack assets for the README
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: |
           set -uo pipefail
-          mkdir -p pack-assets
-          for rid in biped/v2 quadruped/v2 biped/v4; do
-            kind="${rid%%/*}"
-            ver="${rid##*/}"
-            dir="pack-assets/${kind}_${ver}"
-            mkdir -p "$dir"
-            python3 verify/run_pipeline.py --manifest "recipes/${rid}/manifest.yml" \
-              --outdir "$dir/out" --no-judge || echo "export failed for $rid"
-            glb="$dir/out/${kind}.glb"
-            [ -s "$glb" ] || { echo "no export for $rid"; continue; }
-            cp "$glb" "$dir/${kind}_${ver}.glb"
-            node verify/web/render_shots.mjs --file "$glb" --outdir "$dir/views" \
-              --json "$dir/views.json" || echo "views failed for $rid"
-            cp "$dir/out/${kind}.contact.png" "$dir/contact.png" 2>/dev/null || true
-          done
+          python3 verify/improve/sync_readme_assets.py \
+            --improve-dir improve-out --out pack-assets \
+            --apply-docs-if-promoted
           find pack-assets -type f | sort
+
+      - name: Commit promoted README showcase assets (if improved)
+        if: >-
+          success() &&
+          (github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository))
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet -- docs/assets/ README.md; then
+            branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add docs/assets/ README.md
+            git commit -m "docs(assets): showcase promoted improve-loop winner [skip ci]"
+            git push origin "HEAD:${branch}"
+          else
+            echo "no promoted variant beat base; README/docs left unchanged"
+          fi
 
       - name: Upload pack assets
         if: always()

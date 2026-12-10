@@ -1175,6 +1175,52 @@ def test_socket_audit_critique_and_mesh_rewrite(tmp: Path) -> None:
     print("  socket audit + visual defect scan + mesh.py rewrite: verified end-to-end")
 
 
+def test_sync_readme_assets_promotes_winner(tmp: Path) -> None:
+    """sync_readme_assets selects promoted winners cleanly and updates docs/README only when promoted."""
+    import sync_readme_assets as sra
+
+    imp = tmp / "improve_out"
+    pdir = tmp / "pack_assets"
+    fake_repo = tmp / "fake_repo"
+    (fake_repo / "docs" / "assets" / "models").mkdir(parents=True, exist_ok=True)
+    (fake_repo / "README.md").write_text(
+        "# Demo\n<!-- AGENTRIG_SHOWCASE:START -->\nold\n<!-- AGENTRIG_SHOWCASE:END -->\n",
+        encoding="utf-8",
+    )
+
+    # biped/v4 is promoted; biped/v2 is unpromoted base
+    b4 = imp / "biped_v4"
+    (b4 / "best" / "renders" / "shots").mkdir(parents=True, exist_ok=True)
+    (b4 / "best" / "biped.glb").write_bytes(b"PROMOTED_GLB_V4")
+    (b4 / "best" / "biped.contact.png").write_bytes(b"PROMOTED_TURNAROUND")
+    (b4 / "best" / "renders" / "shots" / "three_quarter.png").write_bytes(b"PROMOTED_HERO")
+    (b4 / "report.json").write_text(json.dumps({
+        "promoted": True, "winner": "llm_mesh_0",
+        "variants": [{"name": "llm_mesh_0", "score": 7, "total": 7, "quality_score": 100.0, "aesthetic_score": 9}],
+    }), encoding="utf-8")
+
+    b2 = imp / "biped_v2"
+    (b2 / "best").mkdir(parents=True, exist_ok=True)
+    (b2 / "best" / "biped.glb").write_bytes(b"BASE_GLB_V2")
+    (b2 / "report.json").write_text(json.dumps({
+        "promoted": False, "winner": "base",
+        "variants": [{"name": "base", "score": 7, "total": 7, "quality_score": 95.0}],
+    }), encoding="utf-8")
+
+    rows = sra.collect_showcase(imp, pdir, recipes=("biped/v2", "biped/v4"), render_missing=False)
+    assert rows[0]["source"] == "shipped" and not rows[0]["promoted"], rows[0]
+    assert rows[1]["source"] == "promoted" and rows[1]["winner"] == "llm_mesh_0" and rows[1]["quality_score"] == "100.0", rows[1]
+
+    changed = sra.apply_docs(rows, pdir, repo_root=fake_repo, only_promoted=True)
+    assert changed is True
+    assert (fake_repo / "docs" / "assets" / "models" / "biped_v4.glb").read_bytes() == b"PROMOTED_GLB_V4"
+    assert (fake_repo / "docs" / "assets" / "biped_v4_knight.png").read_bytes() == b"PROMOTED_HERO"
+    assert not (fake_repo / "docs" / "assets" / "models" / "biped_v2.glb").exists()
+    readme_txt = (fake_repo / "README.md").read_text(encoding="utf-8")
+    assert "`llm_mesh_0`" in readme_txt and "**promoted**" in readme_txt and "100.0" in readme_txt, readme_txt
+    print("  sync_readme_assets: promoted winner applied to docs/README cleanly, unpromoted untouched")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -1220,6 +1266,8 @@ def main() -> int:
              test_secondary_vlm_and_decision_arbiter, (tmp,)),
             ("socket audit, defect scan, and mesh.py rewrite",
              test_socket_audit_critique_and_mesh_rewrite, (tmp,)),
+            ("sync readme showcase assets",
+             test_sync_readme_assets_promotes_winner, (tmp,)),
         ]:
             try:
                 fn(*args)
