@@ -20,9 +20,11 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV LANG=C.UTF-8
 
 # --- system ---------------------------------------------------------------
+# The distro's python3 is 3.12 on noble; there is no python3.11 package in its
+# repos, and the verifier's deps are the only thing that matters here.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git cmake build-essential pkg-config \
-        python3.11 python3-pip python3.11-venv \
+        python3 python3-pip python3-venv \
         libxi6 libxkbcommon0 libxrender1 libxrandr2 libxinerama1 libxcursor1 \
         libgl1 libglib2.0-0 libsm6 libxext6 libfontconfig1 libdbus-1-3 \
         ffmpeg xvfb \
@@ -30,7 +32,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # --- python verifier deps (numpy-only by design: trimesh/scipy are broken
 #     locally against numpy 1.x, and CI's 3.11 carries them fine) ----------
-RUN python3.11 -m pip install --break-system-packages --no-cache-dir \
+RUN python3 -m pip install --break-system-packages --no-cache-dir \
         numpy==2.2.6 pyyaml==6.0.2
 
 # --- node ------------------------------------------------------------------
