@@ -2263,7 +2263,106 @@ def test_fallback_uv_synthesis_for_engine_props_and_ci_vision_pool(tmp: Path) ->
 
     # 3. CI workflow uses wider max_probe: 8 across both cloud and hybrid vision pools
     wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
-    assert wf_txt.count("max_probe: 8") >= 2
+    import re
+    assert len([int(n) for n in re.findall(r"max_probe:\s*(\d+)", wf_txt) if int(n) >= 8]) >= 2
+
+
+
+
+def test_critic_suggestions_feed_round1_rewrites_and_cloud_outage_fallback():
+    """Deterministic kit_critic findings & richness suggestions must feed Round 1+ rewrites without double penalty."""
+    import decide
+    import part_climb
+    import rewrite as rw
+    import run_improve as ri
+
+    verdict = {
+        "status": "PASS",
+        "glb": {
+            "meshes": 10,
+            "anim_channel_count": 120,
+            "prim_vertex_counts": [900],
+            "socket_warnings": ["socket grip_R has negative Z offset"],
+        },
+        "kit_critic": {
+            "score_0_100": 72.0,
+            "findings": [
+                {
+                    "severity": "major",
+                    "part": "pauldron_L",
+                    "code": "floating_part",
+                    "issue": "part pauldron_L floats 0.04m away from torso",
+                    "fix_hint": "seat pauldron_L at=[0.0, 0.22, 1.38] into upper_arm_L",
+                },
+                {
+                    "severity": "minor",
+                    "part": "helm_crest",
+                    "code": "faceted_curve",
+                    "issue": "crest looks faceted on silhouette",
+                    "fix_hint": "set subdiv_levels=1 and smooth_passes=4",
+                },
+            ],
+        },
+    }
+
+    sugs = ri._score_suggestions(verdict)
+    codes = {s.get("code") for s in sugs}
+    assert "floating_part" in codes, f"missing kit_critic finding: {sugs}"
+    assert "socket_warning" in codes, f"missing socket suggestion: {sugs}"
+    assert "low_vertex_density" in codes, f"missing richness vertex hint: {sugs}"
+    assert "low_mesh_layering" in codes, f"missing richness mesh hint: {sugs}"
+    assert sugs[0]["severity"] == "major", f"major suggestions must sort first: {sugs}"
+
+    # Round 1 base record: _defects_for must return kit_critic + score hints + VLM defects together
+    vlm_defects = [{"part": "cuirass", "severity": "minor", "issue": "needs trim rivets", "fix_hint": "add rim rivets"}]
+    base_rec = {
+        "name": "base",
+        "visual_defects": vlm_defects,
+        "score_suggestions": sugs,
+        "structural": ri._structural(verdict),
+    }
+    r1_defects = ri._defects_for([base_rec], "base")
+    r1_issues = " | ".join(f"{d.get('issue')} {d.get('fix_hint')}" for d in r1_defects)
+    assert "floats 0.04m" in r1_issues and "seat pauldron_L" in r1_issues, r1_defects
+    assert "needs trim rivets" in r1_issues, r1_defects
+    assert "subdiv_levels=1" in r1_issues, r1_defects
+
+    # Zero double-penalty in quality_score() when deterministic suggestions are passed alongside VLM defects
+    q_vlm_only = ri.quality_score(verdict, 4, 4, craftsmanship_score=80.0, defects=vlm_defects)
+    q_merged = ri.quality_score(verdict, 4, 4, craftsmanship_score=80.0, defects=r1_defects)
+    assert q_vlm_only == q_merged, f"kit_critic/score_hint double-penalized: {q_vlm_only} vs {q_merged}"
+
+    # Prompts for .bd, mesh.py, and blueprint must explicitly include kit_critic issue + FIX hint
+    manifest = {"id": "biped/v4", "rig": "biped"}
+    for prompt in (
+        rw.build_prompt("rig('biped')\n", manifest, [], defects=r1_defects),
+        rw.build_mesh_prompt("def main(): pass\n", "rig('biped')\n", manifest, [], defects=r1_defects),
+        rw.build_blueprint_prompt("version: 1\nasset: {name: x}\nparts: []\n", "rig('biped')\n", manifest, [], defects=r1_defects),
+    ):
+        assert "[kit_critic/major]" in prompt, prompt
+        assert "seat pauldron_L at=[0.0, 0.22, 1.38]" in prompt, prompt
+
+    # part_climb.update_ledger must keep both issue and fix_hint in missing guidance
+    ledger = part_climb.update_ledger(
+        {}, ["pauldron_L", "helm_crest"],
+        {"craftsmanship_score": 80.0, "part_scores": {"pauldron_L": {"score": 78.0, "missing": ""}}},
+        verdict,
+    )
+    miss = ledger["pauldron_L"]["missing"]
+    assert "floats 0.04m" in miss and "seat pauldron_L" in miss, miss
+
+    # Decider view + rows must expose kit_critic_score and merged findings
+    dview = ri._decider_view(base_rec)
+    assert dview["kit_critic_score"] == 72.0
+    row_txt = decide._rows([dview])
+    assert "kit_critic=72.0/100" in row_txt and "pauldron_L" in row_txt, row_txt
+
+    # Workflow CI config must include cosmos-reason and automatic cloud-mode exit-2 local fallback
+    wf_txt = (ROOT / ".github/workflows/agentrig.yml").read_text(encoding="utf-8")
+    assert "nvidia/cosmos-reason2-8b" in wf_txt and "cosmos-reason" in wf_txt
+    assert 'if [ "$rc" -eq 2 ] && [ "${PROVIDER_MODE}" = "cloud" ]; then' in wf_txt
+    assert "providers.fallback.yml" in wf_txt
+    print("OK critic suggestions -> Round 1+ rewrites & cloud outage fallback")
 
 
 def main() -> int:
@@ -2335,6 +2434,8 @@ def main() -> int:
              test_sculta_smoothing_seam_welding_and_readme_tables, (tmp,)),
             ("Fallback UV synthesis for engine props & CI multi-family vision pool",
              test_fallback_uv_synthesis_for_engine_props_and_ci_vision_pool, (tmp,)),
+            ("Critic suggestions feed Round 1+ rewrites & cloud outage fallback",
+             test_critic_suggestions_feed_round1_rewrites_and_cloud_outage_fallback, ()),
         ]:
             try:
                 fn(*args)

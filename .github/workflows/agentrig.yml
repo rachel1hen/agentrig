@@ -814,13 +814,14 @@ jobs:
                 - nvidia/nemotron-3.5-super-vl-120b-a12b
                 - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
                 - moonshotai/kimi-k3.1-pro
+                - nvidia/cosmos-reason2-8b
                 - qwen/qwen3.5-122b-a10b
                 - meta/llama-4-maverick-17b-128e-instruct
-                - google/gemma-3-27b-it
                 - mistralai/mistral-small-3.1-24b-instruct-2503
+                - google/gemma-3-27b-it
                 - nvidia/nemotron-3.5-bolt-e4b
-              patterns: [vl, vision, omni, kimi, bolt, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, gemma-3, mistral-small-3, pixtral, internvl, neva]
-              max_probe: 8
+              patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, gemma-3, mistral-small-3, pixtral, internvl, neva]
+              max_probe: 10
               extra_body:
                 chat_template_kwargs: {thinking: false}
           text:
@@ -872,13 +873,14 @@ jobs:
                 - nvidia/nemotron-3.5-super-vl-120b-a12b
                 - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
                 - moonshotai/kimi-k3.1-pro
+                - nvidia/cosmos-reason2-8b
                 - qwen/qwen3.5-122b-a10b
                 - meta/llama-4-maverick-17b-128e-instruct
-                - google/gemma-3-27b-it
                 - mistralai/mistral-small-3.1-24b-instruct-2503
+                - google/gemma-3-27b-it
                 - nvidia/nemotron-3.5-bolt-e4b
-              patterns: [vl, vision, omni, kimi, bolt, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, gemma-3, mistral-small-3, pixtral, internvl, neva]
-              max_probe: 8
+              patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, gemma-3, mistral-small-3, pixtral, internvl, neva]
+              max_probe: 10
               extra_body:
                 chat_template_kwargs: {thinking: false}
             - id: llamacpp_qwen3vl
@@ -963,6 +965,25 @@ jobs:
           fi
           python3 -u verify/improve/run_improve.py             --recipe "${{ matrix.recipe }}"             --skill-state skill-state.yml             --providers providers.ci.yml             --workdir improve-run --publish improve-out             --rounds "${ROUNDS_ARG}" --max-variants "${MAX_VAR_ARG}"             --workers "${WORKERS}" --max-rpm "${JOB_RPM}" || rc=$?
           echo "loop exit $rc"
+          if [ "$rc" -eq 2 ] && [ "${PROVIDER_MODE}" = "cloud" ]; then
+            echo "::warning::All NVIDIA cloud vision judges failed (exit 2) — starting on-demand local Qwen3-VL fallback while keeping cloud text models"
+            bash os/scripts/debloat_runner.sh || true
+            export JOBS="$(nproc)"
+            export AGENTRIG_VLM_REPO="${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}"
+            bash verify/improve/setup_llamacpp.sh .llamacpp
+            bash verify/improve/start_llamacpp.sh .llamacpp
+            python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_qwen3vl", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "qwen3-vl"}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "qwen3-vl"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
+            rc=0
+            rm -rf improve-run improve-out
+            python3 -u verify/improve/run_improve.py \
+              --recipe "${{ matrix.recipe }}" \
+              --skill-state skill-state.yml \
+              --providers providers.fallback.yml \
+              --workdir improve-run --publish improve-out \
+              --rounds "${ROUNDS_ARG}" --max-variants "${MAX_VAR_ARG}" \
+              --workers 1 --max-rpm "${JOB_RPM}" || rc=$?
+            echo "fallback loop exit $rc"
+          fi
           case "$rc" in
             0) echo "a variant beat base for ${{ matrix.recipe }}" ;;
             4) echo "nothing beat base for ${{ matrix.recipe }} - ranked report uploaded" ;;

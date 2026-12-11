@@ -181,6 +181,96 @@ def _socket_warnings(verdict: dict) -> list[str]:
     return [str(w) for w in (glb.get("socket_warnings") or []) if w]
 
 
+def _score_suggestions(verdict: dict) -> list[dict]:
+    """Extract every deterministic score-affecting suggestion from a gate verdict.
+
+    Every item returned here maps directly to a term in `quality_score()`:
+    `kit_critic["findings"]` -> `critic_frac`, `_socket_warnings()` -> `sock_penalty`,
+    and GLB vertex/mesh richness gaps -> `rich_frac`. Feeding these into Round 1+
+    LLM rewrites and decider triage ensures `improve-loop` acts on every known
+    score-raising suggestion instead of ignoring deterministic diagnostics.
+    """
+    out: list[dict] = []
+    kc = verdict.get("kit_critic") if isinstance(verdict.get("kit_critic"), dict) else None
+    if kc:
+        for f in kc.get("findings") or []:
+            if not isinstance(f, dict):
+                continue
+            issue = str(f.get("issue") or "").strip()
+            if not issue:
+                continue
+            out.append({
+                "part": str(f.get("part") or "asset"),
+                "severity": str(f.get("severity") or "minor").lower(),
+                "code": str(f.get("code") or ""),
+                "issue": issue,
+                "fix_hint": str(f.get("fix_hint") or "").strip(),
+                "source": "kit_critic",
+            })
+    for w in _socket_warnings(verdict):
+        out.append({
+            "part": "socket",
+            "severity": "major",
+            "code": "socket_warning",
+            "issue": w,
+            "fix_hint": "set positive limb-tail socket at.z (e.g. +0.265 on forearm_R)",
+            "source": "socket",
+        })
+    glb = verdict.get("glb") if isinstance(verdict.get("glb"), dict) else None
+    if glb:
+        verts = sum(glb.get("prim_vertex_counts") or [0])
+        meshes = int(glb.get("meshes") or 0)
+        if 0 < verts < 2500:
+            out.append({
+                "part": "silhouette",
+                "severity": "minor",
+                "code": "low_vertex_density",
+                "issue": f"GLB has {verts} vertices (below 2500 richness target for quality_score)",
+                "fix_hint": "increase surface detail or enable subdiv_levels=1..2 and smooth_passes=3..6 for smoother curvature",
+                "source": "score_hint",
+            })
+        if 0 < meshes < 16:
+            out.append({
+                "part": "silhouette",
+                "severity": "minor",
+                "code": "low_mesh_layering",
+                "issue": f"GLB has {meshes} meshes (below 20-30 multi-part target for quality_score)",
+                "fix_hint": "add secondary/tertiary detail sub-parts (trim, rivets, straps, layered plates) with contrasting PBR materials",
+                "source": "score_hint",
+            })
+    return _merge_defects(out)
+
+
+def _merge_defects(*groups: list[dict]) -> list[dict]:
+    """Deduplicate defects across sources while sorting `major` issues first."""
+    merged: list[dict] = []
+    index_by_key: dict[tuple[str, str], int] = {}
+    for group in groups:
+        for d in group or []:
+            if not isinstance(d, dict):
+                continue
+            part = str(d.get("part") or "asset")
+            issue = str(d.get("issue") or "").strip()
+            if not issue:
+                continue
+            key = (part.lower(), issue.lower())
+            if key in index_by_key:
+                existing = merged[index_by_key[key]]
+                if not existing.get("fix_hint") and d.get("fix_hint"):
+                    existing["fix_hint"] = d["fix_hint"]
+                if existing.get("severity") != "major" and str(d.get("severity") or "").lower() == "major":
+                    existing["severity"] = "major"
+                continue
+            entry = dict(d)
+            entry["part"] = part
+            entry["issue"] = issue
+            entry["severity"] = str(d.get("severity") or "minor").lower()
+            index_by_key[key] = len(merged)
+            merged.append(entry)
+    merged.sort(key=lambda d: (0 if d.get("severity") == "major" else 1))
+    return merged
+
+
 def quality_score(verdict: dict, passed: int | None, total: int | None,
                   ab_wins: int = 0,
                   craftsmanship_score: float | None = None,
@@ -208,8 +298,14 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
 
     if craftsmanship_score is not None:
         craft_frac = max(0.0, min(1.0, float(craftsmanship_score) / 100.0))
-        major_defects = sum(1 for d in (defects or []) if d.get("severity") == "major")
-        minor_defects = sum(1 for d in (defects or []) if d.get("severity") == "minor")
+        # Only penalize visual-judge defects here; kit_critic, socket, and
+        # richness hints are already scored via critic_frac, sock_penalty, and rich_frac.
+        vis_defects = [
+            d for d in (defects or [])
+            if d.get("source") not in ("kit_critic", "score_hint", "socket")
+        ]
+        major_defects = sum(1 for d in vis_defects if d.get("severity") == "major")
+        minor_defects = sum(1 for d in vis_defects if d.get("severity") == "minor")
         defect_penalty = min(10.0, 2.5 * major_defects + 0.5 * minor_defects)
         raw = (
             45.0 * j_frac
@@ -527,12 +623,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         )
         if base_critique.get("image"):
             result["judge"]["spend"] += 1
-    sock_defects = [
-        {"part": "socket", "severity": "major", "issue": w,
-         "fix_hint": "set positive limb-tail socket at.z (e.g. +0.265 on forearm_R)"}
-        for w in _socket_warnings(verdict)
-    ]
-    base_defects = sock_defects + list(base_critique.get("defects") or [])
+    base_suggestions = _score_suggestions(verdict)
+    base_defects = _merge_defects(base_suggestions, list(base_critique.get("defects") or []))
     base_craft = base_critique.get("craftsmanship_score")
     base_ledger = part_climb.update_ledger(
         prior_ledger, discovered_parts, base_critique, verdict,
@@ -544,7 +636,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     base = {"name": "base", "origin": "shipped", "changes": [], "status": "judged",
             "score": passed, "total": total, "failures": base_failures,
             "second_opinion": base_sec_opinion,
-            "visual_defects": base_defects,
+            "visual_defects": list(base_critique.get("defects") or []),
+            "score_suggestions": base_suggestions,
             "aesthetic_score": base_critique.get("aesthetic_score"),
             "craftsmanship_score": base_craft,
             "part_scores": base_critique.get("part_scores") or {},
@@ -602,7 +695,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         # so Round 2+ never discards Round 1's winning .bd or mesh.py edits.
         best_script = _script_for_variant(rdir, workdir, manifest, best_name)
         best_mesh_script = _mesh_script_for_variant(rdir, workdir, manifest, best_name)
-        best_defects = base_defects if best_name == "base" else _defects_for(result["variants"], best_name)
+        best_defects = _defects_for(result["variants"], best_name) or base_defects
         locked_parts = part_climb.locked_part_names(active_ledger)
         focus_parts = part_climb.select_focus_parts(active_ledger, lock_threshold=part_lock_threshold)
         focus_names = [str(p["name"]) for p in focus_parts]
@@ -921,6 +1014,7 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
         base_sc = (base_rec or {}).get("score") or 0
         cand_craft = None
         cand_defects: list[dict] = []
+        rec["score_suggestions"] = _score_suggestions(verdict)
         if (base_has_craft or part_names) and imgs and (variant.origin == "llm" or (passed is not None and passed >= base_sc)):
             crit = prov.critique_with(
                 provider, manifest, imgs, timeout=min(judge_timeout, 60),
@@ -1012,16 +1106,14 @@ def _mesh_script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: st
 def _defects_for(variants: list[dict], name: str) -> list[dict]:
     for v in variants:
         if v["name"] == name:
-            out = list(v.get("visual_defects") or [])
-            kit_findings = (v.get("structural") or {}).get("kit_critic_findings") or []
-            if kit_findings:
-                seen = {(d.get("part"), d.get("issue")) for d in out}
-                for f in kit_findings:
-                    key = (f.get("part"), f.get("issue"))
-                    if key not in seen:
-                        out.append(f)
-                        seen.add(key)
-            return out
+            kit_findings = [
+                {**f, "source": f.get("source") or "kit_critic"}
+                for f in ((v.get("structural") or {}).get("kit_critic_findings") or [])
+                if isinstance(f, dict)
+            ]
+            suggestions = list(v.get("score_suggestions") or [])
+            visual = list(v.get("visual_defects") or [])
+            return _merge_defects(kit_findings, suggestions, visual)
     return []
 
 
@@ -1194,18 +1286,29 @@ def _failures_for(variants: list[dict], name: str) -> list[dict]:
 
 
 def _decider_view(v: dict) -> dict:
+    structural = v.get("structural") or {}
+    merged_defects = _merge_defects(
+        [
+            {**f, "source": f.get("source") or "kit_critic"}
+            for f in (structural.get("kit_critic_findings") or [])
+            if isinstance(f, dict)
+        ],
+        list(v.get("score_suggestions") or []),
+        list(v.get("visual_defects") or []),
+    )
     return {
         "name": v["name"],
         "score": v.get("score"),
         "total": v.get("total"),
         "quality_score": v.get("quality_score"),
+        "kit_critic_score": structural.get("kit_critic_score"),
         "ab_wins": v.get("ab_wins", 0),
         "changes": list(v.get("changes") or []),
         "status": v.get("status"),
         "detail": v.get("detail", ""),
         "failures": v.get("failures") or [],
         "second_opinion": v.get("second_opinion") or [],
-        "visual_defects": v.get("visual_defects") or [],
+        "visual_defects": merged_defects,
         "aesthetic_score": v.get("aesthetic_score"),
     }
 

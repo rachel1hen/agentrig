@@ -215,10 +215,11 @@ def judge_feedback(failures: list[dict], defects: list[dict] | None = None) -> s
         lines.append(f"- {f.get('id')}: expected {f.get('want')!r}{got_s}")
     for d in (defects or []):
         sev = d.get("severity", "minor")
+        src_tag = d.get("source") or "visual"
         part = d.get("part", "asset")
         issue = d.get("issue", "")
-        hint = f" (hint: {d['fix_hint']})" if d.get("fix_hint") else ""
-        lines.append(f"- [{sev}] {part}: {issue}{hint}")
+        hint = f" -> FIX: {d['fix_hint']}" if d.get("fix_hint") else ""
+        lines.append(f"- [{src_tag}/{sev}] {part}: {issue}{hint}")
     if not lines:
         return "(no judge mismatches — improve silhouette, attachment, and visual craft)"
     return "\n".join(lines)
@@ -297,7 +298,7 @@ Rules:
 - Keep `ROOT` auto-discovery (`verify/meshkit`), CLI `--out`, `write_glb(asm, out_path)`, and canonical bone/joint anchor positions intact so rigging & skinning continue to match.
 - Coordinate system: right-handed Z-up meters, `+X` forward, `+Y` left, `-Y` right, `Z = 0` ground.
 - Facing contract: `extrude_poly` front is `+Z_local`. Under `rot=(90, 0, rz)`, `+Z_local` faces `(+sin(rz), -cos(rz), 0)` — keep directional plates/emblems/front details facing outward with mounting grips/fasteners behind.
-- Fix any reported visual, facing, clipping, contrast, silhouette, or proportion defect decisively while preserving clean multi-part PBR craftsmanship (Primary -> Secondary -> Tertiary detail layering).
+- Fix EVERY reported `[kit_critic]`, `[socket]`, `[score_hint]`, and `[visual]` defect and `FIX:` hint decisively — each directly raises the numeric quality score. Use `subdiv_levels=1..2` (crease-aware Loop subdivision) and `smooth_passes=2..6` (volume-preserving Taubin smoothing) on organic or beveled parts that look faceted, while preserving clean multi-part PBR craftsmanship (Primary -> Secondary -> Tertiary detail layering).
 """
 
 
@@ -388,7 +389,7 @@ Rules:
 - Build rich multi-part silhouettes using `loft` (with `flute_count`/`flute_amp` and `squareness`), `lathe`, `beveled_box`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus`, `mirror_y: true`, and `attach_to` anchors.
 - Layer Primary -> Secondary -> Detail parts with contrasting PBR material presets (`forged_steel`, `gilded_gold`, `stitched_leather`, `woven_cloth`, `brushed_titanium`, `emissive_accent`, etc.) and `crease_deg` for crisp hard-surface chamfers vs smooth curves.
 - Every part must seat solidly into its parent (no floating gaps), and the lowest foot/base must rest flush on `asset.ground_z`.
-- Fix every reported visual judge and Rust geometric critic defect decisively."""
+- Use `subdiv_levels: 1..2` and `smooth_passes: 2..6` on organic or curved parts that look faceted, and fix EVERY reported `[kit_critic]`, `[score_hint]`, and `[visual]` defect and `FIX:` hint decisively — each directly raises the score."""
 
 
 def kit_schema_context() -> str:

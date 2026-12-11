@@ -235,13 +235,20 @@ def update_ledger(
         if msg:
             hint_by_norm.setdefault(target_nk, []).append(msg[:140])
 
+    def _fmt_issue(item: dict) -> str:
+        issue = str(item.get("issue") or "").strip()
+        hint = str(item.get("fix_hint") or "").strip()
+        if issue and hint and hint.lower() not in issue.lower():
+            return f"{issue} -> {hint}"
+        return hint or issue
+
     if isinstance(critique, dict):
         for d in critique.get("defects") or []:
             if isinstance(d, dict):
                 _add_issue(
                     str(d.get("part") or ""),
                     str(d.get("severity") or "minor").lower(),
-                    str(d.get("fix_hint") or d.get("issue") or ""),
+                    _fmt_issue(d),
                 )
     if isinstance(verdict, dict):
         kc = verdict.get("kit_critic")
@@ -251,7 +258,7 @@ def update_ledger(
                     _add_issue(
                         str(f.get("part") or ""),
                         str(f.get("severity") or "minor").lower(),
-                        str(f.get("fix_hint") or f.get("issue") or ""),
+                        _fmt_issue(f),
                     )
 
     overall_craft = (critique or {}).get("craftsmanship_score") if isinstance(critique, dict) else None
