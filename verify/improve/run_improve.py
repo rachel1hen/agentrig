@@ -39,6 +39,7 @@ import yaml  # noqa: E402
 
 import decide  # noqa: E402
 import judge_vision  # noqa: E402
+import part_climb  # noqa: E402
 import providers as prov  # noqa: E402
 import rewrite as rw  # noqa: E402
 import sweep  # noqa: E402
@@ -478,9 +479,24 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         secondary_provider, manifest, imgs, base_failures, min(judge_timeout, 45),
     )
     result["judge"]["spend"] += sec_calls
-    base_critique = {"defects": [], "aesthetic_score": None, "summary": ""}
+    mesh_rel0, is_blueprint0 = sweep.resolve_mesh_source(manifest, rdir)
+    base_mesh_text0 = (
+        rdir.joinpath(str(mesh_rel0)).read_text(encoding="utf-8")
+        if mesh_rel0 and rdir.joinpath(str(mesh_rel0)).exists() else None
+    )
+    discovered_parts = part_climb.discover_parts(
+        mesh_text=base_mesh_text0, is_blueprint=is_blueprint0,
+        pack_text=base_text, verdict=verdict, manifest=manifest,
+    )
+    part_lock_threshold = float(manifest.get("part_lock_threshold") or part_climb.DEFAULT_LOCK_THRESHOLD)
+    prior_ledger = part_climb.load_ledger(rdir / part_climb.LEDGER_FILENAME)
+
+    base_critique = {"defects": [], "aesthetic_score": None, "summary": "", "part_scores": {}}
     if provider is not None and imgs:
-        base_critique = prov.critique_with(provider, manifest, imgs, timeout=min(judge_timeout, 60))
+        base_critique = prov.critique_with(
+            provider, manifest, imgs, timeout=min(judge_timeout, 60),
+            part_names=discovered_parts,
+        )
         if base_critique.get("image"):
             result["judge"]["spend"] += 1
     sock_defects = [
@@ -490,12 +506,21 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     ]
     base_defects = sock_defects + list(base_critique.get("defects") or [])
     base_craft = base_critique.get("craftsmanship_score")
+    base_ledger = part_climb.update_ledger(
+        prior_ledger, discovered_parts, base_critique, verdict,
+        lock_threshold=part_lock_threshold,
+    )
+    result["discovered_parts"] = discovered_parts
+    result["part_lock_threshold"] = part_lock_threshold
+    result["part_ledger"] = base_ledger
     base = {"name": "base", "origin": "shipped", "changes": [], "status": "judged",
             "score": passed, "total": total, "failures": base_failures,
             "second_opinion": base_sec_opinion,
             "visual_defects": base_defects,
             "aesthetic_score": base_critique.get("aesthetic_score"),
             "craftsmanship_score": base_craft,
+            "part_scores": base_critique.get("part_scores") or {},
+            "part_ledger": base_ledger,
             "ab_wins": 0,
             "quality_score": quality_score(
                 verdict, passed, total,
@@ -516,6 +541,11 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             aes = base_critique.get("aesthetic_score")
             dtxt = "; ".join(f"{d['part']}: {d['issue']}" for d in base_defects[:3]) or base_critique.get("summary", "clean")
             print(f"[{recipe_id}] visual scan (aesthetic={aes}/10): {dtxt[:160]}", flush=True)
+        if base_ledger:
+            l_names = part_climb.locked_part_names(base_ledger)
+            f_parts = part_climb.select_focus_parts(base_ledger, lock_threshold=part_lock_threshold)
+            f_txt = ", ".join(f"{p['name']}:{p['score']:.0f}" if p.get('score') is not None else f"{p['name']}:?" for p in f_parts) or "all locked"
+            print(f"[{recipe_id}] parts ({len(base_ledger)}): locked={len(l_names)} ({', '.join(l_names[:4]) or 'none'}) | focus=[{f_txt}]", flush=True)
 
     if provider is None or base_inconclusive or not total:
         result["note"] = ("base judge inconclusive (rate-limit/canary failure) — skipping promotion"
@@ -534,6 +564,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     best_score = passed or 0
     best_quality = float(base.get("quality_score") or 0.0)
     best_name = "base"
+    active_ledger = base_ledger
     round_notes: list[str] = []
     state_lock = threading.Lock()
     decider_model = None
@@ -544,19 +575,24 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         best_script = _script_for_variant(rdir, workdir, manifest, best_name)
         best_mesh_script = _mesh_script_for_variant(rdir, workdir, manifest, best_name)
         best_defects = base_defects if best_name == "base" else _defects_for(result["variants"], best_name)
+        locked_parts = part_climb.locked_part_names(active_ledger)
+        focus_parts = part_climb.select_focus_parts(active_ledger, lock_threshold=part_lock_threshold)
+        focus_names = [str(p["name"]) for p in focus_parts]
+        part_directive = part_climb.format_part_directive(active_ledger, lock_threshold=part_lock_threshold)
         candidates = _grid_round(
             rdir, workdir, max_variants, tried, grid=(round_no > 1),
             base_text_override=(best_script if best_name != "base" else None),
             mesh_text_override=(best_mesh_script if best_name != "base" else None),
         )
-        _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to 2 llm rewrites (best={best_name} {best_score}/{total}, workers={workers})")
+        _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to 2 llm rewrites (best={best_name} {best_score}/{total}, locked={len(locked_parts)}, focus={focus_names or ['all']}, workers={workers})")
         llm = _llm_variants(rdir, workdir, manifest,
                             base_failures if best_name == "base" else _failures_for(result["variants"], best_name),
                             max_new=2, skip=tried, notes=round_notes,
                             providers_path=providers_path, round_no=round_no,
                             base_text_override=best_script,
                             mesh_text_override=best_mesh_script, defects=best_defects,
-                            verbose=verbose, workers=workers, skill_lessons=skill_lessons)
+                            verbose=verbose, workers=workers, skill_lessons=skill_lessons,
+                            part_directive=part_directive, locked_parts=locked_parts)
         candidates += llm
 
         if not candidates:
@@ -566,11 +602,18 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         for v in candidates:
             tried.add(v.name)
 
+        round_ledger_snap = active_ledger
+
         def _eval_candidate(item: tuple[int, sweep.Variant]) -> None:
-            nonlocal best_score, best_quality, best_name
+            nonlocal best_score, best_quality, best_name, active_ledger
             idx, v = item
             _log(verbose, f"[{recipe_id}] round {round_no}/{rounds} [{idx}/{len(candidates)}] testing {v.name} ({v.origin})...")
-            _run_one(v, manifest, provider, workdir, result, verbose, judge_timeout, lock=state_lock)
+            _run_one(
+                v, manifest, provider, workdir, result, verbose, judge_timeout,
+                lock=state_lock, part_names=discovered_parts,
+                base_ledger=round_ledger_snap, focus_parts=focus_names,
+                lock_threshold=part_lock_threshold,
+            )
             # One repair retry: feed the engine's own error back to the model that
             # wrote the rejected variant. The judge is never involved.
             fixed = None
@@ -582,7 +625,9 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 _log(verbose, f"[{recipe_id}] repairing rejected LLM rewrite {v.name}...")
                 fixed = _repair_llm(rdir, workdir, manifest, cur_failures,
                                     v, skip_snap, round_notes, providers_path,
-                                    defects=best_defects, skill_lessons=skill_lessons)
+                                    defects=best_defects, skill_lessons=skill_lessons,
+                                    part_directive=part_directive, locked_parts=locked_parts,
+                                    base_pack_text=best_script, base_mesh_text=best_mesh_script)
                 if fixed is not None:
                     with state_lock:
                         if fixed.name in tried:
@@ -590,14 +635,26 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                         else:
                             tried.add(fixed.name)
             if fixed is not None:
-                _run_one(fixed, manifest, provider, workdir, result, verbose, judge_timeout, lock=state_lock)
+                _run_one(
+                    fixed, manifest, provider, workdir, result, verbose, judge_timeout,
+                    lock=state_lock, part_names=discovered_parts,
+                    base_ledger=round_ledger_snap, focus_parts=focus_names,
+                    lock_threshold=part_lock_threshold,
+                )
             with state_lock:
                 for cand in (v, fixed):
                     if cand is not None and cand.score is not None:
                         cand_rec = next((x for x in reversed(result["variants"]) if x.get("name") == cand.name), None)
+                        prog = (cand_rec or {}).get("part_progress") or {}
+                        if prog.get("locked_regressed"):
+                            _log(verbose, f"[{recipe_id}] {cand.name}: locked part(s) regressed ({prog.get('locked_regressed')}) — holding {best_name}")
+                            continue
                         cand_q = float((cand_rec or {}).get("quality_score") or 0.0)
-                        if cand.score > best_score or (cand.score == best_score and cand_q > best_quality + 0.1):
+                        focus_gain = float(prog.get("focus_delta") or 0.0) >= 3.0 and cand_q >= best_quality - 0.1
+                        if cand.score > best_score or (cand.score == best_score and (cand_q > best_quality + 0.1 or focus_gain)):
                             best_score, best_quality, best_name = cand.score, cand_q, cand.name
+                            if (cand_rec or {}).get("part_ledger"):
+                                active_ledger = cand_rec["part_ledger"]
 
         pool_size = min(workers, len(candidates))
         if pool_size <= 1:
@@ -703,9 +760,13 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                           f"[{vote_summary}]")
 
     # ---- rank and pick the winner -------------------------------------------
+    def _locked_regressed(rec: dict) -> bool:
+        return bool(((rec.get("part_progress") or {}).get("locked_regressed")))
+
     ranked = sorted(
         (v for v in result["variants"] if v.get("score") is not None),
-        key=lambda v: (-v["score"], -int(v.get("ab_wins") or 0),
+        key=lambda v: (_locked_regressed(v),
+                       -v["score"], -int(v.get("ab_wins") or 0),
                        -float(v.get("quality_score") or 0.0),
                        len(v.get("failures") or []), v["name"] != "base"))
     result["ranking"] = [v["name"] for v in ranked]
@@ -725,25 +786,40 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
 
     base_q = float(base.get("quality_score") or 0.0)
     top_q = float((top or {}).get("quality_score") or 0.0)
+    top_prog = (top or {}).get("part_progress") or {}
     craft_gain = bool(
         top is not None
+        and not _locked_regressed(top)
         and (top.get("score") or 0) >= (base.get("score") or 0)
         and top_q >= base_q + 0.5
         and _major_defects(top) <= _major_defects(base)
         and not _lost_ab_unanimously(top)
     )
+    part_gain = bool(
+        top is not None
+        and not _locked_regressed(top)
+        and (top.get("score") or 0) >= (base.get("score") or 0)
+        and float(top_prog.get("focus_delta") or 0.0) >= 3.0
+        and top_q >= base_q - 0.1
+        and _major_defects(top) <= _major_defects(base)
+        and not _lost_ab_unanimously(top)
+    )
     beats_base = bool(
-        top and top["name"] != "base" and (base.get("total") or 0) > 0 and (
+        top and top["name"] != "base" and not _locked_regressed(top)
+        and (base.get("total") or 0) > 0 and (
             (top.get("score") or 0) > (base.get("score") or 0)
             or int(top.get("ab_wins") or 0) > 0
             or craft_gain
+            or part_gain
         )
     )
     if beats_base and top is not None:
         result["promoted"] = True
         result["winner"] = top["name"]
+        result["part_ledger"] = top.get("part_ledger") or base_ledger
     elif ranked:
         result["winner"] = "base"
+        result["part_ledger"] = base_ledger
         result["note"] = "no variant scored better than the shipped pack"
     if decider_model is None:
         d_models = prov.text_models("decider", providers_path=providers_path)
@@ -777,7 +853,11 @@ def _base_record(name: str, rc: int, verdict: dict) -> dict:
 
 def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
              result: dict, verbose: bool, judge_timeout: int,
-             lock: threading.Lock | None = None) -> None:
+             lock: threading.Lock | None = None,
+             part_names: list[str] | None = None,
+             base_ledger: dict | None = None,
+             focus_parts: list[str] | None = None,
+             lock_threshold: float = part_climb.DEFAULT_LOCK_THRESHOLD) -> None:
     out = variant.recipe_dir / "out"
     rc, verdict, secs = run_gate(variant.recipe_dir, out, out / "verdict.json")
     if rc != 0:
@@ -813,8 +893,11 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
         base_sc = (base_rec or {}).get("score") or 0
         cand_craft = None
         cand_defects: list[dict] = []
-        if base_has_craft and imgs and (variant.origin == "llm" or (passed is not None and passed >= base_sc)):
-            crit = prov.critique_with(provider, manifest, imgs, timeout=min(judge_timeout, 60))
+        if (base_has_craft or part_names) and imgs and (variant.origin == "llm" or (passed is not None and passed >= base_sc)):
+            crit = prov.critique_with(
+                provider, manifest, imgs, timeout=min(judge_timeout, 60),
+                part_names=part_names,
+            )
             if crit.get("image"):
                 spend_delta += 1
             cand_craft = crit.get("craftsmanship_score")
@@ -822,6 +905,16 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
             rec["visual_defects"] = cand_defects
             rec["aesthetic_score"] = crit.get("aesthetic_score")
             rec["craftsmanship_score"] = cand_craft
+            rec["part_scores"] = crit.get("part_scores") or {}
+            if part_names or base_ledger:
+                cand_ledger = part_climb.update_ledger(
+                    base_ledger, part_names or [], crit, verdict,
+                    lock_threshold=lock_threshold,
+                )
+                rec["part_ledger"] = cand_ledger
+                rec["part_progress"] = part_climb.evaluate_part_progress(
+                    base_ledger, cand_ledger, focus_parts or [],
+                )
         rec["quality_score"] = quality_score(
             verdict, passed, total,
             craftsmanship_score=cand_craft, defects=cand_defects,
@@ -912,7 +1005,9 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                   mesh_text_override: str | None = None,
                   defects: list[dict] | None = None,
                   verbose: bool = True, workers: int = 1,
-                  skill_lessons: str = "") -> list[sweep.Variant]:
+                  skill_lessons: str = "",
+                  part_directive: str = "",
+                  locked_parts: list[str] | None = None) -> list[sweep.Variant]:
     models = prov.text_models("text", index=max(0, round_no - 1), providers_path=providers_path)
     if not models:
         return []
@@ -936,10 +1031,12 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
             script, why = proposer(
                 mesh_text, base_text, manifest, failures, model,
                 defects=defects, notes=notes, skill_lessons=skill_lessons,
+                part_directive=part_directive,
             )
             return i, model.model, "mesh", script, why
         script, why = rw.propose(base_text, manifest, failures, model,
-                                 defects=defects, notes=notes, skill_lessons=skill_lessons)
+                                 defects=defects, notes=notes, skill_lessons=skill_lessons,
+                                 part_directive=part_directive)
         return i, model.model, "bd", script, why
 
     pool_size = min(max(1, int(workers)), n_tries)
@@ -957,15 +1054,30 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         if name in skip:
             continue
         if kind == "mesh":
+            changes = [f"mesh rewrite by {model_id}"]
+            if locked_parts and mesh_text:
+                enforce_kind = "blueprint" if is_blueprint else "python"
+                script, restored = part_climb.enforce_locked_parts(
+                    mesh_text, script, locked_parts, kind=enforce_kind,
+                )
+                if restored:
+                    changes.append(f"preserved locked parts: {', '.join(restored)}")
             out += sweep.build_variants(
                 rdir, workdir / "variants", max_variants=1, include_axes=False,
                 base_text_override=base_text,
-                mesh_rewrites=[(name, script, [f"mesh rewrite by {model_id}"])], skip=set())
+                mesh_rewrites=[(name, script, changes)], skip=set())
         else:
+            changes = [f"rewrite by {model_id}"]
+            if locked_parts and base_text:
+                script, restored = part_climb.enforce_locked_parts(
+                    base_text, script, locked_parts, kind="bd",
+                )
+                if restored:
+                    changes.append(f"preserved locked parts: {', '.join(restored)}")
             out += sweep.build_variants(
                 rdir, workdir / "variants", max_variants=1, include_axes=False,
                 mesh_text_override=mesh_text,
-                rewrites=[(name, script, [f"rewrite by {model_id}"])], skip=set())
+                rewrites=[(name, script, changes)], skip=set())
     return out
 
 
@@ -973,7 +1085,11 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                 rejected: sweep.Variant, skip: set[str],
                 notes: list[str], providers_path: Path | None = None,
                 defects: list[dict] | None = None,
-                skill_lessons: str = "") -> sweep.Variant | None:
+                skill_lessons: str = "",
+                part_directive: str = "",
+                locked_parts: list[str] | None = None,
+                base_pack_text: str | None = None,
+                base_mesh_text: str | None = None) -> sweep.Variant | None:
     """Re-prompt the model with the engine's error about the script it just wrote."""
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
@@ -991,14 +1107,22 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
             code, why = proposer(
                 offending_mesh, pack_text, manifest, failures, model,
                 defects=defects, notes=notes, repair_error=rejected.detail,
-                skill_lessons=skill_lessons,
+                skill_lessons=skill_lessons, part_directive=part_directive,
             )
             if code is None:
                 continue
+            changes = [f"mesh repair of {rejected.name} by {model.model}"]
+            if locked_parts and base_mesh_text:
+                enforce_kind = "blueprint" if is_blueprint else "python"
+                code, restored = part_climb.enforce_locked_parts(
+                    base_mesh_text, code, locked_parts, kind=enforce_kind,
+                )
+                if restored:
+                    changes.append(f"preserved locked parts: {', '.join(restored)}")
             written = sweep.build_variants(
                 rdir, workdir / "variants", max_variants=1, include_axes=False,
                 base_text_override=pack_text,
-                mesh_rewrites=[(name, code, [f"mesh repair of {rejected.name} by {model.model}"])],
+                mesh_rewrites=[(name, code, changes)],
                 skip=set())
             if written:
                 return written[0]
@@ -1009,14 +1133,21 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
         model = models[i % len(models)]
         script, why = rw.propose(offending, manifest, failures, model,
                                  defects=defects, notes=notes, repair_error=rejected.detail,
-                                 skill_lessons=skill_lessons)
+                                 skill_lessons=skill_lessons, part_directive=part_directive)
         if script is None:
             continue
+        changes = [f"repair of {rejected.name} by {model.model}"]
+        if locked_parts and base_pack_text:
+            script, restored = part_climb.enforce_locked_parts(
+                base_pack_text, script, locked_parts, kind="bd",
+            )
+            if restored:
+                changes.append(f"preserved locked parts: {', '.join(restored)}")
         offending_mesh_opt = sweep.read_variant_mesh_script(rejected, manifest) or None
         written = sweep.build_variants(
             rdir, workdir / "variants", max_variants=1, include_axes=False,
             mesh_text_override=offending_mesh_opt,
-            rewrites=[(name, script, [f"repair of {rejected.name} by {model.model}"])],
+            rewrites=[(name, script, changes)],
             skip=set())
         if written:
             return written[0]
@@ -1074,6 +1205,12 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
             if (src_out / "renders").is_dir():
                 shutil.copytree(src_out / "renders", best / "renders", dirs_exist_ok=True)
         (best / "variant.name").write_text(winner + "\n", encoding="utf-8")
+        if result.get("part_ledger"):
+            part_climb.save_ledger(
+                best / part_climb.LEDGER_FILENAME,
+                result["part_ledger"],
+                lock_threshold=float(result.get("part_lock_threshold") or part_climb.DEFAULT_LOCK_THRESHOLD),
+            )
     return dest
 
 
@@ -1132,6 +1269,15 @@ def render_markdown(result: dict) -> str:
         defs = "; ".join(f"[{d.get('severity')}] {d.get('part')}: {d.get('issue')}"
                          for d in (base_v.get("visual_defects") or [])[:4]) or "clean"
         lines += [f"> visual scan (aesthetic={aes}/10): {defs}", ""]
+    ledger = result.get("part_ledger") or {}
+    if ledger:
+        l_names = part_climb.locked_part_names(ledger)
+        f_parts = part_climb.select_focus_parts(
+            ledger, lock_threshold=float(result.get("part_lock_threshold") or part_climb.DEFAULT_LOCK_THRESHOLD),
+        )
+        l_str = ", ".join(f"{n} ({ledger[n]['score']:.0f})" if ledger[n].get('score') is not None else n for n in l_names) or "none"
+        f_str = ", ".join(f"{p['name']} ({p['score']:.0f})" if p.get('score') is not None else p['name'] for p in f_parts) or "all locked"
+        lines += [f"> part hill-climb: locked=[{l_str}] | focus=[{f_str}]", ""]
     lines += ["Rejected variants carry their engine error in the table above and in "
               "`report.json`; every artifact was produced on a GitHub runner.", ""]
     return "\n".join(lines)

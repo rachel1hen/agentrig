@@ -347,6 +347,8 @@ def apply_promoted_recipes(
                 if (best_dir / cand).is_file() or (rdir / cand).is_file():
                     candidates.append(cand)
                     break
+        if (best_dir / "parts_state.json").is_file():
+            candidates.append("parts_state.json")
 
         recipe_changed = False
         for rel in candidates:

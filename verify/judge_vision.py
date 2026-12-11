@@ -382,9 +382,11 @@ def _extract_json_obj(text: str) -> dict:
 def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: str,
                           model: str = DEFAULT_MODEL, endpoint: str = ENDPOINT,
                           extra_body: dict | None = None,
-                          timeout: int = TIMEOUT_S) -> dict:
-    """Open-ended multi-view VLM defect inspection for floating props, reversed facing, or clipping."""
-    empty = {"defects": [], "aesthetic_score": None, "craftsmanship_score": None, "summary": "", "image": None}
+                          timeout: int = TIMEOUT_S,
+                          part_names: list[str] | None = None) -> dict:
+    """Open-ended multi-view VLM defect + per-part craftsmanship inspection (zero hardcoded parts)."""
+    empty = {"defects": [], "aesthetic_score": None, "craftsmanship_score": None,
+             "part_scores": {}, "summary": "", "image": None}
     if not image_paths:
         return empty
     # Prefer full 8-view beauty contact sheet or three_quarter hero view so attachments/facing show clearly.
@@ -403,14 +405,23 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         "2. Backwards, inside-out, or misaligned facing features (front emblems/surfaces/panels oriented inward or hidden behind limbs/mounts)\n"
         "3. Flat/primitive silhouette, missing secondary & tertiary surface details, weak PBR material/color contrast, interpenetrating/clipping parts, or contacts floating off the ground plane (`Z = 0`)\n"
         "Score overall craftsmanship on a 0-100 scale (0-55 broken/blocky, 56-75 basic, 76-88 solid game-ready, 89-95 studio layered silhouette/PBR, 96-99 near-flawless minute detail and clean seams).\n"
-        'Respond with JSON: {"defects": [{"part": "...", "severity": "major"|"minor", '
-        '"issue": "...", "fix_hint": "..."}], "aesthetic_score": <1-10 int>, "craftsmanship_score": <0-100 int>, "summary": "one sentence"}'
+        + (
+            "\nAlso score each discovered asset part individually (0-100) and state concisely what is missing "
+            "for that part to reach 100 (leave missing empty if 98-100): "
+            + ", ".join(part_names[:18]) + "\n"
+            'Respond with JSON: {"defects": [{"part": "...", "severity": "major"|"minor", '
+            '"issue": "...", "fix_hint": "..."}], "aesthetic_score": <1-10 int>, "craftsmanship_score": <0-100 int>, '
+            '"part_scores": {"<part_name>": {"score": <0-100 int>, "missing": "..."}}, "summary": "one sentence"}'
+            if part_names else
+            'Respond with JSON: {"defects": [{"part": "...", "severity": "major"|"minor", '
+            '"issue": "...", "fix_hint": "..."}], "aesthetic_score": <1-10 int>, "craftsmanship_score": <0-100 int>, "summary": "one sentence"}'
+        )
     )
     try:
         raw = ask_image(
             target, q, api_key, model=model, want="json",
             timeout=timeout, endpoint=endpoint, extra_body=extra_body,
-            retries=1, max_tokens=550,
+            retries=1, max_tokens=900 if part_names else 550,
         )
     except JudgeError:
         return empty
@@ -443,10 +454,30 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         craft_val = None
     if craft_val is None and aes_val is not None:
         craft_val = min(98, aes_val * 10)
+    part_scores: dict[str, dict] = {}
+    raw_ps = data.get("part_scores")
+    if isinstance(raw_ps, dict):
+        for pname, pval in raw_ps.items():
+            key = str(pname or "").strip()
+            if not key:
+                continue
+            if isinstance(pval, dict):
+                try:
+                    sc = max(0, min(100, int(round(float(pval.get("score")))))) if pval.get("score") is not None else None
+                except (TypeError, ValueError):
+                    sc = None
+                if sc is not None:
+                    part_scores[key] = {"score": sc, "missing": str(pval.get("missing") or "").strip()[:200]}
+            else:
+                try:
+                    part_scores[key] = {"score": max(0, min(100, int(round(float(pval))))), "missing": ""}
+                except (TypeError, ValueError):
+                    pass
     return {
         "defects": defects,
         "aesthetic_score": aes_val,
         "craftsmanship_score": craft_val,
+        "part_scores": part_scores,
         "summary": str(data.get("summary") or "").strip()[:240],
         "image": target.name,
     }

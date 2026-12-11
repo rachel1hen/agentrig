@@ -1824,6 +1824,182 @@ def test_hillclimb_scoring_healthy_rotation_and_matrix_discovery(tmp: Path) -> N
     print("PASS test_hillclimb_scoring_healthy_rotation_and_matrix_discovery")
 
 
+
+def test_generic_part_by_part_hillclimb_and_locking(tmp: Path) -> None:
+    import yaml
+    import part_climb
+    import rewrite as rw
+    import sync_readme_assets
+
+    # 1. Zero-hardcoding dynamic discovery across blueprint, Python mesh.py, and .bd
+    mech_bp = yaml.safe_dump({
+        "name": "scout_mech",
+        "parts": [
+            {"name": "plasma_cannon", "primitive": "cylinder", "radius": 0.08},
+            {"name": "thruster_pack", "primitive": "box", "size": [0.3, 0.4, 0.2]},
+            {"name": "visor_array", "primitive": "sphere", "radius": 0.12},
+        ],
+    }, sort_keys=False)
+    bp_parts = part_climb.discover_parts(mesh_text=mech_bp, is_blueprint=True)
+    assert bp_parts == ["plasma_cannon", "thruster_pack", "visor_array"], bp_parts
+
+    py_mesh = """
+def build_reactor_core():
+    return {"rings": 8}
+
+def build_hydraulic_claw():
+    return {"prongs": 2}
+"""
+    py_parts = part_climb.discover_parts(mesh_text=py_mesh, is_blueprint=False)
+    assert "reactor_core" in py_parts and "hydraulic_claw" in py_parts, py_parts
+
+    bd_src = """
+part_turret(size=0.4)
+equip("antenna_mast", bone="head")
+"""
+    bd_parts = part_climb.discover_parts(pack_text=bd_src)
+    assert "turret" in bd_parts and "antenna_mast" in bd_parts, bd_parts
+
+    # 2. Ledger scoring, automatic locking at >=98 with 0 major defects, and focus selection
+    crit1 = {
+        "craftsmanship_score": 96.0,
+        "defects": [],
+        "part_scores": {
+            "visor_array": {"score": 99, "missing": "none"},
+            "thruster_pack": {"score": 98.5, "missing": "none"},
+            "plasma_cannon": {"score": 94, "missing": "add cooling fins and recessed barrel glow"},
+        },
+    }
+    ledger1 = part_climb.update_ledger({}, bp_parts, crit1, verdict={}, lock_threshold=98.0)
+    locked = part_climb.locked_part_names(ledger1)
+    assert set(locked) == {"visor_array", "thruster_pack"}, locked
+    assert not ledger1["plasma_cannon"]["locked"], ledger1["plasma_cannon"]
+    focus = part_climb.select_focus_parts(ledger1, lock_threshold=98.0)
+    assert [f["name"] for f in focus] == ["plasma_cannon"], focus
+    directive = part_climb.format_part_directive(ledger1, lock_threshold=98.0)
+    assert "visor_array" in directive and "plasma_cannon" in directive
+    assert "cooling fins" in directive
+
+    # Persistence round-trip
+    ledger_path = tmp / "parts_state.json"
+    part_climb.save_ledger(ledger_path, ledger1, lock_threshold=98.0)
+    reloaded = part_climb.load_ledger(ledger_path)
+    assert reloaded["visor_array"]["locked"] is True and reloaded["plasma_cannon"]["score"] == 94.0
+
+    # 3. Mechanical hard lock enforcement: blueprint, Python AST, and .bd
+    mutated_bp = yaml.safe_dump({
+        "name": "scout_mech",
+        "parts": [
+            {"name": "plasma_cannon", "primitive": "cylinder", "radius": 0.11, "fins": 6},
+            {"name": "visor_array", "primitive": "sphere", "radius": 0.99},
+            # thruster_pack deleted by careless LLM
+        ],
+    }, sort_keys=False)
+    enforced_bp, restored_bp = part_climb.enforce_locked_parts(
+        mech_bp, mutated_bp, locked, kind="blueprint",
+    )
+    assert set(restored_bp) == {"visor_array", "thruster_pack"}, restored_bp
+    parsed_bp = yaml.safe_load(enforced_bp)
+    by_name = {item["name"]: item for item in parsed_bp["parts"]}
+    assert by_name["visor_array"]["radius"] == 0.12
+    assert by_name["thruster_pack"]["size"] == [0.3, 0.4, 0.2]
+    assert by_name["plasma_cannon"]["fins"] == 6  # unlocked edit preserved!
+
+    mutated_py = """
+def build_reactor_core():
+    return {"rings": 1, "broken": True}
+
+def build_hydraulic_claw():
+    return {"prongs": 4, "beveled": True}
+"""
+    enforced_py, restored_py = part_climb.enforce_locked_parts(
+        py_mesh, mutated_py, ["reactor_core"], kind="python",
+    )
+    assert restored_py == ["reactor_core"], restored_py
+    assert '"rings": 8' in enforced_py
+    assert '"prongs": 4' in enforced_py
+
+    mutated_bd = """
+part_turret(size=9.9)
+equip("antenna_mast", bone="head", height=2.5)
+"""
+    enforced_bd, restored_bd = part_climb.enforce_locked_parts(
+        bd_src, mutated_bd, ["turret"], kind="bd",
+    )
+    assert restored_bd == ["turret"], restored_bd
+    assert "part_turret(size=0.4)" in enforced_bd
+    assert "height=2.5" in enforced_bd
+
+    # 4. Progress evaluation: focus gain vs locked regression
+    crit_better = {
+        "craftsmanship_score": 97.5,
+        "defects": [],
+        "part_scores": {
+            "visor_array": {"score": 99, "missing": "none"},
+            "thruster_pack": {"score": 98.5, "missing": "none"},
+            "plasma_cannon": {"score": 97.5, "missing": "subtle seam bevel"},
+        },
+    }
+    ledger_better = part_climb.update_ledger(ledger1, bp_parts, crit_better, verdict={}, lock_threshold=98.0)
+    prog_ok = part_climb.evaluate_part_progress(ledger1, ledger_better, ["plasma_cannon"])
+    assert prog_ok["locked_regressed"] == [], prog_ok
+    assert prog_ok["focus_delta"] >= 3.0, prog_ok
+
+    crit_regressed = {
+        "craftsmanship_score": 95.0,
+        "defects": [{"part": "visor_array", "severity": "major", "issue": "clipped"}],
+        "part_scores": {
+            "visor_array": {"score": 90, "missing": "fix clipping"},
+            "thruster_pack": {"score": 98.5, "missing": "none"},
+            "plasma_cannon": {"score": 98, "missing": "none"},
+        },
+    }
+    ledger_reg = part_climb.update_ledger(ledger1, bp_parts, crit_regressed, verdict={}, lock_threshold=98.0)
+    assert ledger_reg["visor_array"]["locked"] is False  # major defect unlocks it
+    prog_bad = part_climb.evaluate_part_progress(ledger1, ledger_reg, ["plasma_cannon"])
+    assert "visor_array" in prog_bad["locked_regressed"], prog_bad
+
+    # 5. Rewriter prompts include part_directive & publish/sync persist parts_state.json
+    dummy_manifest = {"id": "mech/v1", "script": "pack.bd", "judge_questions": []}
+    for prompt_txt in (
+        rw.build_prompt(bd_src, dummy_manifest, [], part_directive=directive),
+        rw.build_mesh_prompt(py_mesh, bd_src, dummy_manifest, [], part_directive=directive),
+        rw.build_blueprint_prompt(mech_bp, bd_src, dummy_manifest, [], part_directive=directive),
+    ):
+        assert "PART-BY-PART HILL-CLIMBING" in prompt_txt and "plasma_cannon" in prompt_txt
+
+    work = tmp / "part_pub_work"
+    vdir = work / "variants" / "cand1"
+    vdir.mkdir(parents=True, exist_ok=True)
+    (vdir / "pack.bd").write_text(bd_src, encoding="utf-8")
+    (vdir / "out").mkdir(parents=True, exist_ok=True)
+    (vdir / "out" / "mech.glb").write_bytes(b"glTF\x02\x00\x00\x00")
+    improve_out = tmp / "part_improve_out"
+    pub_dest = improve_out / "mech_v1"
+    run_improve.publish(
+        {
+            "recipe": "mech/v1",
+            "winner": "cand1",
+            "promoted": True,
+            "variants": [{"name": "cand1", "origin": "llm", "score": 5, "total": 5, "quality_score": 97.5}],
+            "judge": {},
+            "part_ledger": ledger_better,
+            "part_lock_threshold": 98.0,
+        },
+        pub_dest,
+        work,
+    )
+    assert (pub_dest / "best" / "parts_state.json").exists()
+    fake_repo = tmp / "fake_repo_parts"
+    (fake_repo / "recipes" / "mech" / "v1").mkdir(parents=True, exist_ok=True)
+    (fake_repo / "recipes" / "mech" / "v1" / "manifest.yml").write_text("id: mech/v1\nscript: pack.bd\n", encoding="utf-8")
+    (fake_repo / "recipes" / "mech" / "v1" / "pack.bd").write_text("old\n", encoding="utf-8")
+    applied = sync_readme_assets.apply_promoted_recipes(improve_out, repo_root=fake_repo)
+    assert applied == ["mech/v1"], applied
+    assert (fake_repo / "recipes" / "mech" / "v1" / "parts_state.json").exists()
+    print("PASS generic part-by-part hill-climbing and automatic part locking")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -1883,6 +2059,8 @@ def main() -> int:
              test_agentrig_kit_blueprint_pipeline_and_critic, (tmp,)),
             ("hillclimb scoring, healthy rotation, and matrix discovery",
              test_hillclimb_scoring_healthy_rotation_and_matrix_discovery, (tmp,)),
+            ("generic part-by-part hill-climbing and automatic part locking",
+             test_generic_part_by_part_hillclimb_and_locking, (tmp,)),
         ]:
             try:
                 fn(*args)

@@ -217,7 +217,8 @@ def judge_feedback(failures: list[dict], defects: list[dict] | None = None) -> s
 def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
                  *, defects: list[dict] | None = None,
                  repair_error: str | None = None, notes: list[str] | None = None,
-                 skill_lessons: str = "") -> str:
+                 skill_lessons: str = "",
+                 part_directive: str = "") -> str:
     required = required_tokens(manifest, pack_text)
     parts = [
         "Current pack script:",
@@ -229,6 +230,8 @@ def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
         "Visual judge & attachment feedback:",
         judge_feedback(failures, defects=defects),
     ]
+    if part_directive:
+        parts += ["", part_directive]
     if required:
         parts.append("Required operators you MUST keep verbatim: " + ", ".join(required))
     if notes:
@@ -248,7 +251,8 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
             *, defects: list[dict] | None = None,
             notes: list[str] | None = None,
             repair_error: str | None = None,
-            skill_lessons: str = "") -> tuple[str | None, str]:
+            skill_lessons: str = "",
+            part_directive: str = "") -> tuple[str | None, str]:
     """One rewrite. Returns (script_or_None, why).
 
     The caller owns retries: it knows the engine's error, which is the only
@@ -261,7 +265,8 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
             {"role": "system", "content": DEFAULT_SYSTEM},
             {"role": "user", "content": build_prompt(
                 pack_text, manifest, failures, defects=defects,
-                repair_error=repair_error, notes=notes, skill_lessons=skill_lessons)},
+                repair_error=repair_error, notes=notes, skill_lessons=skill_lessons,
+                part_directive=part_directive)},
         ], max_tokens=8192)
     except ProviderError as e:
         return None, f"model unreachable: {e}"
@@ -305,7 +310,8 @@ def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
                       failures: list[dict], *, defects: list[dict] | None = None,
                       notes: list[str] | None = None,
                       repair_error: str | None = None,
-                      skill_lessons: str = "") -> str:
+                      skill_lessons: str = "",
+                      part_directive: str = "") -> str:
     parts = [
         f"Recipe: {manifest.get('id')} (`mesh_script`: {manifest.get('mesh_script')}).",
         "Current mesh.py:",
@@ -321,6 +327,8 @@ def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
         "Visual judge & attachment feedback:",
         judge_feedback(failures, defects=defects),
     ]
+    if part_directive:
+        parts += ["", part_directive]
     if notes:
         parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
     if repair_error:
@@ -336,7 +344,8 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
                  model: TextModel, *, defects: list[dict] | None = None,
                  notes: list[str] | None = None,
                  repair_error: str | None = None,
-                 skill_lessons: str = "") -> tuple[str | None, str]:
+                 skill_lessons: str = "",
+                 part_directive: str = "") -> tuple[str | None, str]:
     """Propose one Python mesh.py improvement; validates syntax and required entry points."""
     try:
         reply = model.complete([
@@ -344,7 +353,7 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
             {"role": "user", "content": build_mesh_prompt(
                 mesh_text, pack_text, manifest, failures,
                 defects=defects, notes=notes, repair_error=repair_error,
-                skill_lessons=skill_lessons)},
+                skill_lessons=skill_lessons, part_directive=part_directive)},
         ], max_tokens=8192)
     except ProviderError as e:
         return None, f"model unreachable: {e}"
@@ -417,7 +426,8 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
                            failures: list[dict], *, defects: list[dict] | None = None,
                            notes: list[str] | None = None,
                            repair_error: str | None = None,
-                           skill_lessons: str = "") -> str:
+                           skill_lessons: str = "",
+                           part_directive: str = "") -> str:
     parts = [
         f"Recipe: {manifest.get('id')} (`agentrig-kit` blueprint).",
         "Compact blueprint schema reference:",
@@ -436,6 +446,8 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
         "Visual judge & geometric critic feedback:",
         judge_feedback(failures, defects=defects),
     ]
+    if part_directive:
+        parts += ["", part_directive]
     if notes:
         parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
     if repair_error:
@@ -450,7 +462,8 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
                       model: TextModel, *, defects: list[dict] | None = None,
                       notes: list[str] | None = None,
                       repair_error: str | None = None,
-                      skill_lessons: str = "") -> tuple[str | None, str]:
+                      skill_lessons: str = "",
+                      part_directive: str = "") -> tuple[str | None, str]:
     """Propose one `agentrig-kit` YAML/JSON blueprint improvement; validates schema strictly."""
     try:
         reply = model.complete([
@@ -458,7 +471,7 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
             {"role": "user", "content": build_blueprint_prompt(
                 blueprint_text, pack_text, manifest, failures,
                 defects=defects, notes=notes, repair_error=repair_error,
-                skill_lessons=skill_lessons)},
+                skill_lessons=skill_lessons, part_directive=part_directive)},
         ], max_tokens=8192)
     except ProviderError as e:
         return None, f"model unreachable: {e}"
