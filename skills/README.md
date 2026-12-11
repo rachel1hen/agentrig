@@ -1,27 +1,27 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 3
-- **Last stage:** promote
+- **Run:** 4
+- **Last stage:** packs
 - **Benchmark attempts:** 0 (best score: 0/100)
 
 ## Proven Recipe Winners
 - `biped/v2`: `base` (score `None`)
-- `biped/v4`: `base` (score `None`)
-- `quadruped/v2`: `base` (score `None`)
+- `biped/v4`: `greatsword_scale-0.85` (score `7`)
+- `quadruped/v2`: `base` (score `6`)
 
 ## Proven Sweep Axes
-- (none yet)
+- `greatsword_scale=0.85`
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **3** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **4** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `biped` | skinned | 8 | 34.6/100 | 0/24 | `biped/v2`, `biped/v4` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `quadruped` | rigid | 5 | 34.6/100 | 0/24 | `quadruped/v2` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v2`, `biped/v4` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `quadruped` | rigid | 5 | 86.0/100 | 0/24 | `quadruped/v2` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
@@ -50,7 +50,6 @@
   - Mesh 'crupper' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
 
 ### Latest Distilled Field Lessons
-- [biped/v2 chest] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
 - [biped/v2 socket] SOCKET_weapon_R on forearm_R has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. 
 - [biped/v2 socket] SOCKET_shield_L on forearm_L has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. 
 - [biped/v2 socket] PROP_greatsword on forearm_R has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. 
@@ -60,3 +59,4 @@
 - [quadruped/v2 pelvis] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
 - [quadruped/v2 spine] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
 - [quadruped/v2 chest] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
+- [biped/v4] promoted greatsword_scale-0.85 (quality 94.62): greatsword_scale=0.85

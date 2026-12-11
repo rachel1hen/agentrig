@@ -1,4 +1,5 @@
-axes_proven: []
+axes_proven:
+- greatsword_scale=0.85
 castle:
   attempts: 0
   best_score: 0
@@ -32,6 +33,7 @@ lessons:
   in blueprint/mesh script.'
 - '[quadruped/v2 chest] missing for 100/100: Run agentrig-kit graft or generate UVs
   in blueprint/mesh script.'
+- '[biped/v4] promoted greatsword_scale-0.85 (quality 94.62): greatsword_scale=0.85'
 part_craft_rules:
   general_geometry:
   - Mesh 'cloth_mane' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
@@ -97,16 +99,16 @@ recipes:
     score: null
     winner: base
   biped/v4:
-    score: null
-    winner: base
+    score: 7
+    winner: greatsword_scale-0.85
   quadruped/v2:
-    score: null
+    score: 6
     winner: base
-run: 3
+run: 4
 skeleton_archetypes:
   biped:
-    best_quality: 34.62
-    best_score: null
+    best_quality: 94.62
+    best_score: 7/7
     clips_count: 8
     locked_parts: 0
     rig_mode: skinned
@@ -118,8 +120,8 @@ skeleton_archetypes:
     - biped/v2
     - biped/v4
   quadruped:
-    best_quality: 34.62
-    best_score: null
+    best_quality: 86.05
+    best_score: 6/7
     clips_count: 5
     locked_parts: 0
     rig_mode: rigid
@@ -129,5 +131,5 @@ skeleton_archetypes:
     total_parts: 24
     verified_recipes:
     - quadruped/v2
-stage: promote
+stage: packs
 version: 2
