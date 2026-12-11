@@ -80,6 +80,10 @@ Read `recipes/registry.yml` and [MESHKIT.md](MESHKIT.md) before writing geometry
    - **Secondary:** overlapped waist faulds, belt, gorget collar ring, layered pauldron lames, tabard front/back panels, horsehair plume.
    - **Tertiary:** helmet brow band, nasal strip, cuirass center keel ridge, chest cross emblem, couter & poleyn knee cops, shield rim & boss.
    - Combine sculpted body armor in `hero_body` (`bind_skin`) with live XPBD cloth (`cloth_cape`, `cloth_hair`) and `socket()` / `equip()` props.
+5. **Follow strict socket & facing conventions (never eyeball):**
+   - **Limb sockets (`+Z_local`):** BoneDry aligns each `bone(head, tail)` `+Z_local` from `head -> tail`. Always mount hand weapons/tools at **`at=(0, 0, +bone_len)`** (e.g. `at=(0.0, 0.0, 0.265)` on `forearm_R`) so the grip sits inside the gauntlet — never negative `at.z`, which places props inside the elbow/chest.
+   - **Shield & outward-facing plate normals:** `meshkit.extrude_poly` extrudes `+Z_local` forward; `rot=(90, 0, rz)` orients `+Z_local` along `(+sin(rz), -cos(rz), 0)`. Mount left-arm shields at `rz ~ 130°..150°` (`+X, +Y` outward-forward) with the boss in front and `gauntlet_L` + grip bar behind.
+   - **Self-check multi-angle renders:** Visually inspect `three_quarter.png`, `opposite_three_quarter.png`, `pose_action.png`, and `beauty.contact.png` to verify zero floating weapons, outward-facing shields, grounded feet/hooves (`Z = 0`), and readable silhouettes before finishing.
 
 ---
 

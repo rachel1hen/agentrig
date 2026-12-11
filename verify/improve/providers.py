@@ -324,6 +324,19 @@ def judge_with(provider: Provider, manifest: dict, renders: list[Path],
     )
 
 
+def critique_with(provider: Provider, manifest: dict, renders: list[Path],
+                  timeout: int = judge_vision.TIMEOUT_S) -> dict:
+    """Run one open-ended multi-view visual defect critique through `provider`."""
+    try:
+        return judge_vision.critique_visual_defects(
+            manifest, renders, provider.api_key(),
+            model=resolve_judge_model(provider), endpoint=provider.endpoint,
+            extra_body=provider.extra_body, timeout=timeout,
+        )
+    except Exception:  # noqa: BLE001
+        return {"defects": [], "aesthetic_score": None, "summary": "", "image": None}
+
+
 # --------------------------------------------------------------------- text side
 
 

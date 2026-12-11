@@ -404,6 +404,31 @@ def validate(path: Path) -> tuple[list[str], dict]:
                 problems.append(str(e))
     summary["animation_names"] = anim_names
 
+    # --- deterministic socket attachment sanity --------------------------
+    parent_by_child = {
+        c: nodes[pi].get("name") or f"node_{pi}"
+        for pi, pn in enumerate(nodes)
+        for c in pn.get("children", [])
+        if isinstance(c, int)
+    }
+    limb_tokens = ("forearm", "hand", "wrist", "arm_", "shin", "foot")
+    socket_warnings: list[str] = []
+    for ni, node in enumerate(nodes):
+        nname = str(node.get("name") or "")
+        if not nname.startswith(("SOCKET_", "PROP_")):
+            continue
+        pname = str(parent_by_child.get(ni, ""))
+        if not any(tok in pname.lower() for tok in limb_tokens):
+            continue
+        trans = node.get("translation")
+        if isinstance(trans, list) and len(trans) >= 2 and float(trans[1]) < -0.02:
+            socket_warnings.append(
+                f"{nname} on {pname} has negative limb-axis offset y={float(trans[1]):.3f}m "
+                "(extends backward toward torso instead of positive wrist/tail; use positive socket at.z)"
+            )
+    if socket_warnings:
+        summary["socket_warnings"] = socket_warnings
+
     return problems, summary
 
 

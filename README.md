@@ -380,6 +380,14 @@ that the loop is expected to chew on.
   <img src="docs/assets/quadruped_v2_horse.png" alt="quadruped/v2 horse — weakest of the six packs, a standing target for the improve loop" width="45%" />
 </p>
 
+<!-- AGENTRIG_SHOWCASE:START -->
+| Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
+|---|---|---|---|---|---|
+| `biped/v2` | `base` | shipped (`base`) | 7/7 | 95.0 | n/a |
+| `quadruped/v2` | `base` | shipped (`base`) | 6/7 | 86.4 | n/a |
+| `biped/v4` | `base` | shipped (`base`) | 7/7 | 95.0 | n/a |
+<!-- AGENTRIG_SHOWCASE:END -->
+
 The skinned, animated models themselves ship with the run too
 (`agentrig-pack-assets`), and the current best of each is committed under
 [`docs/assets/models/`](docs/assets/models/) — skinned GLBs with 5 clips and

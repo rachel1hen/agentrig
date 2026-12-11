@@ -199,3 +199,18 @@ constraints:
       even when `state_machine(..., transitions=[])` has zero transitions,
       leaving `SMTrans_0` undeclared in `.godot.tscn`. Omit `state_machine()` on
       single-clip rigs (or supply at least one transition).
+  - bone_local_z_runs_head_to_tail: >-
+      add_bone_world(head, tail) aligns the bone's local +Z axis along (tail - head)
+      with bone_tail_local = (0, 0, len). Sockets attached to limb bones (forearm_R,
+      forearm_L, hand, wrist) MUST use positive `at=(0, 0, +len)` (~+0.25..+0.27 on
+      biped forearms) so swords/tools sit in the hand; negative `at.z` places the prop
+      backward inside the shoulder/torso.
+  - extrude_poly_facing_contract: >-
+      verify/meshkit extrude_poly extrudes its front face along +Z_local. Under
+      rot=(90, 0, rz), +Y_poly stays +Z_world up and the front +Z_local normal points
+      along (+sin(rz), -cos(rz), 0). Left-arm shields must point outward-forward
+      (rz ~ 130..150 -> +X,+Y) with shield_boss on +Z_local front and gauntlet_L behind.
+  - mesh_script_variants_must_find_verify: >-
+      Any Python mesh_script copied into a sweep variant dir resolves the repo root
+      via `next(p for p in (*Path(__file__).resolve().parents, Path.cwd(), *Path.cwd().parents)
+      if (p / "verify" / "meshkit").exists())` instead of a fixed `.parents[N]` index.

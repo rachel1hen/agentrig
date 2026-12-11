@@ -1092,6 +1092,258 @@ def test_secondary_vlm_and_decision_arbiter(tmp: Path) -> None:
     print("  2nd VLM + decision arbiter: nano-omni selected cleanly, triage/arbitrate/explain verified")
 
 
+def test_socket_audit_critique_and_mesh_rewrite(tmp: Path) -> None:
+    """GLB socket audit, VLM defect critique, and mesh_script Python rewriter all integrate cleanly."""
+    import glb_validate
+    import judge_vision as jv
+    import sweep as sweep_mod
+
+    probs_v2, sum_v2 = glb_validate.validate(ROOT / "docs" / "assets" / "models" / "biped_v2.glb")
+    assert not probs_v2 and sum_v2.get("socket_warnings"), f"expected socket_warnings on biped_v2: {sum_v2}"
+    probs_v4, sum_v4 = glb_validate.validate(ROOT / "docs" / "assets" / "models" / "biped_v4.glb")
+    assert not probs_v4 and not sum_v4.get("socket_warnings"), f"unexpected socket_warnings on biped_v4: {sum_v4}"
+
+    clean_q = run_improve.quality_score({"status": "PASS", "glb": {"meshes": 40, "anim_channel_count": 220, "prim_vertex_counts": [3000]}}, 7, 7)
+    warn_q = run_improve.quality_score({"status": "PASS", "glb": {"meshes": 40, "anim_channel_count": 220, "prim_vertex_counts": [3000], "socket_warnings": ["bad socket"]}}, 7, 7)
+    assert clean_q == 95.0 and warn_q == 90.0, (clean_q, warn_q)
+
+    class CritiqueAndMeshServer(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):  # noqa: N802
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            txt = json.dumps(req).lower()
+            if "critique the 3d quality" in txt:
+                ans = json.dumps({
+                    "defects": [{"part": "heater_shield", "severity": "major",
+                                 "issue": "shield faces inward toward torso",
+                                 "fix_hint": "rotate shield rz=142 so boss faces outward"}],
+                    "aesthetic_score": 7,
+                    "summary": "shield rotated backward",
+                })
+            else:
+                ans = (
+                    "```python\n"
+                    "from pathlib import Path\n"
+                    "# improved shield facing\n"
+                    "def write_glb(a, b): pass\n"
+                    "def build_knight(out):\n"
+                    "    rot = (90.0, 0.0, 142.0)\n"
+                    "    write_glb(rot, out)\n"
+                    "def main():\n"
+                    "    build_knight(Path('out.glb'))\n"
+                    + "\n".join(f"# line {k}" for k in range(15))
+                    + "\n```"
+                )
+            body = json.dumps({"choices": [{"message": {"role": "assistant", "content": ans}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv, port = _serve(CritiqueAndMeshServer)
+    try:
+        img = tmp / "beauty.contact.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+        crit = jv.critique_visual_defects(
+            {"id": "biped/v4"}, [img], "k", model="m",
+            endpoint=f"http://127.0.0.1:{port}/v1/chat/completions",
+        )
+        assert crit["aesthetic_score"] == 7 and len(crit["defects"]) == 1, crit
+        assert crit["defects"][0]["part"] == "heater_shield", crit
+
+        p = providers_mod.Provider(id="crit", kind="openai", base_url=f"http://127.0.0.1:{port}/v1", model="m")
+        tm = providers_mod.TextModel(p, "m")
+        manifest = {"id": "biped/v4", "rig": "skeleton_bind_skin", "script": "biped_pack.bd", "mesh_script": "mesh.py"}
+        mesh_src = (ROOT / "recipes" / "biped" / "v4" / "mesh.py").read_text(encoding="utf-8")
+        pack_src = (ROOT / "recipes" / "biped" / "v4" / "biped_pack.bd").read_text(encoding="utf-8")
+        code, why = rewrite_mod.propose_mesh(mesh_src, pack_src, manifest, [], tm, defects=crit["defects"])
+        assert code is not None and "142.0" in code, (code, why)
+
+        vs = sweep_mod.build_variants(
+            ROOT / "recipes" / "biped" / "v4", tmp / "mesh_vars",
+            max_variants=1, include_axes=False,
+            mesh_rewrites=[("llm_mesh_0", code, ["mesh fix"])],
+        )
+        assert len(vs) == 1 and vs[0].mesh_script == "mesh.py", vs
+        assert "142.0" in sweep_mod.read_variant_mesh_script(vs[0], manifest)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    print("  socket audit + visual defect scan + mesh.py rewrite: verified end-to-end")
+
+
+def test_sync_readme_assets_promotes_winner(tmp: Path) -> None:
+    """sync_readme_assets selects promoted winners cleanly and updates docs/README only when promoted."""
+    import yaml
+    import sync_readme_assets as sra
+
+    imp = tmp / "improve_out"
+    pdir = tmp / "pack_assets"
+    fake_repo = tmp / "fake_repo"
+    (fake_repo / "docs" / "assets" / "models").mkdir(parents=True, exist_ok=True)
+    (fake_repo / "README.md").write_text(
+        "# Demo\n<!-- AGENTRIG_SHOWCASE:START -->\nold\n<!-- AGENTRIG_SHOWCASE:END -->\n",
+        encoding="utf-8",
+    )
+
+    # biped/v4 is promoted; biped/v2 is unpromoted base
+    b4 = imp / "biped_v4"
+    (b4 / "best" / "renders" / "shots").mkdir(parents=True, exist_ok=True)
+    (b4 / "best" / "biped.glb").write_bytes(b"PROMOTED_GLB_V4")
+    (b4 / "best" / "biped.contact.png").write_bytes(b"PROMOTED_TURNAROUND")
+    (b4 / "best" / "renders" / "shots" / "three_quarter.png").write_bytes(b"PROMOTED_HERO")
+    (b4 / "report.json").write_text(json.dumps({
+        "promoted": True, "winner": "llm_mesh_0",
+        "variants": [{"name": "llm_mesh_0", "score": 7, "total": 7, "quality_score": 100.0, "aesthetic_score": 9}],
+    }), encoding="utf-8")
+
+    b2 = imp / "biped_v2"
+    (b2 / "best").mkdir(parents=True, exist_ok=True)
+    (b2 / "best" / "biped.glb").write_bytes(b"BASE_GLB_V2")
+    (b2 / "report.json").write_text(json.dumps({
+        "promoted": False, "winner": "base",
+        "variants": [{"name": "base", "score": 7, "total": 7, "quality_score": 95.0}],
+    }), encoding="utf-8")
+
+    rows = sra.collect_showcase(imp, pdir, recipes=("biped/v2", "biped/v4"), render_missing=False)
+    assert rows[0]["source"] == "shipped" and not rows[0]["promoted"], rows[0]
+    assert rows[1]["source"] == "promoted" and rows[1]["winner"] == "llm_mesh_0" and rows[1]["quality_score"] == "100.0", rows[1]
+
+    changed = sra.apply_docs(rows, pdir, repo_root=fake_repo, only_promoted=True)
+    assert changed is True
+    assert (fake_repo / "docs" / "assets" / "models" / "biped_v4.glb").read_bytes() == b"PROMOTED_GLB_V4"
+    assert (fake_repo / "docs" / "assets" / "biped_v4_knight.png").read_bytes() == b"PROMOTED_HERO"
+    assert not (fake_repo / "docs" / "assets" / "models" / "biped_v2.glb").exists()
+    readme_txt = (fake_repo / "README.md").read_text(encoding="utf-8")
+    assert "`llm_mesh_0`" in readme_txt and "**promoted**" in readme_txt and "100.0" in readme_txt, readme_txt
+
+    # Verify apply_promoted_recipes updates only promoted recipe source files (.bd / mesh.py).
+    for rid, bd_body, mesh_body in [("biped/v4", "OLD_BD_V4", "OLD_MESH_V4"), ("biped/v2", "OLD_BD_V2", None)]:
+        rdir = fake_repo / "recipes" / rid
+        rdir.mkdir(parents=True, exist_ok=True)
+        man = {"id": rid, "script": "pack.bd"}
+        if mesh_body is not None:
+            man["mesh_script"] = "mesh.py"
+            (rdir / "mesh.py").write_text(mesh_body, encoding="utf-8")
+        (rdir / "manifest.yml").write_text(yaml.safe_dump(man), encoding="utf-8")
+        (rdir / "pack.bd").write_text(bd_body, encoding="utf-8")
+    (b4 / "best" / "pack.bd").write_text("NEW_BD_V4", encoding="utf-8")
+    (b4 / "best" / "mesh.py").write_text("NEW_MESH_V4", encoding="utf-8")
+    (b2 / "best" / "pack.bd").write_text("SHOULD_NOT_COPY", encoding="utf-8")
+
+    promoted_rids = sra.apply_promoted_recipes(imp, recipes=("biped/v2", "biped/v4"), repo_root=fake_repo)
+    assert promoted_rids == ["biped/v4"], promoted_rids
+    assert (fake_repo / "recipes" / "biped" / "v4" / "pack.bd").read_text(encoding="utf-8") == "NEW_BD_V4"
+    assert (fake_repo / "recipes" / "biped" / "v4" / "mesh.py").read_text(encoding="utf-8") == "NEW_MESH_V4"
+    assert (fake_repo / "recipes" / "biped" / "v2" / "pack.bd").read_text(encoding="utf-8") == "OLD_BD_V2"
+
+    # Verify run_skill_cycle --reuse-packs merges pre-computed reports cleanly.
+    import run_skill_cycle as rsc
+    q2 = imp / "quadruped_v2"
+    q2.mkdir(parents=True, exist_ok=True)
+    (q2 / "report.json").write_text(json.dumps({
+        "promoted": False, "winner": "base",
+        "variants": [{"name": "base", "score": 6, "total": 7, "changes": []}],
+    }), encoding="utf-8")
+    state_out = tmp / "reused_state.yml"
+    lessons_out = tmp / "reused_lessons.txt"
+    rc = rsc.main([
+        "--state", str(state_out),
+        "--lessons", str(lessons_out),
+        "--reuse-packs", str(imp),
+        "--skip-castle",
+    ])
+    assert rc == 0, rc
+    saved = yaml.safe_load(state_out.read_text(encoding="utf-8"))
+    assert saved["recipes"]["biped/v4"]["winner"] == "llm_mesh_0", saved
+    assert saved["recipes"]["biped/v4"]["score"] == 7, saved
+    print("  sync_readme_assets + apply_promoted_recipes + skill_cycle --reuse-packs: verified")
+
+
+def test_generic_asset_discovery_and_skill_feedback(tmp: Path) -> None:
+    """Any new recipe category is auto-discovered, showcased, and inherits SKILL.md + state lessons."""
+    import yaml
+    import rewrite as rw
+    import skill_state
+    import sync_readme_assets as sra
+
+    repo = tmp / "generic_repo"
+    # 1. Auto-discovery across arbitrary categories (dragon/v1 with mesh.py, mech/v2 with improve.yml)
+    d1 = repo / "recipes" / "dragon" / "v1"
+    d1.mkdir(parents=True, exist_ok=True)
+    (d1 / "manifest.yml").write_text(yaml.safe_dump({
+        "id": "dragon/v1", "rig": "prop", "script": "dragon.bd",
+        "mesh_script": "mesh.py",
+        "judge_questions": [{"id": "silhouette", "q": "looks like dragon?", "want": "yes"}],
+    }), encoding="utf-8")
+    (d1 / "mesh.py").write_text("def main():\n    pass\n", encoding="utf-8")
+
+    m2 = repo / "recipes" / "mech" / "v2"
+    m2.mkdir(parents=True, exist_ok=True)
+    (m2 / "manifest.yml").write_text(yaml.safe_dump({"id": "mech/v2"}), encoding="utf-8")
+    (m2 / "improve.yml").write_text("axes: []\n", encoding="utf-8")
+
+    # Legacy stickfigure (no improve.yml/mesh.py) and opt-out (improve: false) should be skipped.
+    b1 = repo / "recipes" / "biped" / "v1"
+    b1.mkdir(parents=True, exist_ok=True)
+    (b1 / "manifest.yml").write_text(yaml.safe_dump({"id": "biped/v1"}), encoding="utf-8")
+    opt_out = repo / "recipes" / "prop" / "v1"
+    opt_out.mkdir(parents=True, exist_ok=True)
+    (opt_out / "manifest.yml").write_text(yaml.safe_dump({"id": "prop/v1", "improve": False}), encoding="utf-8")
+    (opt_out / "improve.yml").write_text("axes: []\n", encoding="utf-8")
+
+    discovered = run_improve.discover_recipes(repo / "recipes")
+    assert discovered == ["dragon/v1", "mech/v2"], discovered
+
+    # 2. Showcase auto-discovers dragon/v1 and maps docs/assets/dragon_v1*.png dynamically
+    imp = repo / "improve_out"
+    dbest = imp / "dragon_v1" / "best"
+    (dbest / "renders" / "shots").mkdir(parents=True, exist_ok=True)
+    (dbest / "dragon.glb").write_bytes(b"DRAGON_GLB")
+    (dbest / "dragon.contact.png").write_bytes(b"DRAGON_TURNAROUND")
+    (dbest / "renders" / "shots" / "three_quarter.png").write_bytes(b"DRAGON_HERO")
+    (imp / "dragon_v1" / "report.json").write_text(json.dumps({
+        "recipe": "dragon/v1", "promoted": True, "winner": "llm_mesh_0",
+        "variants": [{
+            "name": "llm_mesh_0", "status": "judged", "score": 7, "total": 7,
+            "quality_score": 98.5, "aesthetic_score": 9,
+            "changes": ["sculpted horned snout + layered wing membranes"],
+            "structural": {"glb": {"socket_warnings": ["tail socket check"]}},
+            "visual_defects": [{"part": "wings", "severity": "minor", "issue": "thin rim", "fix_hint": "thicken leading spar"}],
+        }],
+    }), encoding="utf-8")
+
+    (repo / "README.md").write_text(
+        "# Demo\n<!-- AGENTRIG_SHOWCASE:START -->\nold\n<!-- AGENTRIG_SHOWCASE:END -->\n",
+        encoding="utf-8",
+    )
+    rows = sra.collect_showcase(imp, repo / "pack_assets", render_missing=False, repo_root=repo)
+    assert [r["recipe"] for r in rows] == ["dragon/v1", "mech/v2"], rows
+    assert sra.apply_docs(rows, repo / "pack_assets", repo_root=repo, only_promoted=True) is True
+    assert (repo / "docs" / "assets" / "dragon_v1.png").read_bytes() == b"DRAGON_HERO"
+    assert (repo / "docs" / "assets" / "dragon_v1_turnaround.png").read_bytes() == b"DRAGON_TURNAROUND"
+    assert (repo / "docs" / "assets" / "models" / "dragon_v1.glb").read_bytes() == b"DRAGON_GLB"
+
+    # 3. Lesson distillation + SKILL.md craft injection + generalized parse_script
+    lessons = skill_state.extract_lessons(json.loads((imp / "dragon_v1" / "report.json").read_text(encoding="utf-8")))
+    assert any("dragon/v1" in l and "sculpted horned snout" in l for l in lessons), lessons
+    prompt_txt = rw.build_prompt(
+        "dragon = skeleton()\n  | pack_clips([])\n",
+        {"id": "dragon/v1", "rig": "prop"},
+        [],
+        skill_lessons="- thicken wing leading spars for silhouette contrast",
+    )
+    assert "Authoring Paid-Asset Quality" in prompt_txt or "SKILL.md" in prompt_txt, prompt_txt[:300]
+    assert "thicken wing leading spars" in prompt_txt, prompt_txt
+    assert rw.required_tokens({"rig": "prop"}, "dragon = skeleton()\n| pack_clips([])") == ["pack_clips("]
+    parsed = rw.parse_script("Sure!\ndragon = skeleton()\n  | bone('root', head=(0,0,0), tail=(0,0,1))")
+    assert parsed.startswith("dragon = skeleton()"), parsed
+    print("  generic recipe discovery, dynamic showcase & skill-feedback loop: verified")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -1135,6 +1387,12 @@ def main() -> int:
              test_rate_limiter_and_parallel_variants, (tmp, port)),
             ("secondary VLM and decision arbiter",
              test_secondary_vlm_and_decision_arbiter, (tmp,)),
+            ("socket audit, defect scan, and mesh.py rewrite",
+             test_socket_audit_critique_and_mesh_rewrite, (tmp,)),
+            ("sync readme showcase assets",
+             test_sync_readme_assets_promotes_winner, (tmp,)),
+            ("generic recipe discovery and skill feedback",
+             test_generic_asset_discovery_and_skill_feedback, (tmp,)),
         ]:
             try:
                 fn(*args)

@@ -50,7 +50,7 @@ judge_questions:
     want: "yes"
   - id: weapon_and_shield
     view: three_quarter
-    q: "Is the character carrying both a shield and a sword?"
+    q: "Is the knight holding the sword handle in its right hand with an outward-facing shield on its left arm (neither weapon floating across the chest nor shield facing backwards)?"
     want: "yes"
   - id: helmet_crest_or_plume
     view: upper_closeup

@@ -118,6 +118,40 @@ def render_summary(state: dict) -> str:
     return "\n".join(lines)
 
 
+def extract_lessons(result: dict, *, limit: int = 8) -> list[str]:
+    """Distill transferable craft, socket, and defect lessons from an improve report."""
+    rid = str(result.get("recipe") or "recipe")
+    variants = list(result.get("variants") or [])
+    by_name = {v.get("name"): v for v in variants if v.get("name")}
+    out: list[str] = []
+
+    winner = str(result.get("winner") or "base")
+    if result.get("promoted") and winner != "base" and winner in by_name:
+        wrec = by_name[winner]
+        changes = ", ".join(str(c) for c in (wrec.get("changes") or [])[:3]) or "visual upgrade"
+        qual = wrec.get("quality_score")
+        q_s = f" (quality {qual})" if qual is not None else ""
+        out.append(f"[{rid}] promoted {winner}{q_s}: {changes}"[:220])
+
+    base_v = by_name.get("base") or (variants[0] if variants else None)
+    if base_v:
+        glb = ((base_v.get("structural") or {}).get("glb") or {})
+        for sw in (glb.get("socket_warnings") or [])[:2]:
+            out.append(f"[{rid} socket] {sw}"[:220])
+        for d in (base_v.get("visual_defects") or []):
+            if not isinstance(d, dict):
+                continue
+            issue = str(d.get("issue") or "").strip()
+            if not issue:
+                continue
+            part = str(d.get("part") or "asset").strip()
+            hint = str(d.get("fix_hint") or "").strip()
+            hint_s = f" -> {hint}" if hint else ""
+            out.append(f"[{rid} {part}] {issue}{hint_s}"[:220])
+
+    return list(dict.fromkeys(out))[:limit]
+
+
 def save(path: Path, state: dict) -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)

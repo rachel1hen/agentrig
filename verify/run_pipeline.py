@@ -423,6 +423,19 @@ def main(argv: list[str]) -> int:
         return 3
 
     jrep = judge_vision.judge_manifest(manifest, renders, api_key, model=args.judge_model)
+    if jrep.get("status") == "INCONCLUSIVE" and renders:
+        try:
+            sys.path.insert(0, str(ROOT / "verify" / "improve"))
+            import providers as prov  # noqa: E402
+
+            alt, _ = prov.choose_judge(
+                manifest, renders[0],
+                providers_path=ROOT / "verify" / "improve" / "providers.yml",
+            )
+            if alt is not None:
+                jrep = prov.judge_with(alt, manifest, renders)
+        except Exception:  # noqa: BLE001 — primary INCONCLUSIVE report preserved if fallback fails
+            pass
     report["judge"] = jrep
     gate = str(manifest.get("judge_gate", "advisory")).lower()
 

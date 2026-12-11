@@ -21,9 +21,24 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import run_improve  # noqa: E402
 import skill_state  # noqa: E402
 
-PACKS = ["biped/v2", "quadruped/v2", "biped/v4"]
+DEFAULT_PACKS = ("biped/v2", "quadruped/v2", "biped/v4")
+
+
+def _discover_packs(reuse_dir: Path | None = None) -> list[str]:
+    packs = run_improve.discover_recipes()
+    if reuse_dir is not None and reuse_dir.is_dir():
+        for rep in sorted(reuse_dir.glob("*_*/report.json")):
+            kind_ver = rep.parent.name
+            rid = kind_ver.replace("_", "/", 1)
+            if rid not in packs and (run_improve.RECIPES / rid / "manifest.yml").exists():
+                packs.append(rid)
+        if not packs:
+            # Allow test directories where <kind>_<ver>/report.json exists without repo recipes.
+            packs = [rep.parent.name.replace("_", "/", 1) for rep in sorted(reuse_dir.glob("*_*/report.json"))]
+    return packs or list(DEFAULT_PACKS)
 
 
 def _winner_score(result: dict, winner: str | None) -> tuple[int | None, list[str]]:
@@ -57,6 +72,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--providers", default=str(HERE / "providers.yml"))
     ap.add_argument("--castle-out", default="castle-report.json")
     ap.add_argument("--skip-castle", action="store_true")
+    ap.add_argument("--reuse-packs", default="",
+                    help="directory containing pre-computed <kind>_<ver>/report.json from improve-loop")
     ap.add_argument("--checkpoint", action="store_true",
                     help="commit skills/ state after packs and castle stages via persist_skill.sh")
     args = ap.parse_args(argv)
@@ -77,30 +94,45 @@ def main(argv: list[str]) -> int:
     Path(args.lessons).write_text(skill_state.lessons_text(state), encoding="utf-8")
 
     # Run packs first (and checkpoint), then castle so a killed castle run never
-    # loses the pack results.
-    pack_cmd = [sys.executable, "-u", str(HERE / "run_improve.py")]
-    for rid in PACKS:
-        pack_cmd += ["--recipe", rid]
-    pack_cmd += ["--providers", str(args.providers),
-                 "--workdir", args.workdir, "--publish", args.publish,
-                 "--rounds", str(args.rounds), "--max-variants", str(args.max_variants),
-                 "--workers", str(args.workers), "--max-rpm", str(args.max_rpm),
-                 "--judge-timeout", str(args.judge_timeout)]
+    # loses the pack results. When improve-loop already ran on the same commit,
+    # reuse its reports to stay inside the 1-hour cron window without double NIM load.
+    pack_dir = Path(args.reuse_packs) if args.reuse_packs else Path(args.publish)
+    reused_reports = sorted(pack_dir.glob("*_*/report.json")) if args.reuse_packs and pack_dir.is_dir() else []
+    if reused_reports:
+        packs = [rep.parent.name.replace("_", "/", 1) for rep in reused_reports]
+        print(f"reusing pre-computed pack reports from {pack_dir} ({len(packs)} recipe(s))")
+    else:
+        packs = _discover_packs()
+        pack_dir = Path(args.publish)
+        pack_cmd = [sys.executable, "-u", str(HERE / "run_improve.py")]
+        for rid in packs:
+            pack_cmd += ["--recipe", rid]
+        pack_cmd += ["--providers", str(args.providers),
+                     "--workdir", args.workdir, "--publish", args.publish,
+                     "--rounds", str(args.rounds), "--max-variants", str(args.max_variants),
+                     "--workers", str(args.workers), "--max-rpm", str(args.max_rpm),
+                     "--judge-timeout", str(args.judge_timeout),
+                     "--skill-state", str(state_path),
+                     "--lessons", str(args.lessons)]
 
-    rc = subprocess.run(pack_cmd).returncode
-    print(f"packs loop returned {rc}")
+        rc = subprocess.run(pack_cmd).returncode
+        print(f"packs loop returned {rc}")
 
-    for rid in PACKS:
-        report = Path(args.publish) / rid.replace("/", "_") / "report.json"
+    for rid in packs:
+        report = pack_dir / rid.replace("/", "_") / "report.json"
         if not report.exists():
             continue
         result = json.loads(report.read_text(encoding="utf-8"))
         score, changes = _winner_score(result, result.get("winner"))
+        pack_lessons = skill_state.extract_lessons(result)
         state = skill_state.merge(
             state, recipe=rid, winner=result.get("winner"),
-            winner_changes=changes, score=score, bump_run=False)
+            winner_changes=changes, score=score,
+            new_lessons=pack_lessons, bump_run=False)
         print(f"{rid}: winner {result.get('winner')} at {score}")
 
+    # Refresh lessons.txt after pack synthesis so castle/scratch authoring sees them too.
+    Path(args.lessons).write_text(skill_state.lessons_text(state), encoding="utf-8")
     skill_state.save(state_path, state)
     _checkpoint(state_path, f"skill: packs run {state['run']}", args.checkpoint)
 

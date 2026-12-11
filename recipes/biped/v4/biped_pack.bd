@@ -30,7 +30,7 @@ hero = hero_body
   | bone("upper_arm_R", parent="chest", head=(0.0, -0.21, 1.38), tail=(0.0, -0.36, 1.13), tag="arm_R")
   | bone("forearm_R", parent="upper_arm_R", head=(0.0, -0.36, 1.13), tail=(0.0, -0.48, 0.90), tag="arm_R")
   | bind_skin(mesh="hero_body", res=32, mode="cor")
-  | socket("weapon_R", parent="forearm_R", at=(0.0, 0.0, -0.22), rot=(0, 75, 0))
+  | socket("weapon_R", parent="forearm_R", at=(0.0, 0.0, 0.265), rot=(0, 72, 0))
   | equip("greatsword", socket="weapon_R", scale=1.0)
   | cloth_cape("cape", attach="chest", width_top=0.40, width_bottom=0.72, length=0.94, cols=6, rows=8, color=(0.74, 0.15, 0.14))
   | cloth_hair("hair", attach="head", width=0.14, length=0.40, cols=3, rows=6, color=(0.18, 0.16, 0.15))

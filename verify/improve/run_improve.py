@@ -51,6 +51,35 @@ def recipe_dir(recipe_id: str) -> Path:
     return RECIPES / recipe_id
 
 
+def _ver_sort_key(rid: str) -> tuple[str, int, str]:
+    kind, _, ver = rid.partition("/")
+    num = int(ver[1:]) if ver.startswith("v") and ver[1:].isdigit() else 999
+    return (kind, num, ver)
+
+
+def discover_recipes(recipes_root: Path | None = None) -> list[str]:
+    """Auto-discover improvable recipes under `recipes/<kind>/<ver>/manifest.yml`."""
+    root = Path(recipes_root) if recipes_root is not None else RECIPES
+    if not root.is_dir():
+        return []
+    found: list[str] = []
+    for man_path in root.glob("*/*/manifest.yml"):
+        rdir = man_path.parent
+        try:
+            manifest = yaml.safe_load(man_path.read_text(encoding="utf-8")) or {}
+        except Exception:  # noqa: BLE001
+            continue
+        if manifest.get("improve") is False:
+            continue
+        rid = str(manifest.get("id") or f"{rdir.parent.name}/{rdir.name}")
+        has_axes = (rdir / "improve.yml").is_file()
+        has_mesh = bool(manifest.get("mesh_script")) and (rdir / str(manifest["mesh_script"])).is_file()
+        has_judge = bool(manifest.get("judge_questions"))
+        if has_axes or manifest.get("improve") is True or (has_mesh and has_judge):
+            found.append(rid)
+    return sorted(set(found), key=_ver_sort_key)
+
+
 def run_gate(recipe_dir: Path, outdir: Path, report: Path) -> tuple[int, dict, float]:
     """Export + structural gate, no judge. One process per variant, no shared state.
 
@@ -120,6 +149,11 @@ def score_variant(jrep: dict) -> tuple[int, int, list[dict]]:
     return len(checks) - len(failures), len(checks), failures
 
 
+def _socket_warnings(verdict: dict) -> list[str]:
+    glb = verdict.get("glb") or {}
+    return [str(w) for w in (glb.get("socket_warnings") or []) if w]
+
+
 def quality_score(verdict: dict, passed: int | None, total: int | None,
                   ab_wins: int = 0) -> float:
     """Continuous 0..100 score breaking ties when packs score 7/7 on binary checks."""
@@ -136,7 +170,8 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
         + 5.0 * min(verts / 2500.0, 1.0)
     )
     ab_pts = 5.0 if ab_wins > 0 else 0.0
-    return round(j_pts + gate_pts + rich_pts + ab_pts, 2)
+    sock_penalty = min(10.0, 5.0 * len(_socket_warnings(verdict)))
+    return round(max(0.0, j_pts + gate_pts + rich_pts + ab_pts - sock_penalty), 2)
 
 
 def _read_png_rgb(path: Path) -> np.ndarray | None:
@@ -341,7 +376,8 @@ def _log(verbose: bool, msg: str) -> None:
 
 def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: int,
                    verbose: bool = True, judge_timeout: int = 180,
-                   providers_path: Path | None = None, workers: int = 3) -> dict:
+                   providers_path: Path | None = None, workers: int = 3,
+                   skill_lessons: str = "") -> dict:
     workers = max(1, int(workers))
     kind, _, version = recipe_id.partition("/")
     rdir = recipe_dir(recipe_id)
@@ -389,22 +425,44 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         sec_tag = f" (2nd VLM: {secondary_provider.id})" if secondary_provider else ""
         _log(verbose, f"[{recipe_id}] judging shipped base pack via {provider.id}{sec_tag}...")
         base_judge = prov.judge_with(provider, manifest, imgs)
+        if base_judge.get("status") == "INCONCLUSIVE" and secondary_provider is not None:
+            _log(verbose, f"[{recipe_id}] primary judge inconclusive on base; retrying via {secondary_provider.id}...")
+            alt_judge = prov.judge_with(secondary_provider, manifest, imgs)
+            if alt_judge.get("status") != "INCONCLUSIVE":
+                base_judge = alt_judge
+                provider = secondary_provider
+                secondary_provider = None
+                result["judge"]["secondary_provider"] = None
         result["judge"]["provider"] = {"id": provider.id, "model": provider.model or "auto",
                                        "endpoint": provider.endpoint}
         result["judge"]["spend"] += len(manifest.get("judge_questions") or [])
     else:
         result["judge"]["note"] = "no provider answered the canary; judging is advisory-only"
 
+    base_inconclusive = base_judge.get("status") == "INCONCLUSIVE"
     passed, total, base_failures = (
-        score_variant(base_judge) if base_judge.get("checks") else (None, None, [])
+        score_variant(base_judge) if (base_judge.get("checks") and not base_inconclusive) else (None, None, [])
     )
     base_sec_opinion, sec_calls = _second_opinion_on_failures(
         secondary_provider, manifest, imgs, base_failures, min(judge_timeout, 45),
     )
     result["judge"]["spend"] += sec_calls
+    base_critique = {"defects": [], "aesthetic_score": None, "summary": ""}
+    if provider is not None and imgs:
+        base_critique = prov.critique_with(provider, manifest, imgs, timeout=min(judge_timeout, 60))
+        if base_critique.get("image"):
+            result["judge"]["spend"] += 1
+    sock_defects = [
+        {"part": "socket", "severity": "major", "issue": w,
+         "fix_hint": "set positive limb-tail socket at.z (e.g. +0.265 on forearm_R)"}
+        for w in _socket_warnings(verdict)
+    ]
+    base_defects = sock_defects + list(base_critique.get("defects") or [])
     base = {"name": "base", "origin": "shipped", "changes": [], "status": "judged",
             "score": passed, "total": total, "failures": base_failures,
             "second_opinion": base_sec_opinion,
+            "visual_defects": base_defects,
+            "aesthetic_score": base_critique.get("aesthetic_score"),
             "ab_wins": 0, "quality_score": quality_score(verdict, passed, total),
             "judge_status": base_judge.get("status"), "exports": [p.name for p in variant_exports(base_out)],
             "structural": _structural(verdict)}
@@ -417,9 +475,14 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         print(f"[{recipe_id}] base score {passed}/{total} "
               f"(quality {base['quality_score']}, judge {base_judge.get('status')}) "
               f"via {provider.id if provider else 'no provider'}{dispute_note}", flush=True)
+        if base_defects or base_critique.get("aesthetic_score") is not None:
+            aes = base_critique.get("aesthetic_score")
+            dtxt = "; ".join(f"{d['part']}: {d['issue']}" for d in base_defects[:3]) or base_critique.get("summary", "clean")
+            print(f"[{recipe_id}] visual scan (aesthetic={aes}/10): {dtxt[:160]}", flush=True)
 
-    if provider is None:
-        result["note"] = "nothing judged — no judge provider answered the canary"
+    if provider is None or base_inconclusive or not total:
+        result["note"] = ("base judge inconclusive (rate-limit/canary failure) — skipping promotion"
+                          if base_inconclusive else "nothing judged — no judge provider answered the canary")
         return result
 
     improve_yml = rdir / "improve.yml"
@@ -442,12 +505,15 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
 
         # Seed LLM rewrites from the best script found so far and the decider's observations.
         best_script = _script_for_variant(rdir, workdir, manifest, best_name)
+        best_mesh_script = _mesh_script_for_variant(rdir, workdir, manifest, best_name)
+        best_defects = base_defects if best_name == "base" else _defects_for(result["variants"], best_name)
         _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to 2 llm rewrites (best={best_name} {best_score}/{total}, workers={workers})")
         llm = _llm_variants(rdir, workdir, manifest,
                             base_failures if best_name == "base" else _failures_for(result["variants"], best_name),
                             max_new=2, skip=tried, notes=round_notes,
                             providers_path=providers_path, base_text_override=best_script,
-                            verbose=verbose, workers=workers)
+                            mesh_text_override=best_mesh_script, defects=best_defects,
+                            verbose=verbose, workers=workers, skill_lessons=skill_lessons)
         candidates += llm
 
         if not candidates:
@@ -472,7 +538,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                     cur_failures = _failures_for(result["variants"], cur_best)
                 _log(verbose, f"[{recipe_id}] repairing rejected LLM rewrite {v.name}...")
                 fixed = _repair_llm(rdir, workdir, manifest, cur_failures,
-                                    v, skip_snap, round_notes, providers_path)
+                                    v, skip_snap, round_notes, providers_path,
+                                    defects=base_defects, skill_lessons=skill_lessons)
                 if fixed is not None:
                     with state_lock:
                         if fixed.name in tried:
@@ -589,7 +656,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     result["ranking"] = [v["name"] for v in ranked]
     top = ranked[0] if ranked else None
     beats_base = bool(
-        top and top["name"] != "base" and (
+        top and top["name"] != "base" and (base.get("total") or 0) > 0 and (
             (top.get("score") or 0) > (base.get("score") or 0)
             or int(top.get("ab_wins") or 0) > 0
         )
@@ -649,10 +716,17 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
     jrep = (prov.judge_with(provider, manifest, imgs, timeout=judge_timeout) if imgs
             else {"status": "FAIL", "checks": [], "error": "no render to judge"})
     spend_delta = len(manifest.get("judge_questions") or [])
-    passed, total, failures = score_variant(jrep)
-    variant.status, variant.score, variant.judge = "judged", passed, jrep
-    rec = _record(variant, passed, total, failures, _structural(verdict), 0, jrep)
-    rec["quality_score"] = quality_score(verdict, passed, total)
+    if jrep.get("status") == "INCONCLUSIVE":
+        variant.status, variant.score, variant.judge = "inconclusive", None, jrep
+        rec = _record(variant, None, None, [], _structural(verdict), 0, jrep)
+        rec["quality_score"] = quality_score(verdict, None, None)
+        passed = total = None
+        failures = []
+    else:
+        passed, total, failures = score_variant(jrep)
+        variant.status, variant.score, variant.judge = "judged", passed, jrep
+        rec = _record(variant, passed, total, failures, _structural(verdict), 0, jrep)
+        rec["quality_score"] = quality_score(verdict, passed, total)
     if lock is not None:
         with lock:
             result["judge"]["spend"] += spend_delta
@@ -697,24 +771,60 @@ def _script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) ->
     return spath.read_text(encoding="utf-8") if spath.exists() else ""
 
 
+def _mesh_script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) -> str | None:
+    rel = manifest.get("mesh_script")
+    if not rel:
+        return None
+    if name != "base":
+        vpath = workdir / "variants" / name / str(rel)
+        if vpath.exists():
+            return vpath.read_text(encoding="utf-8")
+    mpath = rdir / str(rel)
+    return mpath.read_text(encoding="utf-8") if mpath.exists() else None
+
+
+def _defects_for(variants: list[dict], name: str) -> list[dict]:
+    for v in variants:
+        if v["name"] == name:
+            return v.get("visual_defects") or []
+    return []
+
+
 def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                   max_new: int, skip: set[str], notes: list[str],
                   providers_path: Path | None = None,
                   base_text_override: str | None = None,
-                  verbose: bool = True, workers: int = 1) -> list[sweep.Variant]:
+                  mesh_text_override: str | None = None,
+                  defects: list[dict] | None = None,
+                  verbose: bool = True, workers: int = 1,
+                  skill_lessons: str = "") -> list[sweep.Variant]:
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
         return []
     base_text = base_text_override or rdir.joinpath(manifest.get("script", "pack.bd")).read_text(encoding="utf-8")
+    mesh_rel = manifest.get("mesh_script")
+    mesh_text = mesh_text_override or (
+        rdir.joinpath(str(mesh_rel)).read_text(encoding="utf-8")
+        if mesh_rel and rdir.joinpath(str(mesh_rel)).exists() else None
+    )
     out: list[sweep.Variant] = []
     n_tries = max(1, max_new)
 
-    def _propose_one(i: int) -> tuple[int, str, str | None, str]:
+    def _propose_one(i: int) -> tuple[int, str, str, str | None, str]:
         # A failed model costs one call, not the round: rotate to the next model.
         model = models[i % len(models)]
-        _log(verbose, f"[{manifest.get('id')}] proposing LLM rewrite {i + 1}/{n_tries} via {model.model}...")
-        script, why = rw.propose(base_text, manifest, failures, model, notes=notes)
-        return i, model.model, script, why
+        edit_mesh = bool(mesh_text and (i % 2 == 1))
+        kind = "mesh.py" if edit_mesh else ".bd"
+        _log(verbose, f"[{manifest.get('id')}] proposing LLM {kind} rewrite {i + 1}/{n_tries} via {model.model}...")
+        if edit_mesh and mesh_text is not None:
+            script, why = rw.propose_mesh(
+                mesh_text, base_text, manifest, failures, model,
+                defects=defects, notes=notes, skill_lessons=skill_lessons,
+            )
+            return i, model.model, "mesh", script, why
+        script, why = rw.propose(base_text, manifest, failures, model,
+                                 defects=defects, notes=notes, skill_lessons=skill_lessons)
+        return i, model.model, "bd", script, why
 
     pool_size = min(max(1, int(workers)), n_tries)
     if pool_size <= 1:
@@ -723,34 +833,62 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         with concurrent.futures.ThreadPoolExecutor(max_workers=pool_size) as pool:
             proposals = list(pool.map(_propose_one, range(n_tries)))
 
-    for i, model_id, script, why in proposals:
+    for i, model_id, kind, script, why in proposals:
         if script is None:
             print(f"[{manifest.get('id')}] rewrite declined by {model_id}: {why}", flush=True)
             continue
         name = f"llm_{_short(model_id)}_{i}"
         if name in skip:
             continue
-        out += sweep.build_variants(
-            rdir, workdir / "variants", max_variants=1, include_axes=False,
-            rewrites=[(name, script, [f"rewrite by {model_id}"])], skip=set())
+        if kind == "mesh":
+            out += sweep.build_variants(
+                rdir, workdir / "variants", max_variants=1, include_axes=False,
+                mesh_rewrites=[(name, script, [f"mesh rewrite by {model_id}"])], skip=set())
+        else:
+            out += sweep.build_variants(
+                rdir, workdir / "variants", max_variants=1, include_axes=False,
+                rewrites=[(name, script, [f"rewrite by {model_id}"])], skip=set())
     return out
 
 
 def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                 rejected: sweep.Variant, skip: set[str],
-                notes: list[str], providers_path: Path | None = None) -> sweep.Variant | None:
+                notes: list[str], providers_path: Path | None = None,
+                defects: list[dict] | None = None,
+                skill_lessons: str = "") -> sweep.Variant | None:
     """Re-prompt the model with the engine's error about the script it just wrote."""
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
         return None
-    offending = sweep.read_variant_script(rejected, manifest)
     name = f"{rejected.name}_fix"
     if name in skip:
         return None
+    if rejected.mesh_script:
+        offending_mesh = sweep.read_variant_mesh_script(rejected, manifest)
+        pack_text = sweep.read_variant_script(rejected, manifest)
+        for i in range(len(models)):
+            model = models[i % len(models)]
+            code, why = rw.propose_mesh(
+                offending_mesh, pack_text, manifest, failures, model,
+                defects=defects, notes=notes, repair_error=rejected.detail,
+                skill_lessons=skill_lessons,
+            )
+            if code is None:
+                continue
+            written = sweep.build_variants(
+                rdir, workdir / "variants", max_variants=1, include_axes=False,
+                mesh_rewrites=[(name, code, [f"mesh repair of {rejected.name} by {model.model}"])],
+                skip=set())
+            if written:
+                return written[0]
+        return None
+
+    offending = sweep.read_variant_script(rejected, manifest)
     for i in range(len(models)):
         model = models[i % len(models)]
-        script, why = rw.propose(offending, manifest, failures, model, notes=notes,
-                                 repair_error=rejected.detail)
+        script, why = rw.propose(offending, manifest, failures, model,
+                                 defects=defects, notes=notes, repair_error=rejected.detail,
+                                 skill_lessons=skill_lessons)
         if script is None:
             continue
         written = sweep.build_variants(
@@ -785,6 +923,8 @@ def _decider_view(v: dict) -> dict:
         "detail": v.get("detail", ""),
         "failures": v.get("failures") or [],
         "second_opinion": v.get("second_opinion") or [],
+        "visual_defects": v.get("visual_defects") or [],
+        "aesthetic_score": v.get("aesthetic_score"),
     }
 
 
@@ -861,6 +1001,12 @@ def render_markdown(result: dict) -> str:
         lines += [f"> decider: {dec.get('rationale', '')}", ""]
     if result.get("explanation"):
         lines += [f"> summary: {result['explanation']}", ""]
+    base_v = next((v for v in result.get("variants", []) if v.get("name") == "base"), None)
+    if base_v and (base_v.get("visual_defects") or base_v.get("aesthetic_score") is not None):
+        aes = base_v.get("aesthetic_score")
+        defs = "; ".join(f"[{d.get('severity')}] {d.get('part')}: {d.get('issue')}"
+                         for d in (base_v.get("visual_defects") or [])[:4]) or "clean"
+        lines += [f"> visual scan (aesthetic={aes}/10): {defs}", ""]
     lines += ["Rejected variants carry their engine error in the table above and in "
               "`report.json`; every artifact was produced on a GitHub runner.", ""]
     return "\n".join(lines)
@@ -968,7 +1114,7 @@ def _castle_parts(godot: dict, meshes: int) -> list[str]:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Run the self-improving loop for a recipe.")
     ap.add_argument("--recipe", action="append", default=[],
-                    help="recipe id, e.g. biped/v2 (repeatable)")
+                    help="recipe id, e.g. biped/v2, or 'auto' to discover all recipes (repeatable)")
     ap.add_argument("--workdir", default="improve-run",
                     help="scratch dir for variant recipes (inside it, everything is kept)")
     ap.add_argument("--publish", default="improve-out",
@@ -981,7 +1127,8 @@ def main(argv: list[str]) -> int:
                     help="max remote NVIDIA NIM HTTP requests per 60s (default: 36)")
     ap.add_argument("--judge-timeout", type=int, default=180)
     ap.add_argument("--providers", help="providers.yml override (job-scoped rung lists)")
-    ap.add_argument("--lessons", help="lessons text to seed the castle authoring prompt")
+    ap.add_argument("--lessons", help="lessons text to seed rewrites and the skill benchmark")
+    ap.add_argument("--skill-state", help="skills/state.yml path to inject accumulated lessons into rewrites")
     ap.add_argument("--castle", action="store_true",
                     help="also run the castle skill benchmark")
     ap.add_argument("--castle-out", help="write the castle report JSON here")
@@ -995,13 +1142,28 @@ def main(argv: list[str]) -> int:
     workdir.mkdir(parents=True, exist_ok=True)
     providers_path = Path(args.providers) if args.providers else None
 
+    if args.skill_state:
+        import os
+        os.environ["AGENTRIG_SKILL_STATE"] = str(Path(args.skill_state).resolve())
+    lessons_text = Path(args.lessons).read_text(encoding="utf-8") if args.lessons and Path(args.lessons).exists() else ""
+
+    selected = list(args.recipe)
+    if (not selected and not args.castle) or selected == ["auto"]:
+        selected = discover_recipes()
+    elif "auto" in selected:
+        expanded: list[str] = []
+        for item in selected:
+            expanded += discover_recipes() if item == "auto" else [item]
+        selected = list(dict.fromkeys(expanded))
+
     overall = 0
-    for rid in args.recipe:
+    for rid in selected:
         try:
             result = improve_recipe(rid, workdir / rid.replace("/", "_"),
                                     rounds=args.rounds, max_variants=args.max_variants,
                                     verbose=not args.quiet, judge_timeout=args.judge_timeout,
-                                    providers_path=providers_path, workers=args.workers)
+                                    providers_path=providers_path, workers=args.workers,
+                                    skill_lessons=lessons_text)
         except Exception as e:  # noqa: BLE001 — one recipe's failure must not sink the run
             result = {"recipe": rid, "error": f"{type(e).__name__}: {e}",
                       "variants": [], "winner": None, "promoted": False,

@@ -34,7 +34,7 @@ from urllib.parse import urlparse
 ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 TIMEOUT_S = 180
-DEFAULT_MAX_RPM = float(os.environ.get("AGENTRIG_MAX_RPM", "36") or "36")
+DEFAULT_MAX_RPM = float(os.environ.get("AGENTRIG_MAX_RPM", "32") or "32")
 
 # The model is a reasoner: without this it returns content=null and puts the
 # whole answer in reasoning_content, silently consuming max_tokens.
@@ -168,6 +168,8 @@ def _format_instruction(want) -> str:
         return "Answer with exactly one word: yes or no. No explanation."
     if want_s in ("left or right", "left/right"):
         return "Answer with exactly one word: left or right. No explanation."
+    if want_s == "json":
+        return "Answer with a single valid JSON object only. No markdown or extra text."
     if re.fullmatch(r"-?\d+", want_s):
         return "Answer with just the number. No explanation, no units."
     return "Answer in two sentences."
@@ -181,7 +183,8 @@ def _is_capacity(message: str) -> bool:
 
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,
               want=None, timeout: int = TIMEOUT_S, endpoint: str = ENDPOINT,
-              extra_body: dict | None = None, retries: int = 2) -> str:
+              extra_body: dict | None = None, retries: int = 3,
+              max_tokens: int = 200) -> str:
     """Ask one constrained question of an image; return the model's raw answer.
 
     `endpoint` and `extra_body` let the same client serve a local llama-server
@@ -205,7 +208,7 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
             ],
         }],
         temperature=0.1,
-        max_tokens=200,
+        max_tokens=max_tokens,
     )
     resp: dict = {}
     for attempt in range(retries + 1):
@@ -360,6 +363,83 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
     status = "PASS" if failures == 0 else "FAIL"
     return {"status": status, "checks": checks, "failures": failures,
             "questions": len(questions), "canary": canary_result, "model": model}
+
+
+def _extract_json_obj(text: str) -> dict:
+    raw = (text or "").strip()
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start >= 0 and end > start:
+        try:
+            obj = json.loads(raw[start:end + 1])
+            return obj if isinstance(obj, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: str,
+                          model: str = DEFAULT_MODEL, endpoint: str = ENDPOINT,
+                          extra_body: dict | None = None,
+                          timeout: int = TIMEOUT_S) -> dict:
+    """Open-ended multi-view VLM defect inspection for floating props, reversed facing, or clipping."""
+    empty = {"defects": [], "aesthetic_score": None, "summary": "", "image": None}
+    if not image_paths:
+        return empty
+    # Prefer full 8-view beauty contact sheet or three_quarter hero view so attachments/facing show clearly.
+    target = next(
+        (p for p in image_paths if "beauty.contact" in p.name.lower()),
+        next((p for p in image_paths if "three_quarter" in p.name.lower()), image_paths[0]),
+    )
+    rid = manifest.get("id", "3d asset")
+    desc = str(manifest.get("description") or "").strip()
+    rig_hint = str(manifest.get("rig") or "").strip()
+    ctx = f" ({desc})" if desc else (f" (rig={rig_hint})" if rig_hint else "")
+    q = (
+        f"Critique the 3D quality and visual fidelity of this `{rid}`{ctx} asset across all visible views. "
+        "Inspect specifically for concrete spatial, geometric, attachment, or material defects:\n"
+        "1. Floating, detached, or mis-socketed parts/accessories/props not anchored cleanly to their parent joint or mount\n"
+        "2. Backwards, inside-out, or misaligned facing features (front emblems/surfaces/panels oriented inward or hidden behind limbs/mounts)\n"
+        "3. Flat/primitive silhouette, missing secondary & tertiary surface details, weak PBR material/color contrast, interpenetrating/clipping parts, or contacts floating off the ground plane (`Z = 0`)\n"
+        'Respond with JSON: {"defects": [{"part": "...", "severity": "major"|"minor", '
+        '"issue": "...", "fix_hint": "..."}], "aesthetic_score": <1-10 int>, "summary": "one sentence"}'
+    )
+    try:
+        raw = ask_image(
+            target, q, api_key, model=model, want="json",
+            timeout=timeout, endpoint=endpoint, extra_body=extra_body,
+            retries=1, max_tokens=550,
+        )
+    except JudgeError:
+        return empty
+    data = _extract_json_obj(raw)
+    if not data:
+        return empty
+    defects: list[dict] = []
+    for d in data.get("defects") or []:
+        if not isinstance(d, dict):
+            continue
+        issue = str(d.get("issue") or "").strip()
+        if not issue:
+            continue
+        sev = str(d.get("severity") or "minor").strip().lower()
+        defects.append({
+            "part": str(d.get("part") or "asset").strip(),
+            "severity": sev if sev in ("major", "minor") else "minor",
+            "issue": issue[:200],
+            "fix_hint": str(d.get("fix_hint") or "").strip()[:200],
+        })
+    aes = data.get("aesthetic_score")
+    try:
+        aes_val = max(1, min(10, int(round(float(aes))))) if aes is not None else None
+    except (TypeError, ValueError):
+        aes_val = None
+    return {
+        "defects": defects,
+        "aesthetic_score": aes_val,
+        "summary": str(data.get("summary") or "").strip()[:240],
+        "image": target.name,
+    }
 
 
 def main(argv: list[str]) -> int:
