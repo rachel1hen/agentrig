@@ -28,7 +28,7 @@ jobs:
             bin: bonedry
             asset: bonedry-macos-arm64.tar.gz
             musl: false
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             bin: bonedry
             asset: bonedry-macos-x86_64.tar.gz
@@ -63,9 +63,9 @@ jobs:
           mkdir -p dist
           BIN_PATH="target/${{ matrix.target }}/release/${{ matrix.bin }}"
           if [[ "${{ matrix.asset }}" == *.zip ]]; then
-            7z a "dist/${{ matrix.asset }}" "$BIN_PATH" README.md SKILL.md
+            7z a "dist/${{ matrix.asset }}" "$BIN_PATH" README.md SKILL.md docs/agentrig/SKILL.md
           else
-            tar -czf "dist/${{ matrix.asset }}" -C "target/${{ matrix.target }}/release" "${{ matrix.bin }}" -C "$GITHUB_WORKSPACE" README.md SKILL.md
+            tar -czf "dist/${{ matrix.asset }}" -C "target/${{ matrix.target }}/release" "${{ matrix.bin }}" -C "$GITHUB_WORKSPACE" README.md SKILL.md docs/agentrig/SKILL.md
           fi
 
       - uses: actions/upload-artifact@v4

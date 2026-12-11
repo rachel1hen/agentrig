@@ -24,6 +24,7 @@ TAG="$(curl -sSf --max-time 30 https://api.github.com/repos/ggml-org/llama.cpp/r
 echo "llama.cpp $TAG"
 
 if [ ! -x "$PREFIX/build/bin/llama-server" ]; then
+  rm -rf "$PREFIX/llama.cpp"
   if ! git clone --depth 1 --branch "$TAG" https://github.com/ggml-org/llama.cpp "$PREFIX/llama.cpp"; then
     echo "tag $TAG not clonable; falling back to main"
     rm -rf "$PREFIX/llama.cpp"

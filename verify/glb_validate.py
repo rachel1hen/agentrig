@@ -411,7 +411,7 @@ def validate(path: Path) -> tuple[list[str], dict]:
         for c in pn.get("children", [])
         if isinstance(c, int)
     }
-    limb_tokens = ("forearm", "hand", "wrist", "arm_", "shin", "foot")
+    limb_tokens = ("forearm", "hand", "wrist", "arm_", "shin", "foot", "leg_", "paw", "claw", "wing", "turret", "barrel", "tail", "tentacle")
     socket_warnings: list[str] = []
     for ni, node in enumerate(nodes):
         nname = str(node.get("name") or "")

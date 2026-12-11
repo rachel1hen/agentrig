@@ -27,17 +27,38 @@ import skill_state  # noqa: E402
 DEFAULT_PACKS = ("biped/v2", "quadruped/v2", "biped/v4")
 
 
+def _recipe_id_from_report(rep: Path) -> str:
+    """Resolve canonical <kind>/<ver> even when <kind> contains underscores (e.g. space_marine_v1)."""
+    try:
+        data = json.loads(rep.read_text(encoding="utf-8"))
+        rid = str(data.get("recipe") or "").strip()
+        if "/" in rid:
+            return rid
+    except Exception:  # noqa: BLE001
+        pass
+    name = rep.parent.name
+    if "_" in name:
+        kind, ver = name.rsplit("_", 1)
+        return f"{kind}/{ver}"
+    return name
+
+
 def _discover_packs(reuse_dir: Path | None = None) -> list[str]:
     packs = run_improve.discover_recipes()
     if reuse_dir is not None and reuse_dir.is_dir():
         for rep in sorted(reuse_dir.glob("*_*/report.json")):
-            kind_ver = rep.parent.name
-            rid = kind_ver.replace("_", "/", 1)
+            if rep.parent.name.startswith("benchmark_"):
+                continue
+            rid = _recipe_id_from_report(rep)
             if rid not in packs and (run_improve.RECIPES / rid / "manifest.yml").exists():
                 packs.append(rid)
         if not packs:
             # Allow test directories where <kind>_<ver>/report.json exists without repo recipes.
-            packs = [rep.parent.name.replace("_", "/", 1) for rep in sorted(reuse_dir.glob("*_*/report.json"))]
+            packs = [
+                _recipe_id_from_report(rep)
+                for rep in sorted(reuse_dir.glob("*_*/report.json"))
+                if not rep.parent.name.startswith("benchmark_")
+            ]
     return packs or list(DEFAULT_PACKS)
 
 
@@ -71,11 +92,17 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--judge-timeout", type=int, default=180)
     ap.add_argument("--providers", default=str(HERE / "providers.yml"))
     ap.add_argument("--castle-out", default="castle-report.json")
-    ap.add_argument("--skip-castle", action="store_true")
+    ap.add_argument("--skip-castle", "--skip-benchmark", dest="skip_castle", action="store_true")
+    ap.add_argument("--benchmark-target", default="castle",
+                    help="graduation benchmark target preset or custom asset kind (default: castle)")
+    ap.add_argument("--benchmark-brief", default="",
+                    help="optional custom brief for the graduation benchmark")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="run full learning cycle without committing or pushing git checkpoints")
     ap.add_argument("--reuse-packs", default="",
                     help="directory containing pre-computed <kind>_<ver>/report.json from improve-loop")
     ap.add_argument("--checkpoint", action="store_true",
-                    help="commit skills/ state after packs and castle stages via persist_skill.sh")
+                    help="commit skills/ state after packs and benchmark stages via persist_skill.sh")
     args = ap.parse_args(argv)
 
     for stream in (sys.stdout, sys.stderr):
@@ -97,9 +124,12 @@ def main(argv: list[str]) -> int:
     # loses the pack results. When improve-loop already ran on the same commit,
     # reuse its reports to stay inside the 1-hour cron window without double NIM load.
     pack_dir = Path(args.reuse_packs) if args.reuse_packs else Path(args.publish)
-    reused_reports = sorted(pack_dir.glob("*_*/report.json")) if args.reuse_packs and pack_dir.is_dir() else []
+    reused_reports = (
+        [rep for rep in sorted(pack_dir.glob("*_*/report.json")) if not rep.parent.name.startswith("benchmark_")]
+        if args.reuse_packs and pack_dir.is_dir() else []
+    )
     if reused_reports:
-        packs = [rep.parent.name.replace("_", "/", 1) for rep in reused_reports]
+        packs = [_recipe_id_from_report(rep) for rep in reused_reports]
         print(f"reusing pre-computed pack reports from {pack_dir} ({len(packs)} recipe(s))")
     else:
         packs = _discover_packs()
@@ -134,9 +164,10 @@ def main(argv: list[str]) -> int:
     # Refresh lessons.txt after pack synthesis so castle/scratch authoring sees them too.
     Path(args.lessons).write_text(skill_state.lessons_text(state), encoding="utf-8")
     skill_state.save(state_path, state)
-    _checkpoint(state_path, f"skill: packs run {state['run']}", args.checkpoint)
+    do_checkpoint = bool(args.checkpoint and not args.dry_run)
+    _checkpoint(state_path, f"skill: packs run {state['run']}", do_checkpoint)
 
-    castle: dict = {"score": 0, "parts": [], "lessons": []}
+    castle: dict = {"target": args.benchmark_target, "score": 0, "parts": [], "lessons": []}
     if not args.skip_castle:
         castle_cmd = [
             sys.executable, "-u", str(HERE / "run_improve.py"),
@@ -144,17 +175,21 @@ def main(argv: list[str]) -> int:
             "--workdir", args.workdir, "--publish", args.publish,
             "--max-rpm", str(args.max_rpm),
             "--judge-timeout", str(args.judge_timeout),
-            "--lessons", args.lessons, "--castle", "--castle-out", args.castle_out,
+            "--lessons", args.lessons, "--castle",
+            "--benchmark-target", str(args.benchmark_target or "castle"),
+            "--castle-out", args.castle_out,
         ]
+        if args.benchmark_brief:
+            castle_cmd += ["--benchmark-brief", str(args.benchmark_brief)]
         castle_rc = subprocess.run(castle_cmd).returncode
-        print(f"castle benchmark returned {castle_rc}")
+        print(f"{args.benchmark_target} benchmark returned {castle_rc}")
         if Path(args.castle_out).exists():
             castle = json.loads(Path(args.castle_out).read_text(encoding="utf-8"))
     state = skill_state.merge(
         state, stage="castle", new_lessons=castle.get("lessons") or [],
         castle=castle, bump_run=False)
     skill_state.save(state_path, state)
-    _checkpoint(state_path, f"skill: castle run {state['run']}", args.checkpoint)
+    _checkpoint(state_path, f"skill: {args.benchmark_target} run {state['run']}", do_checkpoint)
 
     print(json.dumps({"run": state["run"], "stage": state["stage"],
                       "castle_best": state["castle"]["best_score"],

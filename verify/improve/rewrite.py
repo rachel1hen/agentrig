@@ -24,13 +24,14 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 REGISTRY = ROOT / "recipes" / "registry.yml"
 SKILL_DOC = ROOT / "docs" / "agentrig" / "SKILL.md"
 
-DEFAULT_SYSTEM = """You edit AgentRig pack scripts written in the BoneDry .bd rigging DSL.
-Rules:
-- Reply with ONLY the complete revised script. No prose, no explanation, no markdown fences.
-- BoneDry-Pipe syntax: chain every operator with `|` (never `.op()`), always put a leading zero on floats (`0.5`, never `.5`), and NEVER emit `{...}`, `@`, `...` placeholders, or prose outside `//` comments.
-- Keep EVERY required structural operator verbatim (such as skeleton(), bind_skin(), rig_from_parts(), bone(), pack_clips(), state_machine()) and keep all existing clips.
-- If judge checks are failing, fix those visual issues decisively (larger silhouette contrast, richer armor/mane/saddle detail).
-- If all judge checks already pass, upgrade visual craft and richness so this version beats the baseline in a blind A/B comparison (stronger hero silhouette, extra armor/tack detail parts cleanly jointed or bound, dynamic cape/hair/weapon proportions) while keeping strict lint clean.
+DEFAULT_SYSTEM = """You edit generic AgentRig game & animation asset scripts in the BoneDry `.bd` DSL.
+Hard rules (follow strictly regardless of model size):
+1. Reply with ONLY the complete revised `.bd` script — no prose, no explanation, no markdown fences.
+2. BoneDry-Pipe syntax ONLY: chain operators with `|` (never `.op()`), leading zero on EVERY float (`0.5`, never `.5`), lowercase `true`/`false`, comments start with `//` (never `#`), no trailing `;`, and NEVER emit `{...}`, `@`, or `...` placeholders.
+3. Preserve EVERY required structural operator verbatim (`skeleton()`, `bind_skin()`, `rig_from_parts()`, `bone()`, `pack_clips()`, `state_machine()`) and keep all declared clips.
+4. Coordinate law: Z-up meters, `+X` forward, `+Y` left, `Z = 0` ground. Limb/appendage sockets MUST use positive `at=(0.0, 0.0, +len)` so props mount outward, never backward into the body.
+5. If judge checks or visual defects are reported, fix every reported defect decisively (silhouette clarity, clean attachment, grounded contact, proportion balance).
+6. If all checks already pass, elevate visual craft so this version wins a blind A/B render comparison (stronger Primary -> Secondary -> Tertiary silhouette layering, distinct material/color contrast, richer secondary motion/cloth/prop proportions) while keeping `--strict --deny-warnings` lint 100% clean.
 """
 
 
@@ -49,12 +50,18 @@ def registry_constraints(path: Path | None = None) -> str:
     return "\n".join(lines)
 
 
+MICRO_CRAFT_CARD = """Compact craft & syntax card (1B-1T safe):
+- Syntax: pipe `|` only, leading zeros (`0.5`), lowercase `true`/`false`, `//` comments.
+- Space: Z-up meters, `+X` forward, `+Y` left, `Z = 0` ground, positive `+Z_local` limb sockets.
+- Craft: 3 detail layers (Primary silhouette -> Secondary attachments/joints -> Tertiary trims/bevels) + contrasting PBR materials."""
+
+
 def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None = None,
                         extra_lessons: str = "") -> str:
     """Compact generic craft rules (SKILL.md) + accumulated lessons (skills/state.yml)."""
     import yaml
 
-    chunks: list[str] = []
+    chunks: list[str] = [MICRO_CRAFT_CARD]
     sdoc = skill_doc or SKILL_DOC
     if sdoc.exists():
         txt = sdoc.read_text(encoding="utf-8", errors="replace")
@@ -64,7 +71,7 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
             section = txt.split(marker, 1)[1]
             if end_marker in section:
                 section = section.split(end_marker, 1)[0]
-            chunks.append("3D craft & modeling contract (from SKILL.md):\n" + section.strip()[:2200])
+            chunks.append("3D craft & modeling contract (from SKILL.md):\n" + section.strip()[:2400])
 
     state_file = skill_state
     if state_file is None and os.environ.get("AGENTRIG_SKILL_STATE"):
@@ -126,43 +133,67 @@ def parse_script(text: str) -> str:
         lines = text.splitlines()
         start = 0
         for i, line in enumerate(lines):
+            stripped = line.lstrip()
             if re.match(
                 r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*"
-                r"(?:assembly|load|skeleton|biped_rig|quadruped_rig|rig_from_parts|"
-                r"part_[a-z_]+|[A-Za-z_][A-Za-z0-9_]*\s*$)",
+                r"(?:assembly|assembly_2d|load|load_svg|skeleton|skeleton_2d|"
+                r"biped_rig|biped_2d|quadruped_rig|quadruped_2d|rig_from_parts|"
+                r"ragdoll_2d|car_2d|plant_2d|pack_clips|part_[a-z_]+|"
+                r"[A-Za-z_][A-Za-z0-9_]*\s*$)",
                 line,
-            ) or line.lstrip().startswith(("assembly(", "load(", "skeleton(", "pack =", "hero =", "horse =")):
+            ) or stripped.startswith(("assembly(", "assembly_2d(", "load(", "load_svg(", "skeleton(", "pack_clips(")):
                 start = i
                 break
         script = "\n".join(lines[start:]).strip()
+
+    # Normalize smart quotes that small models frequently emit.
+    script = (
+        script.replace("\u201c", '"').replace("\u201d", '"')
+        .replace("\u2018", "'").replace("\u2019", "'")
+    )
 
     # Drop trailing LLM commentary after the last DSL statement (e.g. after `| lint(...)`).
     out_lines = script.splitlines()
     last_code = len(out_lines)
     for j in range(len(out_lines) - 1, -1, -1):
         s = out_lines[j].strip()
-        if not s or s.startswith("//"):
+        if not s or s.startswith(("//", "#")):
             continue
         if (
             s.startswith("|")
-            or s.endswith((")", "]"))
+            or s.endswith((")", "]", ";"))
             or re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=", s)
         ):
             last_code = j + 1
             break
     script = "\n".join(out_lines[:last_code]).strip()
 
-    # BoneDry's lexer rejects leading-dot floats like `.5` or `-.5` outside strings;
-    # normalize only numeric tokens outside quotes/comments (`= .5`, `(.5`, `, .5`, `-.5`).
+    # Deterministic small-model syntax repair outside quoted strings:
+    # - Convert leading `#` comments into `//` comments.
+    # - Normalize Python booleans `True`/`False` into `true`/`false`.
+    # - Add leading zero on floats (`.5` -> `0.5`, `-.5` -> `-0.5`).
+    # - Strip stray trailing semicolons.
     fixed_lines: list[str] = []
     for ln in script.splitlines():
-        if ln.lstrip().startswith("//"):
+        lstripped = ln.lstrip()
+        if lstripped.startswith("//"):
             fixed_lines.append(ln)
+            continue
+        if lstripped.startswith("#"):
+            indent = ln[:len(ln) - len(lstripped)]
+            fixed_lines.append(indent + "//" + lstripped[1:])
             continue
         parts = re.split(r'("(?:[^"\\]|\\.)*")', ln)
         for idx in range(0, len(parts), 2):
-            parts[idx] = re.sub(r"(?<![\dA-Za-z_])\.(\d+)", r"0.\1", parts[idx])
-        fixed_lines.append("".join(parts))
+            seg = parts[idx]
+            seg = re.sub(r"(?<![\dA-Za-z_])\.(\d+)", r"0.\1", seg)
+            seg = re.sub(r"\bTrue\b", "true", seg)
+            seg = re.sub(r"\bFalse\b", "false", seg)
+            parts[idx] = seg
+        rebuilt = "".join(parts)
+        if rebuilt.rstrip().endswith(";"):
+            rebuilt = rebuilt.rstrip()[:-1]
+        fixed_lines.append(rebuilt)
     return "\n".join(fixed_lines)
 
 
@@ -264,7 +295,7 @@ def parse_python(text: str) -> str:
     lines = raw.splitlines()
     start = 0
     for i, line in enumerate(lines):
-        if line.lstrip().startswith(('"""', "from __future__", "import ", "def ")):
+        if line.lstrip().startswith(('"""', "from ", "import ", "def ", "class ")):
             start = i
             break
     return "\n".join(lines[start:]).strip()

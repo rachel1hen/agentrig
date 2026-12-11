@@ -1344,6 +1344,198 @@ def test_generic_asset_discovery_and_skill_feedback(tmp: Path) -> None:
     print("  generic recipe discovery, dynamic showcase & skill-feedback loop: verified")
 
 
+
+
+def test_multiround_llm_carryover_and_sweep_resilience(tmp: Path) -> None:
+    """Round 2 LLM rewrites are uniquely named, preserve prior edits, and promoted axes stay alive."""
+    import yaml
+    import providers as prov
+    import run_improve
+    import sweep
+
+    # 1. Verify shipped biped/v2 (already promoted to scale=1.25) matches all axes and skips no-ops.
+    b2_dir = ROOT / "recipes" / "biped" / "v2"
+    b2_text = (b2_dir / "biped_pack.bd").read_text(encoding="utf-8")
+    axes = sweep.load_axes(b2_dir)
+    expanded = sweep.expand_axes(b2_text, axes, grid=False)
+    axis_ids_hit = {label.split("-", 1)[0] for label, _, _ in expanded}
+    assert "greatsword_scale" in axis_ids_hit, f"greatsword_scale dead on promoted biped/v2: {axis_ids_hit}"
+    assert all(new_txt != b2_text for _, new_txt, _ in expanded), "no-op sweep variant emitted"
+    # Pairwise grid emits focused 2-axis combinations first.
+    grid_exp = sweep.expand_axes(b2_text, axes[:3], grid=True)
+    assert grid_exp and len(grid_exp[0][2]) == 2, f"expected pairwise first, got {grid_exp[:2]}"
+
+    # 2. Verify Round 2 LLM variants get round-scoped names (never dropped by Round 1 skip set)
+    #    and preserve best_script + best_mesh_script overrides.
+    rdir = tmp / "carry_recipe"
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "manifest.yml").write_text(yaml.safe_dump({
+        "id": "mech/v1", "rig": "rig_from_parts", "script": "mech.bd", "mesh_script": "mesh.py",
+    }), encoding="utf-8")
+    (rdir / "mech.bd").write_text(
+        'body = load("build/m.glb")\nrig = body | rig_from_parts(root="c") | pack_clips([])\n',
+        encoding="utf-8",
+    )
+    (rdir / "mesh.py").write_text("def main():\n    # BASE_MESH\n    write_glb(None, None)\n", encoding="utf-8")
+    manifest = yaml.safe_load((rdir / "manifest.yml").read_text(encoding="utf-8"))
+
+    class _DummyModel:
+        def __init__(self, model: str):
+            self.model = model
+        def complete(self, messages, **_kw):
+            sys_p = messages[0]["content"]
+            if "mesh.py" in sys_p:
+                return "\n".join([
+                    "from pathlib import Path",
+                    "# ROUND_MESH_EDIT",
+                    *[f"x_{i} = {i}" for i in range(18)],
+                    "def main():",
+                    "    write_glb(None, None)",
+                ])
+            return (
+                'body = load("build/m.glb")\n'
+                '// ROUND_BD_EDIT\n'
+                'rig = body\n'
+                '  | rig_from_parts(root="c")\n'
+                '  | pack_clips([])\n'
+            )
+
+    orig_tm = prov.text_models
+    prov.text_models = lambda role="text", index=0, providers_path=None: [_DummyModel("fake/model-a")]
+    try:
+        wd = tmp / "carry_wd"
+        r1 = run_improve._llm_variants(
+            rdir, wd, manifest, [], max_new=2, skip={"base"}, notes=[],
+            round_no=1, verbose=False, workers=1,
+        )
+        assert len(r1) == 2, f"expected 2 Round 1 variants, got {len(r1)}"
+        tried = {"base"} | {v.name for v in r1}
+        r2 = run_improve._llm_variants(
+            rdir, wd, manifest, [], max_new=2, skip=tried, notes=[],
+            round_no=2,
+            base_text_override='body = load("build/m.glb")\n// BEST_R1_BD\nrig = body | rig_from_parts(root="c") | pack_clips([])\n',
+            mesh_text_override="def main():\n    # BEST_R1_MESH\n    write_glb(None, None)\n",
+            verbose=False, workers=1,
+        )
+        assert len(r2) == 2, f"Round 2 LLM variants were dropped! got {r2}"
+        assert all(v.name.startswith("llm_r2_") for v in r2), [v.name for v in r2]
+        # The .bd rewrite variant keeps BEST_R1_MESH; the mesh.py rewrite variant keeps BEST_R1_BD.
+        bd_v = next(v for v in r2 if not v.mesh_script)
+        mesh_v = next(v for v in r2 if v.mesh_script)
+        assert "BEST_R1_MESH" in (bd_v.recipe_dir / "mesh.py").read_text(encoding="utf-8")
+        assert "BEST_R1_BD" in (mesh_v.recipe_dir / "mech.bd").read_text(encoding="utf-8")
+    finally:
+        prov.text_models = orig_tm
+    print("  multi-round LLM carry-over & promotion-resilient sweep axes: verified")
+
+
+def test_small_model_syntax_normalization_and_generic_benchmark(tmp: Path) -> None:
+    """1B/8B mechanical syntax quirks are auto-repaired and graduation benchmark works for any asset."""
+    import castle
+    import rewrite as rw
+
+    messy_small_model_reply = (
+        "Here is your improved drone script:\n"
+        "# build drone chassis\n"
+        'drone = assembly(\u201cdrone\u201d);\n'
+        '  | part_box("hull", size=(.8, .6, .3), at=(0.0, 0.0, .5));\n'
+        'idle = drone | animate(name="idle", duration=2.0, loop=True) | idle_breathe(amp=.3);\n'
+        'pack = pack_clips([idle]) | lint(swept_collision=False);\n'
+        "Hope this helps!\n"
+    )
+    cleaned = rw.parse_script(messy_small_model_reply)
+    assert cleaned.startswith("drone = assembly("), cleaned
+    assert "//" not in cleaned or "#" not in cleaned
+    assert "0.8" in cleaned and "0.6" in cleaned and "0.5" in cleaned and "0.3" in cleaned, cleaned
+    assert "loop=true" in cleaned and "swept_collision=false" in cleaned, cleaned
+    assert "True" not in cleaned and "False" not in cleaned and ";" not in cleaned, cleaned
+    assert "Hope this helps" not in cleaned, cleaned
+
+    # Generic graduation benchmark works for preset and custom arbitrary asset kinds.
+    mech_spec = castle.resolve_benchmark("mech_walker")
+    assert mech_spec["kind"] == "mech_walker" and mech_spec["godot_interior"] is False
+    custom_spec = castle.resolve_benchmark("space_dragon", "Build a winged sci-fi dragon.")
+    assert custom_spec["kind"] == "space_dragon" and "winged sci-fi dragon" in custom_spec["brief"]
+
+    dest = castle.make_recipe(tmp / "bench_dragon", cleaned, "space_dragon/v1",
+                              target="space_dragon", custom_brief="Build a winged sci-fi dragon.")
+    assert (dest / "space_dragon.bd").exists() and (dest / "manifest.yml").exists()
+    sc, bd = castle.score({"status": "PASS", "parts": 25}, {}, {
+        "checks": [{"id": "subject_silhouette", "ok": True}, {"id": "layered_detail", "ok": True}]
+    }, godot_interior=False)
+    assert sc == 100 and bd["gate"] == 30 and bd["judge"] == 50 and bd["detail"] == 20, (sc, bd)
+    assert len(castle.skill_pack()) <= 12000
+    print("  small-model syntax repair & generic graduation benchmark: verified")
+
+
+def test_underscore_recipe_publish_renders_and_exit_code_precedence(tmp: Path) -> None:
+    """publish() copies renders/, underscore asset kinds survive end-to-end, and rc=1/2 beats rc=4."""
+    import yaml
+    import run_improve
+    import run_skill_cycle as rsc
+    import sync_readme_assets as sra
+
+    repo = tmp / "u_repo"
+    rdir = repo / "recipes" / "space_marine" / "v1"
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "manifest.yml").write_text(yaml.safe_dump({
+        "id": "space_marine/v1", "script": "marine.bd", "mesh_script": "mesh.py",
+        "judge_questions": [{"id": "silhouette", "q": "looks like marine?", "want": "yes"}],
+    }), encoding="utf-8")
+    (rdir / "marine.bd").write_text("base\n", encoding="utf-8")
+    (rdir / "mesh.py").write_text("def main():\n    pass\n", encoding="utf-8")
+
+    # Simulate workdir winner with renders/beauty.contact.png + shots/three_quarter.png
+    wd = tmp / "u_wd"
+    w_var = wd / "variants" / "llm_r2_m_0"
+    (w_var / "out" / "renders" / "shots").mkdir(parents=True, exist_ok=True)
+    (w_var / "marine.bd").write_text("promoted_marine\n", encoding="utf-8")
+    (w_var / "out" / "space_marine.glb").write_bytes(b"MARINE_GLB")
+    (w_var / "out" / "space_marine.contact.png").write_bytes(b"RAW_WIREFRAME")
+    (w_var / "out" / "renders" / "beauty.contact.png").write_bytes(b"BEAUTY_SHEET")
+    (w_var / "out" / "renders" / "shots" / "three_quarter.png").write_bytes(b"BEAUTY_HERO")
+
+    imp = repo / "improve_out"
+    res = {
+        "recipe": "space_marine/v1", "winner": "llm_r2_m_0", "promoted": True,
+        "judge": {"provider": {"id": "p", "model": "m"}, "spend": 1},
+        "variants": [{"name": "llm_r2_m_0", "origin": "llm", "status": "judged",
+                      "score": 1, "total": 1, "quality_score": 99.0, "changes": ["upgraded armor"]}],
+    }
+    run_improve.publish(res, imp / "space_marine_v1", wd)
+    assert (imp / "space_marine_v1" / "best" / "renders" / "beauty.contact.png").read_bytes() == b"BEAUTY_SHEET"
+    assert (imp / "space_marine_v1" / "best" / "renders" / "shots" / "three_quarter.png").read_bytes() == b"BEAUTY_HERO"
+
+    rows = sra.collect_showcase(imp, repo / "pack_assets", render_missing=False, repo_root=repo)
+    assert [r["recipe"] for r in rows] == ["space_marine/v1"], rows
+    assert (repo / "pack_assets" / "space_marine_v1" / "contact.png").read_bytes() == b"BEAUTY_SHEET"
+
+    st_path = tmp / "u_state.yml"
+    rc = rsc.main(["--state", str(st_path), "--lessons", str(tmp / "u_lessons.txt"),
+                   "--reuse-packs", str(imp), "--skip-benchmark", "--dry-run"])
+    assert rc == 0
+    saved = yaml.safe_load(st_path.read_text(encoding="utf-8"))
+    assert "space_marine/v1" in saved["recipes"], saved["recipes"]
+
+    # Exit-code precedence: recipe 1 errors (rc=1), recipe 2 unpromoted (rc=4) -> overall MUST be 1.
+    orig_ir = run_improve.improve_recipe
+    def _fake_ir(rid, workdir, **_kw):
+        if rid == "err/v1":
+            return {"recipe": rid, "error": "boom", "variants": [], "winner": None,
+                    "promoted": False, "judge": {"provider": None, "probes": [], "spend": 0}}
+        return {"recipe": rid, "variants": [], "winner": "base", "promoted": False,
+                "judge": {"provider": {"id": "ok", "model": "m"}, "probes": [], "spend": 1}}
+    run_improve.improve_recipe = _fake_ir
+    try:
+        ec = run_improve.main(["--recipe", "err/v1", "--recipe", "ok/v1",
+                               "--workdir", str(tmp / "ec_wd"), "--publish", str(tmp / "ec_pub"),
+                               "--quiet"])
+        assert ec == 1, f"expected hard error rc=1 to beat rc=4, got {ec}"
+    finally:
+        run_improve.improve_recipe = orig_ir
+    print("  underscore recipe IDs, publish renders/, & exit-code precedence: verified")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -1393,6 +1585,12 @@ def main() -> int:
              test_sync_readme_assets_promotes_winner, (tmp,)),
             ("generic recipe discovery and skill feedback",
              test_generic_asset_discovery_and_skill_feedback, (tmp,)),
+            ("multi-round LLM carry-over and sweep resilience",
+             test_multiround_llm_carryover_and_sweep_resilience, (tmp,)),
+            ("small-model syntax repair and generic benchmark",
+             test_small_model_syntax_normalization_and_generic_benchmark, (tmp,)),
+            ("underscore recipe IDs, publish renders, and exit-code precedence",
+             test_underscore_recipe_publish_renders_and_exit_code_precedence, (tmp,)),
         ]:
             try:
                 fn(*args)

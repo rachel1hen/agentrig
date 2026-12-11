@@ -501,17 +501,22 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     decider_model = None
     for round_no in range(1, rounds + 1):
         result["rounds_run"] = round_no
-        candidates = _grid_round(rdir, workdir, max_variants, tried, grid=(round_no > 1))
-
-        # Seed LLM rewrites from the best script found so far and the decider's observations.
+        # Seed both grid sweeps and LLM rewrites from the best scripts found so far
+        # so Round 2+ never discards Round 1's winning .bd or mesh.py edits.
         best_script = _script_for_variant(rdir, workdir, manifest, best_name)
         best_mesh_script = _mesh_script_for_variant(rdir, workdir, manifest, best_name)
         best_defects = base_defects if best_name == "base" else _defects_for(result["variants"], best_name)
+        candidates = _grid_round(
+            rdir, workdir, max_variants, tried, grid=(round_no > 1),
+            base_text_override=(best_script if best_name != "base" else None),
+            mesh_text_override=(best_mesh_script if best_name != "base" else None),
+        )
         _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to 2 llm rewrites (best={best_name} {best_score}/{total}, workers={workers})")
         llm = _llm_variants(rdir, workdir, manifest,
                             base_failures if best_name == "base" else _failures_for(result["variants"], best_name),
                             max_new=2, skip=tried, notes=round_notes,
-                            providers_path=providers_path, base_text_override=best_script,
+                            providers_path=providers_path, round_no=round_no,
+                            base_text_override=best_script,
                             mesh_text_override=best_mesh_script, defects=best_defects,
                             verbose=verbose, workers=workers, skill_lessons=skill_lessons)
         candidates += llm
@@ -539,7 +544,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 _log(verbose, f"[{recipe_id}] repairing rejected LLM rewrite {v.name}...")
                 fixed = _repair_llm(rdir, workdir, manifest, cur_failures,
                                     v, skip_snap, round_notes, providers_path,
-                                    defects=base_defects, skill_lessons=skill_lessons)
+                                    defects=best_defects, skill_lessons=skill_lessons)
                 if fixed is not None:
                     with state_lock:
                         if fixed.name in tried:
@@ -751,14 +756,20 @@ def _record(variant, passed, total, failures, structural, rc, jrep=None) -> dict
 
 
 def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],
-                grid: bool = False):
+                grid: bool = False,
+                base_text_override: str | None = None,
+                mesh_text_override: str | None = None):
     single = sweep.build_variants(rdir, workdir / "variants", max_variants=max_variants,
-                                  grid=False, skip=tried)
+                                  grid=False, skip=tried,
+                                  base_text_override=base_text_override,
+                                  mesh_text_override=mesh_text_override)
     if single or not grid:
         return single
     # Once single-axis values are exhausted, explore pairwise/multi-axis combinations.
     return sweep.build_variants(rdir, workdir / "variants", max_variants=max_variants,
-                                grid=True, skip=tried)
+                                grid=True, skip=tried,
+                                base_text_override=base_text_override,
+                                mesh_text_override=mesh_text_override)
 
 
 def _script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) -> str:
@@ -793,12 +804,13 @@ def _defects_for(variants: list[dict], name: str) -> list[dict]:
 def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                   max_new: int, skip: set[str], notes: list[str],
                   providers_path: Path | None = None,
+                  round_no: int = 1,
                   base_text_override: str | None = None,
                   mesh_text_override: str | None = None,
                   defects: list[dict] | None = None,
                   verbose: bool = True, workers: int = 1,
                   skill_lessons: str = "") -> list[sweep.Variant]:
-    models = prov.text_models("text", providers_path=providers_path)
+    models = prov.text_models("text", index=max(0, round_no - 1), providers_path=providers_path)
     if not models:
         return []
     base_text = base_text_override or rdir.joinpath(manifest.get("script", "pack.bd")).read_text(encoding="utf-8")
@@ -837,16 +849,18 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         if script is None:
             print(f"[{manifest.get('id')}] rewrite declined by {model_id}: {why}", flush=True)
             continue
-        name = f"llm_{_short(model_id)}_{i}"
+        name = f"llm_r{round_no}_{_short(model_id)}_{i}"
         if name in skip:
             continue
         if kind == "mesh":
             out += sweep.build_variants(
                 rdir, workdir / "variants", max_variants=1, include_axes=False,
+                base_text_override=base_text,
                 mesh_rewrites=[(name, script, [f"mesh rewrite by {model_id}"])], skip=set())
         else:
             out += sweep.build_variants(
                 rdir, workdir / "variants", max_variants=1, include_axes=False,
+                mesh_text_override=mesh_text,
                 rewrites=[(name, script, [f"rewrite by {model_id}"])], skip=set())
     return out
 
@@ -877,6 +891,7 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                 continue
             written = sweep.build_variants(
                 rdir, workdir / "variants", max_variants=1, include_axes=False,
+                base_text_override=pack_text,
                 mesh_rewrites=[(name, code, [f"mesh repair of {rejected.name} by {model.model}"])],
                 skip=set())
             if written:
@@ -891,8 +906,10 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                                  skill_lessons=skill_lessons)
         if script is None:
             continue
+        offending_mesh_opt = sweep.read_variant_mesh_script(rejected, manifest) or None
         written = sweep.build_variants(
             rdir, workdir / "variants", max_variants=1, include_axes=False,
+            mesh_text_override=offending_mesh_opt,
             rewrites=[(name, script, [f"repair of {rejected.name} by {model.model}"])],
             skip=set())
         if written:
@@ -948,6 +965,8 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
             for p in sorted(src_out.iterdir()):
                 if p.is_file() and p.name != "verdict.json":
                     shutil.copy2(p, best / p.name)
+            if (src_out / "renders").is_dir():
+                shutil.copytree(src_out / "renders", best / "renders", dirs_exist_ok=True)
         (best / "variant.name").write_text(winner + "\n", encoding="utf-8")
     return dest
 
@@ -1014,50 +1033,61 @@ def render_markdown(result: dict) -> str:
 
 def run_castle(workdir: Path, *, providers_path: Path | None = None,
                lessons: str = "", judge_timeout: int = 180,
-               verbose: bool = True) -> dict:
-    """The skill benchmark: author a castle, gate it (with repair retry), measure it, judge it."""
+               verbose: bool = True, target: str = "castle",
+               custom_brief: str = "") -> dict:
+    """The skill graduation benchmark: author a target asset (castle or generic preset/brief),
+    gate it (with repair retry), measure it, and judge it."""
     import castle
+
+    spec = castle.resolve_benchmark(target, custom_brief)
+    kind = spec["kind"]
+    godot_interior = bool(spec.get("godot_interior", True))
 
     models = prov.text_models("text", providers_path=providers_path)
     if not models:
-        return {"status": "no_model", "score": 0, "lessons": []}
+        return {"status": "no_model", "target": kind, "score": 0, "lessons": []}
 
     script = None
     why = "no model produced a script"
     author_model = models[0]
     for m in models:
-        script, why = castle.author(m, lessons=lessons)
+        script, why = castle.author(m, lessons=lessons, target=target, custom_brief=custom_brief)
         if script is not None:
             author_model = m
             break
     if script is None:
-        return {"status": "no_script", "why": why, "score": 0, "lessons": []}
+        return {"status": "no_script", "target": kind, "why": why, "score": 0, "lessons": []}
 
-    attempt_dir = workdir / "castle"
-    castle.make_recipe(attempt_dir, script, "castle/v1")
+    attempt_dir = workdir / kind
+    castle.make_recipe(attempt_dir, script, f"{kind}/v1", target=target, custom_brief=custom_brief)
     out = attempt_dir / "out"
     rc, verdict, _ = run_gate(attempt_dir, out, out / "verdict.json")
 
     if rc not in (0, 3):
         err = "; ".join(map(str, verdict.get("problems") or [f"gate exit {rc}"]))
-        repaired, _ = castle.author(author_model, lessons=lessons, repair_error=err)
+        repaired, _ = castle.author(author_model, lessons=lessons, repair_error=err,
+                                    target=target, custom_brief=custom_brief)
         if repaired is not None:
-            castle.make_recipe(attempt_dir, repaired, "castle/v1")
+            castle.make_recipe(attempt_dir, repaired, f"{kind}/v1",
+                               target=target, custom_brief=custom_brief)
             rc, verdict, _ = run_gate(attempt_dir, out, out / "verdict.json")
 
-    result: dict = {"status": "judged", "script": True, "gate": verdict,
+    result: dict = {"status": "judged", "target": kind, "script": True, "gate": verdict,
                     "score": 0, "parts": [], "judge": {}, "godot": {}}
     if rc not in (0, 3):
         result["status"] = "rejected"
         result["score"] = 0
         result["parts"] = []
         if verbose:
-            print(f"[castle] REJECTED by the gate: {verdict.get('problems')}")
-        return _finish_castle(result, verdict, {}, {})
+            print(f"[{kind}] REJECTED by the gate: {verdict.get('problems')}")
+        return _finish_castle(result, verdict, {}, {}, godot_interior=godot_interior)
 
     glb = next((p for p in out.glob("*.glb") if ".godot.glb" not in p.name
                 and ".unity.glb" not in p.name and ".ue.glb" not in p.name), None)
-    imgs = (castle.views(glb, out / "webviews") if glb else None) or renders_of(out)
+    if godot_interior:
+        imgs = (castle.views(glb, out / "webviews") if glb else None) or renders_of(out)
+    else:
+        imgs = renders_of(out)
     manifest = yaml.safe_load((attempt_dir / "manifest.yml").read_text(encoding="utf-8"))
     provider, probes = (prov.choose_judge(manifest, imgs[0], timeout=judge_timeout,
                                           providers_path=providers_path)
@@ -1065,13 +1095,14 @@ def run_castle(workdir: Path, *, providers_path: Path | None = None,
     jrep = (prov.judge_with(provider, manifest, imgs, timeout=judge_timeout)
             if provider is not None and imgs else
             {"status": "not judged", "checks": [], "reason": "no render or no provider"})
-    godot_measure = castle.measure_godot(glb, workdir / "godot-project") if glb else {}
+    godot_measure = (castle.measure_godot(glb, workdir / "godot-project")
+                     if (glb and godot_interior) else {})
     result["judge"] = jrep
     result["godot"] = godot_measure
     result["views"] = [p.name for p in imgs]
     result["provider"] = {"id": provider.id} if provider else None
     result["probes"] = probes
-    return _finish_castle(result, verdict, godot_measure, jrep)
+    return _finish_castle(result, verdict, godot_measure, jrep, godot_interior=godot_interior)
 
 
 def manifest_glb(out: Path) -> dict:
@@ -1084,17 +1115,18 @@ def manifest_glb(out: Path) -> dict:
     return {"judge_questions": [], "judge_canary": None}
 
 
-def _finish_castle(result: dict, verdict: dict, godot: dict, judge: dict) -> dict:
+def _finish_castle(result: dict, verdict: dict, godot: dict, judge: dict,
+                   *, godot_interior: bool = True) -> dict:
     import castle
 
     parts = (verdict.get("glb") or {}).get("meshes") or 0
     gate_view = {"status": verdict.get("status"), "problems": verdict.get("problems"),
                  "parts": parts, "meshes": parts}
-    score, breakdown = castle.score(gate_view, godot, judge)
+    score, breakdown = castle.score(gate_view, godot, judge, godot_interior=godot_interior)
     result["score"] = score
     result["breakdown"] = breakdown
     result["parts"] = _castle_parts(godot, parts)
-    result["lessons"] = castle.lesson(result["gate"], judge, godot, score)
+    result["lessons"] = castle.lesson(result["gate"], judge, godot, score, godot_interior=godot_interior)
     return result
 
 
@@ -1130,8 +1162,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--lessons", help="lessons text to seed rewrites and the skill benchmark")
     ap.add_argument("--skill-state", help="skills/state.yml path to inject accumulated lessons into rewrites")
     ap.add_argument("--castle", action="store_true",
-                    help="also run the castle skill benchmark")
-    ap.add_argument("--castle-out", help="write the castle report JSON here")
+                    help="also run the graduation skill benchmark (defaults to castle target)")
+    ap.add_argument("--benchmark-target", default="castle",
+                    help="graduation benchmark target preset or custom asset kind (default: castle)")
+    ap.add_argument("--benchmark-brief", default="",
+                    help="optional custom natural-language brief for the graduation benchmark")
+    ap.add_argument("--castle-out", help="write the graduation benchmark report JSON here")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
 
@@ -1156,7 +1192,9 @@ def main(argv: list[str]) -> int:
             expanded += discover_recipes() if item == "auto" else [item]
         selected = list(dict.fromkeys(expanded))
 
-    overall = 0
+    has_error = False
+    has_blind = False
+    any_promoted = False
     for rid in selected:
         try:
             result = improve_recipe(rid, workdir / rid.replace("/", "_"),
@@ -1174,24 +1212,38 @@ def main(argv: list[str]) -> int:
             print(f"[{rid}] published (winner={result.get('winner')}, "
                   f"promoted={result.get('promoted')})")
         if result.get("error"):
-            overall = max(overall, 1)
+            has_error = True
         elif result.get("judge", {}).get("provider") is None:
-            overall = max(overall, 2)
-        elif not result.get("promoted"):
-            overall = max(overall, 4)
+            has_blind = True
+        elif result.get("promoted"):
+            any_promoted = True
+
+    # Strict exit-code precedence: hard error (1) > blind judge (2) > promoted (0) > no change (4).
+    if has_error:
+        overall = 1
+    elif has_blind:
+        overall = 2
+    elif selected and not any_promoted:
+        overall = 4
+    else:
+        overall = 0
 
     if args.castle:
-        lessons = Path(args.lessons).read_text(encoding="utf-8") if args.lessons else ""
-        cdir = publish_dir / "castle"
+        lessons = (Path(args.lessons).read_text(encoding="utf-8")
+                   if args.lessons and Path(args.lessons).exists() else "")
+        btarget = (args.benchmark_target or "castle").strip() or "castle"
+        bbrief = (args.benchmark_brief or "").strip()
+        cdir = publish_dir / (btarget if btarget == "castle" else f"benchmark_{btarget}")
         cdir.mkdir(parents=True, exist_ok=True)
         castle_result = run_castle(workdir, providers_path=providers_path, lessons=lessons,
-                                   judge_timeout=args.judge_timeout, verbose=not args.quiet)
+                                   judge_timeout=args.judge_timeout, verbose=not args.quiet,
+                                   target=btarget, custom_brief=bbrief)
         (cdir / "report.json").write_text(json.dumps(castle_result, indent=2), encoding="utf-8")
         if args.castle_out:
             Path(args.castle_out).write_text(json.dumps(castle_result, indent=2),
                                              encoding="utf-8")
         if not args.quiet:
-            print(f"[castle] score {castle_result.get('score')}/100 — "
+            print(f"[{castle_result.get('target', btarget)}] score {castle_result.get('score')}/100 — "
                   f"{'; '.join(castle_result.get('parts') or [])}")
     return overall
 

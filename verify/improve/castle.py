@@ -39,11 +39,100 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 SKILL_SOURCES = [
     ROOT / "recipes" / "registry.yml",
     ROOT / "docs" / "agentrig" / "SKILL.md",
-    ROOT / "recipes" / "biped" / "v2" / "manifest.yml",
-    ROOT / "recipes" / "biped" / "v2" / "biped_pack.bd",
-    ROOT / "recipes" / "quadruped" / "v2" / "manifest.yml",
-    ROOT / "recipes" / "quadruped" / "v2" / "quadruped_pack.bd",
 ]
+
+BENCHMARK_PRESETS: dict[str, dict] = {
+    "castle": {
+        "kind": "castle",
+        "render_mode": "none",
+        "godot_interior": True,
+        "required_tokens": ("assembly(", "part_", "pack_clips("),
+    },
+    "hero_biped": {
+        "kind": "hero_biped",
+        "render_mode": "character",
+        "godot_interior": False,
+        "required_tokens": ("skeleton(", "bind_skin", "pack_clips("),
+        "brief": (
+            "Author one BoneDry `.bd` script for a detailed, game-ready bipedal hero "
+            "character (stylized adventurer, ranger, or sci-fi trooper) standing on Z = 0, "
+            "facing +X, built from a rich multi-part assembly (torso, layered shoulders, "
+            "head/helmet, articulated arms/legs, boots, belt/packs, held tool/weapon) "
+            "bound with `skeleton()` + tagged `bone(..., tag=...)` + `bind_skin()`, "
+            "with clean `idle` and `walk` clips in `pack_clips([...])` and "
+            "`lint(swept_collision=false)`. Keep sockets at positive `at=(0.0, 0.0, +len)`."
+        ),
+        "clips": ["idle", "walk"],
+        "expect": {"clips_count": 2, "animations_min": 2, "rig_mode": "skinned"},
+        "judge_questions": [
+            {"id": "upright_biped", "view": "beauty",
+             "q": "Does the render show a recognizable upright two-legged character standing cleanly on the ground?",
+             "want": "yes"},
+            {"id": "not_a_mechanical_part", "view": "beauty",
+             "q": "Is the subject a single flat mechanical plate or bracket?",
+             "want": "no"},
+            {"id": "layered_detail", "view": "three_quarter",
+             "q": "Does the character show layered silhouette detail (headgear, shoulders, torso, limbs, or carried gear) rather than a plain stick figure?",
+             "want": "yes"},
+            {"id": "coherent_body", "view": "beauty",
+             "q": "Does the character stay one coherent figure without detached floating chunks?",
+             "want": "yes"},
+        ],
+    },
+    "mech_walker": {
+        "kind": "mech_walker",
+        "render_mode": "character",
+        "godot_interior": False,
+        "required_tokens": ("assembly(", "rig_from_parts", "pack_clips("),
+        "brief": (
+            "Author one BoneDry `.bd` script for a detailed articulated mechanical walker "
+            "or robot (cockpit chassis, armored shoulder pods, twin articulated legs grounded "
+            "at Z = 0, twin articulated arms/cannons, rear thrusters, antenna) assembled via "
+            "`assembly()` + `rig_from_parts(root=..., density=900.0)` + `joint(...)`, with "
+            "an `idle` clip driven by `idle_breathe(amp=0.35)` and `pack_clips([idle]) | "
+            "lint(swept_collision=false)` (omit `state_machine()` on a 1-clip rig)."
+        ),
+        "clips": ["idle"],
+        "expect": {"clips_count": 1, "animations_min": 1, "rig_mode": "rigid"},
+        "judge_questions": [
+            {"id": "mech_silhouette", "view": "beauty",
+             "q": "Does the render show a distinct articulated robot or mechanical walker with a chassis and limbs?",
+             "want": "yes"},
+            {"id": "not_a_flat_plate", "view": "beauty",
+             "q": "Is the subject just a single flat rectangular plate?",
+             "want": "no"},
+            {"id": "mechanical_detail", "view": "three_quarter",
+             "q": "Does the asset show multi-part mechanical detail (joints, armor pods, limbs, or turrets)?",
+             "want": "yes"},
+        ],
+    },
+    "prop_animated": {
+        "kind": "prop_animated",
+        "render_mode": "character",
+        "godot_interior": False,
+        "required_tokens": ("assembly(", "part_", "pack_clips("),
+        "brief": (
+            "Author one BoneDry `.bd` script for a detailed animated game prop (such as a "
+            "wind-swept medieval war banner stand, clockwork lantern post, or arcane obelisk "
+            "with orbiting rings/cloth) grounded cleanly at Z = 0, with 15+ distinct styled "
+            "parts, one `idle` clip driven by a motion operator (`wind_sway` or `idle_breathe`), "
+            "ending with `pack_clips([idle]) | lint(swept_collision=false)` (omit `state_machine()`)."
+        ),
+        "clips": ["idle"],
+        "expect": {"clips_count": 1, "animations_min": 1},
+        "judge_questions": [
+            {"id": "recognizable_prop", "view": "beauty",
+             "q": "Does the render show a cohesive, multi-part game prop or landmark structure?",
+             "want": "yes"},
+            {"id": "not_a_flat_plate", "view": "beauty",
+             "q": "Is the subject just a single flat rectangular plate?",
+             "want": "no"},
+            {"id": "layered_detail", "view": "three_quarter",
+             "q": "Does the prop show layered secondary and tertiary visual details?",
+             "want": "yes"},
+        ],
+    },
+}
 
 BRIEF = """Author one BoneDry `.bd` script that builds a castle in the style of a
 classic storybook palace: a tall central keep, four or more corner towers with
@@ -129,69 +218,199 @@ judge_questions:
 """
 
 
-def skill_pack(extra: str = "") -> str:
-    parts = []
-    for path in SKILL_SOURCES:
-        if path.exists():
-            parts.append(f"=== {path.relative_to(ROOT).as_posix()} ===\n"
-                         + path.read_text(encoding="utf-8", errors="replace"))
+def _discover_example_scripts(max_examples: int = 3) -> list[Path]:
+    """Dynamically gather concise worked examples from recipes/ without hardcoding kinds."""
+    recipes_root = ROOT / "recipes"
+    if not recipes_root.is_dir():
+        return []
+    picks: list[Path] = []
+    # Prefer highest version per asset kind so new generic recipes feed the skill automatically.
+    by_kind: dict[str, list[Path]] = {}
+    for man in sorted(recipes_root.glob("*/*/manifest.yml")):
+        rdir = man.parent
+        by_kind.setdefault(rdir.parent.name, []).append(rdir)
+    for kind in sorted(by_kind):
+        latest = by_kind[kind][-1]
+        for bd in sorted(latest.glob("*.bd")):
+            picks.append(bd)
+            break
+    return picks[:max_examples]
+
+
+def skill_pack(extra: str = "", *, max_chars: int = 12000) -> str:
+    """Compact, 1B-1T-safe skill context: SKILL.md + key constraints + dynamic examples + lessons."""
+    parts: list[str] = []
+    sdoc = ROOT / "docs" / "agentrig" / "SKILL.md"
+    if sdoc.exists():
+        parts.append("=== docs/agentrig/SKILL.md ===\n"
+                     + sdoc.read_text(encoding="utf-8", errors="replace")[:4500])
+    reg = ROOT / "recipes" / "registry.yml"
+    if reg.exists():
+        raw = yaml.safe_load(reg.read_text(encoding="utf-8", errors="replace")) or {}
+        clines = []
+        for c in raw.get("constraints") or []:
+            for k, v in c.items():
+                clines.append(f"- {k}: {str(v).strip()}")
+        if clines:
+            parts.append("=== verified engine constraints ===\n" + "\n".join(clines)[:3000])
+    for ex in _discover_example_scripts():
+        body = ex.read_text(encoding="utf-8", errors="replace")
+        parts.append(f"=== worked example: {ex.relative_to(ROOT).as_posix()} ===\n" + body[:1400])
     if extra:
-        parts.append("=== lessons learned by the improve loop ===\n" + extra)
-    return "\n\n".join(parts)
+        parts.append("=== lessons learned by the improve loop ===\n" + extra[:2000])
+    combined = "\n\n".join(parts)
+    return combined[:max_chars]
 
 
-def author(model, *, lessons: str = "", repair_error: str | None = None) -> tuple[str | None, str]:
-    system = ("You author BoneDry `.bd` scripts for the AgentRig recipe library. "
-              "Reply with ONLY the complete script: no prose, no markdown fences, "
-              "no explanation.")
-    prompt = [BRIEF, "", "The skill pack — constraints this repo learned by running "
-               "the engine, plus the two proven packs to use as worked examples:",
-               "", skill_pack(lessons), ""]
+def resolve_benchmark(target: str = "castle", custom_brief: str = "") -> dict:
+    """Build a normalized benchmark spec for any target preset or custom asset brief."""
+    key = (target or "castle").strip().lower()
+    if key == "castle" and not custom_brief.strip():
+        spec = dict(BENCHMARK_PRESETS["castle"])
+        spec["brief"] = BRIEF
+        spec["is_castle"] = True
+        return spec
+    if key in BENCHMARK_PRESETS:
+        spec = dict(BENCHMARK_PRESETS[key])
+        if custom_brief.strip():
+            spec["brief"] = custom_brief.strip()
+        spec["is_castle"] = (key == "castle")
+        return spec
+    # Custom asset target name (e.g., "dragon", "sci_fi_drone", "pirate_ship")
+    import re
+    safe_kind = re.sub(r"[^a-z0-9_]+", "_", key).strip("_") or "custom_asset"
+    brief = custom_brief.strip() or (
+        f"Author one BoneDry `.bd` script for a detailed, game-ready 3D `{safe_kind}` asset "
+        "grounded cleanly at Z = 0, facing +X, with 20+ distinct Primary/Secondary/Tertiary "
+        "silhouette parts, clean joint/skeleton structure where appropriate, and at least one "
+        "animated clip ending in `pack_clips([...]) | lint(swept_collision=false)`."
+    )
+    return {
+        "kind": safe_kind,
+        "render_mode": "character",
+        "godot_interior": False,
+        "required_tokens": ("pack_clips(",),
+        "brief": brief,
+        "clips": ["idle"],
+        "expect": {"clips_count": 1, "animations_min": 1},
+        "judge_questions": [
+            {"id": "subject_silhouette", "view": "beauty",
+             "q": f"Does the render show a recognizable, cohesive 3D {safe_kind.replace('_', ' ')}?",
+             "want": "yes"},
+            {"id": "not_a_flat_plate", "view": "beauty",
+             "q": "Is the subject just a single flat rectangular plate?",
+             "want": "no"},
+            {"id": "layered_detail", "view": "three_quarter",
+             "q": "Does the asset display layered multi-part visual detail and clean proportions?",
+             "want": "yes"},
+        ],
+        "is_castle": False,
+    }
+
+
+def author(model, *, lessons: str = "", repair_error: str | None = None,
+           target: str = "castle", custom_brief: str = "") -> tuple[str | None, str]:
+    spec = resolve_benchmark(target, custom_brief)
+    system = (
+        "You author generic BoneDry `.bd` game & animation asset scripts for AgentRig. "
+        "Reply with ONLY the complete `.bd` script — no prose, no markdown fences, no explanation. "
+        "Syntax laws: pipe `|` only, leading zero on all floats (`0.5`), lowercase `true`/`false`, "
+        "`//` comments only, and end with `pack_clips([...]) | lint(swept_collision=false)`."
+    )
+    prompt = [spec["brief"], "", "The skill pack — universal rules, engine constraints, "
+              "and worked examples from this repo:", "", skill_pack(lessons), ""]
     if repair_error:
         prompt += ["Your previous script was rejected by the engine with this error. "
                    "Fix exactly that and re-emit the whole script:", repair_error, ""]
-    prompt.append("Write the castle script now.")
+    prompt.append(f"Write the {spec['kind']} script now.")
     try:
         reply = model.complete([{"role": "system", "content": system},
                                 {"role": "user", "content": "\n".join(prompt)}])
     except Exception as e:  # noqa: BLE001 — a failed authoring attempt must not kill the run
         return None, f"model unreachable: {e}"
     script = _parse(reply)
-    if len(script.splitlines()) < 12:
-        return None, f"reply too short to be a castle script ({len(script.splitlines())} lines)"
-    for token in ("assembly(", "part_", "pack_clips("):
+    if len(script.splitlines()) < 8:
+        return None, f"reply too short to be a {spec['kind']} script ({len(script.splitlines())} lines)"
+    for token in spec.get("required_tokens") or ("pack_clips(",):
         if token not in script:
             return None, f"reply lacks {token}"
     return script, "ok"
 
 
 def _parse(text: str) -> str:
-    import re
+    import rewrite as rw
 
-    text = (text or "").strip()
-    blocks = re.findall(r"```(?:[a-zA-Z0-9_+-]*)\n(.*?)```", text, re.S)
-    if blocks:
-        text = max(blocks, key=len).strip()
-    return text
+    return rw.parse_script(text)
 
 
-def make_recipe(dest: Path, script: str, recipe_id: str) -> Path:
+def make_recipe(dest: Path, script: str, recipe_id: str,
+                *, target: str = "castle", custom_brief: str = "") -> Path:
+    spec = resolve_benchmark(target, custom_brief)
     dest.mkdir(parents=True, exist_ok=True)
-    (dest / "castle.bd").write_text(script, encoding="utf-8")
-    (dest / "manifest.yml").write_text(MANIFEST.format(recipe_id=recipe_id), encoding="utf-8")
+    kind = spec["kind"]
+    if spec.get("is_castle"):
+        (dest / "castle.bd").write_text(script, encoding="utf-8")
+        (dest / "manifest.yml").write_text(MANIFEST.format(recipe_id=recipe_id), encoding="utf-8")
+        return dest
+    script_name = f"{kind}.bd"
+    (dest / script_name).write_text(script, encoding="utf-8")
+    manifest_obj = {
+        "id": recipe_id,
+        "script": script_name,
+        "render_mode": spec.get("render_mode", "character"),
+        "fps": 30,
+        "clips": list(spec.get("clips") or ["idle"]),
+        "exports": [
+            f"out/{kind}.glb",
+            f"out/{kind}.godot.tscn",
+            f"out/{kind}.godot.glb",
+            f"out/{kind}.unity.glb",
+            f"out/{kind}.ue.glb",
+            f"out/{kind}.ue.usda",
+            f"out/{kind}.usda",
+            f"out/{kind}.contact.png",
+        ],
+        "expect": dict(spec.get("expect") or {"clips_count": 1, "animations_min": 1}),
+        "judge_canary": {
+            "id": "canary_not_a_plate",
+            "q": "Is this a flat rectangular mechanical plate with circular holes?",
+            "want": "no",
+        },
+        "judge_questions": list(spec.get("judge_questions") or []),
+    }
+    (dest / "manifest.yml").write_text(yaml.safe_dump(manifest_obj, sort_keys=False), encoding="utf-8")
     return dest
 
 
-def score(gate: dict, godot: dict, judge: dict) -> tuple[int, dict]:
-    """0-100 from the three oracles, plus the breakdown for the report."""
+def score(gate: dict, godot: dict, judge: dict, *, godot_interior: bool = True) -> tuple[int, dict]:
+    """0-100 from the oracles, plus the breakdown for the report.
+
+    For enterable architecture (`godot_interior=True`), grades gate + vision judge +
+    Godot interior passability/volume + mesh richness. For general rigged/animated
+    game assets (`godot_interior=False`), reallocates the interior weights to vision
+    craft and structural/animation richness.
+    """
     parts: dict = {}
     total = 0
     gate_ok = gate.get("status") == "PASS"
+    checks = [c for c in (judge.get("checks") or []) if not c.get("canary")]
+    passed = sum(1 for c in checks if c.get("ok"))
+    detail = int(gate.get("parts") or gate.get("meshes") or 0)
+
+    if not godot_interior:
+        parts["gate"] = 30 if gate_ok else 0
+        parts["judge"] = round(50 * passed / len(checks)) if checks else 0
+        parts["detail"] = round(20 * min(detail / 25.0, 1.0))
+        total = parts["gate"] + parts["judge"] + parts["detail"]
+        parts["_facts"] = {
+            "gate_ok": gate_ok, "judge_passed": passed,
+            "judge_total": len(checks), "parts": detail,
+        }
+        return total, parts
+
     parts["gate"] = SCORE_WEIGHTS["gate"] if gate_ok else 0
     total += parts["gate"]
 
-    checks = [c for c in (judge.get("checks") or []) if not c.get("canary")]
-    passed = sum(1 for c in checks if c.get("ok"))
     parts["judge"] = (round(SCORE_WEIGHTS["judge"] * passed / len(checks))
                       if checks else 0)
     total += parts["judge"]
@@ -204,7 +423,6 @@ def score(gate: dict, godot: dict, judge: dict) -> tuple[int, dict]:
     parts["interior"] = round(SCORE_WEIGHTS["interior"] * min(interior / 500.0, 1.0))
     total += parts["interior"]
 
-    detail = int(gate.get("parts") or gate.get("meshes") or 0)
     parts["detail"] = round(SCORE_WEIGHTS["detail"] * min(detail / 60.0, 1.0))
     total += parts["detail"]
 
@@ -313,7 +531,7 @@ def views(glb: Path, outdir: Path) -> list[Path]:
     return [sheet] + shots
 
 
-def lesson(gate: dict, judge: dict, godot: dict, score: int) -> list[str]:
+def lesson(gate: dict, judge: dict, godot: dict, score: int, *, godot_interior: bool = True) -> list[str]:
     """What this attempt should teach the next one."""
     out: list[str] = []
     if gate.get("status") != "PASS":
@@ -324,6 +542,8 @@ def lesson(gate: dict, judge: dict, godot: dict, score: int) -> list[str]:
             continue
         out.append(f"vision judge: {c.get('id')} expected {c.get('want')!r}, "
                    f"got {c.get('got')!r}")
+    if not godot_interior:
+        return out
     if not godot:
         out.append("godot measurement produced nothing — check the glb exports")
     else:

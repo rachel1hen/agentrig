@@ -81,7 +81,8 @@ def merge(state: dict, *, recipe: str | None = None, winner: str | None = None,
         c["attempts"] = int(c.get("attempts", 0)) + 1
         c["best_score"] = max(int(c.get("best_score", 0) or 0), int(castle.get("score", 0) or 0))
         history = list(c.get("history") or [])
-        history.append({"run": state["run"], "score": castle.get("score", 0),
+        history.append({"run": state["run"], "target": castle.get("target", "castle"),
+                        "score": castle.get("score", 0),
                         "parts": castle.get("parts", []),
                         "lessons": castle.get("lessons", [])})
         c["history"] = history[-MAX_HISTORY:]

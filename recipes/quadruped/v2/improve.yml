@@ -1,66 +1,55 @@
 # Declared sweep axes for the quadruped/v2 horse.
-#
-# The same contract as biped/v2: explicit substitutions on quadruped_pack.bd, so
-# every variant is reproducible, and every value faces --strict --deny-warnings
-# before a judge is asked. recipes/registry.yml -> idle_breathe_max_amp_quadruped
-# says 0.4 is the ceiling, so 0.5 is probed deliberately: it documents the limit
-# from the engine's own mouth instead of trusting a comment.
-#
-# What is deliberately NOT an axis: leg lengths, joint ranges that set the gait's
-# reach, or the hip/knee heights — the gait generator reads rest positions, so
-# those change which frames make ground contact (registry ->
-# motion_rest_pose_is_canonical, authored_rigs_pass_the_gait_generator).
+# Pattern-based `find:` regexes stay valid after any variant is promoted back into quadruped_pack.bd.
 
 version: 1
-
 axes:
   - id: idle_breathe
     why: 'Registry records 0.4 as the quadruped ceiling; 0.5 tests that ceiling.'
-    find: 'idle_breathe\(amp=0\.4\)'
+    find: 'idle_breathe\(amp=[0-9.]+\)'
     sub: 'idle_breathe(amp={v})'
-    values: [0.3, 0.5]
+    values: [0.3, 0.4, 0.5]
 
   - id: mane_length
     why: 'Mane length on the neck: the judge''s mane question reads it directly.'
-    find: 'width=0\.20, length=0\.46'
+    find: 'width=0\.20, length=[0-9.]+'
     sub: 'width=0.20, length={v}'
-    values: [0.35, 0.60]
+    values: [0.35, 0.46, 0.60]
 
   - id: tuft_length
     why: 'Tail tuft length.'
-    find: 'width=0\.08, length=0\.30'
+    find: 'width=0\.08, length=[0-9.]+'
     sub: 'width=0.08, length={v}'
-    values: [0.22, 0.40]
+    values: [0.22, 0.30, 0.40]
 
   - id: trot_speed
     why: 'Stride frequency for both trot clips; the wrong value slides the hooves.'
     count: all
-    find: 'quadruped_gait\("trot", speed=2\.2\)'
+    find: 'quadruped_gait\("trot", speed=[0-9.]+\)'
     sub: 'quadruped_gait("trot", speed={v})'
-    values: [1.8, 3.0]
+    values: [1.8, 2.2, 3.0]
 
   - id: gallop_speed
     why: 'Stride frequency for both gallop clips.'
     count: all
-    find: 'quadruped_gait\("gallop", speed=4\.8\)'
+    find: 'quadruped_gait\("gallop", speed=[0-9.]+\)'
     sub: 'quadruped_gait("gallop", speed={v})'
-    values: [4.0, 6.0]
+    values: [4.0, 4.8, 6.0]
 
   - id: neck_swing
     why: 'Neck hinge range: head carriage in the alert clips.'
-    find: 'child="neck", type="hinge", axis=\(0, 1, 0\), range=\(-45, 30\)'
+    find: 'child="neck", type="hinge", axis=\(0, 1, 0\), range=\([^)]+\)'
     sub: 'child="neck", type="hinge", axis=(0, 1, 0), range=({v})'
-    values: ['-60, 40', '-30, 20']
+    values: ['-60, 40', '-45, 30', '-30, 20']
 
   - id: cloth_substeps
     why: 'Cloth solver substeps across all five clips.'
     count: all
-    find: 'substeps=6'
+    find: 'substeps=\d+'
     sub: 'substeps={v}'
-    values: [4, 8]
+    values: [4, 6, 8]
 
   - id: density
     why: 'Rig mass distribution: it drives cloth response and inertia.'
-    find: 'density=850\.0'
+    find: 'density=[0-9.]+'
     sub: 'density={v}'
-    values: [700.0, 1000.0]
+    values: [700.0, 850.0, 1000.0]

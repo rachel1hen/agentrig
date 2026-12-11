@@ -71,27 +71,50 @@ def expand_axes(base_text: str, axes: list[dict], *, grid: bool = False
         for axis in axes:
             for value in axis.get("values", []):
                 text, n = apply_axis(base_text, axis, value)
-                if n == 0:
+                if n == 0 or text == base_text:
                     continue
                 out.append((f"{axis['id']}-{value}", text,
                             [f"{axis['id']}={value}"]))
         return out
 
-    combos: list[tuple[str, str, list[str]]] = [("", base_text, [])]
-    for axis in axes:
-        nxt: list[tuple[str, str, list[str]]] = []
-        for label, text, changes in combos:
-            for value in axis.get("values", []):
-                new, n = apply_axis(text, axis, value)
-                if n == 0:
+    # Pairwise (2-axis) combinations first so multi-round sweeps test focused
+    # interactions before falling back to full multi-axis Cartesian combos.
+    seen_labels: set[str] = set()
+    for i in range(len(axes)):
+        for j in range(i + 1, len(axes)):
+            a1, a2 = axes[i], axes[j]
+            for v1 in a1.get("values", []):
+                t1, n1 = apply_axis(base_text, a1, v1)
+                if n1 == 0 or t1 == base_text:
                     continue
-                suffix = f"{axis['id']}-{value}"
-                nxt.append((f"{label}_{suffix}" if label else suffix, new,
-                            changes + [f"{axis['id']}={value}"]))
-        combos = nxt
-        if not combos:
-            break
-    out.extend(combos)
+                for v2 in a2.get("values", []):
+                    t2, n2 = apply_axis(t1, a2, v2)
+                    if n2 == 0 or t2 == t1:
+                        continue
+                    label = f"{a1['id']}-{v1}_{a2['id']}-{v2}"
+                    if label not in seen_labels:
+                        seen_labels.add(label)
+                        out.append((label, t2, [f"{a1['id']}={v1}", f"{a2['id']}={v2}"]))
+
+    if len(axes) != 2:
+        combos: list[tuple[str, str, list[str]]] = [("", base_text, [])]
+        for axis in axes:
+            nxt: list[tuple[str, str, list[str]]] = []
+            for label, text, changes in combos:
+                for value in axis.get("values", []):
+                    new, n = apply_axis(text, axis, value)
+                    if n == 0:
+                        continue
+                    suffix = f"{axis['id']}-{value}"
+                    nxt.append((f"{label}_{suffix}" if label else suffix, new,
+                                changes + [f"{axis['id']}={value}"]))
+            combos = nxt
+            if not combos:
+                break
+        for label, text, changes in combos:
+            if label and text != base_text and label not in seen_labels:
+                seen_labels.add(label)
+                out.append((label, text, changes))
     return out
 
 
@@ -100,7 +123,9 @@ def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
                    rewrites: list[tuple[str, str, list[str]]] | None = None,
                    mesh_rewrites: list[tuple[str, str, list[str]]] | None = None,
                    skip: set[str] | None = None,
-                   include_axes: bool = True) -> list[Variant]:
+                   include_axes: bool = True,
+                   base_text_override: str | None = None,
+                   mesh_text_override: str | None = None) -> list[Variant]:
     """Write one recipe directory per variant under `outdir`.
 
     `rewrites` carries LLM-produced variants as (name, script_text, notes).
@@ -118,24 +143,29 @@ def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
         script = Path(base_recipe) / fallback
     if not script.exists():
         raise FileNotFoundError(f"no pack script in {base_recipe}")
-    base_text = script.read_text(encoding="utf-8")
+    base_text = (
+        base_text_override
+        if base_text_override is not None
+        else script.read_text(encoding="utf-8")
+    )
     skip = skip or set()
 
-    candidates: list[tuple[str, str, str | None, list[str]]] = []
+    # (name, bd_text, mesh_text_to_write, changes, is_mesh_rewrite)
+    candidates: list[tuple[str, str, str | None, list[str], bool]] = []
     if include_axes:
-        candidates += [(n, t, None, c) for n, t, c
+        candidates += [(n, t, mesh_text_override, c, False) for n, t, c
                        in expand_axes(base_text, load_axes(base_recipe), grid=grid)]
     for n, t, c in (rewrites or []):
-        candidates.append((n, t, None, c))
+        candidates.append((n, t, mesh_text_override, c, False))
     for n, mt, c in (mesh_rewrites or []):
-        candidates.append((n, base_text, mt, c))
+        candidates.append((n, base_text, mt, c, True))
 
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     written: list[Variant] = []
     seen: set[str] = set()
     mesh_rel = str(manifest.get("mesh_script") or "")
-    for name, text, mesh_text, changes in candidates:
+    for name, text, mesh_text, changes, is_mesh_rewrite in candidates:
         if name in skip or name in seen:
             continue
         seen.add(name)
@@ -153,7 +183,7 @@ def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
             mpath.write_text(mesh_text, encoding="utf-8")
         written.append(Variant(
             name, dest, "llm" if name.startswith("llm_") else "grid",
-            changes, mesh_script=(mesh_rel if mesh_text is not None and mesh_rel else None),
+            changes, mesh_script=(mesh_rel if is_mesh_rewrite and mesh_rel else None),
         ))
     return written
 

@@ -94,7 +94,17 @@ def discover_showcase_recipes(
     found: set[str] = set()
     if improve_dir is not None and improve_dir.is_dir():
         for rep in improve_dir.glob("*_*/report.json"):
-            found.add(rep.parent.name.replace("_", "/", 1))
+            if rep.parent.name.startswith("benchmark_"):
+                continue
+            rid = None
+            try:
+                rid = str(json.loads(rep.read_text(encoding="utf-8")).get("recipe") or "").strip() or None
+            except Exception:  # noqa: BLE001
+                rid = None
+            if not rid or "/" not in rid:
+                kind_p, ver_p = rep.parent.name.rsplit("_", 1)
+                rid = f"{kind_p}/{ver_p}"
+            found.add(rid)
     recipes_root = repo_root / "recipes"
     if recipes_root.is_dir():
         for man_path in recipes_root.glob("*/*/manifest.yml"):
@@ -157,14 +167,18 @@ def collect_showcase(
             used_source = "promoted"
             winner_name = str(report.get("winner") or "promoted")
             src_glb = best_glb
-            if (best_dir / f"{kind}.contact.png").exists():
+            if (best_dir / "renders" / "beauty.contact.png").exists():
+                src_contact = best_dir / "renders" / "beauty.contact.png"
+            elif (best_dir / f"{kind}.contact.png").exists():
                 src_contact = best_dir / f"{kind}.contact.png"
             if (best_dir / "renders" / "shots").is_dir():
                 src_views = best_dir / "renders" / "shots"
         elif best_glb.exists() and best_glb.stat().st_size > 0:
             # Reuse already-exported base from improve-loop when available, else export fresh.
             src_glb = best_glb
-            if (best_dir / f"{kind}.contact.png").exists():
+            if (best_dir / "renders" / "beauty.contact.png").exists():
+                src_contact = best_dir / "renders" / "beauty.contact.png"
+            elif (best_dir / f"{kind}.contact.png").exists():
                 src_contact = best_dir / f"{kind}.contact.png"
             if (best_dir / "renders" / "shots").is_dir():
                 src_views = best_dir / "renders" / "shots"

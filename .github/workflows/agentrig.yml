@@ -14,6 +14,42 @@ on:
     # workflow_dispatch is what makes it runnable by hand while testing it.
     - cron: "23 * * * *"
   workflow_dispatch:
+    inputs:
+      recipe:
+        description: "Recipe ID to improve (e.g. biped/v4) or 'auto' for all discovered recipes"
+        required: false
+        default: "auto"
+        type: string
+      rounds:
+        description: "Improvement rounds per recipe"
+        required: false
+        default: "2"
+        type: string
+      max_variants:
+        description: "Max sweep variants per round"
+        required: false
+        default: "8"
+        type: string
+      skip_benchmark:
+        description: "Skip graduation benchmark stage in skill-loop"
+        required: false
+        default: false
+        type: boolean
+      benchmark_target:
+        description: "Graduation benchmark target (castle, hero_biped, mech_walker, prop_animated, or custom asset name)"
+        required: false
+        default: "castle"
+        type: string
+      benchmark_brief:
+        description: "Optional custom natural-language brief for the graduation benchmark"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Run full evaluation and upload artifacts without committing or pushing to git"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: agentrig-${{ github.ref }}
@@ -285,7 +321,7 @@ jobs:
           while IFS= read -r m; do
             dir="out/$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
             glb_stem="$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
-            python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge
+            python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge --no-renders
             python3 verify/run_local_import.py --glb "$dir/${glb_stem}.glb" --json "$dir/import.json"
           done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
 
@@ -322,7 +358,7 @@ jobs:
           set -euo pipefail
           for m in $(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort); do
             stem="$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
-            kind="${stem%%_*}"
+            kind="$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
             stage="$(pwd)/godot-stage/${stem}"
             proj="$(pwd)/godot-project/${stem}"
             mkdir -p "$stage" "$proj"
@@ -422,7 +458,7 @@ jobs:
             stem="$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
             rig="$(python3 -c "import yaml,sys;m=yaml.safe_load(open(sys.argv[1]).read());print((m.get('expect') or {}).get('rig_mode','any'))" "$m")"
             echo "::group::three.js $stem"
-            python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge
+            python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge --no-renders
             node verify/web/run_web_import.mjs --file "$dir/${stem}.glb" --rig "$rig" --json "$dir/import.web.json" || rc=1
             echo "::endgroup::"
           done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
@@ -619,12 +655,15 @@ jobs:
           # the step; 1 and 2 (hard error, no judge provider answered the
           # canary) are the ones worth failing on.
           rc=0
+          RECIPE_ARG="${{ inputs.recipe || 'auto' }}"
+          ROUNDS_ARG="${{ inputs.rounds || '2' }}"
+          MAX_VAR_ARG="${{ inputs.max_variants || '8' }}"
           python3 -u verify/improve/run_improve.py \
-            --recipe auto \
+            --recipe "${RECIPE_ARG}" \
             --skill-state skill-state.yml \
             --providers providers.ci.yml \
             --workdir improve-run --publish improve-out \
-            --rounds 2 --max-variants 8 \
+            --rounds "${ROUNDS_ARG}" --max-variants "${MAX_VAR_ARG}" \
             --workers 3 --max-rpm 34 || rc=$?
           echo "loop exit $rc"
           case "$rc" in
@@ -662,6 +701,7 @@ jobs:
       - name: Commit promoted recipes & README showcase (if improved)
         if: >-
           success() &&
+          inputs.dry_run != true &&
           (github.event_name == 'schedule' ||
            github.event_name == 'workflow_dispatch' ||
            (github.event_name == 'pull_request' &&
@@ -672,13 +712,13 @@ jobs:
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$PWD"
-          if ! git diff --quiet -- recipes/ docs/assets/ README.md; then
+          if [ -n "$(git status --porcelain -- recipes/ docs/assets/ README.md)" ]; then
             branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add recipes/ docs/assets/ README.md
             git commit -m "chore(recipes,docs): promote improve-loop winner [skip ci]"
-            git pull --rebase origin "${branch}" || true
+            git pull --rebase origin "${branch}"
             git push origin "HEAD:${branch}"
           else
             echo "no promoted variant beat base; recipes & README left unchanged"
@@ -694,7 +734,7 @@ jobs:
           retention-days: 30
 
   # ------------------------------------------------------------ skill loop
-  # Every 6 hours: improve the two packs, accumulate what it learned onto the
+  # Every hour (and on manual dispatch): improve discovered packs, accumulate what it learned onto the
   # skill/auto branch, and author a castle with the improved skill. That branch
   # is the loop's notebook — the bot never merges it, and each stage commits as
   # soon as it finishes, so a run killed mid-way costs at most one stage.
@@ -730,6 +770,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Load skill/auto BEFORE overwriting git-tracked npm/wasm/bonedry.wasm so
+      # branch switching never aborts on local working-tree modifications.
+      - name: Load the accumulated skill state
+        id: state
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash verify/improve/persist_skill.sh load skills/state.yml
+
       - name: Fetch native linux binary
         uses: actions/download-artifact@v4
         with:
@@ -749,7 +800,7 @@ jobs:
           chmod +x target/release/bonedry
           cp artifacts/agentrig-wasm-npm/bonedry.wasm npm/wasm/bonedry.wasm
 
-      # The castle views are captured by the same three.js lane the import oracle
+      # The benchmark views are captured by the same three.js lane the import oracle
       # uses, because headless Godot has no rendering backend to screenshot with.
       - name: Install the three.js view-capture lane
         working-directory: verify/web
@@ -767,15 +818,6 @@ jobs:
         working-directory: verify/web
         run: npx playwright install chromium
 
-      - name: Load the accumulated skill state
-        id: state
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          bash verify/improve/persist_skill.sh load skills/state.yml
-
       - name: Cache llama.cpp build and Qwen2-VL-2B weights
         uses: actions/cache@v4
         with:
@@ -786,7 +828,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          JOBS=$(nproc)
+          export JOBS="$(nproc)"
           bash verify/improve/setup_llamacpp.sh .llamacpp
           bash verify/improve/start_llamacpp.sh .llamacpp
 
@@ -802,29 +844,47 @@ jobs:
           name: agentrig-improve
           path: improve-out
 
-      - name: Improve the packs, author a castle, learn
+      - name: Improve the packs, run graduation benchmark, learn
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BENCHMARK_TARGET: ${{ inputs.benchmark_target || 'castle' }}
+          BENCHMARK_BRIEF: ${{ inputs.benchmark_brief || '' }}
+          SKIP_BENCHMARK: ${{ inputs.skip_benchmark == true && '1' || '0' }}
+          DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         run: |
           set -uo pipefail
-          python3 -u verify/improve/run_skill_cycle.py \
-            --state skills/state.yml --lessons lessons.txt \
-            --workdir improve-run --publish improve-out \
-            --reuse-packs improve-out \
-            --rounds 2 --max-variants 6 \
-            --workers 3 --max-rpm 36 \
-            --providers verify/improve/providers.yml \
-            --checkpoint
+          ARGS=(
+            --state skills/state.yml --lessons lessons.txt
+            --workdir improve-run --publish improve-out
+            --reuse-packs improve-out
+            --rounds "${{ inputs.rounds || '2' }}"
+            --max-variants "${{ inputs.max_variants || '6' }}"
+            --workers 3 --max-rpm 36
+            --providers verify/improve/providers.yml
+            --benchmark-target "${BENCHMARK_TARGET}"
+          )
+          if [ -n "${BENCHMARK_BRIEF}" ]; then
+            ARGS+=(--benchmark-brief "${BENCHMARK_BRIEF}")
+          fi
+          if [ "${SKIP_BENCHMARK}" = "1" ]; then
+            ARGS+=(--skip-benchmark)
+          fi
+          if [ "${DRY_RUN}" = "1" ]; then
+            ARGS+=(--dry-run)
+          else
+            ARGS+=(--checkpoint)
+          fi
+          python3 -u verify/improve/run_skill_cycle.py "${ARGS[@]}"
 
       - name: Checkpoint the skill onto skill/auto
-        if: always()
+        if: always() && inputs.dry_run != true
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
           bash verify/improve/persist_skill.sh commit "skill: run $(date -u +%Y%m%dT%H%M%SZ)"
 
       - name: Upload reports
