@@ -21,6 +21,21 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _latest_recipe(kind: str) -> str:
+    """Resolve the newest shipped `recipes/<kind>/v<N>` so tests stay green across rolling version bumps."""
+    import re
+    kdir = ROOT / "recipes" / kind
+    vers = []
+    for sub in kdir.iterdir():
+        if sub.is_dir() and (sub / "manifest.yml").is_file():
+            m = re.fullmatch(r"v(\d+)", sub.name)
+            if m:
+                vers.append((int(m.group(1)), f"{kind}/{sub.name}"))
+    assert vers, f"no recipes found under {kdir}"
+    vers.sort(key=lambda t: t[0])
+    return vers[-1][1]
 sys.path.insert(0, str(ROOT / "verify"))
 sys.path.insert(0, str(ROOT / "verify" / "improve"))
 
@@ -238,7 +253,7 @@ def test_no_provider_means_inconclusive(tmp: Path) -> None:
                    "    base_url: http://127.0.0.1:1/v1\n    model: x\n    extra_body: {}\n",
                    encoding="utf-8")
     result = run_improve.improve_recipe(
-        "biped/v2", workdir / "run", rounds=1, max_variants=1, verbose=False,
+        _latest_recipe("biped"), workdir / "run", rounds=1, max_variants=1, verbose=False,
         providers_path=yml)
     assert result.get("judge", {}).get("provider") is None, "expected no provider"
     assert "advisory" in (result.get("judge", {}).get("note") or ""), \
@@ -274,7 +289,7 @@ def test_loop_end_to_end(tmp: Path, port: int) -> None:
     yml = _fake_providers_yml(tmp / "providers.yml", port)
     workdir = tmp / "e2e"
     result = run_improve.improve_recipe(
-        "biped/v2", workdir, rounds=2, max_variants=3, verbose=False,
+        _latest_recipe("biped"), workdir, rounds=2, max_variants=3, verbose=False,
         providers_path=yml, judge_timeout=60)
     publish = tmp / "published"
     run_improve.publish(result, publish, workdir)
@@ -711,7 +726,7 @@ def test_llm_repair_on_rejected_script(tmp: Path) -> None:
     try:
         yml = _fake_providers_yml(tmp / "repair_providers.yml", port)
         res = run_improve.improve_recipe(
-            "biped/v2", tmp / "repair_run", rounds=1, max_variants=1,
+            _latest_recipe("biped"), tmp / "repair_run", rounds=1, max_variants=1,
             verbose=False, providers_path=yml, judge_timeout=60)
     finally:
         srv.shutdown()
@@ -978,7 +993,7 @@ def test_rate_limiter_and_parallel_variants(tmp: Path, port: int) -> None:
     yml = _fake_providers_yml(tmp / "parallel_providers.yml", port)
     workdir = tmp / "parallel_e2e"
     result = run_improve.improve_recipe(
-        "biped/v2", workdir, rounds=1, max_variants=4, verbose=False,
+        _latest_recipe("biped"), workdir, rounds=1, max_variants=4, verbose=False,
         providers_path=yml, judge_timeout=60, workers=3,
     )
     names = [v["name"] for v in result["variants"]]
@@ -1359,7 +1374,7 @@ def test_multiround_llm_carryover_and_sweep_resilience(tmp: Path) -> None:
     import sweep
 
     # 1. Verify shipped biped/v2 (already promoted to scale=1.25) matches all axes and skips no-ops.
-    b2_dir = ROOT / "recipes" / "biped" / "v2"
+    b2_dir = ROOT / "recipes" / _latest_recipe("biped")
     b2_text = (b2_dir / "biped_pack.bd").read_text(encoding="utf-8")
     axes = sweep.load_axes(b2_dir)
     expanded = sweep.expand_axes(b2_text, axes, grid=False)
@@ -1810,19 +1825,19 @@ def test_hillclimb_scoring_healthy_rotation_and_matrix_discovery(tmp: Path) -> N
         text=True,
     )
     listed = json.loads(out)
-    assert listed == ["biped/v4", "quadruped/v2"], f"expected only latest version per kind, got {listed}"
+    assert listed == [_latest_recipe("biped"), _latest_recipe("quadruped")], f"expected only latest version per kind, got {listed}"
     gate_out = subprocess.check_output(
         [sys.executable, str(ROOT / "verify" / "improve" / "run_improve.py"), "--list-recipes", "--gate", "--recipe", "auto"],
         text=True,
     )
     gate_listed = json.loads(gate_out)
-    assert gate_listed == ["biped/v4", "quadruped/v2"], f"expected latest-per-kind gate recipes, got {gate_listed}"
+    assert gate_listed == [_latest_recipe("biped"), _latest_recipe("quadruped")], f"expected latest-per-kind gate recipes, got {gate_listed}"
     all_out = subprocess.check_output(
         [sys.executable, str(ROOT / "verify" / "improve" / "run_improve.py"), "--list-recipes", "--gate", "--all-versions", "--recipe", "auto"],
         text=True,
     )
     all_listed = json.loads(all_out)
-    assert "biped/v1" in all_listed and "biped/v4" in all_listed and "quadruped/v1" in all_listed, all_listed
+    assert all(r in all_listed for r in gate_listed) and len(all_listed) >= len(gate_listed), all_listed
 
     # 4. README preserves showcase markers for sync_readme_assets.py
     readme_txt = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -1837,7 +1852,7 @@ def test_hillclimb_scoring_healthy_rotation_and_matrix_discovery(tmp: Path) -> N
          "import run_improve; sys.exit(run_improve.main(['--list-recipes', '--recipe', 'auto']))"],
         text=True,
     )
-    assert "biped/v4" in json.loads(no_np), no_np
+    assert _latest_recipe("biped") in json.loads(no_np), no_np
     print("PASS test_hillclimb_scoring_healthy_rotation_and_matrix_discovery")
 
 
@@ -2152,7 +2167,7 @@ def test_run63_64_rfc7807_429_retry_and_meshkit_part_discovery(tmp: Path) -> Non
     assert 'f.get("rfilename")' in setup_txt and "/opt/llamacpp/llama-server" in setup_txt
 
     # 4. biped/v4 meshkit parts discovered dynamically (>= 10 sculpted parts)
-    v4_mesh = (ROOT / "recipes" / "biped" / "v4" / "mesh.py").read_text(encoding="utf-8")
+    v4_mesh = (ROOT / "recipes" / _latest_recipe("biped") / "mesh.py").read_text(encoding="utf-8")
     v4_parts = part_climb.discover_parts(mesh_text=v4_mesh, is_blueprint=False)
     assert len(v4_parts) >= 10 and "helmet_crest" in v4_parts, v4_parts
     print(f"PASS Run #63/#64 fixes (RFC-7807 429 retry + HF rfilename + {len(v4_parts)} biped/v4 meshkit parts)")
@@ -2432,6 +2447,104 @@ def test_local_vlm_kv_cache_fast_abort_and_clean_cancel(tmp: Path):
     print("OK local VLM KV-cache, fast timeout abort, and clean workflow cancellation")
 
 
+
+
+def test_run_skill_cycle_root_fix_and_rolling_version_buffer(tmp: Path):
+    """Run #77 fix: run_skill_cycle defines ROOT cleanly; rolling promotion bumps vN->vN+1 and keeps only last 2."""
+    import run_skill_cycle as rsc
+    import sync_readme_assets as sra
+    import yaml
+
+    assert hasattr(rsc, "ROOT") and (rsc.ROOT / "verify" / "improve" / "run_skill_cycle.py").is_file()
+    fake_imp = tmp / "skill_reuse"
+    (fake_imp / "biped_v4").mkdir(parents=True)
+    (fake_imp / "biped_v4" / "report.json").write_text(json.dumps({
+        "recipe": "biped/v4", "promoted": False, "winner": "base",
+        "variants": [{"name": "base", "score": 7, "total": 7, "changes": []}],
+    }), encoding="utf-8")
+    fake_skill_repo = tmp / "fake_skill_repo"
+    (fake_skill_repo / "docs" / "agentrig").mkdir(parents=True)
+    (fake_skill_repo / "docs" / "agentrig" / "SKILL.md").write_text("# AgentRig Skill\n", encoding="utf-8")
+    (fake_skill_repo / ".claude" / "skills" / "agentrig").mkdir(parents=True)
+    orig_rsc_root = rsc.ROOT
+    try:
+        rsc.ROOT = fake_skill_repo
+        rc = rsc.main([
+            "--state", str(tmp / "sc_state.yml"),
+            "--lessons", str(tmp / "sc_lessons.txt"),
+            "--reuse-packs", str(fake_imp),
+            "--skip-castle", "--sync-skill-doc",
+        ])
+        assert rc == 0, f"run_skill_cycle failed with {rc}"
+        skill_md = (fake_skill_repo / "docs" / "agentrig" / "SKILL.md").read_text(encoding="utf-8")
+        import skill_state as _ss
+        assert _ss.EVOLVED_START in skill_md
+        assert (fake_skill_repo / ".claude" / "skills" / "agentrig" / "SKILL.md").is_file()
+    finally:
+        rsc.ROOT = orig_rsc_root
+
+    repo = tmp / "rolling_repo"
+    for v in ("v1", "v2", "v3", "v4"):
+        rdir = repo / "recipes" / "biped" / v
+        rdir.mkdir(parents=True)
+        (rdir / "manifest.yml").write_text(f"# header comment\nid: biped/{v}\nscript: pack.bd\nmesh_script: mesh.py\n", encoding="utf-8")
+        (rdir / "improve.yml").write_text("axes: []\n", encoding="utf-8")
+        (rdir / "pack.bd").write_text(f"BD_{v}", encoding="utf-8")
+        (rdir / "mesh.py").write_text(f"MESH_{v}", encoding="utf-8")
+
+    imp1 = tmp / "imp_v4"
+    b4 = imp1 / "biped_v4"
+    (b4 / "best").mkdir(parents=True)
+    (b4 / "best" / "biped.glb").write_bytes(b"glTF" + b"\x00" * 32)
+    (b4 / "best" / "pack.bd").write_text("BD_V5_WINNER", encoding="utf-8")
+    (b4 / "best" / "mesh.py").write_text("MESH_V5_WINNER", encoding="utf-8")
+    (b4 / "report.json").write_text(json.dumps({
+        "recipe": "biped/v4", "promoted": True, "winner": "llm_r1",
+        "variants": [{"name": "llm_r1", "status": "judged", "score": 7, "total": 7}],
+    }), encoding="utf-8")
+
+    promoted1 = sra.apply_promoted_recipes(imp1, recipes=("biped/v4",), repo_root=repo, bump_version=True, keep_versions=2)
+    assert promoted1 == ["biped/v5"], promoted1
+    vers_after_1 = sorted(p.name for p in (repo / "recipes" / "biped").iterdir() if p.is_dir())
+    assert vers_after_1 == ["v4", "v5"], f"expected rolling buffer [v4, v5], got {vers_after_1}"
+    assert (repo / "recipes" / "biped" / "v4" / "pack.bd").read_text(encoding="utf-8") == "BD_v4"
+    assert (repo / "recipes" / "biped" / "v5" / "pack.bd").read_text(encoding="utf-8") == "BD_V5_WINNER"
+    assert (repo / "recipes" / "biped" / "v5" / "mesh.py").read_text(encoding="utf-8") == "MESH_V5_WINNER"
+    m5 = yaml.safe_load((repo / "recipes" / "biped" / "v5" / "manifest.yml").read_text(encoding="utf-8"))
+    assert m5["id"] == "biped/v5", m5
+
+    imp2 = tmp / "imp_v5"
+    b5 = imp2 / "biped_v5"
+    (b5 / "best").mkdir(parents=True)
+    (b5 / "best" / "biped.glb").write_bytes(b"glTF" + b"\x00" * 32)
+    (b5 / "best" / "pack.bd").write_text("BD_V6_WINNER", encoding="utf-8")
+    (b5 / "best" / "mesh.py").write_text("MESH_V5_WINNER", encoding="utf-8")
+    (b5 / "report.json").write_text(json.dumps({
+        "recipe": "biped/v5", "promoted": True, "winner": "llm_r2",
+        "variants": [{"name": "llm_r2", "status": "judged", "score": 7, "total": 7}],
+    }), encoding="utf-8")
+    promoted2 = sra.apply_promoted_recipes(imp2, recipes=("biped/v5",), repo_root=repo, bump_version=True, keep_versions=2)
+    assert promoted2 == ["biped/v6"], promoted2
+    vers_after_2 = sorted(p.name for p in (repo / "recipes" / "biped").iterdir() if p.is_dir())
+    assert vers_after_2 == ["v5", "v6"], f"expected rolling buffer [v5, v6], got {vers_after_2}"
+    assert (repo / "recipes" / "biped" / "v5" / "pack.bd").read_text(encoding="utf-8") == "BD_V5_WINNER"
+    assert (repo / "recipes" / "biped" / "v6" / "pack.bd").read_text(encoding="utf-8") == "BD_V6_WINNER"
+
+    imp3 = tmp / "imp_v6_noop"
+    b6 = imp3 / "biped_v6"
+    (b6 / "best").mkdir(parents=True)
+    (b6 / "best" / "biped.glb").write_bytes(b"glTF" + b"\x00" * 32)
+    (b6 / "best" / "pack.bd").write_text("BD_V6_WINNER", encoding="utf-8")
+    (b6 / "best" / "mesh.py").write_text("MESH_V5_WINNER", encoding="utf-8")
+    (b6 / "report.json").write_text(json.dumps({
+        "recipe": "biped/v6", "promoted": True, "winner": "noop",
+        "variants": [{"name": "noop", "status": "judged", "score": 7, "total": 7}],
+    }), encoding="utf-8")
+    promoted3 = sra.apply_promoted_recipes(imp3, recipes=("biped/v6",), repo_root=repo, bump_version=True, keep_versions=2)
+    assert promoted3 == [], promoted3
+    print("OK run_skill_cycle ROOT fix & rolling 2-version promotion buffer")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -2505,6 +2618,8 @@ def main() -> int:
              test_critic_suggestions_feed_round1_rewrites_and_cloud_outage_fallback, ()),
             ("Local VLM KV-cache, fast timeout abort, and clean workflow cancel",
              test_local_vlm_kv_cache_fast_abort_and_clean_cancel, (tmp,)),
+            ("Run #77 skill_cycle ROOT fix & rolling 2-version promotion buffer",
+             test_run_skill_cycle_root_fix_and_rolling_version_buffer, (tmp,)),
         ]:
             try:
                 fn(*args)

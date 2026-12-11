@@ -135,6 +135,13 @@ def discover_showcase_recipes(
 def _doc_mapping_for(key: str) -> tuple[str, str, str | None]:
     if key in DOC_IMAGE_MAP:
         return DOC_IMAGE_MAP[key]
+    m = re.fullmatch(r"([a-z0-9_]+)_v(\d+)", key)
+    if m:
+        kind, num = m.group(1), int(m.group(2))
+        if kind == "biped" and num >= 4:
+            return DOC_IMAGE_MAP["biped_v4"]
+        if kind == "quadruped" and num >= 2:
+            return DOC_IMAGE_MAP["quadruped_v2"]
     return ("three_quarter.png", f"docs/assets/{key}.png", f"docs/assets/{key}_turnaround.png")
 
 
@@ -302,13 +309,70 @@ def apply_docs(rows: list[dict], pack_dir: Path, *, repo_root: Path = ROOT, only
     return changed
 
 
+def _numeric_versions(kind: str, repo_root: Path) -> list[tuple[int, str, Path]]:
+    """Return existing numeric `v<N>` recipe directories for `kind`, sorted ascending."""
+    kdir = repo_root / "recipes" / kind
+    if not kdir.is_dir():
+        return []
+    vers: list[tuple[int, str, Path]] = []
+    for sub in kdir.iterdir():
+        if sub.is_dir() and (sub / "manifest.yml").is_file():
+            m = re.fullmatch(r"v(\d+)", sub.name)
+            if m:
+                vers.append((int(m.group(1)), sub.name, sub))
+    vers.sort(key=lambda t: t[0])
+    return vers
+
+
+def _prune_old_versions(kind: str, repo_root: Path, keep_versions: int = 2) -> list[str]:
+    """Keep only the newest `keep_versions` directories under `recipes/<kind>/`."""
+    if keep_versions <= 0:
+        return []
+    vers = _numeric_versions(kind, repo_root)
+    if len(vers) <= keep_versions:
+        return []
+    pruned: list[str] = []
+    for _, vname, vpath in vers[:-keep_versions]:
+        shutil.rmtree(vpath, ignore_errors=True)
+        pruned.append(f"{kind}/{vname}")
+    return pruned
+
+
+def _copy_recipe_tree(src_dir: Path, dst_dir: Path) -> None:
+    """Copy a recipe directory into a new version folder, skipping transient build output."""
+    if dst_dir.exists():
+        shutil.rmtree(dst_dir)
+    shutil.copytree(
+        src_dir,
+        dst_dir,
+        ignore=shutil.ignore_patterns("out", "__pycache__", "*.pyc", ".pytest_cache"),
+    )
+
+
+def _rewrite_manifest_id(manifest_path: Path, new_rid: str) -> None:
+    """Update `id:` in manifest.yml in place while preserving comments and layout."""
+    txt = manifest_path.read_text(encoding="utf-8")
+    new_txt, count = re.subn(r"(?m)^id:\s*.*$", f"id: {new_rid}", txt, count=1)
+    if count == 0:
+        new_txt = f"id: {new_rid}\n" + txt
+    manifest_path.write_text(new_txt, encoding="utf-8")
+
+
 def apply_promoted_recipes(
     improve_dir: Path,
     *,
     recipes: tuple[str, ...] | None = None,
     repo_root: Path = ROOT,
+    bump_version: bool = False,
+    keep_versions: int = 2,
 ) -> list[str]:
-    """Copy winning script files (`pack.bd`, `mesh.py`) into `recipes/<rid>` when promoted."""
+    """Promote winning recipe source files into `recipes/`.
+
+    - When `bump_version=False`: updates `recipes/<rid>` in place.
+    - When `bump_version=True`: creates `recipes/<kind>/v<N+1>` (preserving `<rid>`
+      untouched as a rollback buffer) and prunes older versions beyond `keep_versions`
+      so only the last `keep_versions` (default 2) remain per asset kind.
+    """
     import yaml
 
     if recipes is None:
@@ -350,7 +414,8 @@ def apply_promoted_recipes(
         if (best_dir / "parts_state.json").is_file():
             candidates.append("parts_state.json")
 
-        recipe_changed = False
+        # Check whether at least one candidate file actually differs from the base recipe.
+        changed_files: list[tuple[str, bytes]] = []
         for rel in candidates:
             src = best_dir / rel
             dst = rdir / rel
@@ -358,10 +423,31 @@ def apply_promoted_recipes(
                 continue
             data = src.read_bytes()
             if not dst.exists() or dst.read_bytes() != data:
+                changed_files.append((rel, data))
+        if not changed_files:
+            continue
+
+        if bump_version:
+            existing_vers = _numeric_versions(kind, repo_root)
+            cur_num = int(ver[1:]) if ver.startswith("v") and ver[1:].isdigit() else 0
+            next_num = max([cur_num] + [n for n, _, _ in existing_vers]) + 1
+            target_rid = f"{kind}/v{next_num}"
+            target_dir = repo_root / "recipes" / target_rid
+            _copy_recipe_tree(rdir, target_dir)
+            _rewrite_manifest_id(target_dir / "manifest.yml", target_rid)
+            for rel, data in changed_files:
+                dst = target_dir / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(data)
-                recipe_changed = True
-        if recipe_changed:
+            pruned = _prune_old_versions(kind, repo_root, keep_versions=keep_versions)
+            if pruned:
+                print(f"pruned older {kind} versions (keeping last {keep_versions}): {pruned}")
+            updated.append(target_rid)
+        else:
+            for rel, data in changed_files:
+                dst = rdir / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(data)
             updated.append(rid)
     return updated
 
@@ -375,7 +461,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--apply-docs-if-promoted", action="store_true",
                     help="update docs/assets/ and README showcase table only when a variant is promoted")
     ap.add_argument("--apply-recipes-if-promoted", action="store_true",
-                    help="copy promoted recipe source scripts (.bd / mesh.py) into recipes/<rid>")
+                    help="promote winning recipe source scripts (.bd / mesh.py) into recipes/")
+    ap.add_argument("--bump-version", action="store_true",
+                    help="create a new version directory (vN+1) on promotion instead of overwriting vN in place")
+    ap.add_argument("--keep-versions", type=int, default=2,
+                    help="rolling version buffer size per asset kind when --bump-version is enabled (default: 2)")
     ap.add_argument("--no-render", action="store_true",
                     help="skip exporting/rendering if packs are missing")
     args = ap.parse_args(argv)
@@ -385,6 +475,22 @@ def main(argv: list[str]) -> int:
         Path(args.out),
         render_missing=not args.no_render,
     )
+    promoted_recipes: list[str] = []
+    if args.apply_recipes_if_promoted:
+        promoted_recipes = apply_promoted_recipes(
+            Path(args.improve_dir),
+            repo_root=ROOT,
+            bump_version=args.bump_version,
+            keep_versions=args.keep_versions,
+        )
+        print(f"recipes promoted: {promoted_recipes}")
+        if args.bump_version and promoted_recipes:
+            by_kind = {rid.split("/", 1)[0]: rid for rid in promoted_recipes}
+            for r in rows:
+                k = r["recipe"].split("/", 1)[0]
+                if r.get("promoted") and k in by_kind:
+                    r["recipe"] = f"{r['recipe']} -> {by_kind[k]}"
+
     table_md = render_showcase_table(rows)
     (Path(args.out) / "README_SHOWCASE.md").write_text(table_md + "\n", encoding="utf-8")
     print(table_md)
@@ -396,9 +502,6 @@ def main(argv: list[str]) -> int:
             only_promoted=args.apply_docs_if_promoted and not args.apply_docs,
         )
         print(f"docs showcase updated: {updated}")
-    if args.apply_recipes_if_promoted:
-        promoted_recipes = apply_promoted_recipes(Path(args.improve_dir), repo_root=ROOT)
-        print(f"recipes promoted: {promoted_recipes}")
     return 0
 
 

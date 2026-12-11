@@ -1074,7 +1074,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          python3 verify/improve/sync_readme_assets.py             --improve-dir improve-out --out pack-assets             --apply-docs-if-promoted             --apply-recipes-if-promoted             --no-render
+          python3 verify/improve/sync_readme_assets.py             --improve-dir improve-out --out pack-assets             --apply-docs-if-promoted             --apply-recipes-if-promoted             --bump-version --keep-versions 2             --no-render
           python3 verify/improve/skill_state.py             --evolve-from improve-out             --state skills/state.yml             --sync-skill-doc
           find pack-assets -type f | sort
 
@@ -1096,7 +1096,7 @@ jobs:
             branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md
+            git add -A -- recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md
             git commit -m "chore(recipes,skill): promote winner and evolve cross-asset SKILL.md [skip ci]"
             git pull --rebase origin "${branch}"
             git push origin "HEAD:${branch}"
