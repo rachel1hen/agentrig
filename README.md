@@ -47,9 +47,9 @@ Every image and animated `.glb` below was generated, verified, and rendered in h
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `biped/v2` | `greatsword_scale-1.25` | **promoted** | 7/7 | 85.0 | n/a |
-| `biped/v4` | `base` | shipped (`base`) | 7/7 | 95.0 | 6/10 |
-| `quadruped/v2` | `base` | shipped (`base`) | 6/7 | 86.4 | 4/10 |
+| `biped/v2` | `base` | shipped (`base`) | n/a | n/a | n/a |
+| `biped/v4` | `greatsword_scale-0.85` | **promoted** | 7/7 | 94.6 | n/a |
+| `quadruped/v2` | `base` | shipped (`base`) | 6/7 | 86.0 | n/a |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`docs/assets/models/`](docs/assets/models/) and are updated automatically whenever `improve-promote` promotes a stronger variant.
