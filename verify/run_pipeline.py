@@ -373,6 +373,15 @@ def main(argv: list[str]) -> int:
                     report["mesh_graft_engine"] = "python"
         except Exception as e:  # noqa: BLE001 — structural gate below still checks GLBs
             report["mesh_graft_note"] = f"not applied: {type(e).__name__}: {e}"[:200]
+    else:
+        try:
+            import glb_graft
+
+            uv_res = glb_graft.ensure_uvs_exports(outs)
+            if uv_res:
+                report["fallback_uvs"] = uv_res
+        except Exception as e:  # noqa: BLE001 — non-fatal fallback
+            report["fallback_uvs_note"] = f"not applied: {type(e).__name__}: {e}"[:200]
 
     # ---- our material treatment -----------------------------------------
     # The DSL exposes color= and nothing else, so the engine writes every

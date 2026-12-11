@@ -474,6 +474,12 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                     "endpoint": secondary_provider.endpoint,
                 }
     result["judge"]["probes"] = probes
+    if provider is None and probes:
+        summary_bits = [
+            f"{p.get('model') or p.get('id')}: {(p.get('error') or p.get('note') or 'failed')[:90]}"
+            for p in probes[:8]
+        ]
+        _log(verbose, f"[{recipe_id}] vision judge probes failed ({len(probes)}): " + " | ".join(summary_bits))
     base_judge = {"status": "not judged", "checks": []}
     if provider is not None:
         sec_tag = f" (2nd VLM: {secondary_provider.id})" if secondary_provider else ""

@@ -491,6 +491,61 @@ parts:
     }
 
     #[test]
+    fn test_graft_synthesizes_fallback_uvs_for_engine_props() {
+        let bp = Blueprint::parse(SAMPLE_YAML, Some("yml")).expect("parse sample blueprint");
+        let meshes = sculpt_blueprint(&bp);
+        let mut baked = HashMap::new();
+        for (name, spec) in &bp.materials {
+            baked.insert(name.clone(), bake_material(name, spec, 32));
+        }
+        let src_glb = tmp_path("src_for_prop.glb");
+        write_sculpted_glb(&src_glb, &bp, &meshes, &baked).expect("write src");
+
+        // Build a target GLB containing an engine-synthesized 'greatsword' mesh with no TEXCOORD_0
+        let mut bin = Vec::new();
+        let pos: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.0, 0.8]];
+        let nrm: [[f32; 3]; 3] = [[0.0, 1.0, 0.0]; 3];
+        for v in pos {
+            for c in v {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let nrm_off = bin.len();
+        for v in nrm {
+            for c in v {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let tgt_doc = json!({
+            "asset": {"version": "2.0"},
+            "nodes": [{"name": "greatsword", "mesh": 0}],
+            "meshes": [{"name": "greatsword", "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}}]}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": nrm_off},
+                {"buffer": 0, "byteOffset": nrm_off, "byteLength": bin.len() - nrm_off}
+            ],
+            "buffers": [{"byteLength": bin.len()}]
+        });
+        let tgt_glb = tmp_path("tgt_engine_prop.glb");
+        write_glb(&tgt_glb, &tgt_doc, &bin, &[]).expect("write tgt");
+
+        let g = graft_glb(&src_glb, &tgt_glb).expect("graft fallback");
+        assert_eq!(g.grafted_meshes, 1);
+        let rep = critic_glb(&tgt_glb, None, None).expect("critic fallback");
+        assert!(
+            !rep.findings.iter().any(|f| f.code == "missing_uv"),
+            "fallback UV synthesis missed greatsword: {:?}",
+            rep.findings
+        );
+        let _ = fs::remove_file(&src_glb);
+        let _ = fs::remove_file(&tgt_glb);
+    }
+
+    #[test]
     fn test_critic_catches_floating_and_ground_gap() {
         let bad_yaml = r#"
 version: 1

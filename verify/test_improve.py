@@ -2213,6 +2213,59 @@ def test_sculta_smoothing_seam_welding_and_readme_tables(tmp: Path) -> None:
     assert "wrong-nebula/sculta" in readme
 
 
+
+
+def test_fallback_uv_synthesis_for_engine_props_and_ci_vision_pool(tmp: Path) -> None:
+    """Verify glb_graft synthesizes TEXCOORD_0 + TANGENT on engine props (greatsword/cloth) and pure .bd GLBs."""
+    import meshkit
+    import glb_graft
+
+    mat = meshkit.bake_material("forged_steel", "steel", size=32)
+    asm = meshkit.AssemblyBuilder("src_only")
+    asm.add(meshkit.box_beveled("helmet", (0.2, 0.2, 0.2), material=mat))
+    src_glb = tmp / "src_uv.glb"
+    meshkit.write_glb(asm, src_glb)
+
+    # Target GLB with an engine-synthesized 'greatsword' mesh stripped of TEXCOORD_0 & TANGENT
+    asm_t = meshkit.AssemblyBuilder("tgt_with_prop")
+    asm_t.add(meshkit.box_beveled("greatsword", (0.04, 0.12, 0.9), material=mat))
+    tgt_glb = tmp / "tgt_prop.glb"
+    meshkit.write_glb(asm_t, tgt_glb)
+    doc, bin_b, _ = meshkit.load_glb(tgt_glb)
+    for m in doc["meshes"]:
+        for p in m["primitives"]:
+            p["attributes"].pop("TEXCOORD_0", None)
+            p["attributes"].pop("TANGENT", None)
+    glb_graft._write_glb_chunks(tgt_glb, doc, bytearray(bin_b), [(0x58545241, b"TEST")])
+
+    # 1. graft_glb synthesizes fallback UVs + tangents on unmatched 'greatsword' and preserves trailing chunk
+    res = glb_graft.graft_glb(src_glb, tgt_glb)
+    assert res["grafted_meshes"] == 1, res
+    doc2, _, tr2 = meshkit.load_glb(tgt_glb)
+    attrs2 = doc2["meshes"][0]["primitives"][0]["attributes"]
+    assert "TEXCOORD_0" in attrs2 and "TANGENT" in attrs2, attrs2
+    assert tr2 == [(0x58545241, b"TEST")], tr2
+
+    # 2. ensure_uvs_glb synthesizes UVs + tangents on pure .bd GLB (no source_glb)
+    pure_glb = tmp / "pure_bd.glb"
+    meshkit.write_glb(asm_t, pure_glb)
+    doc_p, bin_p, _ = meshkit.load_glb(pure_glb)
+    for m in doc_p["meshes"]:
+        for p in m["primitives"]:
+            p["attributes"].pop("TEXCOORD_0", None)
+            p["attributes"].pop("TANGENT", None)
+    glb_graft._write_glb_chunks(pure_glb, doc_p, bytearray(bin_p), [])
+    res_p = glb_graft.ensure_uvs_glb(pure_glb)
+    assert res_p["synthesized_uv_meshes"] == 1, res_p
+    doc_p2, _, _ = meshkit.load_glb(pure_glb)
+    attrs_p2 = doc_p2["meshes"][0]["primitives"][0]["attributes"]
+    assert "TEXCOORD_0" in attrs_p2 and "TANGENT" in attrs_p2, attrs_p2
+
+    # 3. CI workflow uses wider max_probe: 8 across both cloud and hybrid vision pools
+    wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+    assert wf_txt.count("max_probe: 8") >= 2
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -2280,6 +2333,8 @@ def main() -> int:
              test_run63_64_rfc7807_429_retry_and_meshkit_part_discovery, (tmp,)),
             ("Sculta-grade Loop subdiv, Taubin smooth, seam-welded normals, and README tables",
              test_sculta_smoothing_seam_welding_and_readme_tables, (tmp,)),
+            ("Fallback UV synthesis for engine props & CI multi-family vision pool",
+             test_fallback_uv_synthesis_for_engine_props_and_ci_vision_pool, (tmp,)),
         ]:
             try:
                 fn(*args)

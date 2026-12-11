@@ -685,6 +685,31 @@ fn extract_source_parts(src: &GlbDoc) -> HashMap<String, Vec<SourcePrim>> {
 
 /// Graft `TEXCOORD_0`, freshly-computed `TANGENT`, and embedded PBR textures/materials
 /// from `source_path` onto `target_path` (matching BoneDry-exported meshes by name & vertex count).
+/// Synthesize triplanar `TEXCOORD_0` UVs directly from 3D positions & normals for
+/// engine-synthesized meshes (e.g. BoneDry `equip()` props or `cloth_*` sheets) that
+/// were not present in the source sculpt GLB.
+fn triplanar_uvs(positions: &[[f32; 3]], normals: Option<&[[f32; 3]]>, scale: f32) -> Vec<[f32; 2]> {
+    let mut out = Vec::with_capacity(positions.len());
+    for (i, p) in positions.iter().enumerate() {
+        let uv = if let Some(nrms) = normals.and_then(|ns| ns.get(i)) {
+            let ax = nrms[0].abs();
+            let ay = nrms[1].abs();
+            let az = nrms[2].abs();
+            if ax >= ay && ax >= az {
+                [p[1] * scale, p[2] * scale]
+            } else if ay >= ax && ay >= az {
+                [p[0] * scale, p[2] * scale]
+            } else {
+                [p[0] * scale, p[1] * scale]
+            }
+        } else {
+            [p[0] * scale, p[1] * scale]
+        };
+        out.push(uv);
+    }
+    out
+}
+
 pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary, String> {
     let src = load_glb(source_path)?;
     let src_parts = extract_source_parts(&src);
@@ -831,9 +856,7 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let Some(src_entries) = src_parts.get(&mname) else {
-            continue;
-        };
+        let src_entries_opt = src_parts.get(&mname);
         let Some(prims) = mesh.get_mut("primitives").and_then(|v| v.as_array_mut()) else {
             continue;
         };
@@ -853,14 +876,36 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
                 continue;
             };
             let vcount = pos_flat.len() / 3;
-            let src_entry = &src_entries[pi.min(src_entries.len() - 1)];
-            if vcount != src_entry.pos_count {
+            let matched_entry = src_entries_opt
+                .map(|entries| &entries[pi.min(entries.len() - 1)])
+                .filter(|entry| entry.pos_count == vcount);
+
+            let has_uv = prim_obj
+                .get("attributes")
+                .and_then(|a| a.get("TEXCOORD_0"))
+                .is_some();
+            if matched_entry.is_none() && has_uv {
                 continue;
             }
 
+            let pos_v3: Vec<[f32; 3]> = pos_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+            let nrm_v3_opt: Option<Vec<[f32; 3]>> = prim_obj
+                .get("attributes")
+                .and_then(|a| a.get("NORMAL"))
+                .and_then(|v| v.as_u64())
+                .and_then(|nrm_i| read_accessor_f32(&orig_doc, &orig_bin, nrm_i as usize).ok())
+                .filter(|(_, c)| *c == 3)
+                .map(|(nrm_flat, _)| nrm_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect());
+
+            let uv_vec: Vec<[f32; 2]> = if let Some(src_entry) = matched_entry {
+                src_entry.uvs.clone()
+            } else {
+                triplanar_uvs(&pos_v3, nrm_v3_opt.as_deref(), 2.0)
+            };
+
             // Append TEXCOORD_0
-            let mut uv_raw = Vec::with_capacity(src_entry.uvs.len() * 8);
-            for uv in &src_entry.uvs {
+            let mut uv_raw = Vec::with_capacity(uv_vec.len() * 8);
+            for uv in &uv_vec {
                 uv_raw.extend_from_slice(&uv[0].to_le_bytes());
                 uv_raw.extend_from_slice(&uv[1].to_le_bytes());
             }
@@ -869,20 +914,14 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
             accs.push(json!({
                 "bufferView": uv_bv,
                 "componentType": 5126,
-                "count": src_entry.uvs.len(),
+                "count": uv_vec.len(),
                 "type": "VEC2"
             }));
 
             // Compute TANGENT in target GLB native coordinate space if NORMAL exists
             let mut tan_acc_opt: Option<usize> = None;
-            if let Some(nrm_i) = prim_obj
-                .get("attributes")
-                .and_then(|a| a.get("NORMAL"))
-                .and_then(|v| v.as_u64())
-            {
-                if let Ok((nrm_flat, 3)) = read_accessor_f32(&orig_doc, &orig_bin, nrm_i as usize) {
-                    let pos_v3: Vec<[f32; 3]> = pos_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-                    let nrm_v3: Vec<[f32; 3]> = nrm_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+            if let Some(nrm_v3) = &nrm_v3_opt {
+                if nrm_v3.len() == vcount {
                     let indices: Vec<u32> = if let Some(idx_i) = prim_obj.get("indices").and_then(|v| v.as_u64()) {
                         read_accessor_u32(&orig_doc, &orig_bin, idx_i as usize)
                             .map(|(v, _)| v)
@@ -890,7 +929,7 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
                     } else {
                         (0..vcount as u32).collect()
                     };
-                    let tangents = compute_tangents(&pos_v3, &nrm_v3, &src_entry.uvs, &indices);
+                    let tangents = compute_tangents(&pos_v3, nrm_v3, &uv_vec, &indices);
                     let mut tan_raw = Vec::with_capacity(tangents.len() * 16);
                     for t in &tangents {
                         for k in 0..4 {
@@ -916,8 +955,8 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
                 }
             }
 
-            // Copy material + PBR textures
-            if let Some(src_mat) = &src_entry.material {
+            // Copy material + PBR textures (only for meshes matched from source sculpt)
+            if let Some(src_mat) = matched_entry.and_then(|e| e.material.as_ref()) {
                 let mi = match prim_obj.get("material").and_then(|v| v.as_u64()) {
                     Some(i) if (i as usize) < mats.len() => i as usize,
                     _ => {

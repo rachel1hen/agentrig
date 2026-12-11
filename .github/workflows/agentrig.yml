@@ -814,9 +814,13 @@ jobs:
                 - nvidia/nemotron-3.5-super-vl-120b-a12b
                 - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
                 - moonshotai/kimi-k3.1-pro
+                - qwen/qwen3.5-122b-a10b
+                - meta/llama-4-maverick-17b-128e-instruct
+                - google/gemma-3-27b-it
+                - mistralai/mistral-small-3.1-24b-instruct-2503
                 - nvidia/nemotron-3.5-bolt-e4b
-              patterns: [vl, vision, omni, kimi, bolt, cosmos-reason, pixtral, neva]
-              max_probe: 4
+              patterns: [vl, vision, omni, kimi, bolt, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, gemma-3, mistral-small-3, pixtral, internvl, neva]
+              max_probe: 8
               extra_body:
                 chat_template_kwargs: {thinking: false}
           text:
@@ -868,9 +872,13 @@ jobs:
                 - nvidia/nemotron-3.5-super-vl-120b-a12b
                 - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
                 - moonshotai/kimi-k3.1-pro
+                - qwen/qwen3.5-122b-a10b
+                - meta/llama-4-maverick-17b-128e-instruct
+                - google/gemma-3-27b-it
+                - mistralai/mistral-small-3.1-24b-instruct-2503
                 - nvidia/nemotron-3.5-bolt-e4b
-              patterns: [vl, vision, omni, kimi, bolt, cosmos-reason, pixtral, neva]
-              max_probe: 4
+              patterns: [vl, vision, omni, kimi, bolt, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, gemma-3, mistral-small-3, pixtral, internvl, neva]
+              max_probe: 8
               extra_body:
                 chat_template_kwargs: {thinking: false}
             - id: llamacpp_qwen3vl

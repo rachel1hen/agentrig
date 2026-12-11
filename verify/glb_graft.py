@@ -87,6 +87,27 @@ def _write_glb_chunks(path: Path, doc: dict, bin_buf: bytearray,
     path.write_bytes(bytes(out))
 
 
+def _triplanar_uvs(pos: np.ndarray, nrm: np.ndarray | None = None, scale: float = 2.0) -> np.ndarray:
+    """Generate clean triplanar `TEXCOORD_0` UVs for engine-synthesized meshes lacking UVs."""
+    if len(pos) == 0:
+        return np.zeros((0, 2), dtype=np.float32)
+    if nrm is not None and len(nrm) == len(pos):
+        an = np.abs(nrm)
+        dom = np.argmax(an, axis=1)
+        uv = np.zeros((len(pos), 2), dtype=np.float32)
+        m0 = dom == 0
+        m1 = dom == 1
+        m2 = dom == 2
+        uv[m0, 0] = pos[m0, 1] * scale
+        uv[m0, 1] = pos[m0, 2] * scale
+        uv[m1, 0] = pos[m1, 0] * scale
+        uv[m1, 1] = pos[m1, 2] * scale
+        uv[m2, 0] = pos[m2, 0] * scale
+        uv[m2, 1] = pos[m2, 1] * scale
+        return uv
+    return np.stack([pos[:, 0] * scale, pos[:, 1] * scale], axis=1).astype(np.float32)
+
+
 def graft_glb(source_glb: Path, target_glb: Path) -> dict:
     """Copy matching `TEXCOORD_0`, compute native-space `TANGENT`, and embed source PBR textures."""
     src_doc, src_bin, src_parts = _extract_source_parts(source_glb)
@@ -165,22 +186,26 @@ def graft_glb(source_glb: Path, target_glb: Path) -> dict:
     for mesh in tgt_doc.get("meshes") or []:
         mname = str(mesh.get("name") or "")
         src_entries = src_parts.get(mname)
-        if not src_entries:
-            continue
         for pi, prim in enumerate(mesh.get("primitives") or []):
             attrs = prim.get("attributes") or {}
             if "POSITION" not in attrs:
                 continue
             tgt_pos, _ = glb_validate._accessor_slice(tgt_doc, tgt_bin, attrs["POSITION"])
-            src = src_entries[min(pi, len(src_entries) - 1)]
-            if int(tgt_pos.shape[0]) != src["pos_count"]:
+            src = None
+            if src_entries:
+                cand = src_entries[min(pi, len(src_entries) - 1)]
+                if int(tgt_pos.shape[0]) == cand["pos_count"]:
+                    src = cand
+            if src is None and "TEXCOORD_0" in attrs:
                 continue
-
-            uv = src["uv"]
+            tgt_nrm = (
+                glb_validate._accessor_slice(tgt_doc, tgt_bin, attrs["NORMAL"])[0]
+                if "NORMAL" in attrs else None
+            )
+            uv = src["uv"] if src is not None else _triplanar_uvs(tgt_pos, tgt_nrm)
             attrs["TEXCOORD_0"] = push_f32_vec(uv, "VEC2")
 
-            if "NORMAL" in attrs:
-                tgt_nrm, _ = glb_validate._accessor_slice(tgt_doc, tgt_bin, attrs["NORMAL"])
+            if tgt_nrm is not None:
                 if "indices" in prim:
                     idx_flat, _ = glb_validate._accessor_slice(tgt_doc, tgt_bin, prim["indices"])
                     tris = idx_flat.reshape(-1, 3).astype(np.uint32)
@@ -189,7 +214,7 @@ def graft_glb(source_glb: Path, target_glb: Path) -> dict:
                 tan = compute_tangents(tgt_pos, tgt_nrm, uv, tris)
                 attrs["TANGENT"] = push_f32_vec(tan, "VEC4")
 
-            src_mat = src["material"]
+            src_mat = src["material"] if src is not None else None
             if src_mat:
                 mi = prim.get("material")
                 if not isinstance(mi, int) or mi < 0 or mi >= len(mats):
@@ -248,5 +273,64 @@ def graft_exports(source_glb: Path, outs: list[Path]) -> list[dict]:
         try:
             summaries.append(graft_glb(source_glb, o))
         except Exception as e:  # noqa: BLE001 — structural gate runs immediately after
+            summaries.append({"file": o.name, "error": f"{type(e).__name__}: {e}"[:200]})
+    return summaries
+
+def ensure_uvs_glb(target_glb: Path) -> dict:
+    """Synthesize triplanar `TEXCOORD_0` + `TANGENT` on any mesh primitives lacking UVs."""
+    tgt_doc, tgt_bin, trailing = load_glb(target_glb)
+    bin_buf = bytearray(tgt_bin)
+    bvs = tgt_doc.setdefault("bufferViews", [])
+    accs = tgt_doc.setdefault("accessors", [])
+
+    def push_f32_vec(arr: np.ndarray, acc_type: str) -> int:
+        while len(bin_buf) % 4 != 0:
+            bin_buf.extend(b"\x00")
+        raw = np.ascontiguousarray(arr.astype(np.float32)).tobytes()
+        off = len(bin_buf)
+        bin_buf.extend(raw)
+        bv_idx = len(bvs)
+        bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw), "target": 34962})
+        acc_idx = len(accs)
+        accs.append({"bufferView": bv_idx, "componentType": 5126, "count": int(arr.shape[0]), "type": acc_type})
+        return acc_idx
+
+    added = 0
+    for mesh in tgt_doc.get("meshes") or []:
+        for prim in mesh.get("primitives") or []:
+            attrs = prim.get("attributes") or {}
+            if "POSITION" not in attrs or "TEXCOORD_0" in attrs:
+                continue
+            tgt_pos, _ = glb_validate._accessor_slice(tgt_doc, tgt_bin, attrs["POSITION"])
+            tgt_nrm = (
+                glb_validate._accessor_slice(tgt_doc, tgt_bin, attrs["NORMAL"])[0]
+                if "NORMAL" in attrs else None
+            )
+            uv = _triplanar_uvs(tgt_pos, tgt_nrm)
+            attrs["TEXCOORD_0"] = push_f32_vec(uv, "VEC2")
+            if tgt_nrm is not None:
+                if "indices" in prim:
+                    idx_flat, _ = glb_validate._accessor_slice(tgt_doc, tgt_bin, prim["indices"])
+                    tris = idx_flat.reshape(-1, 3).astype(np.uint32)
+                else:
+                    tris = np.arange(tgt_pos.shape[0], dtype=np.uint32).reshape(-1, 3)
+                tan = compute_tangents(tgt_pos, tgt_nrm, uv, tris)
+                attrs["TANGENT"] = push_f32_vec(tan, "VEC4")
+            added += 1
+    if added:
+        tgt_doc["buffers"] = [{"byteLength": len(bin_buf)}]
+        _write_glb_chunks(target_glb, tgt_doc, bin_buf, trailing)
+    return {"file": target_glb.name, "synthesized_uv_meshes": added}
+
+
+def ensure_uvs_exports(outs: list[Path]) -> list[dict]:
+    """Ensure every exported `.glb` carries `TEXCOORD_0` + `TANGENT`, non-fatally."""
+    summaries = []
+    for o in outs:
+        if o.suffix.lower() != ".glb" or not o.exists():
+            continue
+        try:
+            summaries.append(ensure_uvs_glb(o))
+        except Exception as e:  # noqa: BLE001
             summaries.append({"file": o.name, "error": f"{type(e).__name__}: {e}"[:200]})
     return summaries
