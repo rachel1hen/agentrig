@@ -2,9 +2,14 @@ axes_proven:
 - greatsword_scale=0.85
 - cape_width=0.58
 castle:
-  attempts: 0
+  attempts: 1
   best_score: 0
-  history: []
+  history:
+  - lessons: []
+    parts: []
+    run: 5
+    score: 0
+    target: castle
 lessons:
 - '[biped/v2 pelvis] missing for 100/100: Run agentrig-kit graft or generate UVs in
   blueprint/mesh script.'
@@ -133,5 +138,5 @@ skeleton_archetypes:
     total_parts: 24
     verified_recipes:
     - quadruped/v2
-stage: packs
+stage: castle
 version: 2

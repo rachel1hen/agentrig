@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
 - **Run:** 5
-- **Last stage:** packs
-- **Benchmark attempts:** 0 (best score: 0/100)
+- **Last stage:** castle
+- **Benchmark attempts:** 1 (best score: 0/100)
 
 ## Proven Recipe Winners
 - `biped/v2`: `base` (score `None`)
