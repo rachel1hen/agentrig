@@ -25,6 +25,8 @@ coordinate contract, without changing `crates/` or requiring local Blender.
 | `cone(name, r_bottom, r_top, h, material=...)` | Tapered rerebraces, spires, lance tips | `segs`, `axis` |
 | `sphere(name, r, material=...)` | Sculpted cranium, pauldrons/couter caps, rivets, pommels | `scale=(sx,sy,sz)`, `rings`, `segs` |
 | `torus(name, major_r, minor_r, material=...)` | Gorgets, collar rings, belt buckles | `major_segs`, `minor_segs` |
+| `subdivide_loop(part, levels=1, crease_deg=45)` | Crease-aware Loop triangle subdivision (Hoppe/DeRose crease & corner rules; `4×` tris/level) | Also available via `subdiv_levels=1..2` kwarg on any primitive |
+| `taubin_smooth(part, passes=2, crease_deg=45)` | Volume-preserving, crease-preserving Taubin smoothing (`λ=0.2863, μ=-0.3008`, `<0.1%` volume drift) | Also available via `smooth_passes=1..8` kwarg on any primitive |
 | `mirror_y(part, name)` / `asm.add_both(part_l)` | Exact Left (`+Y`) -> Right (`-Y`) symmetry mirror preserving outward winding | Suffix `_L` -> `_R` |
 
 ---

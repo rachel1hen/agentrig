@@ -75,22 +75,193 @@ def _normalize(v: np.ndarray) -> np.ndarray:
     return np.divide(v, np.maximum(n, 1e-9))
 
 
+# Volume-preserving Taubin smoothing constants (matching Sculta's low-pass filter).
+TAUBIN_LAMBDA: float = 0.2863
+TAUBIN_MU: float = -0.3008
+
+
+def _weld_canonical_vertices(pos: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Group coincident 3D vertices (e.g. UV seams / cube face borders) into canonical IDs."""
+    if len(pos) == 0:
+        return np.zeros((0,), dtype=np.int64), np.zeros((0, 3), dtype=np.float64)
+    q = np.rint(pos * 1e4).astype(np.int64)
+    _, first_idx, inv = np.unique(q, axis=0, return_index=True, return_inverse=True)
+    return inv.astype(np.int64), pos[first_idx].astype(np.float64)
+
+
+def _build_canonical_topology(
+    pos: np.ndarray,
+    tris: np.ndarray,
+    crease_deg: float | None,
+) -> tuple[np.ndarray, np.ndarray, dict[tuple[int, int], list[tuple[int, int]]], dict[tuple[int, int], bool], list[list[int]], list[list[int]]]:
+    v_to_c, c_pos = _weld_canonical_vertices(pos)
+    n_canon = len(c_pos)
+    c_tris = v_to_c[tris]
+    v0 = c_pos[c_tris[:, 0]]
+    v1 = c_pos[c_tris[:, 1]]
+    v2 = c_pos[c_tris[:, 2]]
+    fn_unit = _normalize(np.cross(v1 - v0, v2 - v0))
+
+    edge_adj: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for fi in range(len(c_tris)):
+        c0, c1, c2 = int(c_tris[fi, 0]), int(c_tris[fi, 1]), int(c_tris[fi, 2])
+        for u, v, opp in ((c0, c1, c2), (c1, c2, c0), (c2, c0, c1)):
+            if u == v:
+                continue
+            key = (u, v) if u < v else (v, u)
+            edge_adj.setdefault(key, []).append((fi, opp))
+
+    cos_thresh = math.cos(math.radians(max(1.0, min(179.0, float(crease_deg))))) if crease_deg is not None else None
+    sharp_edges: dict[tuple[int, int], bool] = {}
+    all_sets: list[set[int]] = [set() for _ in range(n_canon)]
+    crease_sets: list[set[int]] = [set() for _ in range(n_canon)]
+
+    for (u, v), adj in edge_adj.items():
+        if len(adj) != 2:
+            is_sharp = True
+        elif cos_thresh is not None:
+            is_sharp = float(np.dot(fn_unit[adj[0][0]], fn_unit[adj[1][0]])) < cos_thresh
+        else:
+            is_sharp = False
+        sharp_edges[(u, v)] = is_sharp
+        all_sets[u].add(v)
+        all_sets[v].add(u)
+        if is_sharp:
+            crease_sets[u].add(v)
+            crease_sets[v].add(u)
+
+    all_nbrs = [sorted(s) for s in all_sets]
+    crease_nbrs = [sorted(s) for s in crease_sets]
+    return v_to_c, c_pos, edge_adj, sharp_edges, all_nbrs, crease_nbrs
+
+
+def _subdivide_loop_arrays(
+    pos: np.ndarray,
+    uvs: np.ndarray,
+    tris: np.ndarray,
+    levels: int = 1,
+    crease_deg: float | None = 45.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Crease-aware Loop triangle subdivision (Hoppe/DeRose crease & corner rules)."""
+    cur_pos = np.asarray(pos, dtype=np.float64)
+    cur_uvs = np.asarray(uvs, dtype=np.float32)
+    cur_tris = np.asarray(tris, dtype=np.uint32)
+    for _ in range(max(0, min(int(levels), 2))):
+        if len(cur_tris) == 0:
+            break
+        v_to_c, c_pos, edge_adj, sharp_edges, all_nbrs, crease_nbrs = _build_canonical_topology(
+            cur_pos, cur_tris, crease_deg
+        )
+        n_canon = len(c_pos)
+        updated_c = c_pos.copy()
+        for c in range(n_canon):
+            cn = crease_nbrs[c]
+            if len(cn) >= 3 or len(cn) == 1:
+                continue
+            if len(cn) == 2:
+                updated_c[c] = 0.75 * c_pos[c] + 0.125 * (c_pos[cn[0]] + c_pos[cn[1]])
+            else:
+                nb = all_nbrs[c]
+                k = len(nb)
+                if k >= 3:
+                    beta = (3.0 / 16.0) if k == 3 else (3.0 / (8.0 * k))
+                    updated_c[c] = (1.0 - k * beta) * c_pos[c] + beta * np.sum(c_pos[nb], axis=0)
+
+        canon_mid: dict[tuple[int, int], np.ndarray] = {}
+        for (u, v), adj in edge_adj.items():
+            if not sharp_edges.get((u, v), True) and len(adj) == 2:
+                w0, w1 = adj[0][1], adj[1][1]
+                canon_mid[(u, v)] = 0.375 * (c_pos[u] + c_pos[v]) + 0.125 * (c_pos[w0] + c_pos[w1])
+            else:
+                canon_mid[(u, v)] = 0.5 * (c_pos[u] + c_pos[v])
+
+        next_pos: list[np.ndarray] = [updated_c[int(v_to_c[i])] for i in range(len(cur_pos))]
+        next_uvs: list[np.ndarray] = [cur_uvs[i] for i in range(len(cur_uvs))]
+        raw_mid_cache: dict[tuple[int, int], int] = {}
+        next_tris: list[list[int]] = []
+
+        def get_mid(a: int, b: int) -> int:
+            key = (a, b) if a < b else (b, a)
+            mid_id = raw_mid_cache.get(key)
+            if mid_id is not None:
+                return mid_id
+            ca, cb = int(v_to_c[a]), int(v_to_c[b])
+            if ca == cb:
+                mp = updated_c[ca]
+            else:
+                ckey = (ca, cb) if ca < cb else (cb, ca)
+                mp = canon_mid.get(ckey, 0.5 * (c_pos[ca] + c_pos[cb]))
+            muv = 0.5 * (cur_uvs[a] + cur_uvs[b])
+            mid_id = len(next_pos)
+            next_pos.append(mp)
+            next_uvs.append(muv)
+            raw_mid_cache[key] = mid_id
+            return mid_id
+
+        for tri in cur_tris:
+            i0, i1, i2 = int(tri[0]), int(tri[1]), int(tri[2])
+            m01 = get_mid(i0, i1)
+            m12 = get_mid(i1, i2)
+            m20 = get_mid(i2, i0)
+            next_tris.append([i0, m01, m20])
+            next_tris.append([m01, i1, m12])
+            next_tris.append([m20, m12, i2])
+            next_tris.append([m01, m12, m20])
+
+        cur_pos = np.asarray(next_pos, dtype=np.float64)
+        cur_uvs = np.asarray(next_uvs, dtype=np.float32)
+        cur_tris = np.asarray(next_tris, dtype=np.uint32)
+    return cur_pos, cur_uvs, cur_tris
+
+
+def _taubin_smooth_arrays(
+    pos: np.ndarray,
+    tris: np.ndarray,
+    passes: int = 2,
+    crease_deg: float | None = 45.0,
+    lam: float = TAUBIN_LAMBDA,
+    mu: float = TAUBIN_MU,
+) -> np.ndarray:
+    """Crease-preserving, volume-preserving Taubin smoothing (lambda=0.2863, mu=-0.3008)."""
+    iters = max(0, min(int(passes), 8))
+    if iters == 0 or len(tris) == 0:
+        return np.asarray(pos, dtype=np.float64)
+    v_to_c, c_pos, _, _, all_nbrs, crease_nbrs = _build_canonical_topology(pos, tris, crease_deg)
+    n_canon = len(c_pos)
+    for _ in range(iters):
+        for factor in (float(lam), float(mu)):
+            prev = c_pos.copy()
+            for c in range(n_canon):
+                cn = crease_nbrs[c]
+                if len(cn) >= 3 or len(cn) == 1:
+                    continue
+                nb = cn if len(cn) == 2 else all_nbrs[c]
+                if not nb:
+                    continue
+                avg = np.mean(prev[nb], axis=0)
+                c_pos[c] = prev[c] + (avg - prev[c]) * factor
+    return c_pos[v_to_c]
+
+
 def compute_smooth_normals(pos: np.ndarray, tris: np.ndarray) -> np.ndarray:
-    """Area-weighted smooth vertex normals."""
+    """Seam-welded, area-weighted smooth vertex normals."""
+    if len(pos) == 0 or len(tris) == 0:
+        return np.zeros_like(pos)
+    v_to_c, c_pos = _weld_canonical_vertices(pos)
     v0 = pos[tris[:, 0]]
     v1 = pos[tris[:, 1]]
     v2 = pos[tris[:, 2]]
     fn = np.cross(v1 - v0, v2 - v0)
-    acc = np.zeros_like(pos)
-    np.add.at(acc, tris[:, 0], fn)
-    np.add.at(acc, tris[:, 1], fn)
-    np.add.at(acc, tris[:, 2], fn)
-    lens = np.linalg.norm(acc, axis=1, keepdims=True)
-    bad = (lens[:, 0] < 1e-8)
-    acc = np.divide(acc, np.maximum(lens, 1e-8))
+    c_acc = np.zeros_like(c_pos)
+    np.add.at(c_acc, v_to_c[tris[:, 0]], fn)
+    np.add.at(c_acc, v_to_c[tris[:, 1]], fn)
+    np.add.at(c_acc, v_to_c[tris[:, 2]], fn)
+    lens = np.linalg.norm(c_acc, axis=1, keepdims=True)
+    bad = lens[:, 0] < 1e-8
+    c_acc = np.divide(c_acc, np.maximum(lens, 1e-8))
     if np.any(bad):
-        acc[bad] = [0.0, 0.0, 1.0]
-    return acc
+        c_acc[bad] = [0.0, 0.0, 1.0]
+    return c_acc[v_to_c]
 
 
 def split_sharp_edges(
@@ -99,9 +270,10 @@ def split_sharp_edges(
     tris: np.ndarray,
     crease_deg: float = 40.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Compute crease-aware normals by splitting vertices where face angles exceed `crease_deg`."""
+    """Compute seam-welded crease-aware normals by splitting vertices where face angles exceed `crease_deg`."""
     if len(tris) == 0:
         return pos, np.zeros_like(pos), uvs, tris
+    v_to_c, c_pos = _weld_canonical_vertices(pos)
     v0 = pos[tris[:, 0]]
     v1 = pos[tris[:, 1]]
     v2 = pos[tris[:, 2]]
@@ -109,12 +281,12 @@ def split_sharp_edges(
     fn_unit = _normalize(fn_raw)
     cos_thresh = math.cos(math.radians(crease_deg))
 
-    # Build vertex -> incident faces list
-    vert_faces: list[list[int]] = [[] for _ in range(len(pos))]
+    # Build canonical-vertex -> incident faces list so UV seam borders blend seamlessly!
+    canon_faces: list[list[int]] = [[] for _ in range(len(c_pos))]
     for fi, tri in enumerate(tris):
-        vert_faces[int(tri[0])].append(fi)
-        vert_faces[int(tri[1])].append(fi)
-        vert_faces[int(tri[2])].append(fi)
+        canon_faces[int(v_to_c[int(tri[0])])].append(fi)
+        canon_faces[int(v_to_c[int(tri[1])])].append(fi)
+        canon_faces[int(v_to_c[int(tri[2])])].append(fi)
 
     new_pos: list[np.ndarray] = []
     new_nrm: list[np.ndarray] = []
@@ -126,7 +298,8 @@ def split_sharp_edges(
         nf = fn_unit[fi]
         for k in range(3):
             vi = int(tri[k])
-            inc = vert_faces[vi]
+            ci = int(v_to_c[vi])
+            inc = canon_faces[ci]
             group = tuple(f for f in inc if float(np.dot(nf, fn_unit[f])) >= cos_thresh)
             if not group:
                 group = (fi,)
@@ -199,6 +372,8 @@ def _finalize_part(
     crease_deg: float | None = 42.0,
     uv_scale: float = 2.0,
     axis: str = "z",
+    subdiv_levels: int = 0,
+    smooth_passes: int = 0,
 ) -> MeshPart:
     if rot != (0.0, 0.0, 0.0):
         rm = _rot_matrix(*rot)
@@ -208,6 +383,10 @@ def _finalize_part(
     if uvs is None:
         n_tmp = compute_smooth_normals(pos, tris)
         uvs = _auto_uvs_triplanar(pos, n_tmp, scale=uv_scale)
+    if subdiv_levels > 0:
+        pos, uvs, tris = _subdivide_loop_arrays(pos, uvs, tris, levels=subdiv_levels, crease_deg=crease_deg)
+    if smooth_passes > 0:
+        pos = _taubin_smooth_arrays(pos, tris, passes=smooth_passes, crease_deg=crease_deg)
     if crease_deg is not None and crease_deg < 179.0:
         pos, nrm, uvs, tris = split_sharp_edges(pos, uvs, tris, crease_deg=crease_deg)
     else:
@@ -233,6 +412,8 @@ def box_beveled(
     rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
     crease_deg: float = 48.0,
     uv_scale: float = 2.5,
+    subdiv_levels: int = 0,
+    smooth_passes: int = 0,
 ) -> MeshPart:
     """Build a smoothly beveled / chamfered box centered at `at`."""
     sx, sy, sz = size
@@ -250,7 +431,8 @@ def box_beveled(
             [3, 0, 4], [3, 4, 7], [1, 2, 6], [1, 6, 5],
         ], dtype=np.uint32)
         return _finalize_part(name, verts, None, tris, material, at=at, rot=rot,
-                              crease_deg=crease_deg, uv_scale=uv_scale)
+                              crease_deg=crease_deg, uv_scale=uv_scale,
+                              subdiv_levels=subdiv_levels, smooth_passes=smooth_passes)
 
     # Construct a beveled box as a high-res rounded-corner prism mesh via spherical-clamp projection
     # of a subdivided cube grid (`n` subdivisions per face -> crisp flat faces + round bevel edges).
@@ -298,7 +480,8 @@ def box_beveled(
     pos = np.asarray(pts_list, dtype=np.float64)
     tris = np.asarray(tris_list, dtype=np.uint32)
     return _finalize_part(name, pos, None, tris, material, at=at, rot=rot,
-                          crease_deg=crease_deg, uv_scale=uv_scale)
+                          crease_deg=crease_deg, uv_scale=uv_scale,
+                          subdiv_levels=subdiv_levels, smooth_passes=smooth_passes)
 
 
 def lathe(
@@ -315,6 +498,8 @@ def lathe(
     rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
     crease_deg: float | None = 45.0,
     uv_scale: float = 2.0,
+    subdiv_levels: int = 0,
+    smooth_passes: int = 0,
 ) -> MeshPart:
     """Revolve a `[(radius, height), ...]` profile around `axis` with optional elliptical scale."""
     segs = max(8, int(segs))
@@ -384,6 +569,8 @@ def lathe(
         rot=rot,
         crease_deg=crease_deg,
         uv_scale=uv_scale,
+        subdiv_levels=subdiv_levels,
+        smooth_passes=smooth_passes,
     )
 
 
@@ -399,13 +586,16 @@ def cone(
     at: tuple[float, float, float] = (0.0, 0.0, 0.0),
     rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
     crease_deg: float = 40.0,
+    subdiv_levels: int = 0,
+    smooth_passes: int = 0,
 ) -> MeshPart:
     """Tapered frustum/cone centered at `at`."""
     hh = 0.5 * h
     prof = [(max(r_bottom, 1e-4), -hh), (max(r_top, 1e-4), hh)]
     return lathe(name, prof, material=material, segs=segs, axis=axis,
                  cap_bottom=r_bottom > 1e-4, cap_top=r_top > 1e-4,
-                 at=at, rot=rot, crease_deg=crease_deg)
+                 at=at, rot=rot, crease_deg=crease_deg,
+                 subdiv_levels=subdiv_levels, smooth_passes=smooth_passes)
 
 
 def sphere(
@@ -418,6 +608,8 @@ def sphere(
     scale: tuple[float, float, float] = (1.0, 1.0, 1.0),
     at: tuple[float, float, float] = (0.0, 0.0, 0.0),
     rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    subdiv_levels: int = 0,
+    smooth_passes: int = 0,
 ) -> MeshPart:
     """Smooth UV sphere/ellipsoid centered at `at`."""
     rings = max(6, int(rings))
@@ -465,6 +657,8 @@ def sphere(
         at=at,
         rot=rot,
         crease_deg=None,
+        subdiv_levels=subdiv_levels,
+        smooth_passes=smooth_passes,
     )
 
 
@@ -479,6 +673,8 @@ def torus(
     axis: str = "z",
     at: tuple[float, float, float] = (0.0, 0.0, 0.0),
     rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    subdiv_levels: int = 0,
+    smooth_passes: int = 0,
 ) -> MeshPart:
     """Smooth torus / collar ring centered at `at`."""
     verts: list[tuple[float, float, float]] = []
@@ -515,6 +711,8 @@ def torus(
         at=at,
         rot=rot,
         crease_deg=None,
+        subdiv_levels=subdiv_levels,
+        smooth_passes=smooth_passes,
     )
 
 
@@ -528,6 +726,8 @@ def loft(
     cap_end: bool = True,
     crease_deg: float | None = 50.0,
     uv_scale: float = 2.0,
+    subdiv_levels: int = 0,
+    smooth_passes: int = 0,
 ) -> MeshPart:
     """Loft a smooth multi-station tube/limb/cuirass through ordered cross-section dicts.
 
@@ -620,6 +820,8 @@ def loft(
         material,
         crease_deg=crease_deg,
         uv_scale=uv_scale,
+        subdiv_levels=subdiv_levels,
+        smooth_passes=smooth_passes,
     )
 
 
@@ -685,6 +887,8 @@ def extrude_poly(
     rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
     crease_deg: float = 40.0,
     uv_scale: float = 2.0,
+    subdiv_levels: int = 0,
+    smooth_passes: int = 0,
 ) -> MeshPart:
     """Extrude a closed 2D `(x, y)` silhouette along `Z` with optional chamfer bevel & curvature."""
     pts = list(poly_xy)
@@ -750,6 +954,62 @@ def extrude_poly(
         rot=rot,
         crease_deg=crease_deg,
         uv_scale=uv_scale,
+        subdiv_levels=subdiv_levels,
+        smooth_passes=smooth_passes,
+    )
+
+
+def subdivide_loop(
+    part: MeshPart,
+    levels: int = 1,
+    *,
+    crease_deg: float | None = 45.0,
+) -> MeshPart:
+    """Apply crease-aware Loop subdivision (Hoppe/DeRose rules) to a `MeshPart` and recompute normals."""
+    pos, uvs, tris = _subdivide_loop_arrays(
+        part.positions, part.uvs, part.indices, levels=levels, crease_deg=crease_deg
+    )
+    if crease_deg is not None and crease_deg < 179.0:
+        pos, nrm, uvs, tris = split_sharp_edges(pos, uvs, tris, crease_deg=crease_deg)
+    else:
+        nrm = compute_smooth_normals(pos, tris)
+    return MeshPart(
+        name=part.name,
+        positions=pos.astype(np.float64),
+        normals=nrm.astype(np.float64),
+        uvs=uvs.astype(np.float32),
+        indices=tris.astype(np.uint32),
+        material=part.material,
+        translation=part.translation,
+    )
+
+
+def taubin_smooth(
+    part: MeshPart,
+    passes: int = 2,
+    *,
+    crease_deg: float | None = 45.0,
+    lam: float = TAUBIN_LAMBDA,
+    mu: float = TAUBIN_MU,
+) -> MeshPart:
+    """Apply volume-preserving, crease-preserving Taubin smoothing (`λ=0.2863, μ=-0.3008`) to a `MeshPart`."""
+    pos = _taubin_smooth_arrays(
+        part.positions, part.indices, passes=passes, crease_deg=crease_deg, lam=lam, mu=mu
+    )
+    uvs = part.uvs.copy()
+    tris = part.indices.copy()
+    if crease_deg is not None and crease_deg < 179.0:
+        pos, nrm, uvs, tris = split_sharp_edges(pos, uvs, tris, crease_deg=crease_deg)
+    else:
+        nrm = compute_smooth_normals(pos, tris)
+    return MeshPart(
+        name=part.name,
+        positions=pos.astype(np.float64),
+        normals=nrm.astype(np.float64),
+        uvs=uvs.astype(np.float32),
+        indices=tris.astype(np.uint32),
+        material=part.material,
+        translation=part.translation,
     )
 
 

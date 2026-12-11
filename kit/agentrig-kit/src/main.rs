@@ -554,6 +554,114 @@ parts:
     }
 
     #[test]
+    fn test_crease_aware_subdiv_and_taubin_smoothing() {
+        let base_yaml = r#"
+version: 1
+asset: { name: smooth_test, category: prop, ground_z: 0.0 }
+materials:
+  steel: { preset: forged_steel }
+parts:
+  - name: base_block
+    material: steel
+    at: [0.0, 0.0, 0.10]
+    crease_deg: 45
+    primitive: beveled_box
+    size: [0.20, 0.20, 0.20]
+    bevel: 0.02
+    segments: 2
+  - name: dome
+    material: steel
+    at: [0.0, 0.0, 0.20]
+    attach_to: base_block
+    primitive: loft
+    segments: 16
+    stations:
+      - { z: 0.00, rx: 0.09, ry: 0.09 }
+      - { z: 0.08, rx: 0.11, ry: 0.10 }
+      - { z: 0.16, rx: 0.05, ry: 0.05 }
+"#;
+        let smooth_yaml = r#"
+version: 1
+asset: { name: smooth_test, category: prop, ground_z: 0.0 }
+materials:
+  steel: { preset: forged_steel }
+parts:
+  - name: base_block
+    material: steel
+    at: [0.0, 0.0, 0.10]
+    crease_deg: 45
+    subdiv_levels: 1
+    smooth_passes: 3
+    primitive: beveled_box
+    size: [0.20, 0.20, 0.20]
+    bevel: 0.02
+    segments: 2
+  - name: dome
+    material: steel
+    at: [0.0, 0.0, 0.20]
+    attach_to: base_block
+    subdiv_levels: 1
+    smooth_passes: 4
+    primitive: loft
+    segments: 16
+    stations:
+      - { z: 0.00, rx: 0.09, ry: 0.09 }
+      - { z: 0.08, rx: 0.11, ry: 0.10 }
+      - { z: 0.16, rx: 0.05, ry: 0.05 }
+"#;
+        let bp_base = Blueprint::parse(base_yaml, Some("yml")).expect("parse base");
+        let bp_smooth = Blueprint::parse(smooth_yaml, Some("yml")).expect("parse smooth");
+        let m_base = sculpt_blueprint(&bp_base);
+        let m_smooth = sculpt_blueprint(&bp_smooth);
+        assert_eq!(m_base.len(), 2);
+        assert_eq!(m_smooth.len(), 2);
+
+        // 1 level of Loop subdivision multiplies triangles by exactly 4x
+        assert_eq!(m_smooth[0].indices.len(), m_base[0].indices.len() * 4);
+        assert_eq!(m_smooth[1].indices.len(), m_base[1].indices.len() * 4);
+
+        // Volume-preserving Taubin smoothing preserves bounding-box Z extent (no collapse)
+        let z_span = |m: &crate::geom::MeshData| -> f32 {
+            let min_z = m.positions.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
+            let max_z = m.positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+            max_z - min_z
+        };
+        let span_ratio = z_span(&m_smooth[0]) / z_span(&m_base[0]);
+        assert!(
+            span_ratio > 0.92 && span_ratio < 1.08,
+            "Taubin smoothing shrunk/blew up bounding box: ratio={span_ratio}"
+        );
+
+        let mut baked = HashMap::new();
+        for (name, spec) in &bp_smooth.materials {
+            baked.insert(name.clone(), bake_material(name, spec, 32));
+        }
+        let glb_p = tmp_path("smooth_test.glb");
+        write_sculpted_glb(&glb_p, &bp_smooth, &m_smooth, &baked).expect("write smooth glb");
+        let rep = critic_glb(&glb_p, Some(&bp_smooth), None).expect("critic smooth");
+        assert!(rep.ok, "smooth glb failed critic: {:?}", rep.findings);
+        let _ = fs::remove_file(&glb_p);
+    }
+
+    #[test]
+    fn test_blueprint_validation_rejects_excessive_subdiv_or_smooth() {
+        let bad = r#"
+version: 1
+asset: { name: test, category: prop }
+materials: { m: { preset: forged_steel } }
+parts:
+  - name: p
+    material: m
+    subdiv_levels: 5
+    smooth_passes: 20
+    primitive: sphere
+    r: 0.1
+"#;
+        let err = Blueprint::parse(bad, Some("yml")).unwrap_err();
+        assert!(err.contains("subdiv_levels") && err.contains("smooth_passes"));
+    }
+
+    #[test]
     fn test_blueprint_validation_rejects_unknown_preset() {
         let bad = r#"
 version: 1

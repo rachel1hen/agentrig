@@ -560,15 +560,284 @@ fn build_torus(major_r: f32, minor_r: f32, segments: usize, tube_segs: usize) ->
     mesh
 }
 
+/// Volume-preserving Taubin smoothing constants (matching Sculta's low-pass filter).
+const TAUBIN_LAMBDA: f32 = 0.2863;
+const TAUBIN_MU: f32 = -0.3008;
+
+#[inline]
+fn quantize_pos(p: [f32; 3]) -> [i32; 3] {
+    [
+        (p[0] * 1e4).round() as i32,
+        (p[1] * 1e4).round() as i32,
+        (p[2] * 1e4).round() as i32,
+    ]
+}
+
+/// Group coincident 3D vertices (e.g. UV seam duplicates) into canonical spatial vertices
+/// so subdivision and Taubin smoothing stay 100% watertight with zero seam cracks.
+fn weld_canonical_vertices(positions: &[[f32; 3]]) -> (Vec<usize>, Vec<[f32; 3]>) {
+    let mut map: HashMap<[i32; 3], usize> = HashMap::with_capacity(positions.len());
+    let mut v_to_c = Vec::with_capacity(positions.len());
+    let mut c_pos = Vec::with_capacity(positions.len());
+    for &p in positions {
+        let q = quantize_pos(p);
+        let cid = match map.get(&q) {
+            Some(&id) => id,
+            None => {
+                let id = c_pos.len();
+                map.insert(q, id);
+                c_pos.push(p);
+                id
+            }
+        };
+        v_to_c.push(cid);
+    }
+    (v_to_c, c_pos)
+}
+
+struct CanonicalTopology {
+    v_to_c: Vec<usize>,
+    c_pos: Vec<[f32; 3]>,
+    edge_adj: HashMap<(usize, usize), Vec<(usize, usize)>>,
+    sharp_edges: HashMap<(usize, usize), bool>,
+    all_nbrs: Vec<Vec<usize>>,
+    crease_nbrs: Vec<Vec<usize>>,
+}
+
+fn build_canonical_topology(raw: &RawMesh, crease_deg: Option<f32>) -> CanonicalTopology {
+    let (v_to_c, c_pos) = weld_canonical_vertices(&raw.positions);
+    let n_canon = c_pos.len();
+    let n_tris = raw.indices.len() / 3;
+    let mut face_nrms = Vec::with_capacity(n_tris);
+    let mut edge_adj: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::with_capacity(n_tris * 2);
+
+    for (ti, tri) in raw.indices.chunks_exact(3).enumerate() {
+        let (c0, c1, c2) = (
+            v_to_c[tri[0] as usize],
+            v_to_c[tri[1] as usize],
+            v_to_c[tri[2] as usize],
+        );
+        let a = c_pos[c0];
+        let b = c_pos[c1];
+        let c = c_pos[c2];
+        face_nrms.push(v3_norm(v3_cross(v3_sub(b, a), v3_sub(c, a))));
+        for &(u, v, opp) in &[(c0, c1, c2), (c1, c2, c0), (c2, c0, c1)] {
+            if u == v {
+                continue;
+            }
+            let key = if u < v { (u, v) } else { (v, u) };
+            edge_adj.entry(key).or_default().push((ti, opp));
+        }
+    }
+
+    let cos_thresh = crease_deg.map(|d| d.clamp(1.0, 179.0).to_radians().cos());
+    let mut sharp_edges: HashMap<(usize, usize), bool> = HashMap::with_capacity(edge_adj.len());
+    let mut all_nbrs: Vec<Vec<usize>> = vec![Vec::new(); n_canon];
+    let mut crease_nbrs: Vec<Vec<usize>> = vec![Vec::new(); n_canon];
+
+    for (&(u, v), adj) in &edge_adj {
+        let is_sharp = if adj.len() != 2 {
+            true
+        } else if let Some(ct) = cos_thresh {
+            v3_dot(face_nrms[adj[0].0], face_nrms[adj[1].0]) < ct
+        } else {
+            false
+        };
+        sharp_edges.insert((u, v), is_sharp);
+        if !all_nbrs[u].contains(&v) {
+            all_nbrs[u].push(v);
+        }
+        if !all_nbrs[v].contains(&u) {
+            all_nbrs[v].push(u);
+        }
+        if is_sharp {
+            if !crease_nbrs[u].contains(&v) {
+                crease_nbrs[u].push(v);
+            }
+            if !crease_nbrs[v].contains(&u) {
+                crease_nbrs[v].push(u);
+            }
+        }
+    }
+
+    CanonicalTopology {
+        v_to_c,
+        c_pos,
+        edge_adj,
+        sharp_edges,
+        all_nbrs,
+        crease_nbrs,
+    }
+}
+
+/// Crease-aware Loop triangle subdivision (Hoppe/DeRose crease & corner rules).
+/// Sharp edges (>= crease_deg) and open boundaries stay crisp with zero shrinkage,
+/// while smooth curved panels subdivide into glassy, high-density surfaces.
+fn subdivide_loop_creased(raw: &mut RawMesh, levels: u8, crease_deg: Option<f32>) {
+    for _ in 0..levels.min(2) {
+        if raw.indices.len() < 3 {
+            break;
+        }
+        let topo = build_canonical_topology(raw, crease_deg);
+        let n_canon = topo.c_pos.len();
+
+        // 1. Update original canonical vertices using Hoppe/DeRose rules.
+        let mut updated_c = vec![[0.0f32; 3]; n_canon];
+        for c in 0..n_canon {
+            let p = topo.c_pos[c];
+            let cn = &topo.crease_nbrs[c];
+            updated_c[c] = if cn.len() >= 3 || cn.len() == 1 {
+                // Pin sharp corners (3+ creases) and crease darts (1 crease).
+                p
+            } else if cn.len() == 2 {
+                // Smooth crease curve: (6*P + n0 + n1) / 8.
+                let sum = v3_add(topo.c_pos[cn[0]], topo.c_pos[cn[1]]);
+                v3_add(v3_scale(p, 0.75), v3_scale(sum, 0.125))
+            } else {
+                let nb = &topo.all_nbrs[c];
+                let k = nb.len();
+                if k >= 3 {
+                    let beta = if k == 3 {
+                        3.0 / 16.0
+                    } else {
+                        3.0 / (8.0 * k as f32)
+                    };
+                    let mut sum = [0.0f32; 3];
+                    for &ni in nb {
+                        sum = v3_add(sum, topo.c_pos[ni]);
+                    }
+                    v3_add(v3_scale(p, 1.0 - (k as f32) * beta), v3_scale(sum, beta))
+                } else {
+                    p
+                }
+            };
+        }
+
+        // 2. Build next vertex buffer keeping seam UV splits while welding 3D positions.
+        let mut next_pos: Vec<[f32; 3]> = Vec::with_capacity(raw.positions.len() * 4);
+        let mut next_uv: Vec<[f32; 2]> = Vec::with_capacity(raw.uvs.len() * 4);
+        for vi in 0..raw.positions.len() {
+            next_pos.push(updated_c[topo.v_to_c[vi]]);
+            next_uv.push(raw.uvs[vi]);
+        }
+
+        // Precompute canonical edge midpoint positions so UV-seam pairs stay identical.
+        let mut canon_mid: HashMap<(usize, usize), [f32; 3]> = HashMap::with_capacity(topo.edge_adj.len());
+        for (&(u, v), adj) in &topo.edge_adj {
+            let is_sharp = *topo.sharp_edges.get(&(u, v)).unwrap_or(&true);
+            let pu = topo.c_pos[u];
+            let pv = topo.c_pos[v];
+            let mp = if !is_sharp && adj.len() == 2 {
+                let w0 = topo.c_pos[adj[0].1];
+                let w1 = topo.c_pos[adj[1].1];
+                v3_add(
+                    v3_scale(v3_add(pu, pv), 0.375),
+                    v3_scale(v3_add(w0, w1), 0.125),
+                )
+            } else {
+                v3_scale(v3_add(pu, pv), 0.5)
+            };
+            canon_mid.insert((u, v), mp);
+        }
+
+        let mut raw_edge_mid: HashMap<(u32, u32), u32> = HashMap::with_capacity(raw.indices.len());
+        let mut next_idx: Vec<u32> = Vec::with_capacity(raw.indices.len() * 4);
+
+        for tri in raw.indices.chunks_exact(3) {
+            let (i0, i1, i2) = (tri[0], tri[1], tri[2]);
+            let mut get_mid = |a: u32, b: u32| -> u32 {
+                let key = if a < b { (a, b) } else { (b, a) };
+                if let Some(&id) = raw_edge_mid.get(&key) {
+                    return id;
+                }
+                let ca = topo.v_to_c[a as usize];
+                let cb = topo.v_to_c[b as usize];
+                let pos = if ca == cb {
+                    updated_c[ca]
+                } else {
+                    let ckey = if ca < cb { (ca, cb) } else { (cb, ca) };
+                    canon_mid
+                        .get(&ckey)
+                        .copied()
+                        .unwrap_or_else(|| v3_scale(v3_add(topo.c_pos[ca], topo.c_pos[cb]), 0.5))
+                };
+                let uva = raw.uvs[a as usize];
+                let uvb = raw.uvs[b as usize];
+                let uv = [0.5 * (uva[0] + uvb[0]), 0.5 * (uva[1] + uvb[1])];
+                let id = next_pos.len() as u32;
+                next_pos.push(pos);
+                next_uv.push(uv);
+                raw_edge_mid.insert(key, id);
+                id
+            };
+            let m01 = get_mid(i0, i1);
+            let m12 = get_mid(i1, i2);
+            let m20 = get_mid(i2, i0);
+            next_idx.extend_from_slice(&[
+                i0, m01, m20,
+                m01, i1, m12,
+                m20, m12, i2,
+                m01, m12, m20,
+            ]);
+        }
+
+        raw.positions = next_pos;
+        raw.uvs = next_uv;
+        raw.indices = next_idx;
+    }
+}
+
+/// Crease-preserving, volume-preserving Taubin smoothing (lambda=0.2863, mu=-0.3008).
+/// Eliminates polygon faceting without shrinking thin geometry, while pinning sharp corners
+/// and keeping 2-crease curves smooth along their edge chains.
+fn taubin_smooth_creased(raw: &mut RawMesh, passes: u8, crease_deg: Option<f32>) {
+    let iters = passes.min(8) as usize;
+    if iters == 0 || raw.indices.len() < 3 {
+        return;
+    }
+    let mut topo = build_canonical_topology(raw, crease_deg);
+    let n_canon = topo.c_pos.len();
+    let mut prev = vec![[0.0f32; 3]; n_canon];
+
+    for _ in 0..iters {
+        for &factor in &[TAUBIN_LAMBDA, TAUBIN_MU] {
+            prev.copy_from_slice(&topo.c_pos);
+            for c in 0..n_canon {
+                let cn = &topo.crease_nbrs[c];
+                if cn.len() >= 3 || cn.len() == 1 {
+                    continue;
+                }
+                let nbrs: &[usize] = if cn.len() == 2 { cn } else { &topo.all_nbrs[c] };
+                if nbrs.is_empty() {
+                    continue;
+                }
+                let mut avg = [0.0f32; 3];
+                for &ni in nbrs {
+                    avg = v3_add(avg, prev[ni]);
+                }
+                avg = v3_scale(avg, 1.0 / (nbrs.len() as f32));
+                topo.c_pos[c] = v3_add(prev[c], v3_scale(v3_sub(avg, prev[c]), factor));
+            }
+        }
+    }
+
+    for (vi, p) in raw.positions.iter_mut().enumerate() {
+        *p = topo.c_pos[topo.v_to_c[vi]];
+    }
+}
+
 /// Compute smooth or crease-angle-split normals and Mikktspace-style per-vertex tangents.
 fn finalize_mesh(name: String, material: String, raw: RawMesh, crease_deg: Option<f32>) -> MeshData {
     let n_tris = raw.indices.len() / 3;
+    let mut face_raw = Vec::with_capacity(n_tris);
     let mut face_normals = Vec::with_capacity(n_tris);
     for tri in raw.indices.chunks_exact(3) {
         let a = raw.positions[tri[0] as usize];
         let b = raw.positions[tri[1] as usize];
         let c = raw.positions[tri[2] as usize];
-        face_normals.push(v3_norm(v3_cross(v3_sub(b, a), v3_sub(c, a))));
+        let area_nrm = v3_cross(v3_sub(b, a), v3_sub(c, a));
+        face_raw.push(area_nrm);
+        face_normals.push(v3_norm(area_nrm));
     }
 
     let (positions, normals, uvs, indices) = if let Some(cdeg) = crease_deg {
@@ -577,12 +846,7 @@ fn finalize_mesh(name: String, material: String, raw: RawMesh, crease_deg: Optio
         let mut pos_faces: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
         for (ti, tri) in raw.indices.chunks_exact(3).enumerate() {
             for &vi in tri {
-                let p = raw.positions[vi as usize];
-                let q = [
-                    (p[0] * 1e4).round() as i32,
-                    (p[1] * 1e4).round() as i32,
-                    (p[2] * 1e4).round() as i32,
-                ];
+                let q = quantize_pos(raw.positions[vi as usize]);
                 pos_faces.entry(q).or_default().push(ti);
             }
         }
@@ -594,37 +858,39 @@ fn finalize_mesh(name: String, material: String, raw: RawMesh, crease_deg: Optio
             let fnrm = face_normals[ti];
             for &vi in tri {
                 let p = raw.positions[vi as usize];
-                let q = [
-                    (p[0] * 1e4).round() as i32,
-                    (p[1] * 1e4).round() as i32,
-                    (p[2] * 1e4).round() as i32,
-                ];
+                let q = quantize_pos(p);
                 let mut acc = [0.0f32; 3];
                 if let Some(nbrs) = pos_faces.get(&q) {
                     for &nti in nbrs {
                         let nn = face_normals[nti];
                         if v3_dot(fnrm, nn) >= cos_thresh {
-                            acc = v3_add(acc, nn);
+                            acc = v3_add(acc, face_raw[nti]);
                         }
                     }
                 }
+                let nrm = if v3_len(acc) > 1e-8 { v3_norm(acc) } else { fnrm };
                 let id = out_pos.len() as u32;
                 out_pos.push(p);
-                out_nrm.push(v3_norm(acc));
+                out_nrm.push(nrm);
                 out_uv.push(raw.uvs[vi as usize]);
                 out_idx.push(id);
             }
         }
         (out_pos, out_nrm, out_uv, out_idx)
     } else {
-        let mut acc = vec![[0.0f32; 3]; raw.positions.len()];
+        // Weld area-weighted smooth normals across UV-seam duplicate vertices so curved surfaces
+        // render seamlessly with zero vertical seam shading lines.
+        let (v_to_c, c_pos) = weld_canonical_vertices(&raw.positions);
+        let mut c_acc = vec![[0.0f32; 3]; c_pos.len()];
         for (ti, tri) in raw.indices.chunks_exact(3).enumerate() {
-            let fnrm = face_normals[ti];
+            let fnrm = face_raw[ti];
             for &vi in tri {
-                acc[vi as usize] = v3_add(acc[vi as usize], fnrm);
+                let cid = v_to_c[vi as usize];
+                c_acc[cid] = v3_add(c_acc[cid], fnrm);
             }
         }
-        let nrms: Vec<[f32; 3]> = acc.into_iter().map(v3_norm).collect();
+        let c_nrms: Vec<[f32; 3]> = c_acc.into_iter().map(v3_norm).collect();
+        let nrms: Vec<[f32; 3]> = v_to_c.iter().map(|&cid| c_nrms[cid]).collect();
         (raw.positions, nrms, raw.uvs, raw.indices)
     };
 
@@ -745,6 +1011,12 @@ pub fn sculpt_blueprint(bp: &Blueprint) -> Vec<MeshData> {
     for part in &bp.parts {
         let mut raw = build_part_raw(part);
         raw.transform(part.scale, part.rot, part.at, gscale);
+        if part.subdiv_levels > 0 {
+            subdivide_loop_creased(&mut raw, part.subdiv_levels, part.crease_deg);
+        }
+        if part.smooth_passes > 0 {
+            taubin_smooth_creased(&mut raw, part.smooth_passes, part.crease_deg);
+        }
         if part.mirror_y {
             let mut mirrored = RawMesh {
                 positions: raw.positions.clone(),

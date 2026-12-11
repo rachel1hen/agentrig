@@ -55,7 +55,7 @@ def build_knight(out_path: Path) -> None:
         {"pos": (0.0, 0.0, 1.12), "rx": 0.115, "ry": 0.145},
         {"pos": (0.0, 0.0, 1.32), "rx": 0.145, "ry": 0.180, "front_bulge": 0.08},
         {"pos": (0.0, 0.0, 1.46), "rx": 0.085, "ry": 0.105},
-    ], material=mail, segs=24, crease_deg=None))
+    ], material=mail, segs=24, crease_deg=None, smooth_passes=2))
     asm.add(loft("neck_col", [
         {"pos": (0.0, 0.0, 1.42), "rx": 0.068, "ry": 0.072},
         {"pos": (0.0, 0.0, 1.50), "rx": 0.060, "ry": 0.062},
@@ -71,7 +71,7 @@ def build_knight(out_path: Path) -> None:
         (0.085, 0.130),
         (0.042, 0.152),
         (0.002, 0.160),
-    ], material=steel, segs=28, oval=(1.10, 0.95), at=(0.005, 0.0, 1.54), crease_deg=55.0))
+    ], material=steel, segs=28, oval=(1.10, 0.95), at=(0.005, 0.0, 1.54), crease_deg=55.0, subdiv_levels=1, smooth_passes=2))
     asm.add(lathe("helmet_brow_band", [
         (0.124, -0.012),
         (0.132, 0.0),
@@ -86,7 +86,7 @@ def build_knight(out_path: Path) -> None:
         (0.108, -0.035),
         (0.122, 0.0),
         (0.112, 0.045),
-    ], material=steel, segs=24, oval=(1.16, 1.02), at=(0.012, 0.0, 1.465), crease_deg=45.0))
+    ], material=steel, segs=24, oval=(1.16, 1.02), at=(0.012, 0.0, 1.465), crease_deg=45.0, smooth_passes=2))
     # Swept heraldic helmet crest + gilded plume socket
     crest_poly = [
         (-0.11, 0.0), (-0.06, 0.055), (0.01, 0.080), (0.09, 0.068),
@@ -99,7 +99,7 @@ def build_knight(out_path: Path) -> None:
         {"pos": (-0.06, 0.0, 1.77), "rx": 0.042, "ry": 0.030},
         {"pos": (-0.16, 0.0, 1.71), "rx": 0.036, "ry": 0.024},
         {"pos": (-0.23, 0.0, 1.60), "rx": 0.014, "ry": 0.012},
-    ], material=crimson, segs=16, crease_deg=None))
+    ], material=crimson, segs=16, crease_deg=None, subdiv_levels=1, smooth_passes=2))
 
     # ---- Sculpted Fluted Cuirass, Gorget, Fauld Skirt & Belt
     asm.add(torus("gorget_ring", major_r=0.105, minor_r=0.024, at=(0.005, 0.0, 1.445), material=gold))
@@ -108,7 +108,7 @@ def build_knight(out_path: Path) -> None:
         {"pos": (0.008, 0.0, 1.245), "rx": 0.145, "ry": 0.175, "front_bulge": 0.14},
         {"pos": (0.010, 0.0, 1.345), "rx": 0.162, "ry": 0.200, "front_bulge": 0.18},
         {"pos": (0.005, 0.0, 1.430), "rx": 0.135, "ry": 0.182, "front_bulge": 0.08},
-    ], material=steel, segs=28, crease_deg=52.0))
+    ], material=steel, segs=28, crease_deg=52.0, subdiv_levels=1, smooth_passes=2))
     asm.add(box_beveled("cuirass_keel", (0.045, 0.028, 0.245), bevel=0.006, segs=2,
                         at=(0.158, 0.0, 1.305), rot=(0.0, -7.0, 0.0), material=gold))
     for k, zf in enumerate((1.125, 1.070, 1.015)):
@@ -142,14 +142,14 @@ def build_knight(out_path: Path) -> None:
         (0.112, 0.0),
         (0.088, 0.042),
         (0.032, 0.066),
-    ], material=steel, segs=24, oval=(1.05, 0.95), at=(0.0, 0.235, 1.430), rot=(18.0, 0.0, 0.0)))
+    ], material=steel, segs=24, oval=(1.05, 0.95), at=(0.0, 0.235, 1.430), rot=(18.0, 0.0, 0.0), subdiv_levels=1, smooth_passes=2))
     asm.add_both(box_beveled("pauldron_lame_L", (0.145, 0.040, 0.095), bevel=0.008, segs=2,
                              at=(0.0, 0.285, 1.350), rot=(12.0, 0.0, 0.0), material=gold))
     asm.add_both(loft("upper_arm_L", [
         {"pos": (0.0, 0.21, 1.38), "rx": 0.058, "ry": 0.058},
         {"pos": (0.0, 0.285, 1.255), "rx": 0.056, "ry": 0.056},
         {"pos": (0.0, 0.36, 1.13), "rx": 0.050, "ry": 0.050},
-    ], material=mail, segs=18, crease_deg=None))
+    ], material=mail, segs=18, crease_deg=None, smooth_passes=2))
     asm.add_both(cone("rerebrace_L", r_bottom=0.058, r_top=0.064, h=0.14,
                       at=(0.0, 0.275, 1.27), rot=(-31.0, 0.0, 0.0), material=steel, segs=20))
     asm.add_both(sphere("couter_L", r=0.062, scale=(1.15, 0.95, 1.05),
@@ -158,7 +158,7 @@ def build_knight(out_path: Path) -> None:
         {"pos": (0.0, 0.36, 1.13), "rx": 0.055, "ry": 0.055},
         {"pos": (0.0, 0.42, 1.015), "rx": 0.052, "ry": 0.050},
         {"pos": (0.0, 0.465, 0.93), "rx": 0.044, "ry": 0.044},
-    ], material=steel, segs=20, crease_deg=48.0))
+    ], material=steel, segs=20, crease_deg=48.0, smooth_passes=2))
     asm.add_both(box_beveled("gauntlet_L", (0.072, 0.066, 0.115), bevel=0.010, segs=2,
                              at=(0.0, 0.478, 0.89), rot=(-26.0, 0.0, 0.0), material=leather))
 
@@ -167,19 +167,19 @@ def build_knight(out_path: Path) -> None:
         {"pos": (0.0, 0.11, 0.88), "rx": 0.088, "ry": 0.084},
         {"pos": (0.005, 0.11, 0.68), "rx": 0.082, "ry": 0.078, "front_bulge": 0.10},
         {"pos": (0.0, 0.11, 0.48), "rx": 0.068, "ry": 0.066},
-    ], material=steel, segs=22, crease_deg=55.0))
+    ], material=steel, segs=22, crease_deg=55.0, smooth_passes=2))
     asm.add_both(sphere("poleyn_knee_L", r=0.074, scale=(1.15, 0.95, 1.05),
                         at=(0.025, 0.11, 0.465), material=gold, rings=10, segs=20))
     asm.add_both(loft("shin_greave_L", [
         {"pos": (0.0, 0.11, 0.46), "rx": 0.072, "ry": 0.070},
         {"pos": (-0.008, 0.11, 0.28), "rx": 0.066, "ry": 0.064},
         {"pos": (0.0, 0.11, 0.08), "rx": 0.052, "ry": 0.050},
-    ], material=steel, segs=22, crease_deg=55.0))
+    ], material=steel, segs=22, crease_deg=55.0, smooth_passes=2))
     asm.add_both(loft("sabaton_L", [
         {"pos": (-0.03, 0.11, 0.055), "rx": 0.050, "ry": 0.056},
         {"pos": (0.06, 0.11, 0.048), "rx": 0.046, "ry": 0.062},
         {"pos": (0.145, 0.11, 0.036), "rx": 0.032, "ry": 0.042},
-    ], material=dark_steel, segs=18, crease_deg=42.0))
+    ], material=dark_steel, segs=18, crease_deg=42.0, smooth_passes=2))
 
     # ---- Sculpted Beveled Heraldic Heater Shield mounted on Left Forearm
     # Normal for rot=(90, 0, 142) points outward (+Y) and forward (+X): n = (0.616, 0.788, 0),

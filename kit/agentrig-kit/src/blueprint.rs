@@ -75,6 +75,10 @@ pub struct PartSpec {
     #[serde(default)]
     pub crease_deg: Option<f32>,
     #[serde(default)]
+    pub subdiv_levels: u8,
+    #[serde(default)]
+    pub smooth_passes: u8,
+    #[serde(default)]
     pub attach_to: Option<String>,
     #[serde(flatten)]
     pub shape: PrimitiveSpec,
@@ -185,16 +189,16 @@ fn default_bevel_segs() -> usize {
     2
 }
 fn default_radial_segs() -> usize {
-    20
+    24
 }
 fn default_rings() -> usize {
-    6
+    8
 }
 fn default_sphere_rings() -> usize {
-    12
+    14
 }
 fn default_tube_segs() -> usize {
-    12
+    14
 }
 fn default_axis_z() -> String {
     "z".to_string()
@@ -289,6 +293,18 @@ impl Blueprint {
             }
             if part.scale.iter().any(|&s| s <= 0.0) {
                 errs.push(format!("part '{}': scale components must be > 0", part.name));
+            }
+            if part.subdiv_levels > 2 {
+                errs.push(format!(
+                    "part '{}': subdiv_levels must be 0..=2 (got {})",
+                    part.name, part.subdiv_levels
+                ));
+            }
+            if part.smooth_passes > 8 {
+                errs.push(format!(
+                    "part '{}': smooth_passes must be 0..=8 (got {})",
+                    part.name, part.smooth_passes
+                ));
             }
             match &part.shape {
                 PrimitiveSpec::BeveledBox { size, bevel, .. } => {
@@ -391,6 +407,8 @@ Top-level keys:
       rot: [rx, ry, rz]   # Euler XYZ degrees
       mirror_y: true|false # emits <name>_L and <name>_R with outward winding
       crease_deg: 45      # optional hard-surface crease split (omit for smooth organic)
+      subdiv_levels: 0..2 # optional crease-aware Loop subdivision (keeps edges >= crease_deg crisp)
+      smooth_passes: 0..8 # optional volume-preserving Taubin smoothing (lambda=0.2863, mu=-0.3008)
 
 Primitives:
   beveled_box:  size: [dx, dy, dz], bevel: 0.015, segments: 2
@@ -461,6 +479,8 @@ pub fn json_schema() -> serde_json::Value {
                         "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
                         "mirror_y": { "type": "boolean" },
                         "crease_deg": { "type": ["number", "null"] },
+                        "subdiv_levels": { "type": "integer", "minimum": 0, "maximum": 2 },
+                        "smooth_passes": { "type": "integer", "minimum": 0, "maximum": 8 },
                         "attach_to": { "type": ["string", "null"] }
                     }
                 }

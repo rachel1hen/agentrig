@@ -115,7 +115,11 @@ Read `recipes/registry.yml` and [MESHKIT.md](MESHKIT.md) before writing geometry
      taper & silhouette contour), `extrude_poly` (beveled emblems/fins/shields/plates),
      `sphere`, `cone`, `torus`, and `mirror_y`.
    - Split hard-surface creases (`crease_deg=42..55`) while keeping organic forms smooth
-     (`crease_deg=None`).
+     (`crease_deg=None`), and enable **Sculta-grade surface smoothing** via
+     `subdiv_levels=1..2` (crease-aware Loop subdivision preserving sharp edges `>= crease_deg`)
+     + `smooth_passes=2..4` (volume-preserving Taubin smoothing `λ=0.2863, μ=-0.3008`) on hero
+     curved armor, helmets, organic limbs, saddles, hulls, and cloth drapes so zero low-poly
+     faceting or UV-seam shading creases appear in studio close-ups.
 2. **Always attach baked PBR textures (`bake_material`) — no flat plastic blocks:**
    - Pair contrasting materials (e.g., brushed/forged metal + matte leather/rubber/cloth +
      accent trim/emissive-style highlight) using procedural presets (`forged_steel`,

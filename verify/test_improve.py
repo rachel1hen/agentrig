@@ -2146,6 +2146,61 @@ def test_run63_64_rfc7807_429_retry_and_meshkit_part_discovery(tmp: Path) -> Non
     print(f"PASS Run #63/#64 fixes (RFC-7807 429 retry + HF rfilename + {len(v4_parts)} biped/v4 meshkit parts)")
 
 
+
+
+def test_sculta_smoothing_seam_welding_and_readme_tables(tmp: Path) -> None:
+    """Verify crease-aware Loop subdiv, volume-preserving Taubin smooth, seam-welded normals, and README tables."""
+    import numpy as np
+    import meshkit
+
+    mat = meshkit.bake_material("forged_steel", "steel", size=32)
+    base = meshkit.box_beveled("plate", (0.20, 0.20, 0.20), material=mat, bevel=0.02, segs=2, crease_deg=45.0)
+    smooth = meshkit.box_beveled(
+        "plate", (0.20, 0.20, 0.20), material=mat, bevel=0.02, segs=2,
+        crease_deg=45.0, subdiv_levels=1, smooth_passes=3,
+    )
+    assert len(smooth.indices) == len(base.indices) * 4, (
+        f"expected 4x tris after 1 Loop subdiv, got {len(smooth.indices)} vs {len(base.indices)}"
+    )
+    assert np.all(np.isfinite(smooth.positions)) and np.all(np.isfinite(smooth.normals))
+    span_base = base.positions.max(axis=0) - base.positions.min(axis=0)
+    span_smooth = smooth.positions.max(axis=0) - smooth.positions.min(axis=0)
+    ratio = span_smooth / span_base
+    assert np.all((ratio > 0.95) & (ratio < 1.05)), f"Taubin smoothing caused shrinkage/drift: {ratio}"
+
+    # Verify standalone modifiers on an organic lathe dome + UV seam normal continuity!
+    dome = meshkit.lathe(
+        "dome",
+        [(0.10, 0.0), (0.12, 0.06), (0.08, 0.12), (0.01, 0.15)],
+        material=mat, segs=16, crease_deg=None,
+    )
+    # Coincident UV-seam vertices (u=0 and u=1) must share identical smooth normals!
+    q = np.rint(dome.positions * 1e4).astype(np.int64)
+    by_q: dict[tuple[int, int, int], list[int]] = {}
+    for idx, key in enumerate(map(tuple, q)):
+        by_q.setdefault(key, []).append(idx)
+    seam_checked = 0
+    for idxs in by_q.values():
+        if len(idxs) > 1:
+            n0 = dome.normals[idxs[0]]
+            for oi in idxs[1:]:
+                dot = float(np.dot(n0, dome.normals[oi]))
+                assert dot > 0.999, f"UV seam normal discontinuity detected: dot={dot}"
+            seam_checked += 1
+    assert seam_checked > 0, "expected UV seam vertices to test continuity"
+
+    dome_s = meshkit.taubin_smooth(meshkit.subdivide_loop(dome, levels=1, crease_deg=None), passes=2, crease_deg=None)
+    assert len(dome_s.indices) == len(dome.indices) * 4
+
+    # Verify README comparison table & showcase markers are present and intact
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "<!-- AGENTRIG_SHOWCASE:START -->" in readme
+    assert "<!-- AGENTRIG_SHOWCASE:END -->" in readme
+    assert "Stock Headless Blender (`bpy`)" in readme
+    assert "## Benchmarks & Subsystem Comparison" in readme
+    assert "wrong-nebula/sculta" in readme
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -2211,6 +2266,8 @@ def main() -> int:
              test_cross_asset_skill_evolution_and_claude_sync, (tmp,)),
             ("Run #63/#64 RFC-7807 429 retry, HF rfilename, and meshkit discovery",
              test_run63_64_rfc7807_429_retry_and_meshkit_part_discovery, (tmp,)),
+            ("Sculta-grade Loop subdiv, Taubin smooth, seam-welded normals, and README tables",
+             test_sculta_smoothing_seam_welding_and_readme_tables, (tmp,)),
         ]:
             try:
                 fn(*args)

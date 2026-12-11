@@ -22,6 +22,8 @@ from .geom import (
     loft,
     mirror_y,
     sphere,
+    subdivide_loop,
+    taubin_smooth,
     torus,
 )
 from .glb_io import compute_tangents, load_glb, write_glb
@@ -44,6 +46,8 @@ __all__ = [
     "loft",
     "mirror_y",
     "sphere",
+    "subdivide_loop",
+    "taubin_smooth",
     "torus",
     "write_glb",
 ]
