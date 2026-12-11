@@ -218,19 +218,49 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **0** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **1** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `biped` | skinned (`cor`) | 5 | baseline | — | `biped/v4`, `biped/v2` | Z=0 grounded, +X forward, positive +Z limb sockets (`at.z > 0`), 5 locomotion/idle clips |
-| `quadruped` | rigid / articulated | 4 | baseline | — | `quadruped/v2` | Exact quadruped link names (`pelvis`, `spine`, `chest`, `neck`, `head`, `thigh_FL..shin_BR`), grounded hooves |
+| `biped` | skinned | 8 | 33.5/100 | 0/24 | `biped/v2`, `biped/v4` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `quadruped` | rigid | 5 | 27.5/100 | 0/24 | `quadruped/v2` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
-- **Head, Headwear & Crown:** Seat helmets/hats/hoods cleanly over cranium with an inner rim or brim; zero skull clipping.
-- **Torso, Outerwear & Layering:** Give coats, vests, cuirasses, capes, and belts real shell thickness and a clear waist break.
-- **Limbs, Joints & Footwear:** Taper limbs organically around joints, keep flat grounded soles at `Z = 0`, and add crisp cuff/boot collars.
-- **Held Props, Sockets & Attachments:** Mount handheld gear at positive `+Z_local` limb tail sockets with distinct grip/guard/barrel silhouettes.
-- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.
+- **Head, Headwear & Crown:**
+  - (head-type part) Proactively include: Run agentrig-kit graft or generate UVs in blueprint/mesh script
+  - Mesh 'head' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
+- **Torso, Outerwear & Layering:**
+  - Avoid SOCKET_shield_L on forearm_L has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) — set positive limb-tail socket at.z (e.g. +0.265 on for
+  - Avoid PROP_greatsword on forearm_R has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) — set positive limb-tail socket at.z (e.g. +0.265 on for
+  - Avoid PROP_shield on forearm_L has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) — set positive limb-tail socket at.z (e.g. +0.265 on forearm
+  - Mesh 'chest' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
+  - Mesh 'belt' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
+- **Limbs, Joints & Footwear:**
+  - Asset lowest Z is -0.220m, expected ground_z=0.000m (off by -0.220m). -> Shift the asset/feet up by 0.220m along Z so min_z rests flush on ground_z=0.000m
+  - Asset slightly off ground: min_z=-0.013m vs ground_z=0.000m. -> Adjust foot/base Z by +0.013m
+- **Held Props, Sockets & Attachments:**
+  - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
+  - Floating/disconnected part 'shield' is 0.742m away from nearest body part 'thigh_L'. -> Translate 'shield' by [+0.000, +0.000, -0.742]m (or bridge it with a connector) to attach to 'thigh_L'
+- **Materials, PBR Contrast & Surface Detail:**
+  - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt via agentrig-kit or graft baked PBR maps from mesh.glb
+- **General Multi-Part Geometry:**
+  - Mesh 'bridle_nose' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
+  - Mesh 'bridle_cheek_L' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
+  - Mesh 'bridle_cheek_R' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
+  - Mesh 'cloth_mane' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
+  - Mesh 'cloth_tuft' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
+
+### Latest Distilled Field Lessons
+- [biped/v2 chest] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
+- [biped/v2 socket] SOCKET_weapon_R on forearm_R has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. 
+- [biped/v2 socket] SOCKET_shield_L on forearm_L has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. 
+- [biped/v2 socket] PROP_greatsword on forearm_R has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. 
+- [biped/v2 socket] PROP_shield on forearm_L has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. +0.2
+- [biped/v4 greatsword] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
+- [biped/v4 cloth_cape] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
+- [quadruped/v2 pelvis] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
+- [quadruped/v2 spine] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
+- [quadruped/v2 chest] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
 <!-- AGENTRIG_SKILL_EVOLVED:END -->
