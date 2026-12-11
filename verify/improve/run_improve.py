@@ -107,6 +107,44 @@ def discover_recipes(
     return sorted(latest_by_kind.values(), key=_ver_sort_key)
 
 
+def resolve_recipe_selector(
+    raw: str,
+    recipes_root: Path | None = None,
+    *,
+    latest_only: bool = True,
+    gate_mode: bool = False,
+) -> str:
+    """Resolve user-friendly single-recipe inputs (e.g. `quadruped/v2`, `quadruped`, `quadruped_v2_horse`)."""
+    item = str(raw or "").strip().strip("/")
+    if not item:
+        return item
+    root = Path(recipes_root) if recipes_root is not None else RECIPES
+    # 1. Exact `<kind>/<ver>` recipe directory with manifest.yml
+    if "/" in item and (root / item / "manifest.yml").is_file():
+        return item
+    # 2. Asset kind shorthand (e.g. `biped`, `quadruped`) -> latest discovered version for that kind
+    discovered = discover_recipes(root, latest_only=latest_only, gate_mode=gate_mode)
+    by_kind = {rid.split("/", 1)[0]: rid for rid in discovered}
+    if item in by_kind:
+        return by_kind[item]
+    # 3. Underscore / asset-filename form (e.g. `quadruped_v2`, `quadruped_v2_horse`, `biped_v4_knight`)
+    m = re.match(r"^([a-z0-9_]+?)_(v\d+)(?:_.*)?$", item, flags=re.IGNORECASE)
+    if m:
+        kind = m.group(1).lower()
+        ver = m.group(2).lower()
+        exact = f"{kind}/{ver}"
+        if (root / exact / "manifest.yml").is_file():
+            return exact
+        if kind in by_kind:
+            return by_kind[kind]
+    # 4. Fallback prefix match on known kind
+    low = item.lower()
+    for kind, rid in by_kind.items():
+        if low.startswith(kind + "_") or low.startswith(kind + "/"):
+            return rid
+    return item
+
+
 def run_gate(recipe_dir: Path, outdir: Path, report: Path) -> tuple[int, dict, float]:
     """Export + structural gate, no judge. One process per variant, no shared state.
 
@@ -1701,10 +1739,13 @@ def main(argv: list[str]) -> int:
     disc_kw = {"latest_only": not args.all_versions, "gate_mode": args.gate}
     if (not selected and not args.castle) or selected == ["auto"]:
         selected = discover_recipes(**disc_kw)
-    elif "auto" in selected:
+    else:
         expanded: list[str] = []
         for item in selected:
-            expanded += discover_recipes(**disc_kw) if item == "auto" else [item]
+            if item == "auto":
+                expanded += discover_recipes(**disc_kw)
+            else:
+                expanded.append(resolve_recipe_selector(item, **disc_kw))
         selected = list(dict.fromkeys(expanded))
     if args.list_recipes:
         print(json.dumps(selected))

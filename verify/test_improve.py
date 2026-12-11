@@ -49,7 +49,7 @@ import run_improve  # noqa: E402
 import sweep  # noqa: E402
 from providers import choose_judge, load_providers  # noqa: E402
 
-RECIPES = [ROOT / "recipes" / "biped" / "v2", ROOT / "recipes" / "quadruped" / "v2"]
+RECIPES = [ROOT / "recipes" / _latest_recipe("biped"), ROOT / "recipes" / _latest_recipe("quadruped")]
 
 # A canned castle the fake author returns. Thin-walled so the interior oracle has
 # something to measure, and built like the horse pack (assembly → rig_from_parts
@@ -1176,14 +1176,16 @@ def test_socket_audit_critique_and_mesh_rewrite(tmp: Path) -> None:
 
         p = providers_mod.Provider(id="crit", kind="openai", base_url=f"http://127.0.0.1:{port}/v1", model="m")
         tm = providers_mod.TextModel(p, "m")
-        manifest = {"id": "biped/v4", "rig": "skeleton_bind_skin", "script": "biped_pack.bd", "mesh_script": "mesh.py"}
-        mesh_src = (ROOT / "recipes" / "biped" / "v4" / "mesh.py").read_text(encoding="utf-8")
-        pack_src = (ROOT / "recipes" / "biped" / "v4" / "biped_pack.bd").read_text(encoding="utf-8")
+        b_latest_id = _latest_recipe("biped")
+        b_latest_dir = ROOT / "recipes" / b_latest_id
+        manifest = {"id": b_latest_id, "rig": "skeleton_bind_skin", "script": "biped_pack.bd", "mesh_script": "mesh.py"}
+        mesh_src = (b_latest_dir / "mesh.py").read_text(encoding="utf-8")
+        pack_src = (b_latest_dir / "biped_pack.bd").read_text(encoding="utf-8")
         code, why = rewrite_mod.propose_mesh(mesh_src, pack_src, manifest, [], tm, defects=crit["defects"])
         assert code is not None and "142.0" in code, (code, why)
 
         vs = sweep_mod.build_variants(
-            ROOT / "recipes" / "biped" / "v4", tmp / "mesh_vars",
+            b_latest_dir, tmp / "mesh_vars",
             max_variants=1, include_axes=False,
             mesh_rewrites=[("llm_mesh_0", code, ["mesh fix"])],
         )
@@ -2668,7 +2670,12 @@ def test_per_component_99_lock_plus1_and_n_component_merge(tmp: Path) -> None:
     assert by_nm["helmet_crest"]["depth"] == 0.029
     assert by_nm["heater_shield"]["depth"] == 0.042
     assert by_nm["helmet_skull"]["r"] == 0.11
-    print("OK per-component >=99 lock, +1 incremental gains (95->96), and n-component merge")
+    # 5. Single-recipe selector resolution (handles kind shorthand and asset-name forms like quadruped_v2_horse)
+    assert run_improve.resolve_recipe_selector("quadruped/v2") == "quadruped/v2"
+    assert run_improve.resolve_recipe_selector("quadruped_v2_horse") == _latest_recipe("quadruped")
+    assert run_improve.resolve_recipe_selector("biped") == _latest_recipe("biped")
+    assert run_improve.resolve_recipe_selector("biped_v2_knight") == _latest_recipe("biped")
+    print("OK per-component >=99 lock, +1 incremental gains (95->96), n-component merge, and recipe selector")
 
 
 def main() -> int:
