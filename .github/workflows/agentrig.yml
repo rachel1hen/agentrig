@@ -78,7 +78,7 @@ jobs:
             target: x86_64-unknown-linux-musl
             ext: ""
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install musl toolchain
         if: contains(matrix.target, 'musl')
@@ -113,7 +113,7 @@ jobs:
           ls -l dist/
           stat -c%s "${BINDIR}/bonedry${{ matrix.ext }}" || wc -c < "dist/bonedry${{ matrix.ext }}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: agentrig-native-${{ matrix.target }}
           path: dist/
@@ -124,14 +124,14 @@ jobs:
     name: wasm / npm package
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
           key: wasm
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Build WASM engine
@@ -143,7 +143,7 @@ jobs:
       - name: npm package smoke test
         working-directory: npm
         run: npm test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: agentrig-wasm-npm
           path: npm/wasm/bonedry.wasm
@@ -155,7 +155,7 @@ jobs:
     name: agentrig-kit (Rust sculptor / grafter / critic)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -166,14 +166,14 @@ jobs:
           cargo build --manifest-path kit/Cargo.toml --release
           kit/target/release/agentrig-kit --version
           ls -lh kit/target/release/agentrig-kit
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
       - name: Run Python integration tests against built agentrig-kit
         run: |
           python3 -c "import numpy, yaml" 2>/dev/null || python3 -m pip install --quiet numpy pyyaml
           python3 verify/test_improve.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
           path: kit/target/release/agentrig-kit
@@ -187,8 +187,8 @@ jobs:
     name: verifier self-tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
       - name: Install verifier dependencies
@@ -218,15 +218,15 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Fetch native linux binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
       - name: Fetch agentrig-kit binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
           path: kit/target/release
@@ -234,7 +234,7 @@ jobs:
         shell: bash
         run: chmod +x kit/target/release/agentrig-kit
       - name: Fetch WASM npm artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-wasm-npm
           path: artifacts/agentrig-wasm-npm
@@ -255,7 +255,7 @@ jobs:
 
       - name: Cache Playwright Chromium browser
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
@@ -288,7 +288,7 @@ jobs:
 
       - name: Upload verdict records
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: agentrig-verdicts
           path: out/
@@ -307,12 +307,12 @@ jobs:
     runs-on: ubuntu-latest
     needs: [native]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - name: Install judge dependencies
         run: python3 -m pip install --quiet pygltflib trimesh tiktoken
       - name: Download native linux binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: dist
@@ -338,18 +338,18 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Verify container Blender + Python deps
         run: |
           "$BONEDRY_BLENDER" --version
           python3 -c "import numpy, yaml; print('numpy', numpy.__version__, 'yaml', yaml.__version__)"
       - name: Download native linux binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: dist
       - name: Download agentrig-kit binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
           path: kit/target/release
@@ -386,16 +386,16 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Verify container Godot
         run: '"$AGENTRIG_GODOT" --headless --version'
       - name: Download native linux binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: dist
       - name: Download agentrig-kit binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
           path: kit/target/release
@@ -475,14 +475,14 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Download native linux binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: dist
       - name: Download agentrig-kit binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
           path: kit/target/release
@@ -500,7 +500,7 @@ jobs:
 
       - name: Cache Playwright Chromium browser
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
@@ -539,17 +539,17 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - id: meta
         run: echo "image=ghcr.io/rachel1hen/agentrig-ci:${{ github.sha }}" >> "$GITHUB_OUTPUT"
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Build and push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: .github/Dockerfile
@@ -595,15 +595,15 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Fetch native linux binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
       - name: Fetch agentrig-kit binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
           path: kit/target/release
@@ -611,7 +611,7 @@ jobs:
         shell: bash
         run: chmod +x kit/target/release/agentrig-kit
       - name: Fetch WASM npm artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-wasm-npm
           path: artifacts/agentrig-wasm-npm
@@ -630,7 +630,7 @@ jobs:
 
       - name: Cache Playwright Chromium browser
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
@@ -746,7 +746,7 @@ jobs:
 
       - name: Upload ranked reports and winning exports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: agentrig-improve
           path: improve-out/
@@ -797,7 +797,7 @@ jobs:
 
       - name: Upload pack assets
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: agentrig-pack-assets
           path: pack-assets/
@@ -838,7 +838,7 @@ jobs:
       AGENTRIG_SKILL_BRANCH: skill/auto
     steps:
       - name: Check out ref
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -854,12 +854,12 @@ jobs:
           bash verify/improve/persist_skill.sh load skills/state.yml
 
       - name: Fetch native linux binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
       - name: Fetch agentrig-kit binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
           path: kit/target/release
@@ -867,7 +867,7 @@ jobs:
         shell: bash
         run: chmod +x kit/target/release/agentrig-kit
       - name: Fetch WASM npm artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: agentrig-wasm-npm
           path: artifacts/agentrig-wasm-npm
@@ -888,7 +888,7 @@ jobs:
 
       - name: Cache Playwright Chromium browser
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
@@ -899,7 +899,7 @@ jobs:
         run: npx playwright install chromium
 
       - name: Cache llama.cpp build and Qwen2-VL-2B weights
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .llamacpp
           key: llamacpp-qwen2vl-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
@@ -918,7 +918,7 @@ jobs:
           python3 verify/test_improve.py
 
       - name: Reuse pack reports from improve-loop (if present)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         continue-on-error: true
         with:
           name: agentrig-improve
@@ -969,7 +969,7 @@ jobs:
 
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: agentrig-skill-${{ github.run_number }}
           path: |
