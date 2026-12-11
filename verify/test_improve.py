@@ -970,6 +970,11 @@ def test_rate_limiter_and_parallel_variants(tmp: Path, port: int) -> None:
         span = stamps[i + 4] - stamps[i]
         assert span >= 0.14, f"burst exceeded 4 calls in window: span={span:.3f}s ({stamps})"
 
+    # Hard ceiling: NVIDIA remote rate limit must stay strictly under 40 req/min.
+    jv.configure_rate_limit(120.0)
+    assert jv._REMOTE_LIMITER._max_calls <= jv.HARD_NVIDIA_MAX_RPM < 40.0
+    jv.configure_rate_limit(32.0)
+
     yml = _fake_providers_yml(tmp / "parallel_providers.yml", port)
     workdir = tmp / "parallel_e2e"
     result = run_improve.improve_recipe(

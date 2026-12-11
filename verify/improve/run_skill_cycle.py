@@ -88,7 +88,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--max-variants", type=int, default=6)
     ap.add_argument("--workers", type=int, default=3)
-    ap.add_argument("--max-rpm", type=float, default=36.0)
+    ap.add_argument("--max-rpm", type=float, default=34.0)
     ap.add_argument("--judge-timeout", type=int, default=180)
     ap.add_argument("--providers", default=str(HERE / "providers.yml"))
     ap.add_argument("--castle-out", default="castle-report.json")

@@ -34,7 +34,8 @@ from urllib.parse import urlparse
 ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 TIMEOUT_S = 180
-DEFAULT_MAX_RPM = float(os.environ.get("AGENTRIG_MAX_RPM", "32") or "32")
+HARD_NVIDIA_MAX_RPM = 38.0
+DEFAULT_MAX_RPM = min(float(os.environ.get("AGENTRIG_MAX_RPM", "32") or "32"), HARD_NVIDIA_MAX_RPM)
 
 # The model is a reasoner: without this it returns content=null and puts the
 # whole answer in reasoning_content, silently consuming max_tokens.
@@ -79,10 +80,17 @@ class RateLimiter:
                 cutoff = now - self._window_s
                 while self._times and self._times[0] <= cutoff:
                     self._times.popleft()
-                if len(self._times) < limit:
+                # Enforce both the sliding-window ceiling and smooth inter-call spacing
+                # (when window_s >= 10s) so threads never fire an entire minute's quota in 1s.
+                min_gap = (self._window_s / float(limit)) * 0.85 if self._window_s >= 10.0 else 0.0
+                gap_wait = 0.0
+                if min_gap > 0.0 and self._times:
+                    gap_wait = (self._times[-1] + min_gap) - now
+                if len(self._times) < limit and gap_wait <= 0.0:
                     self._times.append(now)
                     return waited
-                sleep_for = max(0.01, (self._times[0] + self._window_s) - now + 0.01)
+                win_wait = (self._times[0] + self._window_s) - now + 0.01 if len(self._times) >= limit else 0.0
+                sleep_for = max(0.01, win_wait, gap_wait)
             time.sleep(sleep_for)
             waited += sleep_for
 
@@ -91,8 +99,11 @@ _REMOTE_LIMITER = RateLimiter()
 
 
 def configure_rate_limit(max_rpm: float) -> None:
-    """Configure the process-wide remote API rate limit (requests per 60s)."""
-    _REMOTE_LIMITER.configure(max_rpm, 60.0)
+    """Configure the process-wide remote API rate limit (strictly capped under 40 req/min)."""
+    capped = float(max_rpm)
+    if capped > 0 and os.environ.get("AGENTRIG_ALLOW_HIGH_RPM") != "1":
+        capped = min(capped, HARD_NVIDIA_MAX_RPM)
+    _REMOTE_LIMITER.configure(capped, 60.0)
 
 
 def acquire_rate_limit(endpoint: str = ENDPOINT) -> float:

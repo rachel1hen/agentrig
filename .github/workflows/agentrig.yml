@@ -900,12 +900,14 @@ jobs:
           YAML
           fi
 
-      - name: Which text models are reachable
+      - name: Which text models are reachable (index 0 only, paced under global 40 RPM)
+        if: strategy.job-index == 0
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          AGENTRIG_MAX_RPM: "12"
         run: |
-          python3 -u verify/improve/which_models.py --providers providers.ci.yml             --role text || true
+          python3 -u verify/improve/which_models.py --providers providers.ci.yml             --role text --probe 3 || true
 
       - name: Run improve loop for ${{ matrix.recipe }}
         shell: bash
@@ -922,6 +924,13 @@ jobs:
           ROUNDS_ARG="${{ inputs.rounds || '2' }}"
           MAX_VAR_ARG="${{ inputs.max_variants || '8' }}"
           WORKERS=3
+          # Keep combined NVIDIA NIM traffic strictly under 40 req/min across all parallel VMs (36 RPM budget).
+          JOB_TOTAL="${{ strategy.job-total }}"
+          JOB_RPM=$(( 36 / (JOB_TOTAL > 0 ? JOB_TOTAL : 1) ))
+          if [ "$JOB_RPM" -lt 4 ]; then JOB_RPM=4; fi
+          if [ "$JOB_RPM" -gt 34 ]; then JOB_RPM=34; fi
+          export AGENTRIG_MAX_RPM="${JOB_RPM}"
+          echo "NVIDIA RPM budget: ${JOB_RPM} req/min for this VM (${JOB_TOTAL} parallel VM(s) -> <= 36 req/min total)"
           if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
             WORKERS=1
           else
@@ -932,7 +941,7 @@ jobs:
               sleep "$STAGGER"
             fi
           fi
-          python3 -u verify/improve/run_improve.py             --recipe "${{ matrix.recipe }}"             --skill-state skill-state.yml             --providers providers.ci.yml             --workdir improve-run --publish improve-out             --rounds "${ROUNDS_ARG}" --max-variants "${MAX_VAR_ARG}"             --workers "${WORKERS}" --max-rpm 34 || rc=$?
+          python3 -u verify/improve/run_improve.py             --recipe "${{ matrix.recipe }}"             --skill-state skill-state.yml             --providers providers.ci.yml             --workdir improve-run --publish improve-out             --rounds "${ROUNDS_ARG}" --max-variants "${MAX_VAR_ARG}"             --workers "${WORKERS}" --max-rpm "${JOB_RPM}" || rc=$?
           echo "loop exit $rc"
           case "$rc" in
             0) echo "a variant beat base for ${{ matrix.recipe }}" ;;
@@ -1158,7 +1167,7 @@ jobs:
             --reuse-packs improve-out
             --rounds "${{ inputs.rounds || '2' }}"
             --max-variants "${{ inputs.max_variants || '6' }}"
-            --workers 3 --max-rpm 36
+            --workers 3 --max-rpm 34
             --providers verify/improve/providers.yml
             --benchmark-target "${BENCHMARK_TARGET}"
           )
