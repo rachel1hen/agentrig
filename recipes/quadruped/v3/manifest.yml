@@ -1,0 +1,82 @@
+# AgentRig recipe manifest — quadruped pack v2, the horse
+#
+# The detailed counterpart to quadruped/v1. The engine's quadruped_rig is a
+# fixed wolf template, so the horse is authored as an assembly and re-rigged
+# with rig_from_parts, carrying the exact link names the gait generator looks
+# up (pelvis, spine, chest, neck, head, tail_1, tail_2, thigh_FL..shin_BR).
+# The export stays a rigid parented-mesh hierarchy exactly like v1 — valid
+# glTF, animates correctly, no armature — so every existing oracle covers it.
+#
+# judge_questions follow the two rules recorded on quadruped/v1:
+# discriminative questions only, plus a canary whose expected answer is false
+# for the real subject.
+
+id: quadruped/v3
+rig: rig_from_parts
+script: quadruped_pack.bd
+fps: 30
+
+clips: [idle, trot, gallop, trot_alert, gallop_alert]
+state_machine: QuadrupedSM
+
+# Structural facts, checked by verify/glb_validate.py against the .glb export.
+expect:
+  clips_count: 5
+  animations_min: 5
+  # An authored assembly re-rigged with rig_from_parts exports as a RIGID
+  # node hierarchy — parented meshes with animation on node transforms, and
+  # zero skins and zero armatures. Same shape the proven quadruped/v1 emits.
+  rig_mode: rigid
+
+exports:
+  - out/quadruped.glb
+  - out/quadruped.godot.tscn
+  - out/quadruped.godot.glb
+  - out/quadruped.unity.glb
+  - out/quadruped.ue.glb
+  - out/quadruped.ue.usda
+  - out/quadruped.usda
+  - out/quadruped.contact.png
+
+# Canary: expected "no" for a horse render.
+judge_canary:
+  id: canary_not_a_plate
+  q: "Is this a flat rectangular mechanical plate with circular holes?"
+  want: "no"
+
+judge_questions:
+  # Content questions route to the three.js beauty renders; the engine's own
+  # contact sheet is blank for quadrupeds. frame_count stays on the contact
+  # sheet because it counts frames, not pixels.
+  - id: animal_posture
+    view: beauty
+    q: "Does the render show a four-legged animal with a spine running horizontally and four distinct legs?"
+    want: "yes"
+  - id: not_a_mechanical_part
+    view: beauty
+    q: "Is the subject a rigid mechanical component such as a flange, bracket, or plate?"
+    want: "no"
+  # The engine's own contact sheet renders quadrupeds blank, so content
+  # questions route to the three.js beauty shots captured in the gate.
+  - id: mane
+    view: three_quarter
+    q: "Does the animal have a mane on its neck? Answer yes or no."
+    want: "yes"
+  - id: saddle
+    view: three_quarter
+    q: "Is there a saddle or riding equipment on the animal's back? Answer yes or no."
+    want: "yes"
+  - id: leg_count
+    view: beauty
+    q: "How many legs does the animal have in the clearest frame? Answer with a single number."
+    want: "4"
+  # Motion is verified structurally (animation channel count) and by Blender
+  # (bone samples that actually move between frames), not by this judge's
+  # yes/no polarity.
+  - id: frame_count
+    q: "How many distinct frames does this animation contact sheet contain? Answer with a single number."
+    want: "8"
+  - id: ground_contact
+    view: beauty
+    q: "In at least one frame, are the animal's feet touching a ground plane?"
+    want: "yes"

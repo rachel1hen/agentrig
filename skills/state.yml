@@ -1,6 +1,7 @@
 axes_proven:
 - greatsword_scale=0.85
 - cape_width=0.58
+- rewrite by nvidia/nemotron-3.5-lightning-30b-a3b
 castle:
   attempts: 0
   best_score: 0
@@ -36,6 +37,8 @@ lessons:
   in blueprint/mesh script.'
 - '[biped/v4] promoted greatsword_scale-0.85 (quality 94.62): greatsword_scale=0.85'
 - '[biped/v4] promoted cape_width-0.58 (quality 94.62): cape_width=0.58'
+- '[quadruped/v2] promoted llm_r2_nemotron-3.5-lightning-3_1 (quality 94.62): rewrite
+  by nvidia/nemotron-3.5-lightning-30b-a3b'
 part_craft_rules:
   general_geometry:
   - Mesh 'cloth_mane' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
@@ -104,9 +107,9 @@ recipes:
     score: 7
     winner: greatsword_scale-0.85
   quadruped/v2:
-    score: 6
-    winner: base
-run: 5
+    score: 7
+    winner: llm_r2_nemotron-3.5-lightning-3_1
+run: 6
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -122,8 +125,8 @@ skeleton_archetypes:
     - biped/v2
     - biped/v4
   quadruped:
-    best_quality: 86.05
-    best_score: 6/7
+    best_quality: 94.62
+    best_score: 7/7
     clips_count: 5
     locked_parts: 0
     rig_mode: rigid
