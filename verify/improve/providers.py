@@ -376,7 +376,11 @@ class TextModel:
                 resp = self._post(payload, timeout)
                 break
             except ProviderError as e:
-                if "timed out" in str(e).lower() or "curl exited 28" in str(e).lower():
+                low_e = str(e).lower()
+                if any(k in low_e for k in (
+                    "timed out", "curl exited 28", "not found", "404",
+                    "invalid extraction", "not a chat model",
+                )):
                     with _HEALTH_LOCK:
                         _HEALTH[(self.provider.base_url.rstrip("/"), self.model)] = "bad"
                 if not _is_capacity(str(e)):
@@ -480,10 +484,16 @@ def _candidates(hub: Provider, cfg: dict) -> list[str]:
             available = nvidia_models(hub)
         except ProviderError:
             available = []
+    is_local = not judge_vision.is_remote_endpoint(hub.base_url)
     if not available:
         # Discovery is down or the provider is not NVIDIA; fall back to the
         # declared preference, which the health probe will then sort.
-        return [m for m in prefer if allowed_prefer(m)] or prefer
+        fb = [m for m in prefer if allowed_prefer(m)] or prefer
+        if fb:
+            return fb
+        if is_local:
+            return [hub.model] if hub.model and hub.model != "auto" else ["qwen3-vl"]
+        return []
 
     exact = [m for m in prefer if m in available and allowed_prefer(m)]
     by_pattern = [m for m in available if wanted(m)
@@ -492,7 +502,11 @@ def _candidates(hub: Provider, cfg: dict) -> list[str]:
     by_pattern.sort(key=lambda m: min(
         (i for i, p in enumerate(patterns) if p in m.lower()), default=len(patterns)))
     rest = [m for m in available if wanted(m) and m not in exact and m not in by_pattern]
-    return exact + by_pattern + rest
+    out = exact + by_pattern + rest
+    if not out and is_local:
+        # Local llama-server serves a single multimodal GGUF (e.g. qwen3-vl) for both vision and text.
+        return [m for m in available if allowed_prefer(m)] or available
+    return out
 
 
 def _text_hub(role: str, cfg: dict, judges: list[Provider]) -> Provider | None:
@@ -532,12 +546,51 @@ def text_models(role: str = "text", providers_path: Path | None = None,
     ordered = _candidates(hub, cfg)
     if not ordered:
         return []
-    models = _healthy_first([TextModel(hub, m) for m in ordered])
+    all_models = _healthy_first([TextModel(hub, m) for m in ordered])
+    # Separate verified healthy models from unprobed/bad so rotation stays on working models.
+    good_m: list[TextModel] = []
+    other_m: list[TextModel] = []
+    for m in all_models:
+        key = (m.provider.base_url.rstrip("/"), m.model)
+        with _HEALTH_LOCK:
+            st = _HEALTH.get(key)
+        if st == "ok":
+            good_m.append(m)
+        elif st != "bad":
+            other_m.append(m)
+    local_fb = cfg.get("local_fallback_url")
+    fb_model: TextModel | None = None
+    if local_fb:
+        fb_hub = Provider(
+            id=f"{role}_local_fallback",
+            kind="openai",
+            base_url=expand_env(str(local_fb)),
+            model=str(cfg.get("local_fallback_model") or "qwen3-vl"),
+            api_key_env=None,
+            extra_body={},
+        )
+        fb_model = TextModel(fb_hub, fb_hub.model)
+
+    if good_m:
+        if index and cfg.get("rotate", True):
+            r = index % len(good_m)
+            good_m = good_m[r:] + good_m[:r]
+        models = good_m + other_m
+    elif other_m:
+        models = other_m
+        if index and cfg.get("rotate", True) and models:
+            r = index % len(models)
+            models = models[r:] + models[:r]
+    elif fb_model is not None:
+        # All cloud candidates probed bad: prefer the live local fallback first.
+        models = [fb_model]
+        fb_model = None
+    else:
+        models = all_models
     if not cfg.get("rotate", True):
         models = models[:1]
-    if index and cfg.get("rotate", True) and models:
-        index %= len(models)
-        models = models[index:] + models[:index]
+    if fb_model is not None:
+        models.append(fb_model)
     return models
 
 

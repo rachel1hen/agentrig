@@ -156,23 +156,50 @@ def _socket_warnings(verdict: dict) -> list[str]:
 
 
 def quality_score(verdict: dict, passed: int | None, total: int | None,
-                  ab_wins: int = 0) -> float:
-    """Continuous 0..100 score breaking ties when packs score 7/7 on binary checks."""
+                  ab_wins: int = 0,
+                  craftsmanship_score: float | None = None,
+                  defects: list[dict] | None = None) -> float:
+    """Continuous 0..100 score supporting incremental hill-climbing up to 99-100."""
     j_frac = (passed / total) if (passed is not None and total) else 0.0
-    j_pts = 60.0 * j_frac
-    gate_pts = 20.0 if verdict.get("status") == "PASS" else 0.0
+    gate_ok = verdict.get("status") == "PASS"
     glb = verdict.get("glb") or {}
     meshes = int(glb.get("meshes") or 0)
     chans = int(glb.get("anim_channel_count") or 0)
     verts = sum(glb.get("prim_vertex_counts") or [0])
-    rich_pts = (
-        5.0 * min(meshes / 30.0, 1.0)
-        + 5.0 * min(chans / 200.0, 1.0)
-        + 5.0 * min(verts / 2500.0, 1.0)
+    rich_frac = (
+        (1.0 / 3.0) * min(meshes / 30.0, 1.0)
+        + (1.0 / 3.0) * min(chans / 200.0, 1.0)
+        + (1.0 / 3.0) * min(verts / 2500.0, 1.0)
+    )
+    kit_critic = verdict.get("kit_critic") if isinstance(verdict.get("kit_critic"), dict) else None
+    critic_frac = (
+        max(0.0, min(1.0, float(kit_critic["score_0_100"]) / 100.0))
+        if (kit_critic and kit_critic.get("score_0_100") is not None)
+        else rich_frac
     )
     ab_pts = 5.0 if ab_wins > 0 else 0.0
     sock_penalty = min(10.0, 5.0 * len(_socket_warnings(verdict)))
-    return round(max(0.0, j_pts + gate_pts + rich_pts + ab_pts - sock_penalty), 2)
+
+    if craftsmanship_score is not None:
+        craft_frac = max(0.0, min(1.0, float(craftsmanship_score) / 100.0))
+        major_defects = sum(1 for d in (defects or []) if d.get("severity") == "major")
+        minor_defects = sum(1 for d in (defects or []) if d.get("severity") == "minor")
+        defect_penalty = min(10.0, 2.5 * major_defects + 0.5 * minor_defects)
+        raw = (
+            45.0 * j_frac
+            + (10.0 if gate_ok else 0.0)
+            + 10.0 * (0.6 * critic_frac + 0.4 * rich_frac)
+            + 30.0 * craft_frac
+            + ab_pts
+            - sock_penalty
+            - defect_penalty
+        )
+        return round(max(0.0, min(100.0, raw)), 2)
+
+    j_pts = 60.0 * j_frac
+    gate_pts = 20.0 if gate_ok else 0.0
+    rich_pts = 15.0 * (0.5 * critic_frac + 0.5 * rich_frac if kit_critic else rich_frac)
+    return round(max(0.0, min(100.0, j_pts + gate_pts + rich_pts + ab_pts - sock_penalty)), 2)
 
 
 def _read_png_rgb(path: Path) -> np.ndarray | None:
@@ -459,12 +486,18 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         for w in _socket_warnings(verdict)
     ]
     base_defects = sock_defects + list(base_critique.get("defects") or [])
+    base_craft = base_critique.get("craftsmanship_score")
     base = {"name": "base", "origin": "shipped", "changes": [], "status": "judged",
             "score": passed, "total": total, "failures": base_failures,
             "second_opinion": base_sec_opinion,
             "visual_defects": base_defects,
             "aesthetic_score": base_critique.get("aesthetic_score"),
-            "ab_wins": 0, "quality_score": quality_score(verdict, passed, total),
+            "craftsmanship_score": base_craft,
+            "ab_wins": 0,
+            "quality_score": quality_score(
+                verdict, passed, total,
+                craftsmanship_score=base_craft, defects=base_defects,
+            ),
             "judge_status": base_judge.get("status"), "exports": [p.name for p in variant_exports(base_out)],
             "structural": _structural(verdict)}
     result["variants"].append(base)
@@ -496,6 +529,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             axis_names = [str(a.get("id") or a.get("name")) for a in raw_axes if isinstance(a, dict) and (a.get("id") or a.get("name"))]
     tried: set[str] = {"base"}
     best_score = passed or 0
+    best_quality = float(base.get("quality_score") or 0.0)
     best_name = "base"
     round_notes: list[str] = []
     state_lock = threading.Lock()
@@ -530,7 +564,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             tried.add(v.name)
 
         def _eval_candidate(item: tuple[int, sweep.Variant]) -> None:
-            nonlocal best_score, best_name
+            nonlocal best_score, best_quality, best_name
             idx, v = item
             _log(verbose, f"[{recipe_id}] round {round_no}/{rounds} [{idx}/{len(candidates)}] testing {v.name} ({v.origin})...")
             _run_one(v, manifest, provider, workdir, result, verbose, judge_timeout, lock=state_lock)
@@ -556,8 +590,11 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 _run_one(fixed, manifest, provider, workdir, result, verbose, judge_timeout, lock=state_lock)
             with state_lock:
                 for cand in (v, fixed):
-                    if cand is not None and cand.score is not None and cand.score > best_score:
-                        best_score, best_name = cand.score, cand.name
+                    if cand is not None and cand.score is not None:
+                        cand_rec = next((x for x in reversed(result["variants"]) if x.get("name") == cand.name), None)
+                        cand_q = float((cand_rec or {}).get("quality_score") or 0.0)
+                        if cand.score > best_score or (cand.score == best_score and cand_q > best_quality + 0.1):
+                            best_score, best_quality, best_name = cand.score, cand_q, cand.name
 
         pool_size = min(workers, len(candidates))
         if pool_size <= 1:
@@ -612,11 +649,20 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     if base_img is not None and total and best_score == total:
         tied = [v for v in result["variants"]
                 if v.get("name") != "base" and v.get("score") == total and v.get("status") == "judged"]
-        tied.sort(key=lambda v: -float(v.get("quality_score") or 0.0))
+        tied.sort(key=lambda v: (-float(v.get("quality_score") or 0.0), v.get("origin") != "llm"))
+        ab_picks: list[dict] = []
+        best_llm = next((v for v in tied if v.get("origin") == "llm"), None)
+        if best_llm is not None:
+            ab_picks.append(best_llm)
+        for v in tied:
+            if v not in ab_picks:
+                ab_picks.append(v)
+            if len(ab_picks) >= 3:
+                break
         if decider_model is None:
             d_models = prov.text_models("decider", providers_path=providers_path)
             decider_model = d_models[0] if d_models else None
-        for cand in tied[:2]:
+        for cand in ab_picks:
             c_imgs = renders_of(workdir / "variants" / cand["name"] / "out")
             if not c_imgs:
                 continue
@@ -661,10 +707,33 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                        len(v.get("failures") or []), v["name"] != "base"))
     result["ranking"] = [v["name"] for v in ranked]
     top = ranked[0] if ranked else None
+    def _major_defects(rec: dict) -> int:
+        return sum(1 for d in (rec.get("visual_defects") or []) if d.get("severity") == "major")
+
+    def _lost_ab_unanimously(rec: dict) -> bool:
+        votes = rec.get("ab_verdicts") or []
+        if not votes:
+            return False
+        return all(
+            (not vt.get("prefers_candidate"))
+            and (vt.get("pick_ab") == "left" and vt.get("pick_ba") == "right")
+            for vt in votes
+        )
+
+    base_q = float(base.get("quality_score") or 0.0)
+    top_q = float((top or {}).get("quality_score") or 0.0)
+    craft_gain = bool(
+        top is not None
+        and (top.get("score") or 0) >= (base.get("score") or 0)
+        and top_q >= base_q + 0.5
+        and _major_defects(top) <= _major_defects(base)
+        and not _lost_ab_unanimously(top)
+    )
     beats_base = bool(
         top and top["name"] != "base" and (base.get("total") or 0) > 0 and (
             (top.get("score") or 0) > (base.get("score") or 0)
             or int(top.get("ab_wins") or 0) > 0
+            or craft_gain
         )
     )
     if beats_base and top is not None:
@@ -736,7 +805,24 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
         passed, total, failures = score_variant(jrep)
         variant.status, variant.score, variant.judge = "judged", passed, jrep
         rec = _record(variant, passed, total, failures, _structural(verdict), 0, jrep)
-        rec["quality_score"] = quality_score(verdict, passed, total)
+        base_rec = next((x for x in result.get("variants") or [] if x.get("name") == "base"), None)
+        base_has_craft = (base_rec or {}).get("craftsmanship_score") is not None
+        base_sc = (base_rec or {}).get("score") or 0
+        cand_craft = None
+        cand_defects: list[dict] = []
+        if base_has_craft and imgs and (variant.origin == "llm" or (passed is not None and passed >= base_sc)):
+            crit = prov.critique_with(provider, manifest, imgs, timeout=min(judge_timeout, 60))
+            if crit.get("image"):
+                spend_delta += 1
+            cand_craft = crit.get("craftsmanship_score")
+            cand_defects = list(crit.get("defects") or [])
+            rec["visual_defects"] = cand_defects
+            rec["aesthetic_score"] = crit.get("aesthetic_score")
+            rec["craftsmanship_score"] = cand_craft
+        rec["quality_score"] = quality_score(
+            verdict, passed, total,
+            craftsmanship_score=cand_craft, defects=cand_defects,
+        )
     if lock is not None:
         with lock:
             result["judge"]["spend"] += spend_delta
@@ -1164,6 +1250,8 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Run the self-improving loop for a recipe.")
     ap.add_argument("--recipe", action="append", default=[],
                     help="recipe id, e.g. biped/v2, or 'auto' to discover all recipes (repeatable)")
+    ap.add_argument("--list-recipes", action="store_true",
+                    help="print auto-discovered recipe IDs as a JSON array and exit")
     ap.add_argument("--workdir", default="improve-run",
                     help="scratch dir for variant recipes (inside it, everything is kept)")
     ap.add_argument("--publish", default="improve-out",
@@ -1208,6 +1296,9 @@ def main(argv: list[str]) -> int:
         for item in selected:
             expanded += discover_recipes() if item == "auto" else [item]
         selected = list(dict.fromkeys(expanded))
+    if args.list_recipes:
+        print(json.dumps(selected))
+        return 0
 
     has_error = False
     has_blind = False

@@ -21,8 +21,10 @@ BIN="$(cat "$PREFIX/server.bin" 2>/dev/null || echo "$PREFIX/build/bin/llama-ser
 MODEL="$(cat "$PREFIX/model.path" 2>/dev/null || ls "$PREFIX"/models/*.gguf | head -1)"
 MMPROJ="$(cat "$PREFIX/mmproj.path" 2>/dev/null || true)"
 
-ARGS=(-m "$MODEL" --host 127.0.0.1 --port "$PORT" -ngl 0 -c 4096
-      --threads "${JOBS:-4}" --parallel 1)
+THREADS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
+ALIAS="${AGENTRIG_VLM_ALIAS:-qwen3-vl}"
+ARGS=(-m "$MODEL" --alias "$ALIAS" --host 127.0.0.1 --port "$PORT" -ngl 0 -c 8192
+      --threads "$THREADS" --parallel 1)
 [ -n "$MMPROJ" ] && [ -f "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")
 
 echo "starting llama-server: ${ARGS[*]}"

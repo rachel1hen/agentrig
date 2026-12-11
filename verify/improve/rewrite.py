@@ -262,7 +262,7 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
             {"role": "user", "content": build_prompt(
                 pack_text, manifest, failures, defects=defects,
                 repair_error=repair_error, notes=notes, skill_lessons=skill_lessons)},
-        ], max_tokens=4096)
+        ], max_tokens=8192)
     except ProviderError as e:
         return None, f"model unreachable: {e}"
     script = parse_script(reply)
@@ -345,7 +345,7 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
                 mesh_text, pack_text, manifest, failures,
                 defects=defects, notes=notes, repair_error=repair_error,
                 skill_lessons=skill_lessons)},
-        ], max_tokens=4096)
+        ], max_tokens=8192)
     except ProviderError as e:
         return None, f"model unreachable: {e}"
     code = parse_python(reply)
@@ -459,7 +459,7 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
                 blueprint_text, pack_text, manifest, failures,
                 defects=defects, notes=notes, repair_error=repair_error,
                 skill_lessons=skill_lessons)},
-        ], max_tokens=4096)
+        ], max_tokens=8192)
     except ProviderError as e:
         return None, f"model unreachable: {e}"
     raw_bp = parse_blueprint(reply)

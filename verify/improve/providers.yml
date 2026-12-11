@@ -38,10 +38,10 @@ judge:
       Dynamic NIM vision fallback discovered from /v1/models and canary-probed
       when the primary NIM vision model is unprovisioned or degraded.
 
-  - id: llamacpp_qwen2vl_2b
+  - id: llamacpp_qwen3vl
     kind: openai
     base_url: http://127.0.0.1:8080/v1
-    model: qwen2-vl
+    model: qwen3-vl
     setup: llamacpp
     extra_body: {}
     note: >-
@@ -84,7 +84,7 @@ text:
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
-            asr, 3d, trellis, translate, starcoder]
+            asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr]
   discover: true
   rotate: true
   repair_retries: 1
@@ -101,6 +101,6 @@ decider:
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
-            asr, 3d, trellis, translate, starcoder]
+            asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr]
   discover: true
   rotate: false

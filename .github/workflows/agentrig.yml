@@ -50,6 +50,23 @@ on:
         required: false
         default: false
         type: boolean
+      provider_mode:
+        description: "LLM/VLM backend: hybrid (NIM + local Qwen3-VL fallback), local_gguf (100% local Qwen3-VL per VM), or cloud (NVIDIA NIM only)"
+        required: false
+        default: "hybrid"
+        type: choice
+        options:
+          - hybrid
+          - local_gguf
+          - cloud
+      local_vlm_repo:
+        description: "Hugging Face GGUF VLM repo for local llama.cpp runners"
+        required: false
+        default: "Qwen/Qwen3-VL-4B-Instruct-GGUF"
+        type: choice
+        options:
+          - Qwen/Qwen3-VL-4B-Instruct-GGUF
+          - Qwen/Qwen3-VL-8B-Instruct-GGUF
 
 concurrency:
   group: agentrig-${{ github.ref }}
@@ -562,32 +579,52 @@ jobs:
           cache-to: type=gha,mode=max
 
   # ------------------------------------------------------- improve loop (CI)
-  # Variant sweep for the two v2 packs: generate → strict eval → render → judge
-  # → rank → publish. Never blocking, never writing to git; the artifact is the
-  # ranked report plus the winning variant's exports, so promoting one is a
-  # 30-second human read.
-  #
-  # Cloud judge only on this lane. The llama.cpp rung costs ~6 minutes of build
-  # plus a 2 GB download, which is nothing on a scheduled run and a lot on a
-  # pull request; the provider chain's first rung is the cloud judge either way.
+  # Parallel per-recipe variant sweep: discover recipes -> fan out 1 dedicated
+  # 4-vCPU / 16 GB RAM GitHub VM per recipe (running local Qwen3-VL GGUF via
+  # llama.cpp in hybrid or 100% local_gguf mode) -> fan-in promote & showcase.
+  discover-recipes:
+    name: discover recipes
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    outputs:
+      recipes: ${{ steps.discover.outputs.recipes }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - id: discover
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          RECIPES="$(python3 verify/improve/run_improve.py --list-recipes --recipe "${{ inputs.recipe || 'auto' }}")"
+          echo "Discovered recipes: ${RECIPES}"
+          echo "recipes=${RECIPES}" >> "$GITHUB_OUTPUT"
+
   improve-loop:
-    name: improve loop (variant sweep + judge)
-    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate]
+    name: improve loop (${{ matrix.recipe }})
+    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate, discover-recipes]
     if: >-
       always() &&
       (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       needs.native.result == 'success' &&
       needs.wasm.result == 'success' &&
       needs.agentrig-kit.result == 'success' &&
+      needs.discover-recipes.result == 'success' &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
       (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'failure' || needs.recipe-gate.result == 'skipped')
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: ${{ fromJson(needs.discover-recipes.outputs.recipes) }}
     permissions:
-      contents: write
+      contents: read
       packages: read
     concurrency:
-      # A sweep must not cancel the merge gate, and the gate must not cancel it.
-      group: agentrig-improve-${{ github.ref }}
+      # Scoped per recipe so all matrix entries run in parallel on separate VMs.
+      group: agentrig-improve-${{ github.ref }}-${{ matrix.recipe }}
       cancel-in-progress: false
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
@@ -640,15 +677,56 @@ jobs:
         working-directory: verify/web
         run: npx playwright install chromium
 
+      - name: Cache llama.cpp build and local GGUF VLM weights
+        if: (inputs.provider_mode || 'hybrid') != 'cloud'
+        uses: actions/cache@v5
+        with:
+          path: .llamacpp
+          key: llamacpp-${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+
+      - name: Build and start local llama.cpp GGUF server (dedicated VM)
+        if: (inputs.provider_mode || 'hybrid') != 'cloud'
+        shell: bash
+        env:
+          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}
+        run: |
+          set -euo pipefail
+          export JOBS="$(nproc)"
+          bash verify/improve/setup_llamacpp.sh .llamacpp
+          bash verify/improve/start_llamacpp.sh .llamacpp
+
       - name: Verifier & loop self-tests (fake judge, no API calls)
         run: |
           python3 verify/test_glb_validate.py
           python3 verify/test_improve.py
 
-      - name: PR provider list (cloud judge only)
+      - name: Configure providers.ci.yml for ${{ inputs.provider_mode || 'hybrid' }} mode
         shell: bash
+        env:
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
         run: |
-          cat > providers.ci.yml <<'YAML'
+          set -euo pipefail
+          if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+            cat > providers.ci.yml <<'YAML'
+          version: 1
+          judge:
+            - id: llamacpp_qwen3vl
+              kind: openai
+              base_url: http://127.0.0.1:8080/v1
+              model: qwen3-vl
+          text:
+            base_url: http://127.0.0.1:8080/v1
+            prefer: [qwen3-vl]
+            discover: true
+            rotate: false
+          decider:
+            base_url: http://127.0.0.1:8080/v1
+            prefer: [qwen3-vl]
+            discover: true
+            rotate: false
+          YAML
+          elif [ "${PROVIDER_MODE}" = "cloud" ]; then
+            cat > providers.ci.yml <<'YAML'
           version: 1
           judge:
             - id: nvidia_nemotron_vl
@@ -682,7 +760,8 @@ jobs:
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
-                      asr, 3d, trellis, translate, starcoder]
+                      asr, 3d, trellis, translate, starcoder, gliner, pii, extract,
+                      ner, bge, e5, deplot, kosmos, paddleocr]
             discover: true
             rotate: true
           decider:
@@ -695,56 +774,144 @@ jobs:
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
-                      asr, 3d, trellis, translate, starcoder]
+                      asr, 3d, trellis, translate, starcoder, gliner, pii, extract,
+                      ner, bge, e5, deplot, kosmos, paddleocr]
             discover: true
             rotate: false
           YAML
+          else
+            cat > providers.ci.yml <<'YAML'
+          version: 1
+          judge:
+            - id: nvidia_nemotron_vl
+              kind: openai
+              base_url: https://integrate.api.nvidia.com/v1
+              model: nvidia/nemotron-3.5-super-vl-120b-a12b
+              api_key_env: NVIDIA_API_KEY
+              extra_body:
+                chat_template_kwargs: {thinking: false}
+            - id: nvidia_vision_auto
+              kind: openai
+              base_url: https://integrate.api.nvidia.com/v1
+              model: auto_nvidia
+              api_key_env: NVIDIA_API_KEY
+              prefer:
+                - nvidia/nemotron-3.5-super-vl-120b-a12b
+                - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+                - moonshotai/kimi-k3.1-pro
+                - nvidia/nemotron-3.5-bolt-e4b
+              patterns: [vl, vision, omni, kimi, bolt, cosmos-reason, pixtral, neva]
+              max_probe: 4
+              extra_body:
+                chat_template_kwargs: {thinking: false}
+            - id: llamacpp_qwen3vl
+              kind: openai
+              base_url: http://127.0.0.1:8080/v1
+              model: qwen3-vl
+          text:
+            prefer:
+              - minimaxai/minimax-m3.1-flash
+              - nvidia/nemotron-3-ultra-550b-a55b
+              - z-ai/glm-5.3-flash
+              - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+            patterns: [minimax, glm, nemotron, qwen, llama, mistral]
+            exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
+                      cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
+                      shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
+                      asr, 3d, trellis, translate, starcoder, gliner, pii, extract,
+                      ner, bge, e5, deplot, kosmos, paddleocr]
+            discover: true
+            rotate: true
+            local_fallback_url: http://127.0.0.1:8080/v1
+            local_fallback_model: qwen3-vl
+          decider:
+            prefer:
+              - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+              - minimaxai/minimax-m3.1-flash
+              - nvidia/nemotron-3-ultra-550b-a55b
+              - z-ai/glm-5.3-flash
+            patterns: [nemotron, minimax, glm, qwen, llama, mistral]
+            exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
+                      cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
+                      shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
+                      asr, 3d, trellis, translate, starcoder, gliner, pii, extract,
+                      ner, bge, e5, deplot, kosmos, paddleocr]
+            discover: true
+            rotate: false
+            local_fallback_url: http://127.0.0.1:8080/v1
+            local_fallback_model: qwen3-vl
+          YAML
+          fi
 
-      - name: Which text models this key can actually call
+      - name: Which text models are reachable
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: |
-          # Preference is expressed as patterns because this tier lists models it
-          # does not provision; print the real list and the probe result so a
-          # guess can be replaced with the ids that answer.
-          python3 -u verify/improve/which_models.py --providers providers.ci.yml \
-            --role text || true
+          python3 -u verify/improve/which_models.py --providers providers.ci.yml             --role text || true
 
-      - name: Run the improve loop (auto-discovered recipes)
+      - name: Run improve loop for ${{ matrix.recipe }}
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
         run: |
           set -uo pipefail
           git config --global --add safe.directory "$PWD" 2>/dev/null || true
           git fetch --quiet origin skill/auto 2>/dev/null || true
           git show origin/skill/auto:skills/state.yml > skill-state.yml 2>/dev/null || rm -f skill-state.yml
-          # 0 = a variant beat the shipped pack, 4 = nothing did. Both are the
-          # job working, so the code is captured rather than allowed to abort
-          # the step; 1 and 2 (hard error, no judge provider answered the
-          # canary) are the ones worth failing on.
           rc=0
-          RECIPE_ARG="${{ inputs.recipe || 'auto' }}"
           ROUNDS_ARG="${{ inputs.rounds || '2' }}"
           MAX_VAR_ARG="${{ inputs.max_variants || '8' }}"
-          python3 -u verify/improve/run_improve.py \
-            --recipe "${RECIPE_ARG}" \
-            --skill-state skill-state.yml \
-            --providers providers.ci.yml \
-            --workdir improve-run --publish improve-out \
-            --rounds "${ROUNDS_ARG}" --max-variants "${MAX_VAR_ARG}" \
-            --workers 3 --max-rpm 34 || rc=$?
+          WORKERS=3
+          if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+            WORKERS=1
+          fi
+          python3 -u verify/improve/run_improve.py             --recipe "${{ matrix.recipe }}"             --skill-state skill-state.yml             --providers providers.ci.yml             --workdir improve-run --publish improve-out             --rounds "${ROUNDS_ARG}" --max-variants "${MAX_VAR_ARG}"             --workers "${WORKERS}" --max-rpm 34 || rc=$?
           echo "loop exit $rc"
           case "$rc" in
-            0) echo "a variant scored better than the shipped pack" ;;
-            4) echo "nothing beat the shipped pack - the ranked report is the output" ;;
+            0) echo "a variant beat base for ${{ matrix.recipe }}" ;;
+            4) echo "nothing beat base for ${{ matrix.recipe }} - ranked report uploaded" ;;
             2) echo "::error::no judge provider answered the canary — the loop is blind"; exit 2 ;;
             *) echo "::error::loop failed with $rc"; exit "$rc" ;;
           esac
 
-      - name: Upload ranked reports and winning exports
+      - name: Upload per-recipe ranked report and winning exports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: agentrig-improve-part-${{ strategy.job-index }}
+          path: improve-out/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  improve-promote:
+    name: improve loop (promote & showcase)
+    needs: [improve-loop]
+    if: always() && (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: agentrig-promote-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install PyYAML
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+
+      - name: Download all per-recipe improve outputs
+        uses: actions/download-artifact@v7
+        with:
+          pattern: agentrig-improve-part-*
+          merge-multiple: true
+          path: improve-out
+
+      - name: Upload merged ranked reports and winning exports
         if: always()
         uses: actions/upload-artifact@v6
         with:
@@ -753,20 +920,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-      # The README shows what this repo makes, and a 3D pack is not a 2D hero
-      # image. Generate the real thing here on the runner — export, apply the
-      # material treatment, capture labelled views — and commit it locally from
-      # the artifact, so no laptop turns a fan over it.
-      - name: Render best pack assets for the README
+      - name: Sync promoted recipes & README showcase
         shell: bash
-        env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: |
           set -uo pipefail
-          python3 verify/improve/sync_readme_assets.py \
-            --improve-dir improve-out --out pack-assets \
-            --apply-docs-if-promoted \
-            --apply-recipes-if-promoted
+          python3 verify/improve/sync_readme_assets.py             --improve-dir improve-out --out pack-assets             --apply-docs-if-promoted             --apply-recipes-if-promoted             --no-render
           find pack-assets -type f | sort
 
       - name: Commit promoted recipes & README showcase (if improved)
@@ -814,14 +972,14 @@ jobs:
   # cloud judge outage costs a slower report rather than no report.
   skill-loop:
     name: hourly skill loop
-    needs: [native, wasm, agentrig-kit, docker-publish, improve-loop]
+    needs: [native, wasm, agentrig-kit, docker-publish, improve-promote]
     if: >-
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.native.result == 'success' &&
       needs.wasm.result == 'success' &&
       needs.agentrig-kit.result == 'success' &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
-      (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure' || needs.improve-loop.result == 'skipped')
+      (needs.improve-promote.result == 'success' || needs.improve-promote.result == 'failure' || needs.improve-promote.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -898,14 +1056,16 @@ jobs:
         working-directory: verify/web
         run: npx playwright install chromium
 
-      - name: Cache llama.cpp build and Qwen2-VL-2B weights
+      - name: Cache llama.cpp build and local GGUF VLM weights
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-qwen2vl-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
 
       - name: Build and start the local llama.cpp judge rung
         shell: bash
+        env:
+          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"

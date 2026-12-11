@@ -13,7 +13,7 @@
 set -euo pipefail
 
 PREFIX="${1:-.llamacpp}"
-VLM_REPO="${AGENTRIG_VLM_REPO:-bartowski/Qwen2-VL-2B-Instruct-GGUF}"
+VLM_REPO="${AGENTRIG_VLM_REPO:-Qwen/Qwen3-VL-4B-Instruct-GGUF}"
 JOBS="${JOBS:-$(nproc)}"
 
 mkdir -p "$PREFIX/models" "$PREFIX/build"
@@ -39,10 +39,15 @@ fi
 ls -l "$PREFIX/build/bin/llama-server"
 
 echo "== resolving VLM from huggingface.co/$VLM_REPO =="
+if [ -f "$PREFIX/repo.id" ] && [ "$(cat "$PREFIX/repo.id")" != "$VLM_REPO" ]; then
+  echo "VLM repo changed ($(cat "$PREFIX/repo.id") -> $VLM_REPO); clearing cached weights"
+  rm -f "$PREFIX"/models/*.gguf
+fi
+printf '%s\n' "$VLM_REPO" > "$PREFIX/repo.id"
 FILES="$(curl -sSf --max-time 60 "https://huggingface.co/api/models/$VLM_REPO" \
   | python3 -c 'import json,sys; [print(f["filename"]) for f in json.load(sys.stdin)["siblings"]]')"
 MODEL_FILE="$(echo "$FILES" | grep -Ei 'Q4_K_M' | grep -v mmproj | head -1 || true)"
-MMPROJ_FILE="$(echo "$FILES" | grep -Ei 'mmproj' | head -1 || true)"
+MMPROJ_FILE="$(echo "$FILES" | grep -Ei 'mmproj.*Q8_0' | head -1 || echo "$FILES" | grep -Ei 'mmproj.*(F16|BF16)' | head -1 || echo "$FILES" | grep -Ei 'mmproj' | head -1 || true)"
 if [ -z "$MODEL_FILE" ]; then
   echo "no Q4_K_M in $VLM_REPO; available:"; echo "$FILES"
   exit 1

@@ -383,7 +383,7 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
                           extra_body: dict | None = None,
                           timeout: int = TIMEOUT_S) -> dict:
     """Open-ended multi-view VLM defect inspection for floating props, reversed facing, or clipping."""
-    empty = {"defects": [], "aesthetic_score": None, "summary": "", "image": None}
+    empty = {"defects": [], "aesthetic_score": None, "craftsmanship_score": None, "summary": "", "image": None}
     if not image_paths:
         return empty
     # Prefer full 8-view beauty contact sheet or three_quarter hero view so attachments/facing show clearly.
@@ -401,8 +401,9 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         "1. Floating, detached, or mis-socketed parts/accessories/props not anchored cleanly to their parent joint or mount\n"
         "2. Backwards, inside-out, or misaligned facing features (front emblems/surfaces/panels oriented inward or hidden behind limbs/mounts)\n"
         "3. Flat/primitive silhouette, missing secondary & tertiary surface details, weak PBR material/color contrast, interpenetrating/clipping parts, or contacts floating off the ground plane (`Z = 0`)\n"
+        "Score overall craftsmanship on a 0-100 scale (0-55 broken/blocky, 56-75 basic, 76-88 solid game-ready, 89-95 studio layered silhouette/PBR, 96-99 near-flawless minute detail and clean seams).\n"
         'Respond with JSON: {"defects": [{"part": "...", "severity": "major"|"minor", '
-        '"issue": "...", "fix_hint": "..."}], "aesthetic_score": <1-10 int>, "summary": "one sentence"}'
+        '"issue": "...", "fix_hint": "..."}], "aesthetic_score": <1-10 int>, "craftsmanship_score": <0-100 int>, "summary": "one sentence"}'
     )
     try:
         raw = ask_image(
@@ -434,9 +435,17 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         aes_val = max(1, min(10, int(round(float(aes))))) if aes is not None else None
     except (TypeError, ValueError):
         aes_val = None
+    craft = data.get("craftsmanship_score")
+    try:
+        craft_val = max(0, min(100, int(round(float(craft))))) if craft is not None else None
+    except (TypeError, ValueError):
+        craft_val = None
+    if craft_val is None and aes_val is not None:
+        craft_val = min(98, aes_val * 10)
     return {
         "defects": defects,
         "aesthetic_score": aes_val,
+        "craftsmanship_score": craft_val,
         "summary": str(data.get("summary") or "").strip()[:240],
         "image": target.name,
     }

@@ -1691,6 +1691,128 @@ parts:
     print("PASS test_agentrig_kit_blueprint_pipeline_and_critic")
 
 
+
+def test_hillclimb_scoring_healthy_rotation_and_matrix_discovery(tmp: Path) -> None:
+    """Continuous 0-100 craftsmanship hill-climbing, healthy-only rotation, local GGUF, and --list-recipes."""
+    import subprocess
+    import sync_readme_assets
+    # 1. Continuous quality_score differentiates 7/7 candidates monotonically up toward 99/100
+    v_clean = {
+        "status": "PASS",
+        "glb": {"meshes": 30, "anim_channel_count": 200, "prim_vertex_counts": [3000], "socket_warnings": []},
+        "kit_critic": {"score_0_100": 100.0},
+    }
+    q_legacy = run_improve.quality_score(v_clean, 7, 7, ab_wins=0)
+    assert q_legacy == 95.0, f"legacy score changed unexpectedly: {q_legacy}"
+
+    q_60 = run_improve.quality_score(v_clean, 7, 7, ab_wins=0, craftsmanship_score=60, defects=[{"severity": "minor"}])
+    q_85 = run_improve.quality_score(v_clean, 7, 7, ab_wins=0, craftsmanship_score=85, defects=[])
+    q_98_ab = run_improve.quality_score(v_clean, 7, 7, ab_wins=1, craftsmanship_score=98, defects=[])
+    q_major_defect = run_improve.quality_score(
+        v_clean, 7, 7, ab_wins=0, craftsmanship_score=85, defects=[{"severity": "major"}],
+    )
+    assert q_60 < q_85 < q_98_ab, f"expected monotonic climb: {q_60}, {q_85}, {q_98_ab}"
+    assert q_98_ab >= 98.0, f"expected near-99 ceiling for craftsmanship=98 + A/B win, got {q_98_ab}"
+    assert q_major_defect < q_85, f"major defect must penalize score: {q_major_defect} vs {q_85}"
+
+    # 2. providers_mod.text_models() excludes gliner/pii/ocr, rotates ONLY healthy models, and supports local qwen3-vl
+    prov_yaml = tmp / "providers_rot.yml"
+    prov_yaml.write_text(
+        "version: 1\n"
+        "judge:\n"
+        "  - id: cloud_vlm\n"
+        "    kind: openai\n"
+        "    base_url: https://example.invalid/v1\n"
+        "    model: test/vlm\n"
+        "    api_key_env: FAKE_TEST_KEY\n"
+        "text:\n"
+        "  prefer: [good/a, good/b, broken/404, fastino/gliner2-pii]\n"
+        "  discover: true\n"
+        "  rotate: true\n",
+        encoding="utf-8",
+    )
+    orig_nvidia = providers_mod.nvidia_models
+    orig_health_fn = providers_mod.TextModel.health
+    try:
+        providers_mod.nvidia_models = lambda hub: [
+            "good/a", "good/b", "broken/404", "fastino/gliner2-pii", "nvidia/paddleocr",
+        ]
+        providers_mod._HEALTH.clear()
+        def fake_health(self):
+            return "ok" if self.model.startswith("good/") else "bad"
+        providers_mod.TextModel.health = fake_health
+        seen_first = []
+        for idx in range(4):
+            ms = providers_mod.text_models("text", providers_path=prov_yaml, index=idx)
+            names = [m.model for m in ms]
+            assert "fastino/gliner2-pii" not in names and "nvidia/paddleocr" not in names, names
+            assert "broken/404" not in names, f"bad model leaked into rotation: {names}"
+            seen_first.append(names[0])
+        assert seen_first == ["good/a", "good/b", "good/a", "good/b"], f"bad rotation: {seen_first}"
+
+        # Local GGUF endpoint serves multimodal qwen3-vl for text rewrites without _looks_vision filtering
+        local_yaml = tmp / "providers_local.yml"
+        local_yaml.write_text(
+            "version: 1\n"
+            "judge:\n"
+            "  - id: llamacpp_qwen3vl\n"
+            "    kind: openai\n"
+            "    base_url: http://127.0.0.1:8080/v1\n"
+            "    model: qwen3-vl\n"
+            "text:\n"
+            "  base_url: http://127.0.0.1:8080/v1\n"
+            "  prefer: [qwen3-vl]\n"
+            "  discover: true\n"
+            "  rotate: false\n",
+            encoding="utf-8",
+        )
+        providers_mod.nvidia_models = lambda hub: ["qwen3-vl"]
+        providers_mod._HEALTH.clear()
+        providers_mod.TextModel.health = lambda self: "ok"
+        local_ms = providers_mod.text_models("text", providers_path=local_yaml)
+        assert [m.model for m in local_ms] == ["qwen3-vl"], f"local qwen3-vl dropped: {local_ms}"
+
+        # Hybrid fallback puts local_fallback_url first when all cloud models probe bad
+        hyb_yaml = tmp / "providers_hyb.yml"
+        hyb_yaml.write_text(
+            "version: 1\n"
+            "judge:\n"
+            "  - id: cloud_vlm\n"
+            "    kind: openai\n"
+            "    base_url: https://example.invalid/v1\n"
+            "    model: test/vlm\n"
+            "    api_key_env: FAKE_TEST_KEY\n"
+            "text:\n"
+            "  prefer: [broken/404]\n"
+            "  discover: false\n"
+            "  rotate: true\n"
+            "  local_fallback_url: http://127.0.0.1:8080/v1\n"
+            "  local_fallback_model: qwen3-vl\n",
+            encoding="utf-8",
+        )
+        providers_mod._HEALTH.clear()
+        providers_mod.TextModel.health = lambda self: "bad"
+        hyb_ms = providers_mod.text_models("text", providers_path=hyb_yaml)
+        assert hyb_ms and hyb_ms[0].model == "qwen3-vl" and "127.0.0.1:8080" in hyb_ms[0].provider.base_url, hyb_ms
+    finally:
+        providers_mod.nvidia_models = orig_nvidia
+        providers_mod.TextModel.health = orig_health_fn
+        providers_mod._HEALTH.clear()
+
+    # 3. --list-recipes outputs valid JSON array for GitHub Actions matrix fan-out
+    out = subprocess.check_output(
+        [sys.executable, str(ROOT / "verify" / "improve" / "run_improve.py"), "--list-recipes", "--recipe", "auto"],
+        text=True,
+    )
+    listed = json.loads(out)
+    assert isinstance(listed, list) and "biped/v4" in listed and "quadruped/v2" in listed, listed
+
+    # 4. README preserves showcase markers for sync_readme_assets.py
+    readme_txt = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert sync_readme_assets.START_MARK in readme_txt and sync_readme_assets.END_MARK in readme_txt
+    print("PASS test_hillclimb_scoring_healthy_rotation_and_matrix_discovery")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -1748,6 +1870,8 @@ def main() -> int:
              test_underscore_recipe_publish_renders_and_exit_code_precedence, (tmp,)),
             ("agentrig-kit blueprint pipeline, graft, and critic",
              test_agentrig_kit_blueprint_pipeline_and_critic, (tmp,)),
+            ("hillclimb scoring, healthy rotation, and matrix discovery",
+             test_hillclimb_scoring_healthy_rotation_and_matrix_discovery, (tmp,)),
         ]:
             try:
                 fn(*args)
