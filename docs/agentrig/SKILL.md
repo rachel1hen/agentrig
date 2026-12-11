@@ -222,7 +222,7 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **4** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **5** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -258,7 +258,6 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
   - Mesh 'crupper' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
 
 ### Latest Distilled Field Lessons
-- [biped/v2 socket] SOCKET_weapon_R on forearm_R has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. 
 - [biped/v2 socket] SOCKET_shield_L on forearm_L has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. 
 - [biped/v2 socket] PROP_greatsword on forearm_R has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. 
 - [biped/v2 socket] PROP_shield on forearm_L has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. +0.2
@@ -268,4 +267,5 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 - [quadruped/v2 spine] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
 - [quadruped/v2 chest] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
 - [biped/v4] promoted greatsword_scale-0.85 (quality 94.62): greatsword_scale=0.85
+- [biped/v4] promoted cape_width-0.58 (quality 94.62): cape_width=0.58
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

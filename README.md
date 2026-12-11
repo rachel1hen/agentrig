@@ -48,7 +48,7 @@ Every image and animated `.glb` below was generated, verified, and rendered in h
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
 | `biped/v2` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `biped/v4` | `greatsword_scale-0.85` | **promoted** | 7/7 | 94.6 | n/a |
+| `biped/v4 -> biped/v5` | `cape_width-0.58` | **promoted** | 7/7 | 94.6 | n/a |
 | `quadruped/v2` | `base` | shipped (`base`) | 6/7 | 86.0 | n/a |
 <!-- AGENTRIG_SHOWCASE:END -->
 
