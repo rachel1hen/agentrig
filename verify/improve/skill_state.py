@@ -1,25 +1,45 @@
-"""The skill state that makes a 6-hourly cron resumable.
+"""The self-evolving skill state and cross-asset knowledge distiller.
 
-Lives on the `skill/auto` branch, so run N+1 starts where run N stopped. The
-`stage` field is the resume cursor, lessons are deduped and capped, and the
-castle history is what tells the owner whether the skill is actually improving.
+Lives in `skills/state.yml` (on `main` and `skill/auto`) and continuously
+evolves `docs/agentrig/SKILL.md` + `.claude/skills/agentrig/SKILL.md` inside
+the `<!-- AGENTRIG_SKILL_EVOLVED:START/END -->` block so that:
 
-Nothing here touches `main`: the branch is the loop's notebook, and the owner
-merges it when the numbers justify it.
+1. Skeleton/rig archetypes (`biped`, `quadruped`, `rigid`, etc.) are separated
+   from outer meshes/outfits — e.g. lessons proven on a knight's `biped` rig
+   immediately carry over when a designer asks Claude Code for a cowboy,
+   samurai, or astronaut.
+2. Part-by-part hill-climbing discoveries (`parts_state.json`, missing gaps,
+   locked >=98/100 milestones, visual defects, and Rust `kit_critic` findings)
+   are generalized into theme-agnostic craft checklists by structural zone.
+3. Every `improve-promote` and `skill-loop` CI cycle automatically updates the
+   live Claude Code skill without ever touching upstream BoneDry crates.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
+import re
+import sys
 from pathlib import Path
+from typing import Any
 
 import yaml
 
-DEFAULT = {
-    "version": 1,
+ROOT = Path(__file__).resolve().parent.parent.parent
+SKILL_DOC_REL = Path("docs/agentrig/SKILL.md")
+CLAUDE_SKILL_REL = Path(".claude/skills/agentrig/SKILL.md")
+
+EVOLVED_START = "<!-- AGENTRIG_SKILL_EVOLVED:START -->"
+EVOLVED_END = "<!-- AGENTRIG_SKILL_EVOLVED:END -->"
+
+DEFAULT: dict[str, Any] = {
+    "version": 2,
     "run": 0,
     "stage": "start",
     "recipes": {},
+    "skeleton_archetypes": {},
+    "part_craft_rules": {},
     "lessons": [],
     "axes_proven": [],
     "castle": {"attempts": 0, "best_score": 0, "history": []},
@@ -27,9 +47,51 @@ DEFAULT = {
 
 MAX_LESSONS = 60
 MAX_HISTORY = 40
+MAX_RULES_PER_ZONE = 8
+MAX_SKELETON_RULES = 8
+
+ZONE_LABELS: dict[str, str] = {
+    "head_and_crown": "Head, Headwear & Crown",
+    "torso_and_outerwear": "Torso, Outerwear & Layering",
+    "limbs_and_footwear": "Limbs, Joints & Footwear",
+    "held_props_and_attachments": "Held Props, Sockets & Attachments",
+    "materials_and_surface": "Materials, PBR Contrast & Surface Detail",
+    "rig_and_grounding": "Rigging, Grounding & Silhouette Hygiene",
+    "general_geometry": "General Multi-Part Geometry",
+}
+
+_ZONE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("head_and_crown", re.compile(
+        r"\b(head|hat|helm|helmet|visor|crest|plume|hair|horn|mask|hood|crown|brim|face|skull|ear|mane|beak)\b",
+        re.IGNORECASE,
+    )),
+    ("torso_and_outerwear", re.compile(
+        r"\b(torso|chest|cuirass|coat|vest|jacket|poncho|cloak|cape|tabard|collar|shoulder|pauldron|belt|buckle|waist|hip|back|pack|saddle|hull|chassis)\b",
+        re.IGNORECASE,
+    )),
+    ("limbs_and_footwear", re.compile(
+        r"\b(arm|forearm|elbow|sleeve|gauntlet|glove|hand|wrist|leg|thigh|shin|knee|boot|shoe|sole|foot|feet|hoof|hooves|greave|chap|spur|paw|claw|wing|tail)\b",
+        re.IGNORECASE,
+    )),
+    ("held_props_and_attachments", re.compile(
+        r"\b(sword|blade|weapon|shield|gun|revolver|pistol|rifle|lasso|bow|staff|axe|spear|prop|holster|sheath|scabbard|lantern|tool|socket|equip|turret|cannon|grip|pommel|guard|barrel)\b",
+        re.IGNORECASE,
+    )),
+    ("materials_and_surface", re.compile(
+        r"\b(material|pbr|roughness|metallic|texture|albedo|normal|contrast|color|bevel|chamfer|flut|seam|stitch|rivet|ao|cavity|specular|matte|gloss|surface)\b",
+        re.IGNORECASE,
+    )),
+    ("rig_and_grounding", re.compile(
+        r"\b(skin|bone|rig|skeleton|ground|floor|float|clip|gap|symmetr|anim|clip|foot_slide|penetration|weight|joint|pose|upright|facing|z=0)\b",
+        re.IGNORECASE,
+    )),
+]
+
+_RECIPE_TAG_RE = re.compile(r"^\[[^\]]+\]\s*")
+_VARIANT_NAME_RE = re.compile(r"\b(?:llm_r\d+_[A-Za-z0-9_.-]+|grid_[A-Za-z0-9_.-]+)\b")
 
 
-def load(path: Path) -> dict:
+def load(path: Path) -> dict[str, Any]:
     p = Path(path)
     if not p.exists():
         return json.loads(json.dumps(DEFAULT))
@@ -39,93 +101,75 @@ def load(path: Path) -> dict:
         return json.loads(json.dumps(DEFAULT))
     merged = json.loads(json.dumps(DEFAULT))
     for key, value in state.items():
-        if key in ("recipes", "castle") and isinstance(value, dict):
+        if key in ("recipes", "castle", "skeleton_archetypes", "part_craft_rules") and isinstance(value, dict):
             merged[key].update(value)
         else:
             merged[key] = value
+    merged["version"] = 2
     return merged
 
 
-def lessons_text(state: dict, limit: int = 40) -> str:
+def lessons_text(state: dict[str, Any], limit: int = 40) -> str:
     lines = [f"- {l}" for l in (state.get("lessons") or [])[-limit:]]
     return "\n".join(lines)
 
 
-def merge(state: dict, *, recipe: str | None = None, winner: str | None = None,
-          winner_changes: list[str] | None = None, score=None,
-          stage: str | None = None, new_lessons: list[str] | None = None,
-          castle: dict | None = None, bump_run: bool = True) -> dict:
-    """Fold one run's results in, so the next run starts from a better skill."""
-    if bump_run:
-        state["run"] = int(state.get("run", 0)) + 1
-    if stage:
-        state["stage"] = stage
-    if recipe and winner:
-        rec = state.setdefault("recipes", {}).setdefault(recipe,
-                                                        {"winner": "base", "score": None})
-        if score is not None and (rec.get("score") is None or score > rec["score"]):
-            rec["winner"], rec["score"] = winner, score
-        elif winner == "base" and rec.get("score") is None:
-            rec["winner"] = "base"
-    lessons = list(state.get("lessons") or [])
-    for item in new_lessons or []:
-        if item and item not in lessons:
-            lessons.append(item)
-    state["lessons"] = lessons[-MAX_LESSONS:]
-    axes = list(state.get("axes_proven") or [])
-    if winner and winner != "base":
-        axes += [c for c in (winner_changes or []) if c]
-    state["axes_proven"] = list(dict.fromkeys(axes))[-MAX_LESSONS:]
-    if castle is not None:
-        c = state.setdefault("castle", {"attempts": 0, "best_score": 0, "history": []})
-        c["attempts"] = int(c.get("attempts", 0)) + 1
-        c["best_score"] = max(int(c.get("best_score", 0) or 0), int(castle.get("score", 0) or 0))
-        history = list(c.get("history") or [])
-        history.append({"run": state["run"], "target": castle.get("target", "castle"),
-                        "score": castle.get("score", 0),
-                        "parts": castle.get("parts", []),
-                        "lessons": castle.get("lessons", [])})
-        c["history"] = history[-MAX_HISTORY:]
-    return state
+def _norm_rule_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
 
 
-def render_summary(state: dict) -> str:
-    """Human-readable summary saved alongside state.yml on skill/auto."""
-    lines = [
-        "# AgentRig Skill Auto-Notebook",
-        "",
-        f"- **Run:** {state.get('run', 0)}",
-        f"- **Last stage:** {state.get('stage', 'start')}",
-        f"- **Castle attempts:** {state.get('castle', {}).get('attempts', 0)} "
-        f"(best score: {state.get('castle', {}).get('best_score', 0)}/100)",
-        "",
-        "## Proven Recipe Winners",
-    ]
-    for rid, info in sorted((state.get("recipes") or {}).items()):
-        lines.append(f"- `{rid}`: `{info.get('winner')}` (score `{info.get('score')}`)")
-    if not state.get("recipes"):
-        lines.append("- (none yet)")
-    lines += ["", "## Proven Sweep Axes"]
-    for ax in state.get("axes_proven") or []:
-        lines.append(f"- `{ax}`")
-    if not state.get("axes_proven"):
-        lines.append("- (none yet)")
-    lines += ["", "## Accumulated Lessons"]
-    for item in state.get("lessons") or []:
-        lines.append(f"- {item}")
-    if not state.get("lessons"):
-        lines.append("- (none yet)")
-    lines.append("")
-    return "\n".join(lines)
+def _dedupe_rules(items: list[str], cap: int) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in items:
+        s = re.sub(r"\s+", " ", str(raw or "").strip())
+        if len(s) < 8:
+            continue
+        k = _norm_rule_key(s)
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        out.append(s[:220])
+    return out[-cap:]
 
 
-def extract_lessons(result: dict, *, limit: int = 8) -> list[str]:
-    """Distill transferable craft, socket, and defect lessons from an improve report."""
+def _classify_zone(part: str, text: str) -> str:
+    hay = f"{part} {text}"
+    for zone, pat in _ZONE_PATTERNS:
+        if pat.search(hay):
+            return zone
+    return "general_geometry"
+
+
+def _generalize_rule(part: str, text: str) -> str:
+    cleaned = _RECIPE_TAG_RE.sub("", str(text or "").strip())
+    cleaned = _VARIANT_NAME_RE.sub("candidate", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ;.-")
+    if not cleaned:
+        return ""
+    part_clean = str(part or "").strip()
+    if part_clean and part_clean.lower() not in ("asset", "mesh", "base", "general"):
+        if part_clean.lower() not in cleaned.lower():
+            return f"({part_clean}-type part) {cleaned}"[:220]
+    return cleaned[:220]
+
+
+def _rig_family_for(result: dict[str, Any]) -> str:
+    explicit = str(result.get("rig_family") or "").strip().lower()
+    if explicit:
+        return explicit
+    rid = str(result.get("recipe") or "").strip().lower()
+    if "/" in rid:
+        return rid.split("/", 1)[0]
+    return rid or "generic"
+
+
+def extract_lessons(result: dict[str, Any], *, limit: int = 8) -> list[str]:
+    """Distill transferable craft, socket, part-climbing, and defect lessons from an improve report."""
     rid = str(result.get("recipe") or "recipe")
     variants = list(result.get("variants") or [])
     by_name = {v.get("name"): v for v in variants if v.get("name")}
     out: list[str] = []
-
     winner = str(result.get("winner") or "base")
     if result.get("promoted") and winner != "base" and winner in by_name:
         wrec = by_name[winner]
@@ -133,6 +177,22 @@ def extract_lessons(result: dict, *, limit: int = 8) -> list[str]:
         qual = wrec.get("quality_score")
         q_s = f" (quality {qual})" if qual is not None else ""
         out.append(f"[{rid}] promoted {winner}{q_s}: {changes}"[:220])
+
+    # Distill part-by-part hill-climbing milestones & recurring missing items
+    ledger = result.get("part_ledger")
+    if isinstance(ledger, dict):
+        locked_parts = [p for p, rec in ledger.items() if isinstance(rec, dict) and rec.get("locked")]
+        if locked_parts:
+            out.append(f"[{rid} parts] locked >=98/100: {', '.join(sorted(locked_parts)[:5])}"[:220])
+        for pname, rec in sorted(
+            ledger.items(),
+            key=lambda kv: float((kv[1] or {}).get("score") if isinstance(kv[1], dict) and kv[1].get("score") is not None else 100.0),
+        )[:3]:
+            if not isinstance(rec, dict) or rec.get("locked"):
+                continue
+            missing = str(rec.get("missing") or "").strip()
+            if missing and missing.lower() not in ("none", "n/a", "nothing"):
+                out.append(f"[{rid} {pname}] missing for 100/100: {missing}"[:220])
 
     base_v = by_name.get("base") or (variants[0] if variants else None)
     if base_v:
@@ -149,12 +209,408 @@ def extract_lessons(result: dict, *, limit: int = 8) -> list[str]:
             hint = str(d.get("fix_hint") or "").strip()
             hint_s = f" -> {hint}" if hint else ""
             out.append(f"[{rid} {part}] {issue}{hint_s}"[:220])
-
     return list(dict.fromkeys(out))[:limit]
 
 
-def save(path: Path, state: dict) -> None:
+def extract_structured_knowledge(result: dict[str, Any]) -> dict[str, Any]:
+    """Distill skeleton-family archetype metadata and theme-agnostic part craft rules."""
+    rid = str(result.get("recipe") or "recipe")
+    rig_family = _rig_family_for(result)
+    variants = list(result.get("variants") or [])
+    by_name = {v.get("name"): v for v in variants if v.get("name")}
+    winner = str(result.get("winner") or "base")
+    active = by_name.get(winner) or by_name.get("base") or (variants[0] if variants else {})
+    struct = (active or {}).get("structural") or {}
+    glb = struct.get("glb") if isinstance(struct.get("glb"), dict) else {}
+
+    score_num = active.get("score")
+    total_num = active.get("total")
+    score_str = f"{score_num}/{total_num}" if (score_num is not None and total_num) else None
+    quality = active.get("quality_score")
+    ledger = result.get("part_ledger") if isinstance(result.get("part_ledger"), dict) else {}
+    locked_count = sum(1 for rec in ledger.values() if isinstance(rec, dict) and rec.get("locked"))
+
+    skeleton_rules: list[str] = []
+    if struct.get("rig_mode"):
+        clips = struct.get("clips_count") or struct.get("animations")
+        clips_s = f" with {clips} clips" if clips else ""
+        skeleton_rules.append(
+            f"Verified `{struct['rig_mode']}` rig pipeline{clips_s}; keep skeleton/sockets intact and swap only modular outer parts for new characters."
+        )
+    for sw in (glb.get("socket_warnings") or [])[:2]:
+        skeleton_rules.append(f"Socket invariant: {str(sw).strip()}")
+
+    part_rules: dict[str, list[str]] = {}
+
+    def _add_zone_rule(part: str, text: str) -> None:
+        rule = _generalize_rule(part, text)
+        if not rule:
+            return
+        zone = _classify_zone(part, rule)
+        part_rules.setdefault(zone, []).append(rule)
+
+    # 1. Part-by-part ledger gaps (`missing`) -> proactive rules for future assets
+    for pname, rec in ledger.items():
+        if not isinstance(rec, dict):
+            continue
+        missing = str(rec.get("missing") or "").strip()
+        if missing and missing.lower() not in ("none", "n/a", "nothing"):
+            _add_zone_rule(pname, f"Proactively include: {missing}")
+
+    # 2. Visual defects + fix hints
+    for vrec in (by_name.get("base"), active):
+        if not isinstance(vrec, dict):
+            continue
+        for d in (vrec.get("visual_defects") or []):
+            if not isinstance(d, dict):
+                continue
+            part = str(d.get("part") or "asset").strip()
+            issue = str(d.get("issue") or "").strip()
+            hint = str(d.get("fix_hint") or "").strip()
+            if hint:
+                _add_zone_rule(part, f"Avoid {issue} — {hint}" if issue else hint)
+            elif issue:
+                _add_zone_rule(part, f"Prevent defect: {issue}")
+
+    # 3. Deterministic Rust kit_critic findings
+    for f in (struct.get("kit_critic_findings") or []):
+        if not isinstance(f, dict):
+            continue
+        part = str(f.get("part") or "rig").strip()
+        issue = str(f.get("issue") or "").strip()
+        hint = str(f.get("fix_hint") or "").strip()
+        if hint:
+            _add_zone_rule(part, f"{issue} -> {hint}" if issue else hint)
+        elif issue:
+            _add_zone_rule(part, issue)
+
+    return {
+        "rig_family": rig_family,
+        "archetype": {
+            "recipe": rid,
+            "rig_mode": struct.get("rig_mode"),
+            "clips_count": struct.get("clips_count") or struct.get("animations"),
+            "best_score": score_str,
+            "best_quality": float(quality) if quality is not None else None,
+            "locked_parts": locked_count,
+            "total_parts": len(ledger),
+            "skeleton_rules": _dedupe_rules(skeleton_rules, MAX_SKELETON_RULES),
+        },
+        "part_craft_rules": {z: _dedupe_rules(rs, MAX_RULES_PER_ZONE) for z, rs in part_rules.items()},
+    }
+
+
+def merge(
+    state: dict[str, Any],
+    *,
+    recipe: str | None = None,
+    winner: str | None = None,
+    winner_changes: list[str] | None = None,
+    score=None,
+    stage: str | None = None,
+    new_lessons: list[str] | None = None,
+    castle: dict[str, Any] | None = None,
+    knowledge: dict[str, Any] | None = None,
+    bump_run: bool = True,
+) -> dict[str, Any]:
+    """Fold one run's results and cross-asset knowledge in so the skill evolves."""
+    if bump_run:
+        state["run"] = int(state.get("run", 0)) + 1
+    if stage:
+        state["stage"] = stage
+    if recipe and winner:
+        rec = state.setdefault("recipes", {}).setdefault(recipe, {"winner": "base", "score": None})
+        if score is not None and (rec.get("score") is None or score > rec["score"]):
+            rec["winner"], rec["score"] = winner, score
+        elif winner == "base" and rec.get("score") is None:
+            rec["winner"] = "base"
+
+    lessons = list(state.get("lessons") or [])
+    for item in new_lessons or []:
+        if item and item not in lessons:
+            lessons.append(item)
+    state["lessons"] = lessons[-MAX_LESSONS:]
+
+    axes = list(state.get("axes_proven") or [])
+    if winner and winner != "base":
+        axes += [c for c in (winner_changes or []) if c]
+    state["axes_proven"] = list(dict.fromkeys(axes))[-MAX_LESSONS:]
+
+    if isinstance(knowledge, dict):
+        rig_fam = str(knowledge.get("rig_family") or "").strip().lower()
+        arch_in = knowledge.get("archetype")
+        if rig_fam and isinstance(arch_in, dict):
+            arches = state.setdefault("skeleton_archetypes", {})
+            cur = arches.setdefault(rig_fam, {
+                "rig_mode": None,
+                "clips_count": None,
+                "best_score": None,
+                "best_quality": None,
+                "verified_recipes": [],
+                "locked_parts": 0,
+                "total_parts": 0,
+                "skeleton_rules": [],
+            })
+            if arch_in.get("rig_mode"):
+                cur["rig_mode"] = arch_in["rig_mode"]
+            if arch_in.get("clips_count"):
+                cur["clips_count"] = max(int(cur.get("clips_count") or 0), int(arch_in["clips_count"]))
+            if arch_in.get("best_score"):
+                cur["best_score"] = arch_in["best_score"]
+            if arch_in.get("best_quality") is not None:
+                prev_q = cur.get("best_quality")
+                if prev_q is None or float(arch_in["best_quality"]) >= float(prev_q):
+                    cur["best_quality"] = round(float(arch_in["best_quality"]), 2)
+            if arch_in.get("recipe"):
+                v_recs = list(cur.get("verified_recipes") or [])
+                if arch_in["recipe"] not in v_recs:
+                    v_recs.append(arch_in["recipe"])
+                cur["verified_recipes"] = sorted(v_recs)
+            if int(arch_in.get("locked_parts") or 0) >= int(cur.get("locked_parts") or 0):
+                cur["locked_parts"] = int(arch_in.get("locked_parts") or 0)
+                cur["total_parts"] = max(int(cur.get("total_parts") or 0), int(arch_in.get("total_parts") or 0))
+            cur["skeleton_rules"] = _dedupe_rules(
+                list(cur.get("skeleton_rules") or []) + list(arch_in.get("skeleton_rules") or []),
+                MAX_SKELETON_RULES,
+            )
+
+        p_in = knowledge.get("part_craft_rules")
+        if isinstance(p_in, dict):
+            p_cur = state.setdefault("part_craft_rules", {})
+            for zone, rules in p_in.items():
+                if not isinstance(rules, list):
+                    continue
+                p_cur[zone] = _dedupe_rules(list(p_cur.get(zone) or []) + rules, MAX_RULES_PER_ZONE)
+
+    if castle is not None:
+        c = state.setdefault("castle", {"attempts": 0, "best_score": 0, "history": []})
+        c["attempts"] = int(c.get("attempts", 0)) + 1
+        c["best_score"] = max(int(c.get("best_score", 0) or 0), int(castle.get("score", 0) or 0))
+        history = list(c.get("history") or [])
+        history.append({
+            "run": state["run"],
+            "target": castle.get("target", "castle"),
+            "score": castle.get("score", 0),
+            "parts": castle.get("parts", []),
+            "lessons": castle.get("lessons", []),
+        })
+        c["history"] = history[-MAX_HISTORY:]
+    return state
+
+
+def render_evolved_skill_section(state: dict[str, Any]) -> str:
+    """Render compact, theme-agnostic evolved knowledge injected into SKILL.md."""
+    run_no = int(state.get("run") or 0)
+    arches = state.get("skeleton_archetypes") or {}
+    part_rules = state.get("part_craft_rules") or {}
+    lessons = list(state.get("lessons") or [])
+
+    lines = [
+        "## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)",
+        "",
+        f"> Auto-distilled across **{run_no}** self-improvement run(s). When building **any new concept** "
+        "(e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching "
+        "**Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.",
+        "",
+        "### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)",
+        "",
+        "| Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    if arches:
+        for fam in sorted(arches.keys()):
+            a = arches[fam] or {}
+            mode = a.get("rig_mode") or "skinned/rigid"
+            clips = a.get("clips_count") or "—"
+            qual = f"{a['best_quality']:.1f}/100" if a.get("best_quality") is not None else (a.get("best_score") or "—")
+            lp = f"{a.get('locked_parts', 0)}/{a.get('total_parts', 0)}" if a.get("total_parts") else "—"
+            recs = ", ".join(f"`{r}`" for r in (a.get("verified_recipes") or [])[:3]) or "—"
+            inv = "; ".join((a.get("skeleton_rules") or [])[:2]) or "Z=0 grounded, +X forward, positive +Z limb sockets"
+            lines.append(f"| `{fam}` | {mode} | {clips} | {qual} | {lp} | {recs} | {inv} |")
+    else:
+        lines.append("| `biped` | skinned (`cor`) | 5 | baseline | — | `biped/v4`, `biped/v2` | Z=0 grounded, +X forward, positive +Z limb sockets (`at.z > 0`), 5 locomotion/idle clips |")
+        lines.append("| `quadruped` | rigid / articulated | 4 | baseline | — | `quadruped/v2` | Exact quadruped link names (`pelvis`, `spine`, `chest`, `neck`, `head`, `thigh_FL..shin_BR`), grounded hooves |")
+
+    lines += ["", "### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)"]
+    has_rules = False
+    for zone in ZONE_LABELS:
+        zrules = [r for r in (part_rules.get(zone) or []) if r]
+        if not zrules:
+            continue
+        has_rules = True
+        lines.append(f"- **{ZONE_LABELS[zone]}:**")
+        for r in zrules[-5:]:
+            lines.append(f"  - {r}")
+    if not has_rules:
+        lines += [
+            "- **Head, Headwear & Crown:** Seat helmets/hats/hoods cleanly over cranium with an inner rim or brim; zero skull clipping.",
+            "- **Torso, Outerwear & Layering:** Give coats, vests, cuirasses, capes, and belts real shell thickness and a clear waist break.",
+            "- **Limbs, Joints & Footwear:** Taper limbs organically around joints, keep flat grounded soles at `Z = 0`, and add crisp cuff/boot collars.",
+            "- **Held Props, Sockets & Attachments:** Mount handheld gear at positive `+Z_local` limb tail sockets with distinct grip/guard/barrel silhouettes.",
+            "- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.",
+        ]
+
+    if lessons:
+        lines += ["", "### Latest Distilled Field Lessons"]
+        for item in lessons[-10:]:
+            lines.append(f"- {item}")
+
+    return "\n".join(lines).strip()
+
+
+def extract_evolved_section(skill_doc_text: str) -> str:
+    """Extract the auto-evolved block from SKILL.md so prompts never truncate it away."""
+    if EVOLVED_START in skill_doc_text and EVOLVED_END in skill_doc_text:
+        inner = skill_doc_text.split(EVOLVED_START, 1)[1].split(EVOLVED_END, 1)[0]
+        return inner.strip()
+    return ""
+
+
+def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "") -> str:
+    """Compact cross-asset prompt block for rewrite.py / castle.py filtered by skeleton family."""
+    chunks: list[str] = []
+    arches = state.get("skeleton_archetypes") or {}
+    fam = (rig_family or "").strip().lower()
+    if fam and fam in arches:
+        a = arches[fam]
+        rules = "; ".join((a.get("skeleton_rules") or [])[:3])
+        chunks.append(
+            f"Proven `{fam}` skeleton archetype (best quality={a.get('best_quality')}, "
+            f"recipes={', '.join(a.get('verified_recipes') or [])}): {rules}"
+        )
+    part_rules = state.get("part_craft_rules") or {}
+    rule_lines: list[str] = []
+    for zone, label in ZONE_LABELS.items():
+        zrules = (part_rules.get(zone) or [])[-2:]
+        for r in zrules:
+            rule_lines.append(f"- [{label}] {r}")
+    if rule_lines:
+        chunks.append("Cross-asset part-craft checkpoints (apply to equivalent parts on this asset):\n"
+                      + "\n".join(rule_lines[:10]))
+    return "\n\n".join(chunks)
+
+
+def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
+    """Update the auto-evolved block in `docs/agentrig/SKILL.md` and mirror to `.claude/skills/agentrig/SKILL.md`."""
+    doc_path = repo_root / SKILL_DOC_REL
+    if not doc_path.exists():
+        return False
+    original = doc_path.read_text(encoding="utf-8")
+    block = f"{EVOLVED_START}\n{render_evolved_skill_section(state)}\n{EVOLVED_END}"
+    if EVOLVED_START in original and EVOLVED_END in original:
+        updated = re.sub(
+            re.escape(EVOLVED_START) + r".*?" + re.escape(EVOLVED_END),
+            lambda _m: block,
+            original,
+            flags=re.S,
+        )
+    else:
+        updated = original.rstrip() + "\n\n---\n\n" + block + "\n"
+
+    changed = False
+    if updated != original:
+        doc_path.write_text(updated, encoding="utf-8")
+        changed = True
+
+    # Mirror to Claude Code's native `.claude/skills/agentrig/SKILL.md` discovery path
+    claude_path = repo_root / CLAUDE_SKILL_REL
+    claude_text = updated.replace("(../../verify/", "(../../../verify/").replace("](NIM_GUIDE.md)", "](../../../docs/agentrig/NIM_GUIDE.md)")
+    if not claude_path.exists() or claude_path.read_text(encoding="utf-8") != claude_text:
+        claude_path.parent.mkdir(parents=True, exist_ok=True)
+        claude_path.write_text(claude_text, encoding="utf-8")
+        changed = True
+    return changed
+
+
+def render_summary(state: dict[str, Any]) -> str:
+    """Human-readable summary saved alongside state.yml on skill/auto and main."""
+    lines = [
+        "# AgentRig Skill Auto-Notebook",
+        "",
+        f"- **Run:** {state.get('run', 0)}",
+        f"- **Last stage:** {state.get('stage', 'start')}",
+        f"- **Benchmark attempts:** {state.get('castle', {}).get('attempts', 0)} "
+        f"(best score: {state.get('castle', {}).get('best_score', 0)}/100)",
+        "",
+        "## Proven Recipe Winners",
+    ]
+    for rid, info in sorted((state.get("recipes") or {}).items()):
+        lines.append(f"- `{rid}`: `{info.get('winner')}` (score `{info.get('score')}`)")
+    if not state.get("recipes"):
+        lines.append("- (none yet)")
+    lines += ["", "## Proven Sweep Axes"]
+    for ax in state.get("axes_proven") or []:
+        lines.append(f"- `{ax}`")
+    if not state.get("axes_proven"):
+        lines.append("- (none yet)")
+    lines += ["", render_evolved_skill_section(state), ""]
+    return "\n".join(lines)
+
+
+def save(path: Path, state: dict[str, Any]) -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(yaml.safe_dump(state, sort_keys=True, allow_unicode=True), encoding="utf-8")
     (p.parent / "README.md").write_text(render_summary(state), encoding="utf-8")
+
+
+def evolve_from_improve_dir(
+    improve_dir: Path,
+    state_path: Path,
+    *,
+    repo_root: Path = ROOT,
+    sync_doc: bool = True,
+) -> dict[str, Any]:
+    """Fold all `improve_dir/*/report.json` reports into `skills/state.yml` and evolve SKILL.md."""
+    state = load(state_path)
+    reports = sorted(improve_dir.glob("*/report.json")) if improve_dir.is_dir() else []
+    merged_count = 0
+    for rep_path in reports:
+        if rep_path.parent.name.startswith("benchmark_"):
+            continue
+        try:
+            res = json.loads(rep_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        rid = str(res.get("recipe") or "").strip()
+        if not rid:
+            continue
+        winner = str(res.get("winner") or "base")
+        wrec = next((v for v in (res.get("variants") or []) if v.get("name") == winner), {})
+        lessons = extract_lessons(res)
+        knowledge = extract_structured_knowledge(res)
+        state = merge(
+            state,
+            recipe=rid,
+            winner=winner,
+            winner_changes=list(wrec.get("changes") or []),
+            score=wrec.get("score"),
+            new_lessons=lessons,
+            knowledge=knowledge,
+            bump_run=False,
+        )
+        merged_count += 1
+    if merged_count > 0:
+        state["run"] = int(state.get("run", 0)) + 1
+        state["stage"] = "promote"
+        save(state_path, state)
+    doc_changed = sync_skill_doc(state, repo_root=repo_root) if (sync_doc and (merged_count > 0 or not (repo_root / CLAUDE_SKILL_REL).exists())) else False
+    return {"reports_merged": merged_count, "doc_changed": doc_changed, "run": state.get("run", 0)}
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description="Evolve AgentRig's cross-asset skill from improve reports.")
+    ap.add_argument("--evolve-from", type=Path, required=True, help="directory containing <recipe>/report.json")
+    ap.add_argument("--state", type=Path, default=ROOT / "skills" / "state.yml")
+    ap.add_argument("--repo-root", type=Path, default=ROOT)
+    ap.add_argument("--sync-skill-doc", action="store_true")
+    args = ap.parse_args(argv)
+    summary = evolve_from_improve_dir(
+        args.evolve_from, args.state, repo_root=args.repo_root, sync_doc=args.sync_skill_doc,
+    )
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

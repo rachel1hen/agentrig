@@ -56,6 +56,11 @@ commit() {
   git checkout --quiet -B "$BRANCH" >/dev/null 2>&1 || true
   mkdir -p skills
   git add -A skills/ >/dev/null
+  for sf in docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md; do
+    if [ -f "$sf" ]; then
+      git add "$sf" >/dev/null
+    fi
+  done
   if git diff --cached --quiet; then
     echo "no skill changes to commit"
     return 0

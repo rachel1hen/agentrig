@@ -2000,6 +2000,92 @@ equip("antenna_mast", bone="head", height=2.5)
     print("PASS generic part-by-part hill-climbing and automatic part locking")
 
 
+
+def test_cross_asset_skill_evolution_and_claude_sync(tmp: Path) -> None:
+    import castle
+    import rewrite as rw
+    import skill_state
+
+    # 1. Set up an isolated repo copy with docs/agentrig/SKILL.md
+    fake_repo = tmp / "evo_repo"
+    doc_dst = fake_repo / "docs" / "agentrig" / "SKILL.md"
+    doc_dst.parent.mkdir(parents=True, exist_ok=True)
+    doc_dst.write_text((ROOT / "docs" / "agentrig" / "SKILL.md").read_text(encoding="utf-8"), encoding="utf-8")
+
+    # 2. Simulate an improve-loop report from a knight (biped/v4) with part_ledger + defects
+    imp_dir = tmp / "evo_improve_out"
+    kdir = imp_dir / "biped_v4"
+    kdir.mkdir(parents=True, exist_ok=True)
+    (kdir / "report.json").write_text(json.dumps({
+        "recipe": "biped/v4",
+        "winner": "llm_r1_qwen_0",
+        "promoted": True,
+        "part_ledger": {
+            "helmet": {"score": 99.0, "locked": True, "missing": "none", "major_defects": 0},
+            "sword": {"score": 94.0, "locked": False, "missing": "add crisp fuller groove and wrapped handle grip", "major_defects": 0},
+            "cape": {"score": 92.0, "locked": False, "missing": "add collar clasp and layered outer hem thickness", "major_defects": 0},
+        },
+        "variants": [
+            {
+                "name": "base",
+                "score": 7,
+                "total": 7,
+                "quality_score": 93.0,
+                "visual_defects": [
+                    {"part": "boot_L", "severity": "minor", "issue": "sole hovers slightly", "fix_hint": "seat flat sole at Z=0"},
+                ],
+                "structural": {"rig_mode": "skinned", "clips_count": 5},
+            },
+            {
+                "name": "llm_r1_qwen_0",
+                "score": 7,
+                "total": 7,
+                "quality_score": 96.5,
+                "changes": ["sculpted layered cape hem", "added handle grip wrap"],
+                "visual_defects": [],
+                "structural": {"rig_mode": "skinned", "clips_count": 5},
+            },
+        ],
+    }), encoding="utf-8")
+
+    state_path = fake_repo / "skills" / "state.yml"
+    summary = skill_state.evolve_from_improve_dir(imp_dir, state_path, repo_root=fake_repo, sync_doc=True)
+    assert summary["reports_merged"] == 1 and summary["doc_changed"] is True, summary
+
+    # 3. Verify structured skeleton archetype + cross-asset part craft rules
+    st = skill_state.load(state_path)
+    assert "biped" in st["skeleton_archetypes"], st
+    biped_arch = st["skeleton_archetypes"]["biped"]
+    assert biped_arch["rig_mode"] == "skinned" and biped_arch["clips_count"] == 5
+    assert biped_arch["locked_parts"] == 1 and "biped/v4" in biped_arch["verified_recipes"]
+
+    rules = st["part_craft_rules"]
+    assert "held_props_and_attachments" in rules and any("wrapped handle grip" in r for r in rules["held_props_and_attachments"]), rules
+    assert "torso_and_outerwear" in rules and any("collar clasp" in r for r in rules["torso_and_outerwear"]), rules
+    assert "limbs_and_footwear" in rules and any("Z=0" in r for r in rules["limbs_and_footwear"]), rules
+
+    # 4. Verify BOTH docs/agentrig/SKILL.md and .claude/skills/agentrig/SKILL.md evolved in lockstep
+    claude_doc = fake_repo / ".claude" / "skills" / "agentrig" / "SKILL.md"
+    assert claude_doc.exists()
+    doc_txt = doc_dst.read_text(encoding="utf-8")
+    claude_txt = claude_doc.read_text(encoding="utf-8")
+    for text in (doc_txt, claude_txt):
+        assert skill_state.EVOLVED_START in text and skill_state.EVOLVED_END in text
+        assert "Designer-Grade Claude Code Playbook" in text
+        assert "wrapped handle grip" in text and "collar clasp" in text
+        assert "`biped`" in text
+
+    # 5. Verify a brand-new cowboy (same `biped` skeleton family) automatically inherits the knowledge!
+    cowboy_ctx = rw.skill_craft_context(skill_doc=doc_dst, skill_state=state_path, rig_family="biped")
+    assert "Proven `biped` skeleton archetype" in cowboy_ctx, cowboy_ctx
+    assert "wrapped handle grip" in cowboy_ctx and "collar clasp" in cowboy_ctx
+
+    # 6. Verify castle.skill_pack preserves the evolved block from SKILL.md without truncating it away
+    spack = castle.skill_pack("")
+    assert "evolved cross-asset archetypes" in spack, spack[:400]
+    print("PASS cross-asset skill evolution, skeleton transfer, and Claude Code SKILL.md sync")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -2061,6 +2147,8 @@ def main() -> int:
              test_hillclimb_scoring_healthy_rotation_and_matrix_discovery, (tmp,)),
             ("generic part-by-part hill-climbing and automatic part locking",
              test_generic_part_by_part_hillclimb_and_locking, (tmp,)),
+            ("cross-asset skill evolution and Claude Code SKILL.md sync",
+             test_cross_asset_skill_evolution_and_claude_sync, (tmp,)),
         ]:
             try:
                 fn(*args)

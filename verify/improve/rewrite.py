@@ -57,9 +57,10 @@ MICRO_CRAFT_CARD = """Compact craft & syntax card (1B-1T safe):
 
 
 def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None = None,
-                        extra_lessons: str = "") -> str:
-    """Compact generic craft rules (SKILL.md) + accumulated lessons (skills/state.yml)."""
+                        extra_lessons: str = "", rig_family: str = "") -> str:
+    """Compact generic craft rules (SKILL.md) + evolved cross-asset archetypes/part rules (skills/state.yml)."""
     import yaml
+    import skill_state as sk
 
     chunks: list[str] = [MICRO_CRAFT_CARD]
     sdoc = skill_doc or SKILL_DOC
@@ -72,6 +73,9 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
             if end_marker in section:
                 section = section.split(end_marker, 1)[0]
             chunks.append("3D craft & modeling contract (from SKILL.md):\n" + section.strip()[:2400])
+        evolved = sk.extract_evolved_section(txt)
+        if evolved:
+            chunks.append("Evolved cross-asset field knowledge (from SKILL.md):\n" + evolved[:2000])
 
     state_file = skill_state
     if state_file is None and os.environ.get("AGENTRIG_SKILL_STATE"):
@@ -81,12 +85,18 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
         if default_state.exists():
             state_file = default_state
     lessons: list[str] = []
+    st: dict = {}
     if state_file is not None and state_file.exists():
         try:
             st = yaml.safe_load(state_file.read_text(encoding="utf-8")) or {}
             lessons = [str(l) for l in (st.get("lessons") or [])[-12:] if l]
         except Exception:  # noqa: BLE001
+            st = {}
             lessons = []
+    if st:
+        structured = sk.format_prompt_knowledge(st, rig_family=rig_family)
+        if structured:
+            chunks.append(structured)
     if extra_lessons:
         for ln in extra_lessons.splitlines():
             s = ln.lstrip("- ").strip()
@@ -239,7 +249,7 @@ def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
     if repair_error:
         parts += ["", "Your previous reply was rejected by the engine with this error. "
                       "Fix exactly that and re-emit the whole script:", repair_error]
-    craft = skill_craft_context(extra_lessons=skill_lessons)
+    craft = skill_craft_context(extra_lessons=skill_lessons, rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]))
     if craft:
         parts += ["", craft]
     parts += ["", "Engine constraints that hold for this repo (each cost a failed run):",
@@ -333,7 +343,7 @@ def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
         parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
     if repair_error:
         parts += ["", "Previous mesh.py failed with this error — fix it cleanly:", repair_error]
-    craft = skill_craft_context(extra_lessons=skill_lessons)
+    craft = skill_craft_context(extra_lessons=skill_lessons, rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]))
     if craft:
         parts += ["", craft]
     parts += ["", "Engine & meshkit spatial constraints:", registry_constraints()]
@@ -452,7 +462,7 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
         parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
     if repair_error:
         parts += ["", "Previous blueprint failed with this error — fix it cleanly:", repair_error]
-    craft = skill_craft_context(extra_lessons=skill_lessons)
+    craft = skill_craft_context(extra_lessons=skill_lessons, rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]))
     if craft:
         parts += ["", craft]
     return "\n".join(parts)

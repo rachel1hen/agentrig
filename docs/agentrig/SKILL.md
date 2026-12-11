@@ -42,6 +42,26 @@ production 3D game assets:
 
 ---
 
+## Designer-Grade Claude Code Playbook (Exceeding Any Complex Brief)
+
+When a designer or developer invokes this skill in **Claude Code** for **any** complex 3D concept (a cowboy, cyberpunk samurai, sci-fi mech, dragon, steampunk vehicle, gothic cathedral, or hero prop), follow this 4-step workflow to deliver beyond expectations on pass #1:
+
+1. **Separate the Skeleton Layer from the Outer Shell (Reuse Proven Archetypes):**
+   - Check the **Proven Skeleton & Rig Archetypes** table in the auto-evolved section below first.
+   - If the requested asset shares a skeleton family with a proven archetype (e.g., a **cowboy**, **samurai**, or **astronaut** shares the `biped` skeleton; a **wolf**, **lion**, or **mech-hound** shares `quadruped`), **reuse the verified skeleton hierarchy, ground-Z heights, positive `+Z_local` limb sockets, and animation clip contract**, and author **only the new modular outer mesh, outfit, and props**.
+2. **Design Modular, Independently Lockable Parts:**
+   - Give every silhouette feature its own unique named part (`hat_brim`, `duster_coat`, `belt_holster`, `revolver_R`, `spur_boot_L`, etc.) in `blueprint.yml` (`agentrig-kit`) or `mesh.py` (`verify/meshkit`).
+   - Naming every part cleanly enables automatic PBR grafting, geometric critic diagnostics, and part-by-part hill-climbing (`verify/improve/part_climb.py`).
+3. **Exceed the Brief Automatically (Zero Flat Primitives):**
+   - Always build **all 3 silhouette detail layers** (Primary massing -> Secondary layered gear/trim/seams -> Tertiary rivets/buckles/hatbands/fluting/chamfers/bevels).
+   - Pair at least **3 contrasting PBR material classes** (e.g., matte cloth/leather + brushed/forged metal hardware + warm wood/gold/emissive accents) so roughness and specular highlights read unmistakably in 3D studio lighting.
+   - Always deliver **lively multi-clip animation** (`idle`, `walk`, `run`/action) plus **bone-free 8-view studio turnaround renders** (`beauty.contact.png`, `three_quarter.png`, `opposite_three_quarter.png`, `pose_action.png`).
+4. **Run the Part-by-Part Self-Critique & Locking Loop Before Hand-Off:**
+   - Run `python3 verify/run_pipeline.py --manifest recipes/<kind>/v1/manifest.yml --outdir out/<kind> --no-judge` and `agentrig-kit critic --in out/<kind>/<kind>.glb --json`.
+   - Inspect the rendered PNGs (`beauty.contact.png`, `three_quarter.png`, `opposite_three_quarter.png`), check every part against the **Cross-Asset Part-Craft Mastery Checklist** below, mentally score each part `0-100`, **lock any part already at 98-100/100** (do not disturb its geometry), and refine the lowest-scoring unlocked parts until zero major defects remain and every part reads like a paid production asset.
+
+---
+
 ## Universal Quick-Start Contract (1B / 8B / 1T Safe)
 
 Every BoneDry `.bd` script MUST obey these **8 hard syntax & spatial laws**:
@@ -192,3 +212,25 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 - `walk_cycle` / `run_cycle` require `skeleton() + bone(..., tag=) + bind_skin(mesh=...)`; `quadruped_gait` looks up exact link names (`pelvis`, `spine`, `chest`, `neck`, `head`, `thigh_FL..shin_BR`).
 - Single-clip rigs must **omit `state_machine()`**.
 - **Unity import** requires an activated seat (batchmode exits `198`); Blender 4/5, Godot 4.4, and three.js are the automated import oracles.
+
+---
+
+<!-- AGENTRIG_SKILL_EVOLVED:START -->
+## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
+
+> Auto-distilled across **0** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+
+### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
+
+| Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
+|---|---|---|---|---|---|---|
+| `biped` | skinned (`cor`) | 5 | baseline | — | `biped/v4`, `biped/v2` | Z=0 grounded, +X forward, positive +Z limb sockets (`at.z > 0`), 5 locomotion/idle clips |
+| `quadruped` | rigid / articulated | 4 | baseline | — | `quadruped/v2` | Exact quadruped link names (`pelvis`, `spine`, `chest`, `neck`, `head`, `thigh_FL..shin_BR`), grounded hooves |
+
+### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
+- **Head, Headwear & Crown:** Seat helmets/hats/hoods cleanly over cranium with an inner rim or brim; zero skull clipping.
+- **Torso, Outerwear & Layering:** Give coats, vests, cuirasses, capes, and belts real shell thickness and a clear waist break.
+- **Limbs, Joints & Footwear:** Taper limbs organically around joints, keep flat grounded soles at `Z = 0`, and add crisp cuff/boot collars.
+- **Held Props, Sockets & Attachments:** Mount handheld gear at positive `+Z_local` limb tail sockets with distinct grip/guard/barrel silhouettes.
+- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.
+<!-- AGENTRIG_SKILL_EVOLVED:END -->

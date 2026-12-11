@@ -240,10 +240,14 @@ def _discover_example_scripts(max_examples: int = 3) -> list[Path]:
 def skill_pack(extra: str = "", *, max_chars: int = 12000) -> str:
     """Compact, 1B-1T-safe skill context: SKILL.md + key constraints + dynamic examples + lessons."""
     parts: list[str] = []
+    import skill_state as sk
     sdoc = ROOT / "docs" / "agentrig" / "SKILL.md"
     if sdoc.exists():
-        parts.append("=== docs/agentrig/SKILL.md ===\n"
-                     + sdoc.read_text(encoding="utf-8", errors="replace")[:4500])
+        stxt = sdoc.read_text(encoding="utf-8", errors="replace")
+        parts.append("=== docs/agentrig/SKILL.md ===\n" + stxt[:4200])
+        evolved = sk.extract_evolved_section(stxt)
+        if evolved:
+            parts.append("=== evolved cross-asset archetypes & part-craft checklist ===\n" + evolved[:2600])
     reg = ROOT / "recipes" / "registry.yml"
     if reg.exists():
         raw = yaml.safe_load(reg.read_text(encoding="utf-8", errors="replace")) or {}

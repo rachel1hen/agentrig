@@ -991,14 +991,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-      - name: Sync promoted recipes & README showcase
+      - name: Sync promoted recipes, README showcase & evolve Claude Code SKILL.md
         shell: bash
         run: |
           set -uo pipefail
           python3 verify/improve/sync_readme_assets.py             --improve-dir improve-out --out pack-assets             --apply-docs-if-promoted             --apply-recipes-if-promoted             --no-render
+          python3 verify/improve/skill_state.py             --evolve-from improve-out             --state skills/state.yml             --sync-skill-doc
           find pack-assets -type f | sort
 
-      - name: Commit promoted recipes & README showcase (if improved)
+      - name: Commit promoted recipes, showcase & evolved SKILL.md (if updated)
         if: >-
           success() &&
           inputs.dry_run != true &&
@@ -1012,16 +1013,16 @@ jobs:
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$PWD"
-          if [ -n "$(git status --porcelain -- recipes/ docs/assets/ README.md)" ]; then
+          if [ -n "$(git status --porcelain -- recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md)" ]; then
             branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add recipes/ docs/assets/ README.md
-            git commit -m "chore(recipes,docs): promote improve-loop winner [skip ci]"
+            git add recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md
+            git commit -m "chore(recipes,skill): promote winner and evolve cross-asset SKILL.md [skip ci]"
             git pull --rebase origin "${branch}"
             git push origin "HEAD:${branch}"
           else
-            echo "no promoted variant beat base; recipes & README left unchanged"
+            echo "no promoted variant or skill updates; repository left unchanged"
           fi
 
       - name: Upload pack assets

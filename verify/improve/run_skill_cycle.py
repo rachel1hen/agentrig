@@ -103,6 +103,8 @@ def main(argv: list[str]) -> int:
                     help="directory containing pre-computed <kind>_<ver>/report.json from improve-loop")
     ap.add_argument("--checkpoint", action="store_true",
                     help="commit skills/ state after packs and benchmark stages via persist_skill.sh")
+    ap.add_argument("--sync-skill-doc", action="store_true",
+                    help="sync evolved cross-asset knowledge into docs/agentrig/SKILL.md and .claude/skills/agentrig/SKILL.md")
     args = ap.parse_args(argv)
 
     for stream in (sys.stdout, sys.stderr):
@@ -155,16 +157,20 @@ def main(argv: list[str]) -> int:
         result = json.loads(report.read_text(encoding="utf-8"))
         score, changes = _winner_score(result, result.get("winner"))
         pack_lessons = skill_state.extract_lessons(result)
+        pack_knowledge = skill_state.extract_structured_knowledge(result)
         state = skill_state.merge(
             state, recipe=rid, winner=result.get("winner"),
             winner_changes=changes, score=score,
-            new_lessons=pack_lessons, bump_run=False)
+            new_lessons=pack_lessons, knowledge=pack_knowledge, bump_run=False)
         print(f"{rid}: winner {result.get('winner')} at {score}")
 
     # Refresh lessons.txt after pack synthesis so castle/scratch authoring sees them too.
     Path(args.lessons).write_text(skill_state.lessons_text(state), encoding="utf-8")
     skill_state.save(state_path, state)
     do_checkpoint = bool(args.checkpoint and not args.dry_run)
+    do_sync_doc = bool((args.sync_skill_doc or do_checkpoint) and not args.dry_run)
+    if do_sync_doc:
+        skill_state.sync_skill_doc(state, repo_root=ROOT)
     _checkpoint(state_path, f"skill: packs run {state['run']}", do_checkpoint)
 
     castle: dict = {"target": args.benchmark_target, "score": 0, "parts": [], "lessons": []}
@@ -189,6 +195,8 @@ def main(argv: list[str]) -> int:
         state, stage="castle", new_lessons=castle.get("lessons") or [],
         castle=castle, bump_run=False)
     skill_state.save(state_path, state)
+    if do_sync_doc:
+        skill_state.sync_skill_doc(state, repo_root=ROOT)
     _checkpoint(state_path, f"skill: {args.benchmark_target} run {state['run']}", do_checkpoint)
 
     print(json.dumps({"run": state["run"], "stage": state["stage"],
