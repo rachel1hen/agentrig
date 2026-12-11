@@ -2365,6 +2365,73 @@ def test_critic_suggestions_feed_round1_rewrites_and_cloud_outage_fallback():
     print("OK critic suggestions -> Round 1+ rewrites & cloud outage fallback")
 
 
+
+
+def test_local_vlm_kv_cache_fast_abort_and_clean_cancel(tmp: Path):
+    """Run #74 fixes: local VLM puts image_url first with cache_prompt, aborts fast on timeout, and CI traps SIGTERM."""
+    import judge_vision as jv
+    import providers as prov
+
+    captured: list[tuple[dict, int]] = []
+    orig_curl = jv._curl_json
+
+    def fake_curl(payload, api_key, timeout=jv.TIMEOUT_S, endpoint=jv.ENDPOINT):
+        captured.append((payload, timeout))
+        return {"choices": [{"message": {"content": "yes"}}]}
+
+    img = tmp / "sample_local.png"
+    img.write_bytes(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00"
+        b"\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    try:
+        jv._curl_json = fake_curl
+        ans = jv.ask_image(
+            img, "Is this a warrior?", "local", model="qwen3-vl", want="yes",
+            endpoint="http://127.0.0.1:8080/v1/chat/completions", extra_body={},
+        )
+        assert ans == "yes"
+        pl, _ = captured[-1]
+        assert pl.get("cache_prompt") is True, pl
+        assert pl["messages"][0]["content"][0]["type"] == "image_url", pl["messages"][0]["content"]
+        assert pl["max_tokens"] <= 32, pl["max_tokens"]
+
+        local_p = prov.Provider(id="local", kind="openai", base_url="http://127.0.0.1:8080/v1", model="qwen3-vl")
+        tm = prov.TextModel(local_p, "qwen3-vl")
+        out = tm.complete([{"role": "user", "content": "hi"}], max_tokens=8192, timeout=90)
+        assert out == "yes"
+        pl_t, to_t = captured[-1]
+        assert to_t >= 240, f"local TextModel timeout too short: {to_t}"
+        assert pl_t["max_tokens"] <= 4096, f"local TextModel max_tokens too large: {pl_t['max_tokens']}"
+        assert pl_t.get("cache_prompt") is True, pl_t
+
+        attempts = {"n": 0}
+        def fake_timeout(payload, api_key, timeout=jv.TIMEOUT_S, endpoint=jv.ENDPOINT):
+            attempts["n"] += 1
+            raise jv.JudgeError("curl exited 28: Operation timed out after 30000 milliseconds")
+        jv._curl_json = fake_timeout
+        imgs = [tmp / f"shot_{i}.png" for i in range(5)]
+        for p in imgs:
+            p.write_bytes(img.read_bytes())
+        rep = jv.judge_manifest(
+            {"judge_questions": [{"id": "q1", "q": "Visible?", "want": "yes"}]},
+            imgs, "local", model="qwen3-vl",
+            endpoint="http://127.0.0.1:8080/v1/chat/completions", extra_body={}, timeout=30,
+        )
+        assert rep["status"] == "FAIL"
+        assert attempts["n"] == 1, f"should abort after 1 timeout, tried {attempts['n']} images"
+    finally:
+        jv._curl_json = orig_curl
+
+    sl_txt = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
+    assert "</dev/null" in sl_txt and "server.pid" in sl_txt and "nohup" not in sl_txt
+    wf_txt = (ROOT / ".github/workflows/agentrig.yml").read_text(encoding="utf-8")
+    assert "timeout-minutes: 45" in wf_txt and "trap cleanup_loop INT TERM" in wf_txt
+    assert "Stop local llama-server" in wf_txt
+    print("OK local VLM KV-cache, fast timeout abort, and clean workflow cancellation")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -2436,6 +2503,8 @@ def main() -> int:
              test_fallback_uv_synthesis_for_engine_props_and_ci_vision_pool, (tmp,)),
             ("Critic suggestions feed Round 1+ rewrites & cloud outage fallback",
              test_critic_suggestions_feed_round1_rewrites_and_cloud_outage_fallback, ()),
+            ("Local VLM KV-cache, fast timeout abort, and clean workflow cancel",
+             test_local_vlm_kv_cache_fast_abort_and_clean_cancel, (tmp,)),
         ]:
             try:
                 fn(*args)

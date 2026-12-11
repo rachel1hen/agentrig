@@ -138,12 +138,76 @@ def load_api_key() -> str:
     raise JudgeError("NVIDIA_API_KEY not found in environment or local .env")
 
 
+_RESIZED_CACHE: dict[tuple[str, int, int, int], bytes] = {}
+_RESIZED_LOCK = threading.Lock()
+LOCAL_VLM_MAX_DIM = 768
+
+
+def _png_dimensions(raw: bytes) -> tuple[int, int] | None:
+    if len(raw) >= 24 and raw[:8] == b"\x89PNG\r\n\x1a\n" and raw[12:16] == b"IHDR":
+        import struct
+        return struct.unpack(">II", raw[16:24])
+    return None
+
+
+def _image_bytes_for_endpoint(image_path: Path, endpoint: str, max_dim: int = LOCAL_VLM_MAX_DIM) -> bytes:
+    """Return PNG bytes for `endpoint`; downscale large renders for local CPU VLMs.
+
+    A full 2048x1024 contact sheet burns ~2,500 vision tokens and ~100s on CPU
+    llama-server. Scaling to `<= 768px` preserves every silhouette/prop detail
+    while cutting CPU vision prefill ~6-9x. Remote cloud endpoints receive the
+    untouched original PNG.
+    """
+    raw = image_path.read_bytes()
+    if is_remote_endpoint(endpoint) or max_dim <= 0:
+        return raw
+    dims = _png_dimensions(raw)
+    if not dims or max(dims) <= max_dim:
+        return raw
+    import shutil
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return raw
+    st = image_path.stat()
+    key = (str(image_path.resolve()), st.st_mtime_ns, st.st_size, max_dim)
+    with _RESIZED_LOCK:
+        cached = _RESIZED_CACHE.get(key)
+    if cached is not None:
+        return cached
+    out_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+            out_path = tf.name
+        vf = f"scale='min({max_dim},iw)':'min({max_dim},ih)':force_original_aspect_ratio=decrease"
+        proc = subprocess.run(
+            [ffmpeg, "-y", "-v", "error", "-i", str(image_path), "-vf", vf, out_path],
+            capture_output=True, timeout=15,
+        )
+        if proc.returncode == 0 and Path(out_path).stat().st_size > 0:
+            resized = Path(out_path).read_bytes()
+            with _RESIZED_LOCK:
+                if len(_RESIZED_CACHE) > 64:
+                    _RESIZED_CACHE.clear()
+                _RESIZED_CACHE[key] = resized
+            return resized
+    except Exception:  # noqa: BLE001 — resize is a pure speed optimization
+        pass
+    finally:
+        if out_path:
+            try:
+                os.unlink(out_path)
+            except OSError:
+                pass
+    return raw
+
+
 def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
                endpoint: str = ENDPOINT) -> dict:
     acquire_rate_limit(endpoint)
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as fh:
         json.dump(payload, fh)
         body_path = fh.name
+    proc = None
     try:
         cmd = [
             "curl", "-sS", "--max-time", str(timeout),
@@ -152,18 +216,30 @@ def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
             "-H", "Content-Type: application/json",
             "--data-binary", f"@{body_path}",
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        stdout, stderr = proc.communicate()
+    except BaseException:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:  # noqa: BLE001
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+        raise
     finally:
         try:
             os.unlink(body_path)
         except OSError:
             pass
     if proc.returncode != 0:
-        raise JudgeError(f"curl exited {proc.returncode}: {proc.stderr.strip()[:200]}")
+        raise JudgeError(f"curl exited {proc.returncode}: {stderr.strip()[:200]}")
     try:
-        return json.loads(proc.stdout)
+        return json.loads(stdout)
     except json.JSONDecodeError as e:
-        raise JudgeError(f"non-JSON response: {proc.stdout[:200]}") from e
+        raise JudgeError(f"non-JSON response: {stdout[:200]}") from e
 
 
 def _format_instruction(want) -> str:
@@ -208,20 +284,36 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     # Without a format instruction the model frequently answers with a paragraph
     # of reasoning before the verdict, which our polarity match then guesses at.
     prompt = f"{question}\n\n{_format_instruction(want)}"
-    b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    local_ep = not is_remote_endpoint(endpoint)
+    img_bytes = _image_bytes_for_endpoint(image_path, endpoint)
+    b64 = base64.b64encode(img_bytes).decode("ascii")
+    eff_max_tokens = max_tokens
+    if local_ep:
+        want_s = str("yes" if want is True else "no" if want is False else (want or "")).strip().lower()
+        if want_s in ("yes", "no", "left or right", "left/right") or re.fullmatch(r"-?\d+", want_s):
+            eff_max_tokens = min(max_tokens, 32)
+    # Place `image_url` BEFORE `text` for local llama-server so repeated questions
+    # on the same render share the vision KV-cache prefix (`cache_prompt: true`).
+    content_parts = (
+        [
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+            {"type": "text", "text": prompt},
+        ]
+        if local_ep
+        else [
+            {"type": "text", "text": prompt},
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+        ]
+    )
     payload = dict(
         THINKING_OFF if extra_body is None else extra_body,
         model=model,
-        messages=[{
-            "role": "user",
-            "content": [
-                {"type": "text", "text": prompt},
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
-            ],
-        }],
+        messages=[{"role": "user", "content": content_parts}],
         temperature=0.1,
-        max_tokens=max_tokens,
+        max_tokens=eff_max_tokens,
     )
+    if local_ep:
+        payload.setdefault("cache_prompt", True)
     resp: dict = {}
     for attempt in range(retries + 1):
         try:
@@ -313,7 +405,8 @@ def answer_matches(got: str, want) -> tuple[bool, str]:
 
 def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                    model: str = DEFAULT_MODEL, endpoint: str = ENDPOINT,
-                   extra_body: dict | None = None) -> dict:
+                   extra_body: dict | None = None,
+                   timeout: int = TIMEOUT_S) -> dict:
     """Run every judge_questions in a manifest against its render(s).
 
     A canary question runs first. Its expected answer is one that should *not*
@@ -346,9 +439,13 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         for img in targets:
             try:
                 got = ask_image(img, q["q"], api_key, model=model, want=q.get("want"),
-                                endpoint=endpoint, extra_body=extra_body)
+                                timeout=timeout, endpoint=endpoint, extra_body=extra_body)
             except JudgeError as e:
                 last_err = str(e)
+                low_err = last_err.lower()
+                # Never burn N x timeout retrying 9 backup PNGs against a timed-out/down server.
+                if any(k in low_err for k in ("timed out", "curl exited 28", "curl exited 7", "could not connect")):
+                    break
                 continue
             ok, note = answer_matches(got, q.get("want", ""))
             return {"id": qid, "ok": ok, "want": q.get("want"), "got": got[:200],
@@ -432,11 +529,14 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
             '"issue": "...", "fix_hint": "..."}], "aesthetic_score": <1-10 int>, "craftsmanship_score": <0-100 int>, "summary": "one sentence"}'
         )
     )
+    local_ep = not is_remote_endpoint(endpoint)
+    crit_timeout = max(timeout, 120) if local_ep else timeout
+    crit_tokens = (450 if part_names else 320) if local_ep else (900 if part_names else 550)
     try:
         raw = ask_image(
             target, q, api_key, model=model, want="json",
-            timeout=timeout, endpoint=endpoint, extra_body=extra_body,
-            retries=1, max_tokens=900 if part_names else 550,
+            timeout=crit_timeout, endpoint=endpoint, extra_body=extra_body,
+            retries=0 if local_ep else 1, max_tokens=crit_tokens,
         )
     except JudgeError:
         return empty

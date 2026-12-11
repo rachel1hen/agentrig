@@ -617,8 +617,13 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
 
     base_critique = {"defects": [], "aesthetic_score": None, "summary": "", "part_scores": {}}
     if provider is not None and imgs:
+        crit_to = (
+            min(judge_timeout, 120)
+            if not judge_vision.is_remote_endpoint(provider.base_url)
+            else min(judge_timeout, 60)
+        )
         base_critique = prov.critique_with(
-            provider, manifest, imgs, timeout=min(judge_timeout, 60),
+            provider, manifest, imgs, timeout=crit_to,
             part_names=discovered_parts,
         )
         if base_critique.get("image"):
@@ -1016,8 +1021,13 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
         cand_defects: list[dict] = []
         rec["score_suggestions"] = _score_suggestions(verdict)
         if (base_has_craft or part_names) and imgs and (variant.origin == "llm" or (passed is not None and passed >= base_sc)):
+            crit_to = (
+                min(judge_timeout, 120)
+                if not judge_vision.is_remote_endpoint(provider.base_url)
+                else min(judge_timeout, 60)
+            )
             crit = prov.critique_with(
-                provider, manifest, imgs, timeout=min(judge_timeout, 60),
+                provider, manifest, imgs, timeout=crit_to,
                 part_names=part_names,
             )
             if crit.get("image"):
@@ -1560,6 +1570,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
 
+    import signal
+    def _on_sigterm(_signum, _frame):
+        raise KeyboardInterrupt("received SIGTERM")
+    try:
+        signal.signal(signal.SIGTERM, _on_sigterm)
+    except (ValueError, OSError):
+        pass
     _configure_live_io()
     judge_vision.configure_rate_limit(args.max_rpm)
     workdir = Path(args.workdir).resolve()

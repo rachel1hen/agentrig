@@ -33,19 +33,28 @@ ALIAS="${AGENTRIG_VLM_ALIAS:-qwen3-vl}"
 ARGS=(-m "$MODEL" --alias "$ALIAS" --host 127.0.0.1 --port "$PORT" -ngl 0 -c 8192
       --threads "$THREADS" --parallel 1)
 [ -n "$MMPROJ" ] && [ -f "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")
+HELP_TXT="$("$BIN" --help 2>&1 || true)"
+if printf '%s' "$HELP_TXT" | grep -q -- '--cache-reuse'; then
+  ARGS+=(--cache-reuse 256)
+fi
+if printf '%s' "$HELP_TXT" | grep -q -- '--flash-attn'; then
+  ARGS+=(--flash-attn auto)
+fi
 
 echo "starting llama-server: ${ARGS[*]}"
-nohup "$BIN" "${ARGS[@]}" > "$LOG" 2>&1 &
-echo "pid $!"
+"$BIN" "${ARGS[@]}" </dev/null > "$LOG" 2>&1 &
+SERVER_PID=$!
+printf '%s\n' "$SERVER_PID" > "$PREFIX/server.pid"
+echo "pid $SERVER_PID"
 
-# A cold CPU load of a 2B VLM takes a while; poll rather than guess.
+# A cold CPU load of a 2B-4B VLM takes a while; poll rather than guess.
 for i in $(seq 1 60); do
   if curl -sSf --max-time 5 "http://127.0.0.1:$PORT/v1/models" >/dev/null 2>&1; then
     echo "llama-server ready after ~$((i * 5))s"
     curl -sS --max-time 5 "http://127.0.0.1:$PORT/v1/models" | head -c 300; echo
     exit 0
   fi
-  if ! kill -0 "$!" 2>/dev/null; then
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
     echo "FAIL: llama-server exited; last 40 lines of $LOG:"
     tail -40 "$LOG"
     exit 1

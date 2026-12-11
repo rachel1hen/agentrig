@@ -321,7 +321,7 @@ def judge_with(provider: Provider, manifest: dict, renders: list[Path],
     return judge_vision.judge_manifest(
         manifest, renders, provider.api_key(),
         model=resolve_judge_model(provider), endpoint=provider.endpoint,
-        extra_body=provider.extra_body,
+        extra_body=provider.extra_body, timeout=timeout,
     )
 
 
@@ -372,12 +372,17 @@ class TextModel:
             and "nemotron" not in self.model.lower()
         ):
             extra.pop("chat_template_kwargs", None)
+        local_ep = not judge_vision.is_remote_endpoint(self.provider.base_url)
+        eff_timeout = max(timeout, 240) if local_ep else timeout
+        eff_max_tokens = min(max_tokens, 4096) if local_ep else max_tokens
         payload = extra
         payload.update(model=self.model, messages=messages,
-                       temperature=temperature, max_tokens=max_tokens)
+                       temperature=temperature, max_tokens=eff_max_tokens)
+        if local_ep:
+            payload.setdefault("cache_prompt", True)
         for attempt in range(retries + 1):
             try:
-                resp = self._post(payload, timeout)
+                resp = self._post(payload, eff_timeout)
                 if isinstance(resp, dict) and (
                     resp.get("error")
                     or resp.get("detail")
@@ -391,10 +396,13 @@ class TextModel:
                 break
             except ProviderError as e:
                 low_e = str(e).lower()
-                if any(k in low_e for k in (
-                    "timed out", "curl exited 28", "not found", "404",
-                    "invalid extraction", "not a chat model",
-                )):
+                bad_tokens = (
+                    ("not found", "404", "invalid extraction", "not a chat model")
+                    if local_ep
+                    else ("timed out", "curl exited 28", "not found", "404",
+                          "invalid extraction", "not a chat model")
+                )
+                if any(k in low_e for k in bad_tokens):
                     with _HEALTH_LOCK:
                         _HEALTH[(self.provider.base_url.rstrip("/"), self.model)] = "bad"
                 if not _is_capacity(str(e)):
