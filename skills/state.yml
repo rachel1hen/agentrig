@@ -102,10 +102,10 @@ recipes:
   quadruped/v2:
     score: null
     winner: base
-run: 2
+run: 3
 skeleton_archetypes:
   biped:
-    best_quality: 33.5
+    best_quality: 34.62
     best_score: null
     clips_count: 8
     locked_parts: 0
@@ -118,7 +118,7 @@ skeleton_archetypes:
     - biped/v2
     - biped/v4
   quadruped:
-    best_quality: 27.5
+    best_quality: 34.62
     best_score: null
     clips_count: 5
     locked_parts: 0
