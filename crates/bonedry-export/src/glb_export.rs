@@ -763,7 +763,7 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
     let mut gltf = json!({
         "asset": {
             "version": "2.0",
-            "generator": "BoneDry 0.1.0"
+            "generator": concat!("BoneDry ", env!("CARGO_PKG_VERSION"))
         },
         "scene": 0,
         "scenes": [{ "name": rig.name, "nodes": [0] }],

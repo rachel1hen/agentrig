@@ -1,6 +1,11 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import readline from "node:readline";
 import { createBoneDryWasm } from "../lib/runtime.mjs";
+
+const PKG_VERSION = JSON.parse(
+  fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
+).version;
 
 const rt = await createBoneDryWasm();
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -32,7 +37,7 @@ rl.on("line", (line) => {
       result: {
         protocolVersion: "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "bonedry-wasm", version: "0.1.0" },
+        serverInfo: { name: "bonedry-wasm", version: PKG_VERSION },
       },
     };
   } else if (method === "tools/list") {

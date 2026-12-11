@@ -16,6 +16,7 @@ env:
 jobs:
   build-native:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -23,12 +24,17 @@ jobs:
             bin: bonedry
             asset: bonedry-linux-x86_64.tar.gz
             musl: true
-          - os: macos-14
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            bin: bonedry
+            asset: bonedry-linux-arm64.tar.gz
+            musl: false
+          - os: macos-latest
             target: aarch64-apple-darwin
             bin: bonedry
             asset: bonedry-macos-arm64.tar.gz
             musl: false
-          - os: macos-15-intel
+          - os: macos-latest
             target: x86_64-apple-darwin
             bin: bonedry
             asset: bonedry-macos-x86_64.tar.gz
@@ -60,12 +66,15 @@ jobs:
       - name: Package release archive
         shell: bash
         run: |
-          mkdir -p dist
+          mkdir -p dist/pkg
           BIN_PATH="target/${{ matrix.target }}/release/${{ matrix.bin }}"
           if [[ "${{ matrix.asset }}" == *.zip ]]; then
             7z a "dist/${{ matrix.asset }}" "$BIN_PATH" README.md SKILL.md docs/agentrig/SKILL.md
           else
-            tar -czf "dist/${{ matrix.asset }}" -C "target/${{ matrix.target }}/release" "${{ matrix.bin }}" -C "$GITHUB_WORKSPACE" README.md SKILL.md docs/agentrig/SKILL.md
+            mkdir -p dist/pkg/docs/agentrig
+            cp "$BIN_PATH" README.md SKILL.md dist/pkg/
+            cp docs/agentrig/SKILL.md dist/pkg/docs/agentrig/SKILL.md
+            tar -czf "dist/${{ matrix.asset }}" -C dist/pkg "${{ matrix.bin }}" README.md SKILL.md docs/agentrig/SKILL.md
           fi
 
       - uses: actions/upload-artifact@v4
