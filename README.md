@@ -383,9 +383,9 @@ that the loop is expected to chew on.
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `biped/v2` | `base` | shipped (`base`) | 7/7 | 95.0 | n/a |
-| `quadruped/v2` | `base` | shipped (`base`) | 6/7 | 86.4 | n/a |
-| `biped/v4` | `base` | shipped (`base`) | 7/7 | 95.0 | n/a |
+| `biped/v2` | `greatsword_scale-1.25` | **promoted** | 7/7 | 85.0 | n/a |
+| `biped/v4` | `base` | shipped (`base`) | 7/7 | 95.0 | 6/10 |
+| `quadruped/v2` | `base` | shipped (`base`) | 6/7 | 86.4 | 4/10 |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 The skinned, animated models themselves ship with the run too
