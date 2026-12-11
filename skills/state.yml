@@ -34,22 +34,22 @@ lessons:
   in blueprint/mesh script.'
 part_craft_rules:
   general_geometry:
+  - Mesh 'cloth_mane' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
+    UVs in blueprint/mesh script
+  - Mesh 'cloth_tuft' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
+    UVs in blueprint/mesh script
+  - Mesh 'cloth_cape' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
+    UVs in blueprint/mesh script
+  - Mesh 'cloth_hair' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
+    UVs in blueprint/mesh script
+  - Mesh 'greatsword' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
+    UVs in blueprint/mesh script
   - Mesh 'stirrup_R' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
   - Mesh 'breastplate_strap' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
     UVs in blueprint/mesh script
   - Mesh 'crupper' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
-  - Mesh 'bridle_nose' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
-    UVs in blueprint/mesh script
-  - Mesh 'bridle_cheek_L' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
-    UVs in blueprint/mesh script
-  - Mesh 'bridle_cheek_R' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
-    UVs in blueprint/mesh script
-  - Mesh 'cloth_mane' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
-    UVs in blueprint/mesh script
-  - Mesh 'cloth_tuft' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
-    UVs in blueprint/mesh script
   head_and_crown:
   - '(head-type part) Proactively include: Run agentrig-kit graft or generate UVs
     in blueprint/mesh script'
@@ -66,6 +66,8 @@ part_craft_rules:
     the asset/feet up by 0.220m along Z so min_z rests flush on ground_z=0.000m
   - 'Asset slightly off ground: min_z=-0.013m vs ground_z=0.000m. -> Adjust foot/base
     Z by +0.013m'
+  - 'Asset slightly off ground: min_z=-0.012m vs ground_z=0.000m. -> Adjust foot/base
+    Z by +0.012m'
   materials_and_surface:
   - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt
     via agentrig-kit or graft baked PBR maps from mesh.glb
@@ -100,7 +102,7 @@ recipes:
   quadruped/v2:
     score: null
     winner: base
-run: 1
+run: 2
 skeleton_archetypes:
   biped:
     best_quality: 33.5
