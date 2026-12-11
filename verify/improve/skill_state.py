@@ -183,7 +183,8 @@ def extract_lessons(result: dict[str, Any], *, limit: int = 8) -> list[str]:
     if isinstance(ledger, dict):
         locked_parts = [p for p, rec in ledger.items() if isinstance(rec, dict) and rec.get("locked")]
         if locked_parts:
-            out.append(f"[{rid} parts] locked >=98/100: {', '.join(sorted(locked_parts)[:5])}"[:220])
+            thr_i = int(round(float(result.get("part_lock_threshold") or 99)))
+            out.append(f"[{rid} parts] locked >={thr_i}/100: {', '.join(sorted(locked_parts)[:5])}"[:220])
         for pname, rec in sorted(
             ledger.items(),
             key=lambda kv: float((kv[1] or {}).get("score") if isinstance(kv[1], dict) and kv[1].get("score") is not None else 100.0),

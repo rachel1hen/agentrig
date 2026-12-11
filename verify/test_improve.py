@@ -2545,6 +2545,132 @@ def test_run_skill_cycle_root_fix_and_rolling_version_buffer(tmp: Path):
     print("OK run_skill_cycle ROOT fix & rolling 2-version promotion buffer")
 
 
+
+def test_per_component_99_lock_plus1_and_n_component_merge(tmp: Path) -> None:
+    """Verify >=99 locking, +1 incremental gains (95->96) vs previous-run best_score,
+    meshkit AST statement splicing, and n-component cherry-pick merging across candidates.
+    """
+    import part_climb
+    import yaml
+
+    assert part_climb.DEFAULT_LOCK_THRESHOLD == 99.0
+
+    # 1. Previous-run ledger: helmet_skull=99 (locked), helmet_crest=95, heater_shield=94, pauldron_cap_L=98.5 (unlocked at 99)
+    prev_crit = {
+        "craftsmanship_score": 95.0,
+        "defects": [],
+        "part_scores": {
+            "helmet_skull": {"score": 99.0, "missing": "none"},
+            "helmet_crest": {"score": 95.0, "missing": "sharper crest bevel"},
+            "heater_shield": {"score": 94.0, "missing": "deeper arch bend"},
+            "pauldron_cap_L": {"score": 98.5, "missing": "tiny rim highlight"},
+        },
+    }
+    parts = ["helmet_skull", "helmet_crest", "heater_shield", "pauldron_cap_L"]
+    base_ledger = part_climb.update_ledger({}, parts, prev_crit, verdict={})
+    assert part_climb.locked_part_names(base_ledger) == ["helmet_skull"], base_ledger
+    assert base_ledger["pauldron_cap_L"]["locked"] is False
+
+    # 2. Candidate A improves helmet_crest 95->96 (+1);
+    #    Candidate B improves heater_shield 94->97 (+3);
+    #    Candidate C regresses locked helmet_skull -> must be ignored!
+    cand_a_ledger = part_climb.update_ledger(
+        base_ledger, parts,
+        {"craftsmanship_score": 96.0, "defects": [], "part_scores": {
+            "helmet_skull": {"score": 99.0}, "helmet_crest": {"score": 96.0},
+            "heater_shield": {"score": 94.0}, "pauldron_cap_L": {"score": 99.0},
+        }},
+        verdict={},
+    )
+    cand_b_ledger = part_climb.update_ledger(
+        base_ledger, parts,
+        {"craftsmanship_score": 96.0, "defects": [], "part_scores": {
+            "helmet_skull": {"score": 99.0}, "helmet_crest": {"score": 95.0},
+            "heater_shield": {"score": 97.0}, "pauldron_cap_L": {"score": 98.5},
+        }},
+        verdict={},
+    )
+    cand_c_ledger = part_climb.update_ledger(
+        base_ledger, parts,
+        {"craftsmanship_score": 90.0, "defects": [{"part": "helmet_skull", "severity": "major", "issue": "broken"}],
+         "part_scores": {
+            "helmet_skull": {"score": 88.0}, "helmet_crest": {"score": 99.0},
+            "heater_shield": {"score": 99.0}, "pauldron_cap_L": {"score": 99.0},
+        }},
+        verdict={},
+    )
+    prog_a = part_climb.evaluate_part_progress(base_ledger, cand_a_ledger, ["helmet_crest", "heater_shield"])
+    prog_b = part_climb.evaluate_part_progress(base_ledger, cand_b_ledger, ["helmet_crest", "heater_shield"])
+    prog_c = part_climb.evaluate_part_progress(base_ledger, cand_c_ledger, ["helmet_crest", "heater_shield"])
+    assert any("helmet_crest" in s and "95->96" in s for s in prog_a["improved_parts"]), prog_a
+    assert "helmet_skull" in prog_c["locked_regressed"], prog_c
+
+    cand_recs = [
+        {"name": "cand_a", "status": "judged", "score": 7, "quality_score": 95.5,
+         "visual_defects": [], "part_ledger": cand_a_ledger, "part_progress": prog_a},
+        {"name": "cand_b", "status": "judged", "score": 7, "quality_score": 95.8,
+         "visual_defects": [], "part_ledger": cand_b_ledger, "part_progress": prog_b},
+        {"name": "cand_c", "status": "judged", "score": 7, "quality_score": 99.0,
+         "visual_defects": [{"part": "helmet_skull", "severity": "major", "issue": "broken"}],
+         "part_ledger": cand_c_ledger, "part_progress": prog_c},
+    ]
+    promoted = part_climb.select_promoted_components(
+        base_ledger, cand_recs, base_score=7, base_major_defects=0, min_delta=1.0,
+    )
+    assert set(promoted.keys()) == {"helmet_crest", "heater_shield"}, promoted
+    assert promoted["helmet_crest"]["variant"] == "cand_a"
+    assert promoted["helmet_crest"]["from_score"] == 95.0 and promoted["helmet_crest"]["to_score"] == 96.0
+    assert promoted["heater_shield"]["variant"] == "cand_b"
+    assert promoted["heater_shield"]["from_score"] == 94.0 and promoted["heater_shield"]["to_score"] == 97.0
+
+    # 3. Splice all n=2 promoted components directly into real meshkit-style mesh.py & verify locked part protection
+    base_mesh = """def build_knight(out_path):
+    asm = AssemblyBuilder("knight")
+    asm.add(lathe("helmet_skull", [(0.11, 0.0)], material=steel))
+    crest_poly = [(-0.11, 0.0), (0.11, 0.0)]
+    asm.add(extrude_poly("helmet_crest", crest_poly, depth=0.022, material=gold))
+    asm.add(extrude_poly("heater_shield", [(-0.2, 0.2)], depth=0.030, material=wood))
+    asm.add_both(lathe("pauldron_cap_L", [(0.10, 0.0)], material=steel))
+"""
+    cand_a_mesh = base_mesh.replace("(-0.11, 0.0)", "(-0.14, 0.0)").replace("depth=0.022", "depth=0.029")
+    cand_b_mesh = base_mesh.replace("depth=0.030", "depth=0.042")
+    merged_mesh, applied = part_climb.merge_promoted_components(
+        base_mesh, {"cand_a": cand_a_mesh, "cand_b": cand_b_mesh}, promoted, kind="mesh",
+    )
+    assert set(applied.keys()) == {"helmet_crest", "heater_shield"}, applied
+    assert "(-0.14, 0.0)" in merged_mesh and "depth=0.029" in merged_mesh
+    assert "depth=0.042" in merged_mesh
+    assert 'lathe("helmet_skull", [(0.11, 0.0)]' in merged_mesh
+
+    # Verify AST lock enforcement now also restores meshkit asm.add statements inside build_knight()
+    broken_skull = base_mesh.replace("[(0.11, 0.0)]", "[(0.99, 0.0)]")
+    reverted, restored = part_climb.enforce_locked_parts(base_mesh, broken_skull, ["helmet_skull"], kind="mesh")
+    assert restored == ["helmet_skull"], restored
+    assert "[(0.11, 0.0)]" in reverted
+
+    # 4. Also verify multi-component cherry-pick merge on YAML blueprints
+    bp_base = yaml.safe_dump({
+        "name": "mech",
+        "parts": [
+            {"name": "helmet_skull", "r": 0.11},
+            {"name": "helmet_crest", "depth": 0.022},
+            {"name": "heater_shield", "depth": 0.030},
+        ],
+    }, sort_keys=False)
+    bp_a = bp_base.replace("0.022", "0.029")
+    bp_b = bp_base.replace("0.03", "0.042")
+    bp_merged, bp_applied = part_climb.merge_promoted_components(
+        bp_base, {"cand_a": bp_a, "cand_b": bp_b}, promoted, kind="blueprint",
+    )
+    assert set(bp_applied.keys()) == {"helmet_crest", "heater_shield"}, bp_applied
+    doc_m = yaml.safe_load(bp_merged)
+    by_nm = {e["name"]: e for e in doc_m["parts"]}
+    assert by_nm["helmet_crest"]["depth"] == 0.029
+    assert by_nm["heater_shield"]["depth"] == 0.042
+    assert by_nm["helmet_skull"]["r"] == 0.11
+    print("OK per-component >=99 lock, +1 incremental gains (95->96), and n-component merge")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -2620,6 +2746,8 @@ def main() -> int:
              test_local_vlm_kv_cache_fast_abort_and_clean_cancel, (tmp,)),
             ("Run #77 skill_cycle ROOT fix & rolling 2-version promotion buffer",
              test_run_skill_cycle_root_fix_and_rolling_version_buffer, (tmp,)),
+            ("Per-component >=99 lock, +1 gains (95->96), and n-component merge",
+             test_per_component_99_lock_plus1_and_n_component_merge, (tmp,)),
         ]:
             try:
                 fn(*args)
