@@ -283,18 +283,21 @@ jobs:
           python verify/test_glb_validate.py
           python verify/godot/check_log.py --self-test
 
-  # ------------------------------------------------------- recipe gate
+  # ------------------------------------------------------- recipe gate (parallel, latest per kind)
   recipe-gate:
-    name: recipe gate (structural + vision judge)
+    name: recipe gate (${{ matrix.recipe }})
     runs-on: ubuntu-latest
-    needs: [wasm, native, agentrig-kit, docker-publish]
-    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [wasm, native, agentrig-kit, docker-publish, discover-recipes]
+    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && needs.discover-recipes.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: ${{ fromJson(needs.discover-recipes.outputs.gate_recipes) }}
     permissions:
       contents: write
       packages: read
-    # In the verification container so the judge gets the three.js beauty
-    # renders (engine contact sheets are blank for quadrupeds); falls back to
-    # the latest published image when docker-publish was skipped.
+    # Runs one dedicated VM per active latest-version recipe in parallel (skipping
+    # superseded v1/v2/v3 packs once a newer vN exists for the same asset kind).
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
       credentials:
@@ -345,32 +348,35 @@ jobs:
             npm --prefix verify/web exec -- playwright install chromium
           fi
 
-      - name: Run every recipe through the gate
+      - name: Run active recipe through the gate
+        id: run
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          AGENTRIG_MAX_RPM: "32"
+          MATRIX_JOB_INDEX: ${{ strategy.job-index }}
+          MATRIX_JOB_TOTAL: ${{ strategy.job-total }}
         run: |
-          set -uo pipefail
-          rc=0
-          while IFS= read -r m; do
-            # Version-aware outputs. Two facts collide once v2 packs exist:
-            # every version dir is called manifest.yml, and stripping the
-            # version (`/v1`) maps biped/v1 and biped/v2 onto the same
-            # out/biped. Keying outputs on kind_version keeps their exports
-            # and verdict records from overwriting each other.
-            stem="$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
-            echo "::group::recipe $stem"
-            python3 verify/run_pipeline.py --manifest "$m" --outdir "out/$stem" --report "out/$stem.verdict.json" || rc=1
-            echo "::endgroup::"
-          done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
-          exit $rc
+          set -euo pipefail
+          recipe="${{ matrix.recipe }}"
+          stem="${recipe//\//_}"
+          echo "stem=${stem}" >> "$GITHUB_OUTPUT"
+          m="recipes/${recipe}/manifest.yml"
+          # Keep aggregate NVIDIA NIM requests across all parallel gate VMs strictly < 40 req/min.
+          per_vm_rpm="$(python3 -c 'import os; t=max(1,int(os.environ.get("MATRIX_JOB_TOTAL","1"))); print(max(6, min(34, 36 // t)))')"
+          export AGENTRIG_MAX_RPM="$per_vm_rpm"
+          stagger="$(( ${MATRIX_JOB_INDEX:-0} * 4 ))"
+          if [ "$stagger" -gt 0 ]; then
+            sleep "$stagger"
+          fi
+          echo "::group::recipe $stem (AGENTRIG_MAX_RPM=$AGENTRIG_MAX_RPM)"
+          python3 verify/run_pipeline.py --manifest "$m" --outdir "out/$stem" --report "out/$stem.verdict.json"
+          echo "::endgroup::"
 
       - name: Upload verdict records
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: agentrig-verdicts
+          name: agentrig-verdicts-${{ steps.run.outputs.stem || strategy.job-index }}
           path: out/
           if-no-files-found: ignore
           retention-days: 30
@@ -444,12 +450,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          while IFS= read -r m; do
-            dir="out/$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
+          while IFS= read -r rid; do
+            m="recipes/${rid}/manifest.yml"
+            dir="out/${rid//\//_}"
             glb_stem="$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
             python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge --no-renders
             python3 verify/run_local_import.py --glb "$dir/${glb_stem}.glb" --json "$dir/import.json"
-          done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
+          done < <(python3 -c "import json,subprocess; print('\n'.join(json.loads(subprocess.check_output(['python3','verify/improve/run_improve.py','--list-recipes','--gate']))))")
 
   # -------------------------------------------------------- godot import
   godot-import:
@@ -490,8 +497,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in $(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort); do
-            stem="$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
+          for rid in $(python3 -c "import json,subprocess; print(' '.join(json.loads(subprocess.check_output(['python3','verify/improve/run_improve.py','--list-recipes','--gate']))))"); do
+            m="recipes/${rid}/manifest.yml"
+            stem="${rid//\//_}"
             kind="$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
             stage="$(pwd)/godot-stage/${stem}"
             proj="$(pwd)/godot-project/${stem}"
@@ -592,15 +600,16 @@ jobs:
         run: |
           set -uo pipefail
           rc=0
-          while IFS= read -r m; do
-            dir="out/$(echo "$m" | sed 's#recipes/##;s#/manifest.yml##;s#/#_#g')"
+          while IFS= read -r rid; do
+            m="recipes/${rid}/manifest.yml"
+            dir="out/${rid//\//_}"
             stem="$(python3 -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]).read()).get('id','x').split('/')[0])" "$m")"
             rig="$(python3 -c "import yaml,sys;m=yaml.safe_load(open(sys.argv[1]).read());print((m.get('expect') or {}).get('rig_mode','any'))" "$m")"
-            echo "::group::three.js $stem"
+            echo "::group::three.js $rid"
             python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge --no-renders
             node verify/web/run_web_import.mjs --file "$dir/${stem}.glb" --rig "$rig" --json "$dir/import.web.json" || rc=1
             echo "::endgroup::"
-          done < <(find recipes -mindepth 3 -maxdepth 3 -name manifest.yml | sort)
+          done < <(python3 -c "import json,subprocess; print('\n'.join(json.loads(subprocess.check_output(['python3','verify/improve/run_improve.py','--list-recipes','--gate']))))")
           exit $rc
 
   # ------------------------------------------------------- docker image
@@ -643,11 +652,11 @@ jobs:
   # 4-vCPU / 16 GB RAM GitHub VM per recipe (running local Qwen3-VL GGUF via
   # llama.cpp in hybrid or 100% local_gguf mode) -> fan-in promote & showcase.
   discover-recipes:
-    name: discover recipes
+    name: discover active recipes
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     outputs:
       recipes: ${{ steps.discover.outputs.recipes }}
+      gate_recipes: ${{ steps.discover.outputs.gate_recipes }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -659,8 +668,11 @@ jobs:
           set -euo pipefail
           python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
           RECIPES="$(python3 verify/improve/run_improve.py --list-recipes --recipe "${{ inputs.recipe || 'auto' }}")"
-          echo "Discovered recipes: ${RECIPES}"
+          GATE_RECIPES="$(python3 verify/improve/run_improve.py --list-recipes --gate --recipe "${{ inputs.recipe || 'auto' }}")"
+          echo "Active improve recipes (latest per kind): ${RECIPES}"
+          echo "Active gate recipes (latest per kind): ${GATE_RECIPES}"
           echo "recipes=${RECIPES}" >> "$GITHUB_OUTPUT"
+          echo "gate_recipes=${GATE_RECIPES}" >> "$GITHUB_OUTPUT"
 
   improve-loop:
     name: improve loop (${{ matrix.recipe }})

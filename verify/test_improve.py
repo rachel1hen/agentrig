@@ -1810,7 +1810,19 @@ def test_hillclimb_scoring_healthy_rotation_and_matrix_discovery(tmp: Path) -> N
         text=True,
     )
     listed = json.loads(out)
-    assert isinstance(listed, list) and "biped/v4" in listed and "quadruped/v2" in listed, listed
+    assert listed == ["biped/v4", "quadruped/v2"], f"expected only latest version per kind, got {listed}"
+    gate_out = subprocess.check_output(
+        [sys.executable, str(ROOT / "verify" / "improve" / "run_improve.py"), "--list-recipes", "--gate", "--recipe", "auto"],
+        text=True,
+    )
+    gate_listed = json.loads(gate_out)
+    assert gate_listed == ["biped/v4", "quadruped/v2"], f"expected latest-per-kind gate recipes, got {gate_listed}"
+    all_out = subprocess.check_output(
+        [sys.executable, str(ROOT / "verify" / "improve" / "run_improve.py"), "--list-recipes", "--gate", "--all-versions", "--recipe", "auto"],
+        text=True,
+    )
+    all_listed = json.loads(all_out)
+    assert "biped/v1" in all_listed and "biped/v4" in all_listed and "quadruped/v1" in all_listed, all_listed
 
     # 4. README preserves showcase markers for sync_readme_assets.py
     readme_txt = (ROOT / "README.md").read_text(encoding="utf-8")

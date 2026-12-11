@@ -276,3 +276,7 @@ so it is retried in-process before rotation spends a different model.
 ### Sculta-Inspired Surface Smoothing & README Comparisons
 - `kit/agentrig-kit` (`src/blueprint.rs`, `src/geom.rs`) and `verify/meshkit/geom.py` both support **crease-aware Loop subdivision** (`subdiv_levels: 0..2`, Hoppe/DeRose sharp-edge & corner pinning) and **volume-preserving, crease-preserving Taubin smoothing** (`smooth_passes: 0..8`, `λ = 0.2863`, `μ = -0.3008`) with UV-seam canonical vertex welding and area-weighted seam-welded smooth normals.
 - `README.md` includes a Sculta-style Stock Blender (`bpy`) vs AgentRig hero comparison table and a measured Subsystem Benchmarks section (keeping `<!-- AGENTRIG_SHOWCASE:START/END -->` intact and never fabricating numbers).
+
+### Parallel Latest-Per-Kind CI Gates
+- `verify/improve/run_improve.py` (`discover_recipes(..., latest_only=True, gate_mode=...)`) defaults to **latest version per asset kind** (currently `["biped/v4", "quadruped/v2"]`), automatically skipping superseded `v1`/`v2`/`v3` recipes unless `--all-versions` or an explicit `--recipe <kind>/<ver>` is passed.
+- `.github/workflows/agentrig.yml` runs `discover-recipes` on every event and fans out `recipe-gate` in parallel (`1 VM per active recipe` with aggregate `<40 req/min` NVIDIA NIM pacing) while restricting `blender-import`, `godot-import`, and `three-js-import` to active latest-per-kind recipes.

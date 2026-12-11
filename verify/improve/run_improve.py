@@ -61,8 +61,18 @@ def _ver_sort_key(rid: str) -> tuple[str, int, str]:
     return (kind, num, ver)
 
 
-def discover_recipes(recipes_root: Path | None = None) -> list[str]:
-    """Auto-discover improvable recipes under `recipes/<kind>/<ver>/manifest.yml`."""
+def discover_recipes(
+    recipes_root: Path | None = None,
+    *,
+    latest_only: bool = True,
+    gate_mode: bool = False,
+) -> list[str]:
+    """Auto-discover active recipes under `recipes/<kind>/<ver>/manifest.yml`.
+
+    By default (`latest_only=True`), keeps only the highest version per asset kind
+    (e.g. `biped/v4` supersedes `biped/v1..v3`, `quadruped/v2` supersedes `quadruped/v1`)
+    so CI gates and improvement loops never waste time re-checking obsolete versions.
+    """
     root = Path(recipes_root) if recipes_root is not None else RECIPES
     if not root.is_dir():
         return []
@@ -73,16 +83,28 @@ def discover_recipes(recipes_root: Path | None = None) -> list[str]:
             manifest = yaml.safe_load(man_path.read_text(encoding="utf-8")) or {}
         except Exception:  # noqa: BLE001
             continue
+        rid = str(manifest.get("id") or f"{rdir.parent.name}/{rdir.name}")
+        if gate_mode:
+            if manifest.get("gate") is False:
+                continue
+            found.append(rid)
+            continue
         if manifest.get("improve") is False:
             continue
-        rid = str(manifest.get("id") or f"{rdir.parent.name}/{rdir.name}")
         has_axes = (rdir / "improve.yml").is_file()
         mesh_rel, _ = sweep.resolve_mesh_source(manifest, rdir)
         has_mesh = bool(mesh_rel) and (rdir / str(mesh_rel)).is_file()
         has_judge = bool(manifest.get("judge_questions"))
         if has_axes or manifest.get("improve") is True or (has_mesh and has_judge):
             found.append(rid)
-    return sorted(set(found), key=_ver_sort_key)
+    ordered = sorted(set(found), key=_ver_sort_key)
+    if not latest_only:
+        return ordered
+    latest_by_kind: dict[str, str] = {}
+    for rid in ordered:
+        kind = rid.partition("/")[0]
+        latest_by_kind[kind] = rid  # ascending by _ver_sort_key -> highest version wins
+    return sorted(latest_by_kind.values(), key=_ver_sort_key)
 
 
 def run_gate(recipe_dir: Path, outdir: Path, report: Path) -> tuple[int, dict, float]:
@@ -1401,6 +1423,10 @@ def main(argv: list[str]) -> int:
                     help="recipe id, e.g. biped/v2, or 'auto' to discover all recipes (repeatable)")
     ap.add_argument("--list-recipes", action="store_true",
                     help="print auto-discovered recipe IDs as a JSON array and exit")
+    ap.add_argument("--gate", action="store_true",
+                    help="discover active latest-per-kind recipes for CI gate/engine oracle lanes")
+    ap.add_argument("--all-versions", action="store_true",
+                    help="include superseded older recipe versions instead of latest per asset kind")
     ap.add_argument("--workdir", default="improve-run",
                     help="scratch dir for variant recipes (inside it, everything is kept)")
     ap.add_argument("--publish", default="improve-out",
@@ -1438,12 +1464,13 @@ def main(argv: list[str]) -> int:
     lessons_text = Path(args.lessons).read_text(encoding="utf-8") if args.lessons and Path(args.lessons).exists() else ""
 
     selected = list(args.recipe)
+    disc_kw = {"latest_only": not args.all_versions, "gate_mode": args.gate}
     if (not selected and not args.castle) or selected == ["auto"]:
-        selected = discover_recipes()
+        selected = discover_recipes(**disc_kw)
     elif "auto" in selected:
         expanded: list[str] = []
         for item in selected:
-            expanded += discover_recipes() if item == "auto" else [item]
+            expanded += discover_recipes(**disc_kw) if item == "auto" else [item]
         selected = list(dict.fromkeys(expanded))
     if args.list_recipes:
         print(json.dumps(selected))
