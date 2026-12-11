@@ -776,7 +776,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                             _log(verbose, f"[{recipe_id}] {cand.name}: locked part(s) regressed ({prog.get('locked_regressed')}) — holding {best_name}")
                             continue
                         cand_q = float((cand_rec or {}).get("quality_score") or 0.0)
-                        focus_gain = float(prog.get("focus_delta") or 0.0) >= 3.0 and cand_q >= best_quality - 0.1
+                        focus_gain = (float(prog.get("focus_delta") or 0.0) >= 1.0 or bool(prog.get("improved_parts"))) and cand_q >= best_quality - 0.1
                         if cand.score > best_score or (cand.score == best_score and (cand_q > best_quality + 0.1 or focus_gain)):
                             best_score, best_quality, best_name = cand.score, cand_q, cand.name
                             if (cand_rec or {}).get("part_ledger"):
@@ -815,6 +815,84 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         if not triage["continue"]:
             break
 
+    # ---- Per-component comparison & multi-component cherry-pick merge --------
+    def _major_defects_pre(rec: dict) -> int:
+        return sum(1 for d in (rec.get("visual_defects") or []) if d.get("severity") == "major")
+
+    promoted_components = part_climb.select_promoted_components(
+        base_ledger,
+        result["variants"],
+        base_score=int(base.get("score") or 0),
+        base_major_defects=_major_defects_pre(base),
+        min_delta=1.0,
+        lock_threshold=part_lock_threshold,
+    )
+    if promoted_components:
+        result["promoted_components"] = promoted_components
+        winner_variants = sorted({str(info["variant"]) for info in promoted_components.values()})
+        if len(winner_variants) >= 2:
+            merged_dir = workdir / "variants" / "merged_parts"
+            if merged_dir.exists():
+                shutil.rmtree(merged_dir)
+            shutil.copytree(rdir, merged_dir, ignore=shutil.ignore_patterns("out", "__pycache__"))
+            applied_all: dict[str, dict] = {}
+            # Splice improved components in mesh / blueprint source
+            if mesh_rel0 and base_mesh_text0 is not None:
+                mesh_kind = "blueprint" if is_blueprint0 else "mesh"
+                cand_mesh_texts: dict[str, str] = {}
+                for vn in winner_variants:
+                    mp = workdir / "variants" / vn / str(mesh_rel0)
+                    if mp.is_file():
+                        cand_mesh_texts[vn] = mp.read_text(encoding="utf-8")
+                merged_mesh, applied_mesh = part_climb.merge_promoted_components(
+                    base_mesh_text0, cand_mesh_texts, promoted_components, kind=mesh_kind,
+                )
+                if applied_mesh and merged_mesh != base_mesh_text0:
+                    (merged_dir / str(mesh_rel0)).write_text(merged_mesh, encoding="utf-8")
+                    applied_all.update(applied_mesh)
+            # Also splice any improved .bd components
+            script_rel_m = str(manifest.get("script") or "pack.bd")
+            cand_bd_texts: dict[str, str] = {}
+            for vn in winner_variants:
+                bp = workdir / "variants" / vn / script_rel_m
+                if bp.is_file():
+                    cand_bd_texts[vn] = bp.read_text(encoding="utf-8")
+            merged_bd, applied_bd = part_climb.merge_promoted_components(
+                base_text, cand_bd_texts, promoted_components, kind="bd",
+            )
+            if applied_bd and merged_bd != base_text:
+                (merged_dir / script_rel_m).write_text(merged_bd, encoding="utf-8")
+                for k_p, v_info in applied_bd.items():
+                    applied_all.setdefault(k_p, v_info)
+
+            distinct_applied_variants = {str(info["variant"]) for info in applied_all.values()}
+            if len(applied_all) >= 2 and len(distinct_applied_variants) >= 2:
+                change_tags = [
+                    f"{p}:{info['from_score']:.0f}->{info['to_score']:.0f}({info['variant']})"
+                    for p, info in sorted(applied_all.items())
+                ]
+                merged_v = sweep.Variant(
+                    name="merged_parts",
+                    recipe_dir=merged_dir,
+                    origin="merge",
+                    changes=change_tags,
+                    mesh_script=str(mesh_rel0) if mesh_rel0 else None,
+                )
+                _log(
+                    verbose,
+                    f"[{recipe_id}] merging {len(applied_all)} promoted component(s) from "
+                    f"{len(distinct_applied_variants)} candidates into merged_parts: "
+                    f"{', '.join(change_tags[:5])}",
+                )
+                _run_one(
+                    merged_v, manifest, provider, workdir, result, verbose, judge_timeout,
+                    part_names=discovered_parts, base_ledger=base_ledger,
+                    focus_parts=list(applied_all.keys()), lock_threshold=part_lock_threshold,
+                )
+                result["merged_components"] = applied_all
+            else:
+                shutil.rmtree(merged_dir, ignore_errors=True)
+
     # ---- 2nd VLM targeted check on top near-miss + dual-VLM A/B + arbitration ---
     top_pre = sorted(
         (v for v in result["variants"] if v.get("score") is not None and v.get("name") != "base"),
@@ -837,8 +915,11 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 if v.get("name") != "base" and v.get("score") == total and v.get("status") == "judged"]
         tied.sort(key=lambda v: (-float(v.get("quality_score") or 0.0), v.get("origin") != "llm"))
         ab_picks: list[dict] = []
+        best_merge = next((v for v in tied if v.get("origin") == "merge"), None)
+        if best_merge is not None:
+            ab_picks.append(best_merge)
         best_llm = next((v for v in tied if v.get("origin") == "llm"), None)
-        if best_llm is not None:
+        if best_llm is not None and best_llm not in ab_picks:
             ab_picks.append(best_llm)
         for v in tied:
             if v not in ab_picks:
@@ -911,6 +992,30 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         )
 
     base_q = float(base.get("quality_score") or 0.0)
+    # Prefer verified `merged_parts` when it cleanly combines strictly more promoted components than `top`
+    merged_rec = next(
+        (v for v in ranked if v.get("name") == "merged_parts" and v.get("status") == "judged"),
+        None,
+    )
+    if merged_rec is not None and top is not None and top.get("name") != "merged_parts":
+        m_prog = merged_rec.get("part_progress") or {}
+        t_prog = top.get("part_progress") or {}
+        m_imp = len(m_prog.get("improved_parts") or [])
+        t_imp = len(t_prog.get("improved_parts") or [])
+        m_q = float(merged_rec.get("quality_score") or 0.0)
+        t_q = float(top.get("quality_score") or 0.0)
+        if (
+            not _locked_regressed(merged_rec)
+            and (merged_rec.get("score") or 0) >= (top.get("score") or 0)
+            and _major_defects(merged_rec) <= _major_defects(base)
+            and not _lost_ab_unanimously(merged_rec)
+            and m_imp > t_imp
+            and m_imp >= 2
+            and m_q >= base_q - 0.1
+            and m_q >= t_q - 0.5
+        ):
+            top = merged_rec
+
     top_q = float((top or {}).get("quality_score") or 0.0)
     top_prog = (top or {}).get("part_progress") or {}
     craft_gain = bool(
@@ -925,7 +1030,10 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         top is not None
         and not _locked_regressed(top)
         and (top.get("score") or 0) >= (base.get("score") or 0)
-        and float(top_prog.get("focus_delta") or 0.0) >= 3.0
+        and (
+            float(top_prog.get("focus_delta") or 0.0) >= 1.0
+            or bool(top_prog.get("improved_parts"))
+        )
         and top_q >= base_q - 0.1
         and _major_defects(top) <= _major_defects(base)
         and not _lost_ab_unanimously(top)

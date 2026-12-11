@@ -4,7 +4,7 @@ Discovers logical parts dynamically from any asset (YAML/JSON blueprint parts,
 Python mesh.py builder functions/mesh names, BoneDry .bd part declarations, or
 exported GLB/critic names), tracks per-part 0-100 craftsmanship scores and
 "what is missing to reach 100" across rounds and runs, automatically locks
-parts once they reach >= lock_threshold (default 98/100) with zero major
+parts once they reach >= lock_threshold (default 99/100) with zero major
 defects, and mechanically restores locked parts if an LLM rewrite touches them.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-DEFAULT_LOCK_THRESHOLD = 98.0
+DEFAULT_LOCK_THRESHOLD = 99.0
 LEDGER_FILENAME = "parts_state.json"
 MAX_DISCOVERED_PARTS = 24
 
@@ -369,14 +369,30 @@ def format_part_directive(
     return "\n".join(lines)
 
 
+def _effective_baseline_score(rec: dict[str, Any] | None) -> float | None:
+    """Return the higher of current score and persisted previous-run best_score."""
+    if not isinstance(rec, dict):
+        return None
+    vals = [float(v) for v in (rec.get("score"), rec.get("best_score")) if v is not None]
+    return max(vals) if vals else None
+
+
 def evaluate_part_progress(
     base_ledger: dict[str, dict[str, Any]] | None,
     cand_ledger: dict[str, dict[str, Any]] | None,
     focus_parts: list[str],
+    *,
+    min_delta: float = 1.0,
 ) -> dict[str, Any]:
-    """Compare candidate per-part scores against base: check locked stability and focus-part gain."""
+    """Compare candidate per-part scores against base/previous-run scores."""
     if not base_ledger or not cand_ledger:
-        return {"locked_regressed": [], "focus_delta": 0.0, "improved_parts": []}
+        return {
+            "locked_regressed": [],
+            "focus_delta": 0.0,
+            "max_part_delta": 0.0,
+            "improved_parts": [],
+            "improved_map": {},
+        }
 
     locked_regressed: list[str] = []
     for p in locked_part_names(base_ledger):
@@ -388,28 +404,133 @@ def evaluate_part_progress(
         elif b_sc is not None and c_sc is not None and float(c_sc) < float(b_sc) - 1.5:
             locked_regressed.append(p)
 
+    # Measure mean delta over focus_parts (or all unlocked parts)
     deltas: list[float] = []
-    improved: list[str] = []
     targets = focus_parts or [k for k in base_ledger if not base_ledger[k].get("locked")]
     for p in targets:
-        b_sc = base_ledger.get(p, {}).get("score")
+        b_sc = _effective_baseline_score(base_ledger.get(p))
         c_sc = cand_ledger.get(p, {}).get("score")
         if b_sc is not None and c_sc is not None:
-            d = float(c_sc) - float(b_sc)
-            deltas.append(d)
-            if d >= 2.0:
-                improved.append(f"{p} ({b_sc:.0f}->{c_sc:.0f})")
+            deltas.append(float(c_sc) - float(b_sc))
+
+    # Track ALL unlocked parts that improved by >= min_delta (e.g. 95 -> 96) without new major defects
+    improved: list[str] = []
+    improved_map: dict[str, dict[str, float]] = {}
+    max_delta = 0.0
+    for p, b_rec in base_ledger.items():
+        if not isinstance(b_rec, dict) or b_rec.get("locked"):
+            continue
+        b_sc = _effective_baseline_score(b_rec)
+        c_rec = cand_ledger.get(p) or {}
+        c_sc = c_rec.get("score")
+        if b_sc is None or c_sc is None:
+            continue
+        b_maj = int(b_rec.get("major_defects") or 0)
+        c_maj = int(c_rec.get("major_defects") or 0)
+        d = round(float(c_sc) - float(b_sc), 2)
+        if d > max_delta:
+            max_delta = d
+        if d >= min_delta and c_maj <= b_maj:
+            improved.append(f"{p} ({b_sc:.0f}->{float(c_sc):.0f})")
+            improved_map[p] = {"from": round(float(b_sc), 1), "to": round(float(c_sc), 1), "delta": round(d, 1)}
 
     mean_delta = (sum(deltas) / len(deltas)) if deltas else 0.0
     return {
         "locked_regressed": locked_regressed,
         "focus_delta": round(mean_delta, 2),
+        "max_part_delta": round(max_delta, 2),
         "improved_parts": improved,
+        "improved_map": improved_map,
     }
 
 
+def select_promoted_components(
+    base_ledger: dict[str, dict[str, Any]] | None,
+    candidate_records: list[dict[str, Any]],
+    *,
+    base_score: int = 0,
+    base_major_defects: int = 0,
+    min_delta: float = 1.0,
+    lock_threshold: float = DEFAULT_LOCK_THRESHOLD,
+) -> dict[str, dict[str, Any]]:
+    """For each unlocked component, pick the highest-scoring non-regressing candidate that beat previous/base score.
+
+    Returns `{part_name: {"variant", "from_score", "to_score", "delta", "locks_part"}}`
+    for all `n` components that improved by at least `min_delta` (default +1.0, e.g. 95 -> 96).
+    """
+    if not base_ledger or not candidate_records:
+        return {}
+
+    def _rec_major(rec: dict[str, Any]) -> int:
+        return sum(1 for d in (rec.get("visual_defects") or []) if d.get("severity") == "major")
+
+    eligible: list[dict[str, Any]] = []
+    for rec in candidate_records:
+        if not isinstance(rec, dict) or rec.get("name") == "base":
+            continue
+        if rec.get("status") != "judged":
+            continue
+        if (rec.get("score") or 0) < base_score:
+            continue
+        prog = rec.get("part_progress") or {}
+        if prog.get("locked_regressed"):
+            continue
+        if _rec_major(rec) > base_major_defects:
+            continue
+        if isinstance(rec.get("part_ledger"), dict):
+            eligible.append(rec)
+
+    if not eligible:
+        return {}
+
+    winners: dict[str, dict[str, Any]] = {}
+    for part_name, b_rec in base_ledger.items():
+        if not isinstance(b_rec, dict) or b_rec.get("locked"):
+            continue
+        b_ref = _effective_baseline_score(b_rec)
+        if b_ref is None:
+            continue
+        b_maj = int(b_rec.get("major_defects") or 0)
+
+        best_choice: tuple[tuple[float, float, int, int], dict[str, Any]] | None = None
+        for rec in eligible:
+            c_part = (rec.get("part_ledger") or {}).get(part_name)
+            if not isinstance(c_part, dict):
+                continue
+            c_sc = c_part.get("score")
+            if c_sc is None:
+                continue
+            c_sc_f = float(c_sc)
+            c_maj = int(c_part.get("major_defects") or 0)
+            if c_maj > b_maj:
+                continue
+            delta = round(c_sc_f - b_ref, 2)
+            if delta < min_delta:
+                continue
+            rank_key = (
+                c_sc_f,
+                float(rec.get("quality_score") or 0.0),
+                int(rec.get("score") or 0),
+                -_rec_major(rec),
+            )
+            info = {
+                "variant": str(rec["name"]),
+                "from_score": round(b_ref, 1),
+                "to_score": round(c_sc_f, 1),
+                "delta": round(delta, 1),
+                "locks_part": bool(c_sc_f >= lock_threshold and c_maj == 0),
+            }
+            if best_choice is None or rank_key > best_choice[0]:
+                best_choice = (rank_key, info)
+
+        if best_choice is not None:
+            winners[part_name] = best_choice[1]
+
+    return winners
+
+
 # ---------------------------------------------------------------------------
-# Mechanical Part-Lock Enforcement (restores frozen parts verbatim)
+# Mechanical Part-Lock Enforcement & Multi-Component Splicing
 # ---------------------------------------------------------------------------
 
 def enforce_blueprint_locks(
@@ -417,7 +538,7 @@ def enforce_blueprint_locks(
     cand_text: str,
     locked_parts: list[str],
 ) -> tuple[str, list[str]]:
-    """Restore exact YAML/JSON definitions of all locked parts from `base_text` into `cand_text`."""
+    """Copy exact YAML/JSON definitions of `locked_parts` from `base_text` into `cand_text`."""
     if not locked_parts:
         return cand_text, []
     try:
@@ -457,7 +578,7 @@ def enforce_blueprint_locks(
                 continue
         new_parts.append(entry)
 
-    # Re-insert any locked part the LLM accidentally deleted
+    # Re-insert any requested part that was absent in target
     for nk, orig in base_by_norm.items():
         if nk not in seen_locked:
             new_parts.append(orig)
@@ -467,11 +588,225 @@ def enforce_blueprint_locks(
         return cand_text, []
 
     cand_doc["parts"] = new_parts
-    # Preserve JSON formatting if candidate was JSON, otherwise clean YAML
     stripped = cand_text.lstrip()
     if stripped.startswith("{"):
         return json.dumps(cand_doc, indent=2) + "\n", restored
     return yaml.safe_dump(cand_doc, sort_keys=False), restored
+
+
+def _part_keys_from_call(call: ast.Call) -> tuple[set[str], set[str]]:
+    """Extract (exact_norm_keys, fstring_prefixes) for a meshkit/builder call node."""
+    exact: set[str] = set()
+    prefixes: set[str] = set()
+
+    def _add_name(raw: str, mirrored: bool = False) -> None:
+        nk = _norm_key(raw)
+        if not nk:
+            return
+        exact.add(nk)
+        if mirrored:
+            if nk.endswith("_l"):
+                stem = nk[:-2]
+                exact.add(stem)
+                exact.add(stem + "_r")
+            elif nk.endswith("_r"):
+                stem = nk[:-2]
+                exact.add(stem)
+                exact.add(stem + "_l")
+
+    def _inspect_call(c: ast.Call, mirrored: bool = False) -> None:
+        # Unwrap asm.add(<prim>(...)) / asm.add_both(<prim>(...))
+        fn_attr = c.func.attr if isinstance(c.func, ast.Attribute) else (c.func.id if isinstance(c.func, ast.Name) else "")
+        is_mirror = mirrored or fn_attr == "add_both"
+        if fn_attr in ("add", "add_both", "add_part") and c.args and isinstance(c.args[0], ast.Call):
+            _inspect_call(c.args[0], mirrored=is_mirror)
+        # First positional arg string or JoinedStr
+        if c.args:
+            a0 = c.args[0]
+            if isinstance(a0, ast.Constant) and isinstance(a0.value, str):
+                _add_name(a0.value, mirrored=is_mirror)
+            elif isinstance(a0, ast.JoinedStr) and a0.values:
+                v0 = a0.values[0]
+                if isinstance(v0, ast.Constant) and isinstance(v0.value, str):
+                    pk = _norm_key(v0.value)
+                    if pk:
+                        prefixes.add(pk)
+        for kw in c.keywords:
+            if kw.arg in ("name", "part", "part_name", "mesh_name") and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                _add_name(kw.value.value, mirrored=is_mirror)
+
+    _inspect_call(call)
+    return exact, prefixes
+
+
+def _stmt_used_names(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+
+def _stmt_assigned_names(node: ast.AST) -> set[str]:
+    if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+        return set()
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    out: set[str] = set()
+    for t in targets:
+        for n in ast.walk(t):
+            if isinstance(n, ast.Name):
+                out.add(n.id)
+    return out
+
+
+def _extract_python_part_spans(
+    src: str,
+    part_names: list[str],
+) -> dict[str, tuple[int, int, str, str]]:
+    """Locate AST line spans `(start_0idx, end_excl, snippet, canonical_part_label)` for `part_names`.
+
+    Supports both:
+      1. Top-level builder functions (`def build_helmet()`, `def helmet()`, etc.)
+      2. Individual part statements inside a builder function (`asm.add(loft("helmet_plume", ...))`,
+         `asm.add_both(...)`, or `for` loops emitting `f"fauld_tier_{k}"`), including any exclusive
+         immediately-preceding helper variable assignment (e.g. `crest_poly = [...]`).
+    """
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return {}
+
+    lines = src.splitlines(keepends=True)
+    target_by_norm = {_norm_key(p): p for p in part_names if _norm_key(p)}
+    if not target_by_norm:
+        return {}
+
+    def _match_fn(fn_name: str) -> str | None:
+        nk = _norm_key(fn_name)
+        if nk in target_by_norm:
+            return nk
+        for pref in ("build_", "make_", "add_", "sculpt_"):
+            if nk.startswith(pref) and nk[len(pref):] in target_by_norm:
+                return nk[len(pref):]
+        return None
+
+    spans: dict[str, tuple[int, int, str, str]] = {}
+
+    # 1. Top-level builder functions
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            matched_nk = _match_fn(node.name)
+            if matched_nk:
+                start = min([d.lineno for d in node.decorator_list] + [node.lineno]) - 1
+                end = node.end_lineno or node.lineno
+                spans[matched_nk] = (start, end, "".join(lines[start:end]), target_by_norm[matched_nk])
+
+    # 2. Statements inside function bodies (for meshkit AssemblyBuilder scripts like biped/v4/mesh.py)
+    for fn_node in tree.body:
+        if not isinstance(fn_node, ast.FunctionDef):
+            continue
+        body = fn_node.body
+        # Precompute variable usage counts across statements in this function
+        stmt_uses = [_stmt_used_names(st) for st in body]
+        for idx, st in enumerate(body):
+            exact_keys: set[str] = set()
+            prefix_keys: set[str] = set()
+            if isinstance(st, ast.Expr) and isinstance(st.value, ast.Call):
+                exact_keys, prefix_keys = _part_keys_from_call(st.value)
+            elif isinstance(st, ast.For):
+                for sub in ast.walk(st):
+                    if isinstance(sub, ast.Call):
+                        ek, pk = _part_keys_from_call(sub)
+                        exact_keys |= ek
+                        prefix_keys |= pk
+            else:
+                continue
+
+            matched_nks: set[str] = set()
+            for ek in exact_keys:
+                if ek in target_by_norm:
+                    matched_nks.add(ek)
+            for pk in prefix_keys:
+                for tnk in target_by_norm:
+                    if tnk == pk or tnk.startswith(pk + "_") or tnk.startswith(pk):
+                        matched_nks.add(tnk)
+            if not matched_nks:
+                continue
+
+            # Expand upward to include immediately-preceding helper assignments used ONLY by this statement
+            start_idx = idx
+            while start_idx > 0:
+                prev_st = body[start_idx - 1]
+                assigned = _stmt_assigned_names(prev_st)
+                if not assigned:
+                    break
+                cur_used = set().union(*stmt_uses[start_idx:idx + 1])
+                other_used = set().union(*(stmt_uses[j] for j in range(len(body)) if j < start_idx - 1 or j > idx)) if len(body) > (idx - start_idx + 2) else set()
+                if (assigned & cur_used) and not (assigned & other_used):
+                    start_idx -= 1
+                else:
+                    break
+
+            start_line = body[start_idx].lineno - 1
+            end_line = st.end_lineno or st.lineno
+            snippet = "".join(lines[start_line:end_line])
+            for mnk in matched_nks:
+                if mnk not in spans:
+                    spans[mnk] = (start_line, end_line, snippet, target_by_norm[mnk])
+
+    return spans
+
+
+def splice_python_parts(
+    target_text: str,
+    source_text: str,
+    part_names: list[str],
+) -> tuple[str, list[str]]:
+    """Copy exact AST spans for `part_names` from `source_text` into `target_text`."""
+    if not part_names:
+        return target_text, []
+    src_spans = _extract_python_part_spans(source_text, part_names)
+    if not src_spans:
+        return target_text, []
+    dst_spans = _extract_python_part_spans(target_text, list(part_names))
+    if not dst_spans:
+        return target_text, []
+
+    # Deduplicate overlapping target spans (e.g. a `for` loop or `add_both` matching multiple part names)
+    repl_by_range: dict[tuple[int, int], tuple[str, list[str]]] = {}
+    for nk, (d_start, d_end, d_snip, label) in dst_spans.items():
+        if nk not in src_spans:
+            continue
+        _, _, s_snip, _ = src_spans[nk]
+        if s_snip == d_snip:
+            continue
+        rng = (d_start, d_end)
+        if rng not in repl_by_range:
+            repl_by_range[rng] = (s_snip, [label])
+        else:
+            repl_by_range[rng][1].append(label)
+
+    if not repl_by_range:
+        return target_text, []
+
+    # Reject any overlapping ranges safely
+    ordered = sorted(repl_by_range.items(), key=lambda kv: kv[0][0])
+    non_overlap: list[tuple[int, int, str, list[str]]] = []
+    last_end = -1
+    for (start, end), (snip, labels) in ordered:
+        if start < last_end:
+            continue
+        non_overlap.append((start, end, snip, labels))
+        last_end = end
+
+    out_lines = target_text.splitlines(keepends=True)
+    spliced: list[str] = []
+    for start, end, snip, labels in sorted(non_overlap, key=lambda r: r[0], reverse=True):
+        out_lines[start:end] = snip.splitlines(keepends=True)
+        spliced.extend(labels)
+
+    merged = "".join(out_lines)
+    try:
+        ast.parse(merged)
+    except SyntaxError:
+        return target_text, []
+    return merged, list(dict.fromkeys(reversed(spliced)))
 
 
 def enforce_python_locks(
@@ -479,64 +814,8 @@ def enforce_python_locks(
     cand_text: str,
     locked_parts: list[str],
 ) -> tuple[str, list[str]]:
-    """Restore exact top-level Python builder functions matching locked parts via AST."""
-    if not locked_parts:
-        return cand_text, []
-    try:
-        base_tree = ast.parse(base_text)
-        cand_tree = ast.parse(cand_text)
-    except SyntaxError:
-        return cand_text, []
-
-    locked_by_norm = {_norm_key(p): p for p in locked_parts}
-
-    def _matches_locked(fn_name: str) -> str | None:
-        nk = _norm_key(fn_name)
-        if nk in locked_by_norm:
-            return locked_by_norm[nk]
-        for pref in ("build_", "make_", "add_", "sculpt_"):
-            if nk.startswith(pref) and nk[len(pref):] in locked_by_norm:
-                return locked_by_norm[nk[len(pref):]]
-        return None
-
-    base_lines = base_text.splitlines(keepends=True)
-    base_funcs: dict[str, tuple[str, str]] = {}
-    for node in base_tree.body:
-        if isinstance(node, ast.FunctionDef):
-            matched_part = _matches_locked(node.name)
-            if matched_part:
-                start = (min([d.lineno for d in node.decorator_list] + [node.lineno])) - 1
-                end = node.end_lineno or node.lineno
-                base_funcs[node.name] = ("".join(base_lines[start:end]), matched_part)
-
-    if not base_funcs:
-        return cand_text, []
-
-    cand_lines = cand_text.splitlines(keepends=True)
-    replacements: list[tuple[int, int, str, str]] = []
-    for node in cand_tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name in base_funcs:
-            start = (min([d.lineno for d in node.decorator_list] + [node.lineno])) - 1
-            end = node.end_lineno or node.lineno
-            cur_src = "".join(cand_lines[start:end])
-            orig_src, part_label = base_funcs[node.name]
-            if cur_src != orig_src:
-                replacements.append((start, end, orig_src, part_label))
-
-    if not replacements:
-        return cand_text, []
-
-    out_lines = list(cand_lines)
-    restored: list[str] = []
-    for start, end, orig_src, fn_name in sorted(replacements, key=lambda r: r[0], reverse=True):
-        out_lines[start:end] = orig_src.splitlines(keepends=True)
-        restored.append(fn_name)
-    merged = "".join(out_lines)
-    try:
-        ast.parse(merged)
-    except SyntaxError:
-        return cand_text, []
-    return merged, list(reversed(restored))
+    """Restore exact Python builder functions or meshkit part statements matching locked parts via AST."""
+    return splice_python_parts(cand_text, base_text, locked_parts)
 
 
 def enforce_bd_locks(
@@ -544,7 +823,7 @@ def enforce_bd_locks(
     cand_text: str,
     locked_parts: list[str],
 ) -> tuple[str, list[str]]:
-    """Restore exact `.bd` call lines for any locked named part (`part_*`, `equip`, `cloth`, `hair`)."""
+    """Copy exact `.bd` call lines for `locked_parts` from `base_text` into `cand_text`."""
     if not locked_parts:
         return cand_text, []
     locked_norms = {_norm_key(p) for p in locked_parts}
@@ -579,6 +858,23 @@ def enforce_bd_locks(
     return "\n".join(out_lines) + trailing, restored
 
 
+def splice_parts(
+    target_text: str,
+    source_text: str,
+    part_names: list[str],
+    *,
+    kind: str,
+) -> tuple[str, list[str]]:
+    """Splice exact definitions for `part_names` from `source_text` into `target_text`."""
+    if kind == "blueprint":
+        return enforce_blueprint_locks(source_text, target_text, part_names)
+    if kind in ("mesh", "python"):
+        return splice_python_parts(target_text, source_text, part_names)
+    if kind == "bd":
+        return enforce_bd_locks(source_text, target_text, part_names)
+    return target_text, []
+
+
 def enforce_locked_parts(
     base_text: str,
     cand_text: str,
@@ -587,10 +883,39 @@ def enforce_locked_parts(
     kind: str,
 ) -> tuple[str, list[str]]:
     """Dispatch hard lock restoration by source kind (`blueprint`, `mesh`, or `bd`)."""
-    if kind == "blueprint":
-        return enforce_blueprint_locks(base_text, cand_text, locked_parts)
-    if kind in ("mesh", "python"):
-        return enforce_python_locks(base_text, cand_text, locked_parts)
-    if kind == "bd":
-        return enforce_bd_locks(base_text, cand_text, locked_parts)
-    return cand_text, []
+    return splice_parts(cand_text, base_text, locked_parts, kind=kind)
+
+
+def merge_promoted_components(
+    base_text: str,
+    candidate_texts: dict[str, str],
+    promoted_components: dict[str, dict[str, Any]],
+    *,
+    kind: str,
+) -> tuple[str, dict[str, dict[str, Any]]]:
+    """Replace all `n` promoted components in `base_text` with their respective winning candidate definitions.
+
+    Returns `(merged_text, applied_components)` containing only the components whose definitions
+    actually spliced cleanly and modified `merged_text`.
+    """
+    if not promoted_components or not candidate_texts:
+        return base_text, {}
+
+    by_variant: dict[str, list[str]] = {}
+    for part_name, info in promoted_components.items():
+        vname = str(info.get("variant") or "")
+        if vname and vname in candidate_texts:
+            by_variant.setdefault(vname, []).append(part_name)
+
+    merged = base_text
+    applied: dict[str, dict[str, Any]] = {}
+    for vname in sorted(by_variant):
+        parts = by_variant[vname]
+        new_text, spliced = splice_parts(merged, candidate_texts[vname], parts, kind=kind)
+        if spliced and new_text != merged:
+            merged = new_text
+            spliced_norms = {_norm_key(s) for s in spliced}
+            for p in parts:
+                if _norm_key(p) in spliced_norms:
+                    applied[p] = promoted_components[p]
+    return merged, applied
