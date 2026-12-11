@@ -42,10 +42,10 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && rm -rf /var/lib/apt/lists/*
 
 # --- Godot 4.4 (the import lane's version; pinned in the workflow too) ----
-RUN curl -sSL -o /tmp/godot.zip \
-      "https://github.com/godotengine/godot/releases/download/4.4-stable/Godot_v4.4-stable_linux_x86_64.zip" \
+RUN curl -fsSL -o /tmp/godot.zip \
+      "https://github.com/godotengine/godot/releases/download/4.4-stable/Godot_v4.4-stable_linux.x86_64.zip" \
     && unzip -q /tmp/godot.zip -d /opt/godot && rm /tmp/godot.zip \
-    && mv /opt/godot/Godot_v4.4-stable_linux_x86_64 /opt/godot/godot \
+    && mv /opt/godot/Godot_v4.4-stable_linux.x86_64 /opt/godot/godot \
     && /opt/godot/godot --headless --version
 ENV AGENTRIG_GODOT=/opt/godot/godot
 ENV PATH=/opt/godot:$PATH
@@ -53,7 +53,7 @@ ENV PATH=/opt/godot:$PATH
 # --- Blender 4.5, the official tarball ------------------------------------
 # Not apt: Debian's Blender bundles a Python whose site-packages has no numpy,
 # so its glTF addon raises ModuleNotFoundError. The official build bundles numpy.
-RUN curl -sSL -o /tmp/blender.tar.xz \
+RUN curl -fsSL -o /tmp/blender.tar.xz \
       "https://download.blender.org/release/Blender4.5/blender-4.5.5-linux-x64.tar.xz" \
     && tar -xf /tmp/blender.tar.xz -C /opt && rm /tmp/blender.tar.xz \
     && mv /opt/blender-4.5.5-linux-x64 /opt/blender \
@@ -79,7 +79,7 @@ RUN set -eu \
         -DGGML_AVX2=ON \
         -DGGML_FMA=ON \
         -DGGML_F16C=ON \
-        -DLLAMA_CURL=OFF \
+        -DLLAMA_OPENSSL=OFF \
         -DLLAMA_BUILD_TESTS=OFF \
         -DLLAMA_BUILD_EXAMPLES=OFF \
         -DLLAMA_BUILD_TOOLS=ON \
