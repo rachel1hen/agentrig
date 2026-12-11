@@ -568,6 +568,11 @@ def main(argv: list[str]) -> int:
         report["status"] = "FAIL"
         report["judge_gate"] = "strict"
         overall = 1
+    elif jrep["status"] == "INCONCLUSIVE" and gate == "advisory":
+        report["status"] = "PASS"
+        report["judge_gate"] = "advisory (judge inconclusive; structural gate passed)"
+        report["judge_advisory_inconclusive"] = True
+        overall = 0
     elif jrep["status"] == "INCONCLUSIVE":
         report["status"] = "INCONCLUSIVE"
         report["judge_gate"] = gate

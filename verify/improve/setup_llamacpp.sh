@@ -35,6 +35,7 @@ if [ ! -x "$PREFIX/build/bin/llama-server" ]; then
     -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_BUILD_TESTS=OFF \
     -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON
   cmake --build "$PREFIX/build" --target llama-server -j "$JOBS"
+  rm -rf "$PREFIX/llama.cpp"
 fi
 ls -l "$PREFIX/build/bin/llama-server"
 

@@ -67,6 +67,20 @@ on:
         options:
           - Qwen/Qwen3-VL-4B-Instruct-GGUF
           - Qwen/Qwen3-VL-8B-Instruct-GGUF
+      agentos_mode:
+        description: "AgentOS bare-metal Rust kernel workload (selftest, gguf_infer, or simd_bench)"
+        required: false
+        default: "selftest"
+        type: choice
+        options:
+          - selftest
+          - gguf_infer
+          - simd_bench
+      agentos_ram:
+        description: "AgentOS bare-metal VM RAM allocation (e.g. 2G, 4G, 8G)"
+        required: false
+        default: "4G"
+        type: string
 
 concurrency:
   group: agentrig-${{ github.ref }}
@@ -200,6 +214,58 @@ jobs:
   # ------------------------------------------------ verifier self-tests
   # The verifier is code, so it needs its own gate. This job needs no engine
   # binary and therefore cannot be blocked by a build failure.
+  # ------------------------------------------------------- AgentOS (bare-metal Rust unikernel)
+  agentos-kernel:
+    name: AgentOS (bare-metal Rust kernel + QEMU/KVM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Reclaim unused runner disk space
+        shell: bash
+        run: bash os/scripts/debloat_runner.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "os -> target"
+      - name: Test pure no_std AI engine & build bare-metal AgentOS kernel
+        run: |
+          cargo test --manifest-path os/Cargo.toml -p agentos-ai -- --nocapture
+          cargo build --manifest-path os/Cargo.toml -p agentos-kernel --target x86_64-unknown-none --release
+          ls -lh os/target/x86_64-unknown-none/release/agentos-kernel
+          readelf -n os/target/x86_64-unknown-none/release/agentos-kernel
+      - name: Install QEMU and enable /dev/kvm access
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+            ls -l /dev/kvm
+          else
+            echo "/dev/kvm unavailable on this runner; pack_and_run.py will fall back to TCG"
+          fi
+      - name: Boot AgentOS bare-metal kernel under QEMU/KVM
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODE="${{ inputs.agentos_mode || 'selftest' }}"
+          RAM="${{ inputs.agentos_ram || '4G' }}"
+          python3 os/scripts/pack_and_run.py             --kernel os/target/x86_64-unknown-none/release/agentos-kernel             --mode "${MODE}" --ram "${RAM}" --cpus 4             --report agentos-out/agentos-report.json
+          if [ "${MODE}" = "selftest" ]; then
+            python3 os/scripts/pack_and_run.py               --kernel os/target/x86_64-unknown-none/release/agentos-kernel               --mode simd_bench --ram "${RAM}" --cpus 4               --report agentos-out/agentos-bench.json
+          fi
+          cp os/target/x86_64-unknown-none/release/agentos-kernel agentos-out/agentos-kernel.elf
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: agentos-kernel-x86_64
+          path: agentos-out/
+          if-no-files-found: ignore
+          retention-days: 30
+
   verifier-tests:
     name: verifier self-tests
     runs-on: ubuntu-latest
@@ -676,6 +742,11 @@ jobs:
         if: steps.pw-cache.outputs.cache-hit != 'true'
         working-directory: verify/web
         run: npx playwright install chromium
+
+      - name: Reclaim workspace & temp disk space before GGUF weights
+        if: (inputs.provider_mode || 'hybrid') != 'cloud'
+        shell: bash
+        run: bash os/scripts/debloat_runner.sh || true
 
       - name: Cache llama.cpp build and local GGUF VLM weights
         if: (inputs.provider_mode || 'hybrid') != 'cloud'

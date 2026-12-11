@@ -1,0 +1,9 @@
+[package]
+name = "agentos-kernel"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "From-scratch bare-metal no_std x86_64 Rust unikernel for AI compute on AgentRig"
+
+[dependencies]
+agentos-ai = { path = "../agentos-ai" }

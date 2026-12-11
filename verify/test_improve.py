@@ -1810,6 +1810,17 @@ def test_hillclimb_scoring_healthy_rotation_and_matrix_discovery(tmp: Path) -> N
     # 4. README preserves showcase markers for sync_readme_assets.py
     readme_txt = (ROOT / "README.md").read_text(encoding="utf-8")
     assert sync_readme_assets.START_MARK in readme_txt and sync_readme_assets.END_MARK in readme_txt
+    # 5. Run #59 regression checks: transient content-safety outages retryable + --list-recipes works without numpy
+    import judge_vision as jv_mod
+    assert jv_mod._is_capacity('{"message": "content safety screening is temporarily unavailable"}')
+    assert providers_mod._is_capacity('{"message": "content safety screening is temporarily unavailable"}')
+    no_np = subprocess.check_output(
+        [sys.executable, "-c",
+         f"import sys; sys.modules['numpy']=None; sys.path.insert(0, {str(ROOT / 'verify' / 'improve')!r}); "
+         "import run_improve; sys.exit(run_improve.main(['--list-recipes', '--recipe', 'auto']))"],
+        text=True,
+    )
+    assert "biped/v4" in json.loads(no_np), no_np
     print("PASS test_hillclimb_scoring_healthy_rotation_and_matrix_discovery")
 
 

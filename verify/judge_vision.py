@@ -177,8 +177,9 @@ def _format_instruction(want) -> str:
 
 def _is_capacity(message: str) -> bool:
     low = message.lower()
-    return any(tok in low for tok in ("overloaded", "max_wait_ms", "503", "429",
-                                      "rate limit", "too many requests", "capacity", "queue"))
+    return any(tok in low for tok in ("overloaded", "max_wait_ms", "503", "429", "502", "504",
+                                      "rate limit", "too many requests", "capacity", "queue",
+                                      "temporarily unavailable", "content safety", "service unavailable"))
 
 
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,

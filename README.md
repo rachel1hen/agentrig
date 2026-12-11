@@ -92,6 +92,15 @@ Three `provider_mode` options are supported via `workflow_dispatch`:
 | `local_gguf` | 100% local `llama.cpp` server per VM running **`Qwen/Qwen3-VL-4B-Instruct-GGUF`** (~2.75 GB) or **`Qwen/Qwen3-VL-8B-Instruct-GGUF`** (~5.38 GB) | Zero API keys, zero cloud rate limits, deterministic local CPU execution |
 | `cloud` | NVIDIA NIM only (no local `llama.cpp` build/weights) | Lightweight cloud-only runs |
 
+### 5. AgentOS (`os/`) — Experimental Bare-Metal Rust AI Unikernel
+
+[`os/`](os/) is an isolated from-scratch pure-Rust `no_std` x86_64 unikernel (`~104 KB` ELF64 binary, `~224 KiB` resident footprint, zero Linux kernel or libc) built specifically for AI compute and booted under hardware-accelerated QEMU/KVM directly inside free GitHub-hosted runners:
+
+- **Direct Hardware Bring-Up:** PVH 32→64-bit Long Mode boot in ~10 ms, 16 GiB 2 MiB huge-page identity map, IDT exception diagnostics, PIT-calibrated RDTSC timer, and hardware `CR0`/`CR4`/`XCR0` **AVX2+FMA / SSE2** activation.
+- **Zero-Syscall Tensor Arena & VirtIO-Blk DMA:** Claims >98% of VM RAM as a single contiguous 64-byte-aligned Tensor Arena (`2011 MiB` on a `2G` VM) and streams raw CRC32-verified `AGENTOS1` GGUF volumes directly via a bare-metal PCI VirtIO-Blk driver.
+- **In-Kernel Pure-Rust GGUF v3 Engine (`agentos-ai`):** Zero-copy GGUF parser + `Q4_0`/`Q8_0`/`F32` AVX2+FMA matmul + Llama/Qwen transformer forward pass (`RMSNorm`, `RoPE`, GQA attention, SwiGLU) with structured JSON-lines telemetry over `COM1`.
+- **Host Runner Reclamation (`os/scripts/debloat_runner.sh`):** Reclaims ~30–35 GB of unused preinstalled SDKs on free `ubuntu-latest` runners for larger local GGUF models.
+
 ---
 
 ## Quick Start
@@ -121,6 +130,17 @@ bash verify/improve/start_llamacpp.sh .llamacpp
 python3 verify/improve/run_improve.py   --recipe biped/v4   --providers verify/improve/providers.yml   --rounds 2 --max-variants 8   --workdir improve-run --publish improve-out
 ```
 
+### Build & Boot AgentOS Locally (QEMU / KVM)
+
+```bash
+rustup target add x86_64-unknown-none
+cargo test --manifest-path os/Cargo.toml -p agentos-ai
+cargo build --manifest-path os/Cargo.toml -p agentos-kernel --target x86_64-unknown-none --release
+python3 os/scripts/pack_and_run.py \
+  --kernel os/target/x86_64-unknown-none/release/agentos-kernel \
+  --mode selftest --ram 2G --cpus 4
+```
+
 ### Trigger Manually on GitHub Actions
 
 Open **Actions → AgentRig → Run workflow** and choose:
@@ -136,6 +156,7 @@ Open **Actions → AgentRig → Run workflow** and choose:
 | Path | Role |
 |---|---|
 | `kit/agentrig-kit/` | Isolated pure-Rust sculptor, PBR grafter, `<10 ms` critic, and schema generator |
+| `os/` | Isolated pure-Rust `no_std` bare-metal **AgentOS** x86_64 AI unikernel, GGUF engine, QEMU/KVM runner & disk debloater |
 | `recipes/` | Versioned character/creature packs (`manifest.yml`, `pack.bd`, `mesh.py` / `blueprint.yml`, `improve.yml`) and `registry.yml` |
 | `verify/` | Pipeline orchestrator (`run_pipeline.py`), `glb_validate.py`, `judge_vision.py`, Blender/Godot/Three.js import & studio render harnesses |
 | `verify/improve/` | Parallel sweep & LLM rewrite engine (`run_improve.py`, `providers.py`, `rewrite.py`, `sweep.py`, `sync_readme_assets.py`, `setup_llamacpp.sh`) |

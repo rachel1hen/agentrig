@@ -31,7 +31,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import numpy as np  # noqa: E402
+try:
+    import numpy as np  # noqa: E402
+except ImportError:  # --list-recipes runs in lightweight CI jobs without numpy
+    np = None  # type: ignore[assignment]
 import yaml  # noqa: E402
 
 import decide  # noqa: E402

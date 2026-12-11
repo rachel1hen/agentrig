@@ -449,8 +449,9 @@ def _is_capacity(message: str) -> bool:
     """True when the tier said "full" rather than "no such model"."""
     low = message.lower()
     return any(token in low for token in
-               ("overloaded", "max_wait_ms", "503", "rate limit", "too many requests",
-                "capacity", "queue"))
+               ("overloaded", "max_wait_ms", "503", "502", "504", "rate limit",
+                "too many requests", "capacity", "queue",
+                "temporarily unavailable", "content safety", "service unavailable"))
 
 
 _HEALTH: dict[tuple[str, str], str] = {}

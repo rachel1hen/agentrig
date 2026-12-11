@@ -29,3 +29,4 @@ improve-out/
 lessons.txt
 providers.ci.yml
 recipes/**/build/
+os/target/
