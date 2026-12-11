@@ -1,0 +1,470 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Blueprint {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    pub asset: AssetMeta,
+    #[serde(default)]
+    pub materials: BTreeMap<String, MaterialSpec>,
+    pub parts: Vec<PartSpec>,
+}
+
+fn default_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssetMeta {
+    pub name: String,
+    #[serde(default = "default_category")]
+    pub category: String,
+    #[serde(default)]
+    pub ground_z: f32,
+    #[serde(default = "default_scale_f32")]
+    pub scale: f32,
+}
+
+fn default_category() -> String {
+    "generic".to_string()
+}
+
+fn default_scale_f32() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MaterialSpec {
+    #[serde(default = "default_preset")]
+    pub preset: String,
+    #[serde(default)]
+    pub tint: Option<[f32; 3]>,
+    #[serde(default)]
+    pub roughness: Option<f32>,
+    #[serde(default)]
+    pub metallic: Option<f32>,
+    #[serde(default)]
+    pub wear: Option<f32>,
+    #[serde(default)]
+    pub tiling: Option<f32>,
+    #[serde(default)]
+    pub emissive: Option<[f32; 3]>,
+}
+
+fn default_preset() -> String {
+    "forged_steel".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PartSpec {
+    pub name: String,
+    #[serde(default = "default_tier")]
+    pub tier: String,
+    #[serde(default = "default_material_ref")]
+    pub material: String,
+    #[serde(default)]
+    pub at: [f32; 3],
+    #[serde(default)]
+    pub rot: [f32; 3],
+    #[serde(default = "default_vec3_one")]
+    pub scale: [f32; 3],
+    #[serde(default)]
+    pub mirror_y: bool,
+    #[serde(default)]
+    pub crease_deg: Option<f32>,
+    #[serde(default)]
+    pub attach_to: Option<String>,
+    #[serde(flatten)]
+    pub shape: PrimitiveSpec,
+}
+
+fn default_tier() -> String {
+    "primary".to_string()
+}
+
+fn default_material_ref() -> String {
+    "default".to_string()
+}
+
+fn default_vec3_one() -> [f32; 3] {
+    [1.0, 1.0, 1.0]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "primitive", rename_all = "snake_case")]
+pub enum PrimitiveSpec {
+    BeveledBox {
+        size: [f32; 3],
+        #[serde(default = "default_bevel")]
+        bevel: f32,
+        #[serde(default = "default_bevel_segs")]
+        segments: usize,
+    },
+    Loft {
+        stations: Vec<LoftStation>,
+        #[serde(default = "default_radial_segs")]
+        segments: usize,
+        #[serde(default = "default_true")]
+        cap_bottom: bool,
+        #[serde(default = "default_true")]
+        cap_top: bool,
+        #[serde(default)]
+        flute_count: usize,
+        #[serde(default)]
+        flute_amp: f32,
+    },
+    Lathe {
+        profile: Vec<[f32; 2]>,
+        #[serde(default = "default_radial_segs")]
+        segments: usize,
+        #[serde(default)]
+        flute_count: usize,
+        #[serde(default)]
+        flute_amp: f32,
+    },
+    ExtrudePoly {
+        points: Vec<[f32; 2]>,
+        depth: f32,
+        #[serde(default)]
+        bevel: f32,
+    },
+    Capsule {
+        r: f32,
+        len: f32,
+        #[serde(default = "default_axis_z")]
+        axis: String,
+        #[serde(default = "default_radial_segs")]
+        segments: usize,
+        #[serde(default = "default_rings")]
+        rings: usize,
+    },
+    Sphere {
+        r: f32,
+        #[serde(default = "default_radial_segs")]
+        segments: usize,
+        #[serde(default = "default_sphere_rings")]
+        rings: usize,
+    },
+    Cone {
+        r_bottom: f32,
+        #[serde(default)]
+        r_top: f32,
+        h: f32,
+        #[serde(default = "default_radial_segs")]
+        segments: usize,
+    },
+    Torus {
+        major_r: f32,
+        minor_r: f32,
+        #[serde(default = "default_radial_segs")]
+        segments: usize,
+        #[serde(default = "default_tube_segs")]
+        tube_segments: usize,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoftStation {
+    pub z: f32,
+    pub rx: f32,
+    pub ry: f32,
+    #[serde(default)]
+    pub ox: f32,
+    #[serde(default)]
+    pub oy: f32,
+    #[serde(default = "default_squareness")]
+    pub squareness: f32,
+}
+
+fn default_bevel() -> f32 {
+    0.015
+}
+fn default_bevel_segs() -> usize {
+    2
+}
+fn default_radial_segs() -> usize {
+    20
+}
+fn default_rings() -> usize {
+    6
+}
+fn default_sphere_rings() -> usize {
+    12
+}
+fn default_tube_segs() -> usize {
+    12
+}
+fn default_axis_z() -> String {
+    "z".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_squareness() -> f32 {
+    2.0
+}
+
+pub const PRESET_NAMES: &[&str] = &[
+    "forged_steel",
+    "brushed_titanium",
+    "blackened_steel",
+    "gilded_gold",
+    "chainmail",
+    "stitched_leather",
+    "matte_rubber",
+    "woven_cloth",
+    "cream_tabard",
+    "polished_wood",
+    "carved_stone",
+    "ceramic_gloss",
+    "skin_warm",
+    "emissive_accent",
+];
+
+impl Blueprint {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| format!("failed to read blueprint {}: {e}", path.display()))?;
+        Self::parse(&raw, path.extension().and_then(|e| e.to_str()))
+    }
+
+    pub fn parse(raw: &str, ext_hint: Option<&str>) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        let bp: Self = if matches!(ext_hint, Some("json")) || trimmed.starts_with('{') {
+            serde_json::from_str(trimmed).map_err(|e| format!("invalid JSON blueprint: {e}"))?
+        } else {
+            serde_yaml::from_str(trimmed).map_err(|e| format!("invalid YAML blueprint: {e}"))?
+        };
+        bp.validate()?;
+        Ok(bp)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let mut errs = Vec::new();
+        if self.version != 1 {
+            errs.push(format!("unsupported blueprint version {} (expected 1)", self.version));
+        }
+        if self.asset.name.trim().is_empty() {
+            errs.push("asset.name must be non-empty".to_string());
+        }
+        if !self.asset.scale.is_finite() || self.asset.scale <= 0.0 {
+            errs.push(format!("asset.scale must be > 0 (got {})", self.asset.scale));
+        }
+        if self.parts.is_empty() {
+            errs.push("parts list must contain at least one sculpted part".to_string());
+        }
+        for (mname, mspec) in &self.materials {
+            if !PRESET_NAMES.contains(&mspec.preset.as_str()) {
+                errs.push(format!(
+                    "material '{}': unknown preset '{}' (allowed: {})",
+                    mname,
+                    mspec.preset,
+                    PRESET_NAMES.join(", ")
+                ));
+            }
+        }
+        let mut names = std::collections::HashSet::new();
+        for (idx, part) in self.parts.iter().enumerate() {
+            if part.name.trim().is_empty() {
+                errs.push(format!("parts[{idx}]: name must be non-empty"));
+            }
+            if part.mirror_y {
+                let l = format!("{}_L", part.name);
+                let r = format!("{}_R", part.name);
+                if !names.insert(l.clone()) {
+                    errs.push(format!("duplicate part name '{l}'"));
+                }
+                if !names.insert(r.clone()) {
+                    errs.push(format!("duplicate part name '{r}'"));
+                }
+            } else if !names.insert(part.name.clone()) {
+                errs.push(format!("duplicate part name '{}'", part.name));
+            }
+            for c in part.at.iter().chain(part.rot.iter()).chain(part.scale.iter()) {
+                if !c.is_finite() {
+                    errs.push(format!("part '{}': non-finite transform value", part.name));
+                }
+            }
+            if part.scale.iter().any(|&s| s <= 0.0) {
+                errs.push(format!("part '{}': scale components must be > 0", part.name));
+            }
+            match &part.shape {
+                PrimitiveSpec::BeveledBox { size, bevel, .. } => {
+                    if size.iter().any(|&v| !v.is_finite() || v <= 0.0) {
+                        errs.push(format!("part '{}': beveled_box size components must be > 0", part.name));
+                    }
+                    if !bevel.is_finite() || *bevel < 0.0 {
+                        errs.push(format!("part '{}': beveled_box bevel must be >= 0", part.name));
+                    }
+                }
+                PrimitiveSpec::Loft { stations, segments, .. } => {
+                    if stations.len() < 2 {
+                        errs.push(format!("part '{}': loft needs at least 2 stations", part.name));
+                    }
+                    if *segments < 4 {
+                        errs.push(format!("part '{}': loft segments must be >= 4", part.name));
+                    }
+                    for (si, st) in stations.iter().enumerate() {
+                        if st.rx <= 0.0 || st.ry <= 0.0 || !st.z.is_finite() {
+                            errs.push(format!(
+                                "part '{}': loft station {} must have finite z and rx, ry > 0",
+                                part.name, si
+                            ));
+                        }
+                    }
+                }
+                PrimitiveSpec::Lathe { profile, segments, flute_amp, .. } => {
+                    if !flute_amp.is_finite() || *flute_amp < 0.0 {
+                        errs.push(format!("part '{}': lathe flute_amp must be finite and >= 0", part.name));
+                    }
+                    if profile.len() < 2 {
+                        errs.push(format!("part '{}': lathe profile needs at least 2 [r, z] points", part.name));
+                    }
+                    if *segments < 4 {
+                        errs.push(format!("part '{}': lathe segments must be >= 4", part.name));
+                    }
+                    for (pi, pt) in profile.iter().enumerate() {
+                        if pt[0] < 0.0 || !pt[0].is_finite() || !pt[1].is_finite() {
+                            errs.push(format!(
+                                "part '{}': lathe profile[{}] must have finite [r >= 0, z]",
+                                part.name, pi
+                            ));
+                        }
+                    }
+                }
+                PrimitiveSpec::ExtrudePoly { points, depth, .. } => {
+                    if points.len() < 3 {
+                        errs.push(format!("part '{}': extrude_poly needs at least 3 2D points", part.name));
+                    }
+                    if !depth.is_finite() || *depth <= 0.0 {
+                        errs.push(format!("part '{}': extrude_poly depth must be > 0", part.name));
+                    }
+                }
+                PrimitiveSpec::Capsule { r, len, .. } => {
+                    if !r.is_finite() || *r <= 0.0 || !len.is_finite() || *len < 0.0 {
+                        errs.push(format!("part '{}': capsule needs r > 0 and len >= 0", part.name));
+                    }
+                }
+                PrimitiveSpec::Sphere { r, .. } => {
+                    if !r.is_finite() || *r <= 0.0 {
+                        errs.push(format!("part '{}': sphere needs r > 0", part.name));
+                    }
+                }
+                PrimitiveSpec::Cone { r_bottom, r_top, h, .. } => {
+                    if *r_bottom < 0.0 || *r_top < 0.0 || (*r_bottom == 0.0 && *r_top == 0.0) || *h <= 0.0 {
+                        errs.push(format!("part '{}': cone needs h > 0 and at least one radius > 0", part.name));
+                    }
+                }
+                PrimitiveSpec::Torus { major_r, minor_r, .. } => {
+                    if *major_r <= 0.0 || *minor_r <= 0.0 {
+                        errs.push(format!("part '{}': torus needs major_r > 0 and minor_r > 0", part.name));
+                    }
+                }
+            }
+        }
+        if !errs.is_empty() {
+            return Err(errs.join("; "));
+        }
+        Ok(())
+    }
+}
+
+pub fn compact_schema_prompt() -> String {
+    format!(
+r#"# AgentRig-Kit Blueprint Contract (1B-1T Safe, YAML or JSON)
+Coordinates: right-handed Z-up meters, +X forward, +Y left, -Y right, Z=0 ground.
+Every part gets automatic UVs, crease normals, Mikktspace tangents, and baked PBR textures.
+
+Top-level keys:
+  version: 1
+  asset: {{ name: <id>, category: biped|quadruped|mech|creature|vehicle|prop|architecture, ground_z: 0.0 }}
+  materials:
+    <mat_name>: {{ preset: <preset>, tint: [r,g,b], roughness: 0..1, metallic: 0..1, wear: 0..1, emissive: [r,g,b] }}
+  parts:
+    - name: <unique_mesh_name>
+      tier: primary|secondary|tertiary
+      material: <mat_name>
+      primitive: beveled_box|loft|lathe|extrude_poly|capsule|sphere|cone|torus
+      at: [x, y, z]       # meters
+      rot: [rx, ry, rz]   # Euler XYZ degrees
+      mirror_y: true|false # emits <name>_L and <name>_R with outward winding
+      crease_deg: 45      # optional hard-surface crease split (omit for smooth organic)
+
+Primitives:
+  beveled_box:  size: [dx, dy, dz], bevel: 0.015, segments: 2
+  loft:         stations: [{{ z, rx, ry, ox, oy, squareness }}], segments: 20
+  lathe:        profile: [[r, z], ...], segments: 20
+  extrude_poly: points: [[x, y], ...], depth: 0.04, bevel: 0.008  (front face is +Z_local)
+  capsule:      r: 0.06, len: 0.25, axis: x|y|z
+  sphere:       r: 0.12
+  cone:         r_bottom: 0.12, r_top: 0.04, h: 0.30
+  torus:        major_r: 0.14, minor_r: 0.025
+
+Built-in PBR presets:
+  {}
+"#,
+        PRESET_NAMES.join(", ")
+    )
+}
+
+pub fn json_schema() -> serde_json::Value {
+    serde_json::json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AgentRigKitBlueprint",
+        "type": "object",
+        "required": ["version", "asset", "parts"],
+        "properties": {
+            "version": { "const": 1 },
+            "asset": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                    "name": { "type": "string", "minLength": 1 },
+                    "category": { "type": "string" },
+                    "ground_z": { "type": "number", "default": 0.0 },
+                    "scale": { "type": "number", "exclusiveMinimum": 0 }
+                }
+            },
+            "materials": {
+                "type": "object",
+                "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                        "preset": { "type": "string", "enum": PRESET_NAMES },
+                        "tint": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                        "roughness": { "type": "number", "minimum": 0, "maximum": 1 },
+                        "metallic": { "type": "number", "minimum": 0, "maximum": 1 },
+                        "wear": { "type": "number", "minimum": 0, "maximum": 1 },
+                        "tiling": { "type": "number", "exclusiveMinimum": 0 },
+                        "emissive": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+                    }
+                }
+            },
+            "parts": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "required": ["name", "primitive"],
+                    "properties": {
+                        "name": { "type": "string", "minLength": 1 },
+                        "tier": { "type": "string", "enum": ["primary", "secondary", "tertiary"] },
+                        "material": { "type": "string" },
+                        "primitive": {
+                            "type": "string",
+                            "enum": ["beveled_box", "loft", "lathe", "extrude_poly", "capsule", "sphere", "cone", "torus"]
+                        },
+                        "at": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                        "rot": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                        "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                        "mirror_y": { "type": "boolean" },
+                        "crease_deg": { "type": ["number", "null"] },
+                        "attach_to": { "type": ["string", "null"] }
+                    }
+                }
+            }
+        }
+    })
+}

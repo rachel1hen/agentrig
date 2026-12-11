@@ -126,6 +126,28 @@ Read `recipes/registry.yml` and [MESHKIT.md](MESHKIT.md) before writing geometry
 
 ---
 
+## Rust Companion (`agentrig-kit`) — Blueprint-First Workflow (1B / 8B / 1T)
+
+For maximum geometric craftsmanship and minute surface detail across **all** model sizes (1B, 8B, 70B, 1T), prefer authoring a compact declarative **YAML or JSON blueprint** (`blueprint.yml` / `blueprint.json`) sculpted by the standalone Rust binary `agentrig-kit` (`kit/agentrig-kit/`, completely isolated from upstream BoneDry crates):
+
+```
+blueprint.yml  ──▶  agentrig-kit sculpt  ──▶  build/mesh.glb  (fluted lofts, beveled plates, crease normals, UVs, tangents, 256px PBR PNGs)
+                                                   │
+pack.bd        ──▶  bonedry export       ──▶  <asset>.glb + .godot/.unity/.ue + .usda
+                                                   │
+               ──▶  agentrig-kit graft   ──▶  restores UVs, native-space TANGENTs & embedded PBR maps on every exported GLB
+               ──▶  agentrig-kit critic  ──▶  <10 ms geometric/grounding/floating-part/rigging JSON findings[]
+```
+
+- **Why YAML/JSON blueprints beat raw vertex arrays or fragile Python:** A 1B/8B model stays within a small, deterministic schema (~600 tokens via `agentrig-kit schema --compact`) while Rust generates thousands of watertight triangles, micro-fluting (`flute_count` + `flute_amp`), beveled chamfers, `crease_deg` hard/smooth splits, symmetric `mirror_y` reflection, Mikktspace tangents, and 256×256 procedural PBR maps (albedo + cavity AO + edge wear, metallicRoughness, tangent-space normal maps) across 14 presets (`forged_steel`, `brushed_titanium`, `blackened_steel`, `gilded_gold`, `chainmail`, `stitched_leather`, `matte_rubber`, `woven_cloth`, `cream_tabard`, `polished_wood`, `carved_stone`, `ceramic_gloss`, `skin_warm`, `emissive_accent`).
+- **Auto-detection:** Set `mesh_blueprint: blueprint.yml` in `manifest.yml` (or simply drop `blueprint.yml` / `blueprint.json` in the recipe directory with no `mesh_script`). `verify/run_pipeline.py` and `verify/improve/` auto-detect blueprints alongside existing `mesh.py` recipes.
+- **Instant geometric feedback:** Run `agentrig-kit critic --in out/<asset>.glb --blueprint blueprint.yml --json` to catch floating parts (`attach_to` + connected-component gap scan), off-ground `min_z`, degenerate faces, NaN vertices, and bad skin weights in milliseconds.
+- **Build locally (isolated from BoneDry):**
+  ```bash
+  cargo build --manifest-path kit/Cargo.toml --release
+  kit/target/release/agentrig-kit schema --compact
+  ```
+
 ## Recipe Contract & Files
 
 ```text

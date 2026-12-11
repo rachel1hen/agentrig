@@ -150,6 +150,36 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # ------------------------------------------------------- agentrig-kit (isolated Rust companion)
+  agentrig-kit:
+    name: agentrig-kit (Rust sculptor / grafter / critic)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "kit -> target"
+      - name: Test and build agentrig-kit (release)
+        run: |
+          cargo test --manifest-path kit/Cargo.toml --release
+          cargo build --manifest-path kit/Cargo.toml --release
+          kit/target/release/agentrig-kit --version
+          ls -lh kit/target/release/agentrig-kit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run Python integration tests against built agentrig-kit
+        run: |
+          python3 -c "import numpy, yaml" 2>/dev/null || python3 -m pip install --quiet numpy pyyaml
+          python3 verify/test_improve.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release/agentrig-kit
+          if-no-files-found: error
+          retention-days: 30
+
   # ------------------------------------------------ verifier self-tests
   # The verifier is code, so it needs its own gate. This job needs no engine
   # binary and therefore cannot be blocked by a build failure.
@@ -174,8 +204,8 @@ jobs:
   recipe-gate:
     name: recipe gate (structural + vision judge)
     runs-on: ubuntu-latest
-    needs: [wasm, native, docker-publish]
-    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [wasm, native, agentrig-kit, docker-publish]
+    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     permissions:
       contents: write
       packages: read
@@ -195,6 +225,14 @@ jobs:
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
+      - name: Fetch agentrig-kit binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release
+      - name: Make agentrig-kit executable
+        shell: bash
+        run: chmod +x kit/target/release/agentrig-kit
       - name: Fetch WASM npm artifact
         uses: actions/download-artifact@v4
         with:
@@ -289,8 +327,8 @@ jobs:
   blender-import:
     name: Blender 4/5 import
     runs-on: ubuntu-latest
-    needs: [native, docker-publish]
-    if: always() && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [native, agentrig-kit, docker-publish]
+    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     permissions:
       contents: write
       packages: read
@@ -310,6 +348,14 @@ jobs:
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: dist
+      - name: Download agentrig-kit binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release
+      - name: Make agentrig-kit executable
+        shell: bash
+        run: chmod +x kit/target/release/agentrig-kit
       - run: |
           mkdir -p target/release
           cp dist/bonedry target/release/bonedry
@@ -329,8 +375,8 @@ jobs:
   godot-import:
     name: Godot 4 import
     runs-on: ubuntu-latest
-    needs: [native, docker-publish]
-    if: always() && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [native, agentrig-kit, docker-publish]
+    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     permissions:
       contents: write
       packages: read
@@ -348,6 +394,14 @@ jobs:
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: dist
+      - name: Download agentrig-kit binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release
+      - name: Make agentrig-kit executable
+        shell: bash
+        run: chmod +x kit/target/release/agentrig-kit
       - run: |
           mkdir -p target/release
           cp dist/bonedry target/release/bonedry
@@ -410,8 +464,8 @@ jobs:
   three-js-import:
     name: three.js import
     runs-on: ubuntu-latest
-    needs: [native, docker-publish]
-    if: always() && needs.native.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [native, agentrig-kit, docker-publish]
+    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     permissions:
       contents: write
       packages: read
@@ -427,6 +481,14 @@ jobs:
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: dist
+      - name: Download agentrig-kit binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release
+      - name: Make agentrig-kit executable
+        shell: bash
+        run: chmod +x kit/target/release/agentrig-kit
       - run: |
           mkdir -p target/release
           cp dist/bonedry target/release/bonedry
@@ -510,12 +572,13 @@ jobs:
   # pull request; the provider chain's first rung is the cloud judge either way.
   improve-loop:
     name: improve loop (variant sweep + judge)
-    needs: [wasm, native, docker-publish, recipe-gate]
+    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate]
     if: >-
       always() &&
       (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       needs.native.result == 'success' &&
       needs.wasm.result == 'success' &&
+      needs.agentrig-kit.result == 'success' &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
       (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'failure' || needs.recipe-gate.result == 'skipped')
     runs-on: ubuntu-latest
@@ -539,6 +602,14 @@ jobs:
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
+      - name: Fetch agentrig-kit binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release
+      - name: Make agentrig-kit executable
+        shell: bash
+        run: chmod +x kit/target/release/agentrig-kit
       - name: Fetch WASM npm artifact
         uses: actions/download-artifact@v4
         with:
@@ -743,11 +814,12 @@ jobs:
   # cloud judge outage costs a slower report rather than no report.
   skill-loop:
     name: hourly skill loop
-    needs: [native, wasm, docker-publish, improve-loop]
+    needs: [native, wasm, agentrig-kit, docker-publish, improve-loop]
     if: >-
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.native.result == 'success' &&
       needs.wasm.result == 'success' &&
+      needs.agentrig-kit.result == 'success' &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
       (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure' || needs.improve-loop.result == 'skipped')
     runs-on: ubuntu-latest
@@ -786,6 +858,14 @@ jobs:
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
+      - name: Fetch agentrig-kit binary
+        uses: actions/download-artifact@v4
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release
+      - name: Make agentrig-kit executable
+        shell: bash
+        run: chmod +x kit/target/release/agentrig-kit
       - name: Fetch WASM npm artifact
         uses: actions/download-artifact@v4
         with:

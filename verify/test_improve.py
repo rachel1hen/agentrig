@@ -1536,6 +1536,161 @@ def test_underscore_recipe_publish_renders_and_exit_code_precedence(tmp: Path) -
     print("  underscore recipe IDs, publish renders/, & exit-code precedence: verified")
 
 
+def test_agentrig_kit_blueprint_pipeline_and_critic(tmp: Path) -> None:
+    """Verify blueprint auto-discovery, rewrite.propose_blueprint, promotion, and Rust agentrig-kit CLI."""
+    import yaml
+    import rewrite as rw
+    import run_pipeline
+    import sync_readme_assets
+
+    bp_good = """version: 1
+asset:
+  name: mech_sentinel
+  category: character
+  ground_z: 0.0
+materials:
+  hull: { preset: brushed_titanium, wear: 0.2 }
+  accent: { preset: gilded_gold }
+parts:
+  - name: base_foot
+    tier: primary
+    material: hull
+    at: [0.0, 0.0, 0.08]
+    primitive: beveled_box
+    size: [0.34, 0.34, 0.16]
+    bevel: 0.015
+  - name: torso
+    tier: primary
+    material: hull
+    at: [0.0, 0.0, 0.15]
+    attach_to: base_foot
+    primitive: loft
+    segments: 16
+    flute_count: 6
+    flute_amp: 0.005
+    stations:
+      - { z: 0.0, rx: 0.11, ry: 0.13, squareness: 0.25 }
+      - { z: 0.35, rx: 0.14, ry: 0.17, squareness: 0.35 }
+  - name: shoulder
+    tier: secondary
+    material: accent
+    at: [0.0, 0.20, 0.45]
+    mirror_y: true
+    attach_to: torso
+    primitive: sphere
+    r: 0.075
+"""
+
+    # 1. Auto-discovery & promotion of blueprint recipes without mesh_script
+    fake_repo = tmp / "kit_bp_repo"
+    rdir = fake_repo / "recipes" / "mech_sentinel" / "v1"
+    rdir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "id": "mech_sentinel/v1",
+        "script": "pack.bd",
+        "exports": ["out/mech.glb"],
+        "judge_questions": [{"id": "sil", "question": "Does the silhouette read cleanly?"}],
+    }
+    (rdir / "manifest.yml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    (rdir / "pack.bd").write_text("load(\"build/mesh.glb\")", encoding="utf-8")
+    (rdir / "blueprint.yml").write_text(bp_good, encoding="utf-8")
+
+    rel, is_bp = sweep.resolve_mesh_source(manifest, rdir)
+    assert rel == "blueprint.yml" and is_bp is True, f"expected blueprint auto-detect, got {(rel, is_bp)}"
+    discovered = run_improve.discover_recipes(fake_repo / "recipes")
+    assert discovered == ["mech_sentinel/v1"], f"blueprint recipe not auto-discovered: {discovered}"
+
+    # Verify promote copies updated blueprint.yml back into recipes/
+    imp_dir = fake_repo / "improve-out"
+    best_dir = imp_dir / "mech_sentinel_v1" / "best"
+    best_dir.mkdir(parents=True, exist_ok=True)
+    bp_improved = bp_good.replace("r: 0.075", "r: 0.085")
+    (best_dir / "blueprint.yml").write_text(bp_improved, encoding="utf-8")
+    (best_dir / "pack.bd").write_text("load(\"build/mesh.glb\")", encoding="utf-8")
+    (best_dir / "mech_sentinel.glb").write_bytes(b"glTF" + b"\x00" * 32)
+    (imp_dir / "mech_sentinel_v1" / "report.json").write_text(
+        json.dumps({
+            "winner": "llm_r1_test_1",
+            "promoted": True,
+            "variants": [{"name": "llm_r1_test_1", "status": "judged", "score": 1, "total": 1}],
+        }),
+        encoding="utf-8",
+    )
+    promoted = sync_readme_assets.apply_promoted_recipes(imp_dir, repo_root=fake_repo)
+    assert "mech_sentinel/v1" in promoted, f"blueprint recipe not promoted: {promoted}"
+    assert "r: 0.085" in (rdir / "blueprint.yml").read_text(encoding="utf-8")
+
+    # 2. rewrite.propose_blueprint with a mock model
+    class _FakeBpModel:
+        model = "fake-bp"
+        def complete(self, messages, max_tokens=2048):
+            assert "agentrig-kit" in messages[1]["content"]
+            return f"```yaml\n{bp_improved}```"
+
+    proposed, why = rw.propose_blueprint(
+        bp_good, "load(\"build/mesh.glb\")", manifest,
+        [{"id": "sil", "question": "shoulders"}], _FakeBpModel(),
+        defects=[{"severity": "minor", "part": "shoulder", "issue": "slightly small", "fix_hint": "increase r"}],
+    )
+    assert proposed is not None and why == "ok", f"propose_blueprint failed: {why}"
+    assert "r: 0.085" in proposed
+
+    # 3. End-to-end Rust binary verification (sculpt -> glb_validate -> graft -> critic)
+    kit_bin = run_pipeline.find_kit_bin()
+    if kit_bin:
+        ok, mesh_glb, err = run_pipeline.run_mesh_script(manifest, rdir)
+        assert ok and mesh_glb is not None and mesh_glb.exists(), f"run_mesh_script blueprint failed: {err}"
+
+        # Structural validation (ignore only "not a rig" since mesh.glb is pre-skinning source geometry)
+        import glb_validate
+        probs, stats = glb_validate.validate(mesh_glb)
+        geom_probs = [pr for pr in probs if "not a rig" not in pr]
+        assert geom_probs == [], f"sculpted GLB failed glb_validate: {geom_probs}"
+        assert stats["textured_prims"] == 4, f"expected 4 textured prims (with mirror_y), got {stats}"
+
+        # Critic on clean asset
+        crep = run_pipeline.run_kit_critic(mesh_glb, rdir / "blueprint.yml")
+        assert crep is not None and crep["ok"] is True, f"clean critic failed: {crep}"
+        assert crep["score_0_100"] >= 95, f"unexpectedly low critic score: {crep}"
+
+        # Graft onto stripped copy
+        import glb_graft
+        doc, bbytes, _ = glb_graft.load_glb(mesh_glb)
+        doc.pop("textures", None)
+        doc.pop("images", None)
+        doc.pop("samplers", None)
+        doc["materials"] = []
+        for m in doc.get("meshes", []):
+            for pr in m.get("primitives", []):
+                pr.get("attributes", {}).pop("TEXCOORD_0", None)
+                pr.get("attributes", {}).pop("TANGENT", None)
+                pr.pop("material", None)
+        stripped = tmp / "kit_stripped.glb"
+        glb_graft._write_glb_chunks(stripped, doc, bytearray(bbytes), [])
+        gsum = run_pipeline.run_kit_graft(mesh_glb, [stripped])
+        assert gsum and gsum[0]["grafted_meshes"] == 4 and gsum[0]["textures"] == 6, f"graft failed: {gsum}"
+
+        # Critic catches floating part + off-ground asset
+        bad_dir = tmp / "kit_bad_bp"
+        bad_dir.mkdir(parents=True, exist_ok=True)
+        bad_bp = bad_dir / "blueprint.yml"
+        bad_bp.write_text(
+            "version: 1\nasset: {name: bad, category: prop, ground_z: 0.0}\n"
+            "materials: {m: {preset: forged_steel}}\n"
+            "parts:\n"
+            "  - {name: base, material: m, at: [0,0,0.4], primitive: beveled_box, size: [0.2,0.2,0.2]}\n"
+            "  - {name: floater, material: m, at: [0,0,1.2], attach_to: base, primitive: sphere, r: 0.08}\n",
+            encoding="utf-8",
+        )
+        ok_b, bad_glb, err_b = run_pipeline.run_mesh_script({"mesh_blueprint": "blueprint.yml"}, bad_dir)
+        assert ok_b and bad_glb is not None, f"bad blueprint sculpt failed: {err_b}"
+        bad_rep = run_pipeline.run_kit_critic(bad_glb, bad_bp)
+        assert bad_rep is not None and bad_rep["ok"] is False
+        codes = {f["code"] for f in bad_rep["findings"] if f["severity"] == "major"}
+        assert "floating_part" in codes and "ground_contact" in codes, f"missed defects: {bad_rep}"
+    print("PASS test_agentrig_kit_blueprint_pipeline_and_critic")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -1591,6 +1746,8 @@ def main() -> int:
              test_small_model_syntax_normalization_and_generic_benchmark, (tmp,)),
             ("underscore recipe IDs, publish renders, and exit-code precedence",
              test_underscore_recipe_publish_renders_and_exit_code_precedence, (tmp,)),
+            ("agentrig-kit blueprint pipeline, graft, and critic",
+             test_agentrig_kit_blueprint_pipeline_and_critic, (tmp,)),
         ]:
             try:
                 fn(*args)

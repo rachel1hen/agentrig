@@ -222,3 +222,23 @@ so it is retried in-process before rotation spends a different model.
   (nemotron-3.5-super-vl). The README now carries a CI-rendered showcase
   (`docs/assets/*.png` + `docs/assets/models/*.glb`) — refresh these only when
   a newer run's renders are meaningfully better, never per-run.
+## Recent upgrades (2026-12-10 / 2026-12-11)
+
+### Phase A — Pipeline, self-improvement loop, and universal 1B–1T skill hardening (`46bb757`)
+- **Multi-round carry-over:** `verify/improve/sweep.py` and `verify/improve/run_improve.py` carry forward both `base_text_override` (`.bd`) and `mesh_text_override` (`mesh.py` / blueprint) across rounds, tracking `is_mesh_rewrite` separately so `.bd` rewrites never mislabel `variant.mesh_script`.
+- **Promotion-resilient `improve.yml`:** Added regex-safe axis anchors and underscore recipe ID handling; `publish()` copies `renders/` alongside promoted scripts; fixed exit-code precedence (`1 > 2 > 0 > 4`).
+- **Universal 1B/8B/1T skill & graduation:** `docs/agentrig/SKILL.md` carries minimal golden templates + strict engine rules; `verify/improve/rewrite.py` includes `parse_python()` (`from ` prefix safe) and generalized graduation benchmark (`verify/improve/castle.py` keeps the exact `"Write the castle script now."` prompt for `target == "castle"` to preserve `FakeJudge` compatibility).
+- **CI scheduling & manual controls:** `.github/workflows/agentrig.yml` runs on hourly schedule (`0 * * * *`) and supports full `workflow_dispatch` inputs (including `dry_run` without git push).
+
+### Phase B — Isolated Rust companion workspace (`kit/agentrig-kit`)
+- **Zero BoneDry modifications:** `kit/` is a completely standalone Cargo workspace (`kit/Cargo.toml` + `kit/agentrig-kit/`). Upstream `crates/bonedry-*`, root `Cargo.toml`, and root `Cargo.lock` are untouched so upstream merges and `ci.yml` binary size budgets remain clean.
+- **Four CLI subcommands (`kit/target/release/agentrig-kit`, ~1.2 MB stripped release binary):**
+  - `sculpt --in <blueprint.yml|json> --out <mesh.glb> [--tex-size 256] [--json]` — parses and strictly validates compact YAML/JSON blueprints (`version: 1`, `asset`, `materials`, `parts`), builds 8 watertight procedural primitives (`beveled_box`, `loft` with `flute_count`/`flute_amp`/`squareness`, `lathe` with `flute_count`/`flute_amp`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus`), handles `mirror_y` winding-safe reflection, `crease_deg` normal splitting, Mikktspace tangents, BoneDry Z-up -> glTF Y-up conversion, and pure-Rust 256×256 procedural PBR PNG baking (albedo + cavity AO + edge wear, metallicRoughness, tangent-space normal maps) across 14 presets.
+  - `graft --source <mesh.glb> --target <variant.glb>... [--json]` — matches BoneDry-exported meshes by `name` + vertex count, re-injects `TEXCOORD_0`, freshly computed native-space `TANGENT`, and deduplicated embedded PBR PNG textures while preserving trailing binary chunks.
+  - `critic --in <asset.glb> [--blueprint <bp.yml>] [--ground-z 0.0] [--json]` — `<10 ms` deterministic geometric & rigging critic checking finite attributes, normal unit length, degenerate triangles, `JOINTS_0`/`WEIGHTS_0` skinning bounds, ground contact (`min_z` vs `ground_z`), `attach_to` & connected-component floating-part AABB gaps, and rig symmetry; emits structured `findings[]` (`severity`, `part`, `code`, `issue`, `fix_hint`) and `score_0_100`.
+  - `schema [--compact | --json-schema]` — emits a ~600-token compact cheat-sheet for 1B–1T LLM prompts or a full JSON Schema.
+- **Auto-detection & seamless fallback:**
+  - `verify/run_pipeline.py` auto-detects `mesh_blueprint` or `blueprint.yml`/`blueprint.yaml`/`blueprint.json` alongside existing `mesh.py` recipes, prefers `agentrig-kit graft` (falling back to Python `glb_graft.py` when the binary is absent), and attaches `report["kit_critic"]`.
+  - `verify/improve/` (`sweep.py`, `rewrite.py`, `run_improve.py`, `sync_readme_assets.py`) auto-discovers blueprint recipes, routes LLM mesh rewrites/repairs through `propose_blueprint()` using `agentrig-kit schema --compact` + merged `kit_critic` findings, and promotes winning blueprints back to `recipes/<id>/`.
+- **CI integration:** `.github/workflows/agentrig.yml` includes a cached `agentrig-kit` job (`cargo test --release && cargo build --release` + Python `test_improve.py`) and stages `agentrig-kit` into `recipe-gate`, `blender-import`, `godot-import`, `three-js-import`, `improve-loop`, and `skill-loop`.
+- **Local/MSRV note:** `kit/agentrig-kit/Cargo.toml` caps `indexmap`/`serde`/`serde_json` to edition-2021-compatible versions so `kit/` compiles cleanly on both Rust 1.75+ and latest Rust `stable`.

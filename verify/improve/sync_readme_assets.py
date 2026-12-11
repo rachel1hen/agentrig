@@ -117,7 +117,14 @@ def discover_showcase_recipes(
                 continue
             rid = str(man.get("id") or f"{rdir.parent.name}/{rdir.name}")
             has_axes = (rdir / "improve.yml").is_file()
-            has_mesh = bool(man.get("mesh_script")) and (rdir / str(man["mesh_script"])).is_file()
+            bp_cand = man.get("mesh_blueprint") or next(
+                (c for c in ("blueprint.yml", "blueprint.yaml", "blueprint.json") if (rdir / c).is_file()),
+                None,
+            )
+            has_mesh = (
+                (bool(man.get("mesh_script")) and (rdir / str(man["mesh_script"])).is_file())
+                or (bool(bp_cand) and (rdir / str(bp_cand)).is_file())
+            )
             if has_axes or man.get("improve") is True or (has_mesh and man.get("judge_questions")):
                 found.add(rid)
     if not found:
@@ -333,6 +340,13 @@ def apply_promoted_recipes(
         candidates = [manifest.get("script") or "pack.bd"]
         if manifest.get("mesh_script"):
             candidates.append(str(manifest["mesh_script"]))
+        if manifest.get("mesh_blueprint"):
+            candidates.append(str(manifest["mesh_blueprint"]))
+        else:
+            for cand in ("blueprint.yml", "blueprint.yaml", "blueprint.json"):
+                if (best_dir / cand).is_file() or (rdir / cand).is_file():
+                    candidates.append(cand)
+                    break
 
         recipe_changed = False
         for rel in candidates:

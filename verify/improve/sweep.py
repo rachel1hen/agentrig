@@ -164,7 +164,8 @@ def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
     outdir.mkdir(parents=True, exist_ok=True)
     written: list[Variant] = []
     seen: set[str] = set()
-    mesh_rel = str(manifest.get("mesh_script") or "")
+    mesh_rel_opt, _ = resolve_mesh_source(manifest, base_recipe)
+    mesh_rel = str(mesh_rel_opt or "")
     for name, text, mesh_text, changes, is_mesh_rewrite in candidates:
         if name in skip or name in seen:
             continue
@@ -188,6 +189,20 @@ def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
     return written
 
 
+def resolve_mesh_source(manifest: dict, rdir: Path) -> tuple[str | None, bool]:
+    """Return `(rel_path, is_blueprint)` for a recipe's mesh source, auto-detecting blueprints."""
+    bp = manifest.get("mesh_blueprint")
+    if bp:
+        return str(bp), True
+    ms = manifest.get("mesh_script")
+    if ms:
+        return str(ms), False
+    for cand in ("blueprint.yml", "blueprint.yaml", "blueprint.json"):
+        if (rdir / cand).is_file():
+            return cand, True
+    return None, False
+
+
 def read_variant_script(variant: Variant, manifest: dict) -> str:
     """The variant's current pack source, for feeding back to a rewriter."""
     script = variant.recipe_dir / manifest.get("script", "pack.bd")
@@ -195,8 +210,10 @@ def read_variant_script(variant: Variant, manifest: dict) -> str:
 
 
 def read_variant_mesh_script(variant: Variant, manifest: dict) -> str:
-    """The variant's current mesh_script source (if any), for mesh repair."""
-    rel = variant.mesh_script or manifest.get("mesh_script")
+    """The variant's current mesh_script or blueprint source (if any), for repair."""
+    rel = variant.mesh_script
+    if not rel:
+        rel, _ = resolve_mesh_source(manifest, variant.recipe_dir)
     if not rel:
         return ""
     mpath = variant.recipe_dir / str(rel)

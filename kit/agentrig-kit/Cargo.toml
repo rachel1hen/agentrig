@@ -1,0 +1,17 @@
+[package]
+name = "agentrig-kit"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Standalone Rust procedural 3D sculptor, PBR baker, UV/tangent grafter, and geometric critic for AgentRig"
+
+[[bin]]
+name = "agentrig-kit"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = ">=1.0, <1.1"
+indexmap = ">=2.0, <2.7"
+serde = { version = ">=1.0, <1.0.219", features = ["derive"] }
+serde_json = ">=1.0, <1.0.140"
+serde_yaml = "0.9"

@@ -80,8 +80,106 @@ def _find_blender_bin() -> str | None:
     return shutil.which("blender")
 
 
+def find_kit_bin() -> str | None:
+    """Locate the standalone Rust `agentrig-kit` companion binary if built/installed."""
+    env = os.environ.get("AGENTRIG_KIT_BIN")
+    if env:
+        p = Path(env)
+        if p.exists():
+            return str(p)
+        w = shutil.which(env)
+        if w:
+            return w
+    for cand in (
+        ROOT / "kit/target/release/agentrig-kit",
+        ROOT / "kit/target/release/agentrig-kit.exe",
+        ROOT / "kit/target/debug/agentrig-kit",
+        ROOT / "kit/target/debug/agentrig-kit.exe",
+        ROOT / "target/release/agentrig-kit",
+        ROOT / "target/release/agentrig-kit.exe",
+    ):
+        if cand.exists():
+            return str(cand)
+    return shutil.which("agentrig-kit")
+
+
+def resolve_mesh_blueprint(manifest: dict, mdir: Path) -> Path | None:
+    """Return blueprint path from `mesh_blueprint` or auto-detected `blueprint.yml|json`."""
+    raw = manifest.get("mesh_blueprint")
+    if raw:
+        return mdir / str(raw)
+    if manifest.get("mesh_script"):
+        return None
+    for cand in ("blueprint.yml", "blueprint.yaml", "blueprint.json"):
+        p = mdir / cand
+        if p.is_file():
+            return p
+    return None
+
+
+def run_kit_graft(mesh_src: Path, outs: list[Path]) -> list[dict] | None:
+    """Use Rust `agentrig-kit graft` when available; return None to fall back to Python."""
+    kit = find_kit_bin()
+    if not kit:
+        return None
+    glbs = [o for o in outs if o.suffix.lower() == ".glb" and o.exists()]
+    if not glbs:
+        return []
+    cmd = [kit, "graft", "--source", str(mesh_src), "--json"]
+    for g in glbs:
+        cmd += ["--target", str(g)]
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=120)
+    if proc.returncode != 0:
+        return None
+    try:
+        parsed = json.loads(proc.stdout)
+        return parsed if isinstance(parsed, list) else [parsed]
+    except json.JSONDecodeError:
+        return None
+
+
+def run_kit_critic(glb_path: Path, blueprint_path: Path | None = None) -> dict | None:
+    """Run the deterministic Rust geometric critic (`<10 ms`) if `agentrig-kit` is available."""
+    kit = find_kit_bin()
+    if not kit or not glb_path.exists():
+        return None
+    cmd = [kit, "critic", "--in", str(glb_path), "--json"]
+    if blueprint_path is not None and blueprint_path.exists():
+        cmd += ["--blueprint", str(blueprint_path)]
+    try:
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=60)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return json.loads(proc.stdout)
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def run_mesh_script(manifest: dict, mdir: Path) -> tuple[bool, Path | None, str]:
-    """Generate the intermediate sculpted/textured .glb declared by `mesh_script`, if any."""
+    """Generate the intermediate sculpted/textured .glb from a blueprint or `mesh_script`."""
+    bp = resolve_mesh_blueprint(manifest, mdir)
+    if bp is not None:
+        if not bp.exists():
+            return False, None, f"mesh_blueprint not found: {bp}"
+        kit = find_kit_bin()
+        if not kit:
+            return False, None, (
+                "mesh_blueprint requires agentrig-kit binary "
+                "(build via: cargo build --manifest-path kit/Cargo.toml --release)"
+            )
+        mesh_out = mdir / str(manifest.get("mesh_out") or "build/mesh.glb")
+        mesh_out.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [kit, "sculpt", "--in", str(bp), "--out", str(mesh_out), "--json"]
+        if manifest.get("mesh_tex_size"):
+            cmd += ["--tex-size", str(manifest["mesh_tex_size"])]
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=180)
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout).strip()[:400]
+            return False, None, f"agentrig-kit sculpt failed rc={proc.returncode}: {err}"
+        if not mesh_out.exists() or mesh_out.stat().st_size == 0:
+            return False, None, f"agentrig-kit sculpt did not write {mesh_out}"
+        return True, mesh_out, ""
+
     raw = manifest.get("mesh_script")
     if not raw:
         return True, None, ""
@@ -258,14 +356,21 @@ def main(argv: list[str]) -> int:
         _emit_report(report, args.report)
         return 1
 
-    # ---- post-export UV/texture graft (when mesh_script sourced the geometry)
+    # ---- post-export UV/texture graft (when blueprint or mesh_script sourced geometry)
     if mesh_src is not None:
         try:
-            import glb_graft
+            grafted = run_kit_graft(mesh_src, outs)
+            if grafted is not None:
+                if grafted:
+                    report["mesh_graft"] = grafted
+                    report["mesh_graft_engine"] = "agentrig-kit"
+            else:
+                import glb_graft
 
-            grafted = glb_graft.graft_exports(mesh_src, outs)
-            if grafted:
-                report["mesh_graft"] = grafted
+                grafted = glb_graft.graft_exports(mesh_src, outs)
+                if grafted:
+                    report["mesh_graft"] = grafted
+                    report["mesh_graft_engine"] = "python"
         except Exception as e:  # noqa: BLE001 — structural gate below still checks GLBs
             report["mesh_graft_note"] = f"not applied: {type(e).__name__}: {e}"[:200]
 
@@ -305,6 +410,15 @@ def main(argv: list[str]) -> int:
             structural_problems.extend(check_usda(o))
         elif s.endswith(".png"):
             structural_problems.extend(check_png(o))
+    primary_glbs = [
+        o for o in outs
+        if o.suffix.lower() == ".glb" and not o.name.endswith((".godot.glb", ".unity.glb", ".ue.glb"))
+    ]
+    if primary_glbs:
+        bp_path = resolve_mesh_blueprint(manifest, mpath.parent)
+        kit_rep = run_kit_critic(primary_glbs[0], bp_path)
+        if kit_rep is not None:
+            report["kit_critic"] = kit_rep
     report["structural_problems"] = structural_problems
 
     # manifest-declared expectations (checked against the actual exported GLB)

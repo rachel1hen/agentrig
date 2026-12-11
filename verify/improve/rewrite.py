@@ -361,3 +361,120 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
     if code.strip() == mesh_text.strip():
         return None, "reply is identical to current mesh.py"
     return code, "ok"
+
+BLUEPRINT_SYSTEM = """You are a 3D asset director improving a compact YAML/JSON blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
+Reply with ONLY the complete updated YAML (or JSON) blueprint — no prose, no explanation.
+Rules:
+- Keep `version: 1`, `asset`, `materials`, and `parts` valid according to the `agentrig-kit` schema.
+- Build rich multi-part silhouettes using `loft` (with `flute_count`/`flute_amp` and `squareness`), `lathe`, `beveled_box`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus`, `mirror_y: true`, and `attach_to` anchors.
+- Layer Primary -> Secondary -> Detail parts with contrasting PBR material presets (`forged_steel`, `gilded_gold`, `stitched_leather`, `woven_cloth`, `brushed_titanium`, `emissive_accent`, etc.) and `crease_deg` for crisp hard-surface chamfers vs smooth curves.
+- Every part must seat solidly into its parent (no floating gaps), and the lowest foot/base must rest flush on `asset.ground_z`.
+- Fix every reported visual judge and Rust geometric critic defect decisively."""
+
+
+def kit_schema_context() -> str:
+    """Return compact `agentrig-kit` blueprint schema cheat-sheet (from binary or fallback)."""
+    import shutil
+    import subprocess
+    candidates = [
+        ROOT / "kit/target/release/agentrig-kit",
+        ROOT / "kit/target/release/agentrig-kit.exe",
+        ROOT / "kit/target/debug/agentrig-kit",
+    ]
+    kit = next((str(c) for c in candidates if c.exists()), None) or shutil.which("agentrig-kit")
+    if kit:
+        try:
+            proc = subprocess.run([kit, "schema", "--compact"], capture_output=True, text=True, timeout=10)
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout.strip()
+        except Exception:  # noqa: BLE001
+            pass
+    return (
+        "agentrig-kit blueprint v1 (YAML/JSON): top-level keys `version: 1`, `asset: {name, category, ground_z}`, "
+        "`materials: {<id>: {preset, tint?, roughness?, metallic?, wear?, tiling?, emissive?}}`, "
+        "`parts: [{name, tier, material, at, rot, scale, mirror_y, crease_deg, attach_to, primitive, ...}]`. "
+        "Primitives: beveled_box(size,bevel,segments), loft(stations:[{z,rx,ry,ox,oy,squareness}],segments,flute_count,flute_amp), "
+        "lathe(profile:[[r,z],...],segments,flute_count,flute_amp), extrude_poly(points:[[x,y],...],depth,bevel), "
+        "capsule(r,len,axis), sphere(r), cone(r_bottom,r_top,h), torus(major_r,minor_r)."
+    )
+
+
+def parse_blueprint(text: str) -> str:
+    """Extract YAML or JSON blueprint from an LLM reply, stripping markdown fences."""
+    raw = (text or "").strip()
+    blocks = re.findall(r"```(?:ya?ml|json)?\n(.*?)```", raw, re.S)
+    if blocks:
+        return max(blocks, key=len).strip()
+    lines = raw.splitlines()
+    for i, line in enumerate(lines):
+        ls = line.lstrip()
+        if ls.startswith(("version:", "{", "asset:")):
+            return "\n".join(lines[i:]).strip()
+    return raw
+
+
+def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
+                           failures: list[dict], *, defects: list[dict] | None = None,
+                           notes: list[str] | None = None,
+                           repair_error: str | None = None,
+                           skill_lessons: str = "") -> str:
+    parts = [
+        f"Recipe: {manifest.get('id')} (`agentrig-kit` blueprint).",
+        "Compact blueprint schema reference:",
+        kit_schema_context(),
+        "",
+        "Current blueprint:",
+        "```yaml",
+        blueprint_text,
+        "```",
+        "",
+        "Companion BoneDry .bd script (read-only context for bone & socket coordinates):",
+        "```",
+        pack_text,
+        "```",
+        "",
+        "Visual judge & geometric critic feedback:",
+        judge_feedback(failures, defects=defects),
+    ]
+    if notes:
+        parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
+    if repair_error:
+        parts += ["", "Previous blueprint failed with this error — fix it cleanly:", repair_error]
+    craft = skill_craft_context(extra_lessons=skill_lessons)
+    if craft:
+        parts += ["", craft]
+    return "\n".join(parts)
+
+
+def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failures: list[dict],
+                      model: TextModel, *, defects: list[dict] | None = None,
+                      notes: list[str] | None = None,
+                      repair_error: str | None = None,
+                      skill_lessons: str = "") -> tuple[str | None, str]:
+    """Propose one `agentrig-kit` YAML/JSON blueprint improvement; validates schema strictly."""
+    try:
+        reply = model.complete([
+            {"role": "system", "content": BLUEPRINT_SYSTEM},
+            {"role": "user", "content": build_blueprint_prompt(
+                blueprint_text, pack_text, manifest, failures,
+                defects=defects, notes=notes, repair_error=repair_error,
+                skill_lessons=skill_lessons)},
+        ], max_tokens=4096)
+    except ProviderError as e:
+        return None, f"model unreachable: {e}"
+    raw_bp = parse_blueprint(reply)
+    if len(raw_bp.splitlines()) < 6:
+        return None, f"reply too short to be a blueprint ({len(raw_bp.splitlines())} lines)"
+    try:
+        import yaml
+        parsed = yaml.safe_load(raw_bp)
+    except Exception as e:  # noqa: BLE001
+        return None, f"invalid YAML/JSON blueprint: {e}"
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("parts"), list) or not parsed.get("parts"):
+        return None, "blueprint must be an object with a non-empty `parts` list"
+    if not isinstance(parsed.get("asset"), dict):
+        return None, "blueprint must declare an `asset` object"
+    if raw_bp.strip() == blueprint_text.strip():
+        return None, "reply is identical to current blueprint"
+    return raw_bp, "ok"
+

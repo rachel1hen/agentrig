@@ -1,0 +1,572 @@
+mod blueprint;
+mod critic;
+mod geom;
+mod glb;
+mod pbr;
+
+use crate::blueprint::{compact_schema_prompt, json_schema, Blueprint};
+use crate::critic::critic_glb;
+use crate::geom::sculpt_blueprint;
+use crate::glb::{graft_glb, write_sculpted_glb};
+use crate::pbr::{bake_material, BakedPbr};
+use std::collections::HashMap;
+use std::env;
+use std::path::PathBuf;
+use std::process;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn print_help() {
+    eprintln!(
+        "agentrig-kit {} — Procedural sculptor, PBR baker, UV/tangent grafter, and geometric critic\n\
+         \n\
+         USAGE:\n\
+           agentrig-kit sculpt --in <blueprint.yml|json> --out <mesh.glb> [--tex-size 256] [--json]\n\
+           agentrig-kit graft  --source <mesh.glb> --target <variant.glb> [--target <v2.glb>...] [--json]\n\
+           agentrig-kit critic --in <asset.glb> [--blueprint <bp.yml>] [--ground-z 0.0] [--json]\n\
+           agentrig-kit schema [--compact | --json-schema]\n\
+           agentrig-kit --version | --help",
+        VERSION
+    );
+}
+
+fn cmd_sculpt(args: &[String]) -> Result<(), String> {
+    let mut in_path: Option<PathBuf> = None;
+    let mut out_path: Option<PathBuf> = None;
+    let mut tex_size: usize = 256;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--in" | "-i" => {
+                i += 1;
+                in_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--in requires a path")?,
+                ));
+            }
+            "--out" | "-o" => {
+                i += 1;
+                out_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--out requires a path")?,
+                ));
+            }
+            "--tex-size" => {
+                i += 1;
+                let s = args.get(i).ok_or("--tex-size requires an integer")?;
+                tex_size = s
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --tex-size '{}'", s))?;
+                if !(32..=1024).contains(&tex_size) {
+                    return Err(format!("--tex-size {} out of range 32..=1024", tex_size));
+                }
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown sculpt flag '{}'", other)),
+        }
+        i += 1;
+    }
+
+    let in_path = in_path.ok_or("sculpt requires --in <blueprint.yml|json>")?;
+    let out_path = out_path.ok_or("sculpt requires --out <mesh.glb>")?;
+
+    let bp = Blueprint::load(&in_path)?;
+    let meshes = sculpt_blueprint(&bp);
+    let mut baked: HashMap<String, BakedPbr> = HashMap::new();
+    for (name, spec) in &bp.materials {
+        baked.insert(name.clone(), bake_material(name, spec, tex_size));
+    }
+    let summary = write_sculpted_glb(&out_path, &bp, &meshes, &baked)?;
+
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "sculpted {} ({} meshes, {} verts, {} tris, {} textures, {} bytes) -> {}",
+            summary.asset_name,
+            summary.mesh_count,
+            summary.vertex_count,
+            summary.triangle_count,
+            summary.texture_count,
+            summary.glb_bytes,
+            summary.out_path
+        );
+    }
+    Ok(())
+}
+
+fn cmd_graft(args: &[String]) -> Result<(), String> {
+    let mut source: Option<PathBuf> = None;
+    let mut targets: Vec<PathBuf> = Vec::new();
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--source" | "-s" => {
+                i += 1;
+                source = Some(PathBuf::from(
+                    args.get(i).ok_or("--source requires a path")?,
+                ));
+            }
+            "--target" | "-t" => {
+                i += 1;
+                targets.push(PathBuf::from(
+                    args.get(i).ok_or("--target requires a path")?,
+                ));
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown graft flag '{}'", other)),
+        }
+        i += 1;
+    }
+
+    let source = source.ok_or("graft requires --source <mesh.glb>")?;
+    if targets.is_empty() {
+        return Err("graft requires at least one --target <variant.glb>".into());
+    }
+
+    let mut summaries = Vec::with_capacity(targets.len());
+    for tgt in &targets {
+        summaries.push(graft_glb(&source, tgt)?);
+    }
+
+    if as_json {
+        if summaries.len() == 1 {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&summaries[0]).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&summaries).map_err(|e| e.to_string())?
+            );
+        }
+    } else {
+        for s in &summaries {
+            println!(
+                "grafted {}: {} meshes, {} textures, {} images",
+                s.file, s.grafted_meshes, s.textures, s.images
+            );
+        }
+    }
+    Ok(())
+}
+
+fn cmd_critic(args: &[String]) -> Result<(), String> {
+    let mut in_path: Option<PathBuf> = None;
+    let mut bp_path: Option<PathBuf> = None;
+    let mut ground_z: Option<f32> = None;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--in" | "-i" => {
+                i += 1;
+                in_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--in requires a path")?,
+                ));
+            }
+            "--blueprint" | "-b" => {
+                i += 1;
+                bp_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--blueprint requires a path")?,
+                ));
+            }
+            "--ground-z" => {
+                i += 1;
+                let s = args.get(i).ok_or("--ground-z requires a float")?;
+                ground_z = Some(
+                    s.parse::<f32>()
+                        .map_err(|_| format!("invalid --ground-z '{}'", s))?,
+                );
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown critic flag '{}'", other)),
+        }
+        i += 1;
+    }
+
+    let in_path = in_path.ok_or("critic requires --in <asset.glb>")?;
+    let bp = match bp_path {
+        Some(p) => Some(Blueprint::load(&p)?),
+        None => None,
+    };
+    let report = critic_glb(&in_path, bp.as_ref(), ground_z)?;
+
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "critic {}: ok={} score={}/100 major={} minor={} ({} meshes, {} tris)",
+            report.file,
+            report.ok,
+            report.score_0_100,
+            report.major_count,
+            report.minor_count,
+            report.mesh_count,
+            report.total_triangles
+        );
+        for f in &report.findings {
+            println!("  [{}] {} ({}): {} -> {}", f.severity, f.part, f.code, f.issue, f.fix_hint);
+        }
+    }
+    Ok(())
+}
+
+fn cmd_schema(args: &[String]) -> Result<(), String> {
+    let mut mode = "compact";
+    for a in args {
+        match a.as_str() {
+            "--compact" => mode = "compact",
+            "--json-schema" => mode = "json-schema",
+            other => return Err(format!("unknown schema flag '{}'", other)),
+        }
+    }
+    if mode == "json-schema" {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_schema()).map_err(|e| e.to_string())?
+        );
+    } else {
+        print!("{}", compact_schema_prompt());
+    }
+    Ok(())
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 2 {
+        print_help();
+        process::exit(2);
+    }
+    let res = match args[1].as_str() {
+        "sculpt" => cmd_sculpt(&args[2..]),
+        "graft" => cmd_graft(&args[2..]),
+        "critic" => cmd_critic(&args[2..]),
+        "schema" => cmd_schema(&args[2..]),
+        "--version" | "-V" => {
+            println!("agentrig-kit {}", VERSION);
+            Ok(())
+        }
+        "--help" | "-h" | "help" => {
+            print_help();
+            Ok(())
+        }
+        other => Err(format!("unknown subcommand '{}' (try --help)", other)),
+    };
+    if let Err(e) = res {
+        eprintln!("agentrig-kit error: {}", e);
+        process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blueprint::{Blueprint, PRESET_NAMES};
+    use crate::critic::critic_doc;
+    use crate::glb::{load_glb, write_glb};
+    use serde_json::json;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn tmp_path(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        env::temp_dir().join(format!("agentrig_kit_test_{}_{}", nanos, name))
+    }
+
+    const SAMPLE_YAML: &str = r#"
+version: 1
+asset:
+  name: sentinel_bust
+  category: character
+  ground_z: 0.0
+materials:
+  armor:
+    preset: forged_steel
+    wear: 0.25
+  gold_trim:
+    preset: gilded_gold
+  visor:
+    preset: emissive_accent
+    emissive: [0.1, 0.8, 1.0]
+  leather:
+    preset: stitched_leather
+parts:
+  - name: pedestal
+    tier: primary
+    material: armor
+    at: [0.0, 0.0, 0.10]
+    primitive: beveled_box
+    size: [0.36, 0.36, 0.20]
+    bevel: 0.02
+    segments: 2
+  - name: torso
+    tier: primary
+    material: armor
+    at: [0.0, 0.0, 0.19]
+    attach_to: pedestal
+    primitive: loft
+    segments: 20
+    flute_count: 8
+    flute_amp: 0.008
+    stations:
+      - { z: 0.00, rx: 0.12, ry: 0.14, squareness: 0.2 }
+      - { z: 0.22, rx: 0.14, ry: 0.18, squareness: 0.35 }
+      - { z: 0.42, rx: 0.13, ry: 0.20, squareness: 0.25 }
+  - name: pauldron
+    tier: secondary
+    material: gold_trim
+    at: [0.0, 0.22, 0.56]
+    mirror_y: true
+    attach_to: torso
+    primitive: sphere
+    r: 0.09
+    segments: 14
+    rings: 10
+  - name: collar
+    tier: secondary
+    material: leather
+    at: [0.0, 0.0, 0.61]
+    attach_to: torso
+    primitive: torus
+    major_r: 0.11
+    minor_r: 0.025
+    segments: 20
+    tube_segments: 10
+  - name: helmet
+    tier: primary
+    material: armor
+    at: [0.0, 0.0, 0.62]
+    attach_to: collar
+    primitive: lathe
+    segments: 20
+    flute_count: 6
+    flute_amp: 0.004
+    profile:
+      - [0.09, 0.00]
+      - [0.11, 0.08]
+      - [0.10, 0.18]
+      - [0.04, 0.24]
+      - [0.00, 0.25]
+  - name: crest
+    tier: detail
+    material: gold_trim
+    at: [0.0, 0.0, 0.85]
+    rot: [90.0, 0.0, 0.0]
+    attach_to: helmet
+    primitive: extrude_poly
+    depth: 0.02
+    bevel: 0.003
+    points:
+      - [-0.08, -0.02]
+      - [0.08, -0.02]
+      - [0.10, 0.05]
+      - [0.00, 0.09]
+      - [-0.09, 0.04]
+  - name: antenna
+    tier: detail
+    material: visor
+    at: [0.0, 0.10, 0.78]
+    mirror_y: true
+    attach_to: helmet
+    primitive: capsule
+    r: 0.012
+    len: 0.08
+    segments: 10
+  - name: finial
+    tier: detail
+    material: gold_trim
+    at: [0.0, 0.0, 0.94]
+    attach_to: crest
+    primitive: cone
+    r_bottom: 0.02
+    r_top: 0.002
+    h: 0.06
+    segments: 12
+"#;
+
+    #[test]
+    fn test_all_presets_bake_valid_png() {
+        for &preset in PRESET_NAMES {
+            let spec = crate::blueprint::MaterialSpec {
+                preset: preset.to_string(),
+                tint: None,
+                roughness: None,
+                metallic: None,
+                wear: Some(0.2),
+                tiling: Some(1.0),
+                emissive: None,
+            };
+            let baked = bake_material(preset, &spec, 64);
+            assert!(baked.base_color_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+            assert!(baked.mr_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+            assert!(baked.normal_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
+    }
+
+    #[test]
+    fn test_sculpt_critic_and_graft_roundtrip() {
+        let bp = Blueprint::parse(SAMPLE_YAML, Some("yml")).expect("parse sample blueprint");
+        let meshes = sculpt_blueprint(&bp);
+        // 6 unmirrored + 2 mirrored (x2) = 10 meshes
+        assert_eq!(meshes.len(), 10);
+        assert!(meshes.iter().any(|m| m.name == "pauldron_L"));
+        assert!(meshes.iter().any(|m| m.name == "pauldron_R"));
+
+        let mut baked = HashMap::new();
+        for (name, spec) in &bp.materials {
+            baked.insert(name.clone(), bake_material(name, spec, 64));
+        }
+
+        let src_glb = tmp_path("sculpted.glb");
+        let summary = write_sculpted_glb(&src_glb, &bp, &meshes, &baked).expect("write glb");
+        assert_eq!(summary.mesh_count, 10);
+        assert!(summary.triangle_count > 1000);
+        assert_eq!(summary.texture_count, 12); // 4 materials * 3 maps
+
+        // Critic should pass cleanly with zero major issues!
+        let report = critic_glb(&src_glb, Some(&bp), None).expect("critic");
+        assert!(
+            report.ok,
+            "expected clean sculpt critic, got findings: {:?}",
+            report.findings
+        );
+        assert!(report.score_0_100 >= 95, "score too low: {}", report.score_0_100);
+
+        // Simulate BoneDry stripping TEXCOORD_0, TANGENT, textures, images, samplers + adding a trailing custom chunk
+        let mut stripped = load_glb(&src_glb).expect("reload glb");
+        if let Some(obj) = stripped.doc.as_object_mut() {
+            obj.remove("textures");
+            obj.remove("images");
+            obj.remove("samplers");
+            obj.insert("materials".into(), json!([]));
+            if let Some(ms) = obj.get_mut("meshes").and_then(|v| v.as_array_mut()) {
+                for m in ms {
+                    if let Some(prims) = m.get_mut("primitives").and_then(|v| v.as_array_mut()) {
+                        for p in prims {
+                            if let Some(attrs) = p.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+                                attrs.remove("TEXCOORD_0");
+                                attrs.remove("TANGENT");
+                            }
+                            if let Some(po) = p.as_object_mut() {
+                                po.remove("material");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let target_glb = tmp_path("stripped_variant.glb");
+        let extra_chunk = vec![(0x58545241u32, b"ABCD".to_vec())];
+        write_glb(&target_glb, &stripped.doc, &stripped.bin, &extra_chunk).expect("write stripped");
+
+        // Graft from src_glb -> target_glb
+        let g = graft_glb(&src_glb, &target_glb).expect("graft");
+        assert_eq!(g.grafted_meshes, 10);
+        assert_eq!(g.textures, 12);
+
+        // Reload grafted GLB: verify UVs, TANGENT, textures, and preserved trailing chunk
+        let reloaded = load_glb(&target_glb).expect("reload grafted");
+        assert_eq!(reloaded.trailing.len(), 1);
+        assert_eq!(reloaded.trailing[0].0, 0x58545241u32);
+        let grafted_critic = critic_glb(&target_glb, Some(&bp), None).expect("critic grafted");
+        assert!(grafted_critic.ok, "grafted critic failed: {:?}", grafted_critic.findings);
+        assert_eq!(grafted_critic.texture_count, 12);
+
+        let _ = fs::remove_file(&src_glb);
+        let _ = fs::remove_file(&target_glb);
+    }
+
+    #[test]
+    fn test_critic_catches_floating_and_ground_gap() {
+        let bad_yaml = r#"
+version: 1
+asset:
+  name: broken_prop
+  category: prop
+  ground_z: 0.0
+materials:
+  metal:
+    preset: forged_steel
+parts:
+  - name: base
+    material: metal
+    at: [0.0, 0.0, 0.50]
+    primitive: beveled_box
+    size: [0.2, 0.2, 0.2]
+  - name: floater
+    material: metal
+    at: [0.0, 0.0, 1.40]
+    attach_to: base
+    primitive: sphere
+    r: 0.1
+"#;
+        let bp = Blueprint::parse(bad_yaml, Some("yml")).expect("parse");
+        let meshes = sculpt_blueprint(&bp);
+        let mut baked = HashMap::new();
+        for (name, spec) in &bp.materials {
+            baked.insert(name.clone(), bake_material(name, spec, 32));
+        }
+        let glb_p = tmp_path("broken.glb");
+        write_sculpted_glb(&glb_p, &bp, &meshes, &baked).expect("write");
+        let rep = critic_glb(&glb_p, Some(&bp), None).expect("critic");
+        assert!(!rep.ok);
+        assert!(rep.findings.iter().any(|f| f.code == "ground_contact" && f.severity == "major"));
+        assert!(rep.findings.iter().any(|f| f.code == "floating_part" && f.severity == "major"));
+        let _ = fs::remove_file(&glb_p);
+    }
+
+    #[test]
+    fn test_critic_catches_nan_vertex() {
+        let mut bin = Vec::new();
+        // 3 vertices with NaN in vertex 1
+        let verts: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [f32::NAN, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        for v in verts {
+            for c in v {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let doc = json!({
+            "asset": {"version": "2.0"},
+            "nodes": [{"name": "nan_mesh", "mesh": 0}],
+            "meshes": [{"name": "nan_mesh", "primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": bin.len()}],
+            "buffers": [{"byteLength": bin.len()}]
+        });
+        let glb = crate::glb::GlbDoc { doc, bin, trailing: vec![] };
+        let rep = critic_doc(&glb, "nan.glb", None, Some(0.0)).expect("critic");
+        assert!(!rep.ok);
+        assert!(rep.findings.iter().any(|f| f.code == "non_finite_attribute"));
+    }
+
+    #[test]
+    fn test_blueprint_validation_rejects_unknown_preset() {
+        let bad = r#"
+version: 1
+asset: { name: test, category: prop }
+materials:
+  m: { preset: nonexistent_material }
+parts:
+  - name: p
+    material: m
+    primitive: sphere
+    r: 0.1
+"#;
+        let err = Blueprint::parse(bad, Some("yml")).unwrap_err();
+        assert!(err.contains("unknown preset"));
+    }
+}

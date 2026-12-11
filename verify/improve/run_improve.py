@@ -73,7 +73,8 @@ def discover_recipes(recipes_root: Path | None = None) -> list[str]:
             continue
         rid = str(manifest.get("id") or f"{rdir.parent.name}/{rdir.name}")
         has_axes = (rdir / "improve.yml").is_file()
-        has_mesh = bool(manifest.get("mesh_script")) and (rdir / str(manifest["mesh_script"])).is_file()
+        mesh_rel, _ = sweep.resolve_mesh_source(manifest, rdir)
+        has_mesh = bool(mesh_rel) and (rdir / str(mesh_rel)).is_file()
         has_judge = bool(manifest.get("judge_questions"))
         if has_axes or manifest.get("improve") is True or (has_mesh and has_judge):
             found.append(rid)
@@ -690,6 +691,10 @@ def _structural(verdict: dict) -> dict:
         for key in ("meshes", "skins", "armatures", "animations", "rig_mode"):
             if key in glb:
                 out.setdefault(key, glb[key])
+    kit_critic = verdict.get("kit_critic")
+    if isinstance(kit_critic, dict):
+        out["kit_critic_score"] = kit_critic.get("score_0_100")
+        out["kit_critic_findings"] = kit_critic.get("findings") or []
     return out
 
 
@@ -783,7 +788,7 @@ def _script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) ->
 
 
 def _mesh_script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) -> str | None:
-    rel = manifest.get("mesh_script")
+    rel, _ = sweep.resolve_mesh_source(manifest, rdir)
     if not rel:
         return None
     if name != "base":
@@ -797,7 +802,16 @@ def _mesh_script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: st
 def _defects_for(variants: list[dict], name: str) -> list[dict]:
     for v in variants:
         if v["name"] == name:
-            return v.get("visual_defects") or []
+            out = list(v.get("visual_defects") or [])
+            kit_findings = (v.get("structural") or {}).get("kit_critic_findings") or []
+            if kit_findings:
+                seen = {(d.get("part"), d.get("issue")) for d in out}
+                for f in kit_findings:
+                    key = (f.get("part"), f.get("issue"))
+                    if key not in seen:
+                        out.append(f)
+                        seen.add(key)
+            return out
     return []
 
 
@@ -814,7 +828,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
     if not models:
         return []
     base_text = base_text_override or rdir.joinpath(manifest.get("script", "pack.bd")).read_text(encoding="utf-8")
-    mesh_rel = manifest.get("mesh_script")
+    mesh_rel, is_blueprint = sweep.resolve_mesh_source(manifest, rdir)
     mesh_text = mesh_text_override or (
         rdir.joinpath(str(mesh_rel)).read_text(encoding="utf-8")
         if mesh_rel and rdir.joinpath(str(mesh_rel)).exists() else None
@@ -826,10 +840,11 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         # A failed model costs one call, not the round: rotate to the next model.
         model = models[i % len(models)]
         edit_mesh = bool(mesh_text and (i % 2 == 1))
-        kind = "mesh.py" if edit_mesh else ".bd"
+        kind = ("blueprint" if is_blueprint else "mesh.py") if edit_mesh else ".bd"
         _log(verbose, f"[{manifest.get('id')}] proposing LLM {kind} rewrite {i + 1}/{n_tries} via {model.model}...")
         if edit_mesh and mesh_text is not None:
-            script, why = rw.propose_mesh(
+            proposer = rw.propose_blueprint if is_blueprint else rw.propose_mesh
+            script, why = proposer(
                 mesh_text, base_text, manifest, failures, model,
                 defects=defects, notes=notes, skill_lessons=skill_lessons,
             )
@@ -878,11 +893,13 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
     if name in skip:
         return None
     if rejected.mesh_script:
+        _, is_blueprint = sweep.resolve_mesh_source(manifest, rdir)
         offending_mesh = sweep.read_variant_mesh_script(rejected, manifest)
         pack_text = sweep.read_variant_script(rejected, manifest)
+        proposer = rw.propose_blueprint if is_blueprint else rw.propose_mesh
         for i in range(len(models)):
             model = models[i % len(models)]
-            code, why = rw.propose_mesh(
+            code, why = proposer(
                 offending_mesh, pack_text, manifest, failures, model,
                 defects=defects, notes=notes, repair_error=rejected.detail,
                 skill_lessons=skill_lessons,
