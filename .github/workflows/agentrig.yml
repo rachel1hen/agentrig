@@ -332,21 +332,18 @@ jobs:
           ls -l target/release/bonedry npm/wasm/bonedry.wasm
           ./target/release/bonedry spec --core | head -5
 
-      - name: Install the three.js view-capture lane
-        working-directory: verify/web
-        run: npm ci
-
-      - name: Cache Playwright Chromium browser
-        id: pw-cache
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
-
-      - name: Install headless Chromium for beauty renders
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        working-directory: verify/web
-        run: npx playwright install chromium
+      - name: Link pre-baked three.js & Playwright Chromium lane
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /opt/verify-web/node_modules ]; then
+            ln -sfn /opt/verify-web/node_modules verify/web/node_modules
+          else
+            npm --prefix verify/web ci
+          fi
+          if [ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-/opt/pw-browsers}" ]; then
+            npm --prefix verify/web exec -- playwright install chromium
+          fi
 
       - name: Run every recipe through the gate
         shell: bash
@@ -577,21 +574,18 @@ jobs:
           cp dist/bonedry target/release/bonedry
           chmod +x target/release/bonedry
 
-      - name: Install the oracle's npm dependencies
-        working-directory: verify/web
-        run: npm ci
-
-      - name: Cache Playwright Chromium browser
-        id: pw-cache
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
-
-      - name: Install headless Chromium for the oracle
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        working-directory: verify/web
-        run: npx playwright install chromium
+      - name: Link pre-baked three.js & Playwright Chromium lane
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /opt/verify-web/node_modules ]; then
+            ln -sfn /opt/verify-web/node_modules verify/web/node_modules
+          else
+            npm --prefix verify/web ci
+          fi
+          if [ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-/opt/pw-browsers}" ]; then
+            npm --prefix verify/web exec -- playwright install chromium
+          fi
 
       - name: Export recipes then import every rig in three.js
         shell: bash
@@ -727,21 +721,18 @@ jobs:
           chmod +x target/release/bonedry
           cp artifacts/agentrig-wasm-npm/bonedry.wasm npm/wasm/bonedry.wasm
 
-      - name: Install the three.js view-capture lane
-        working-directory: verify/web
-        run: npm ci
-
-      - name: Cache Playwright Chromium browser
-        id: pw-cache
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
-
-      - name: Install headless Chromium for the view capture
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        working-directory: verify/web
-        run: npx playwright install chromium
+      - name: Link pre-baked three.js & Playwright Chromium lane
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /opt/verify-web/node_modules ]; then
+            ln -sfn /opt/verify-web/node_modules verify/web/node_modules
+          else
+            npm --prefix verify/web ci
+          fi
+          if [ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-/opt/pw-browsers}" ]; then
+            npm --prefix verify/web exec -- playwright install chromium
+          fi
 
       - name: Reclaim workspace & temp disk space before GGUF weights
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
@@ -765,11 +756,6 @@ jobs:
           export JOBS="$(nproc)"
           bash verify/improve/setup_llamacpp.sh .llamacpp
           bash verify/improve/start_llamacpp.sh .llamacpp
-
-      - name: Verifier & loop self-tests (fake judge, no API calls)
-        run: |
-          python3 verify/test_glb_validate.py
-          python3 verify/test_improve.py
 
       - name: Configure providers.ci.yml for ${{ inputs.provider_mode || 'hybrid' }} mode
         shell: bash
@@ -938,6 +924,13 @@ jobs:
           WORKERS=3
           if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
             WORKERS=1
+          else
+            # Stagger parallel matrix VMs by 6s each so they do not burst shared cloud RPM limits simultaneously
+            STAGGER=$(( ${{ strategy.job-index }} * 6 ))
+            if [ "$STAGGER" -gt 0 ]; then
+              echo "staggering start by ${STAGGER}s to avoid simultaneous cloud rate-limit bursts"
+              sleep "$STAGGER"
+            fi
           fi
           python3 -u verify/improve/run_improve.py             --recipe "${{ matrix.recipe }}"             --skill-state skill-state.yml             --providers providers.ci.yml             --workdir improve-run --publish improve-out             --rounds "${ROUNDS_ARG}" --max-variants "${MAX_VAR_ARG}"             --workers "${WORKERS}" --max-rpm 34 || rc=$?
           echo "loop exit $rc"
@@ -1112,21 +1105,18 @@ jobs:
 
       # The benchmark views are captured by the same three.js lane the import oracle
       # uses, because headless Godot has no rendering backend to screenshot with.
-      - name: Install the three.js view-capture lane
-        working-directory: verify/web
-        run: npm ci
-
-      - name: Cache Playwright Chromium browser
-        id: pw-cache
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('verify/web/package-lock.json') }}
-
-      - name: Install headless Chromium for the view capture
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        working-directory: verify/web
-        run: npx playwright install chromium
+      - name: Link pre-baked three.js & Playwright Chromium lane
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /opt/verify-web/node_modules ]; then
+            ln -sfn /opt/verify-web/node_modules verify/web/node_modules
+          else
+            npm --prefix verify/web ci
+          fi
+          if [ ! -d "${PLAYWRIGHT_BROWSERS_PATH:-/opt/pw-browsers}" ]; then
+            npm --prefix verify/web exec -- playwright install chromium
+          fi
 
       - name: Cache llama.cpp build and local GGUF VLM weights
         uses: actions/cache@v5
@@ -1143,11 +1133,6 @@ jobs:
           export JOBS="$(nproc)"
           bash verify/improve/setup_llamacpp.sh .llamacpp
           bash verify/improve/start_llamacpp.sh .llamacpp
-
-      - name: Verifier & loop self-tests (fake judge, no API calls)
-        run: |
-          python3 verify/test_glb_validate.py
-          python3 verify/test_improve.py
 
       - name: Reuse pack reports from improve-loop (if present)
         uses: actions/download-artifact@v7

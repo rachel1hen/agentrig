@@ -220,9 +220,13 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
                 time.sleep(min(20, 5 * (attempt + 1)))
                 continue
             raise
-        if isinstance(resp, dict) and (resp.get("error") or resp.get("detail") or (
-            resp.get("code") is not None and not str(resp.get("code")).startswith("2")
-        )):
+        if isinstance(resp, dict) and (
+            resp.get("error")
+            or resp.get("detail")
+            or (resp.get("code") is not None and not str(resp.get("code")).startswith("2"))
+            or (resp.get("status") is not None and not str(resp.get("status")).startswith("2"))
+            or ("choices" not in resp and _is_capacity(json.dumps(resp)[:220]))
+        ):
             msg_err = json.dumps(
                 resp.get("error") or resp.get("detail") or resp.get("message") or resp
             )[:220]

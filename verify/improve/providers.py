@@ -217,6 +217,7 @@ def probe(provider: Provider, image: Path, question: str, want,
         got = judge_vision.ask_image(
             image, question, provider.api_key(), model=model, want=want,
             timeout=timeout, endpoint=provider.endpoint, extra_body=provider.extra_body,
+            retries=1,
         )
         ok, note = judge_vision.answer_matches(got, want)
         return {"id": provider.id, "ok": ok, "model": model, "got": got[:120], "note": note}
@@ -377,6 +378,16 @@ class TextModel:
         for attempt in range(retries + 1):
             try:
                 resp = self._post(payload, timeout)
+                if isinstance(resp, dict) and (
+                    resp.get("error")
+                    or resp.get("detail")
+                    or (resp.get("code") is not None and not str(resp.get("code")).startswith("2"))
+                    or (resp.get("status") is not None and not str(resp.get("status")).startswith("2"))
+                ):
+                    msg_err = json.dumps(
+                        resp.get("error") or resp.get("detail") or resp.get("message") or resp
+                    )[:300]
+                    raise ProviderError(msg_err)
                 break
             except ProviderError as e:
                 low_e = str(e).lower()
@@ -392,8 +403,6 @@ class TextModel:
                     time.sleep(20 * (attempt + 1))
                     continue
                 raise
-        if isinstance(resp, dict) and (resp.get("error") or resp.get("detail")):
-            raise ProviderError(json.dumps(resp.get("error") or resp.get("detail"))[:300])
         try:
             msg = resp["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as e:

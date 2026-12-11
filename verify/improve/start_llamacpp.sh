@@ -17,7 +17,14 @@ if curl -sSf --max-time 5 "http://127.0.0.1:$PORT/v1/models" >/dev/null 2>&1; th
   exit 0
 fi
 
-BIN="$(cat "$PREFIX/server.bin" 2>/dev/null || echo "$PREFIX/build/bin/llama-server")"
+BIN="$(cat "$PREFIX/server.bin" 2>/dev/null || true)"
+if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
+  if [ -x "${AGENTRIG_LLAMA_SERVER:-/opt/llamacpp/llama-server}" ]; then
+    BIN="${AGENTRIG_LLAMA_SERVER:-/opt/llamacpp/llama-server}"
+  else
+    BIN="$PREFIX/build/bin/llama-server"
+  fi
+fi
 MODEL="$(cat "$PREFIX/model.path" 2>/dev/null || ls "$PREFIX"/models/*.gguf | head -1)"
 MMPROJ="$(cat "$PREFIX/mmproj.path" 2>/dev/null || true)"
 

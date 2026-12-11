@@ -2086,6 +2086,61 @@ def test_cross_asset_skill_evolution_and_claude_sync(tmp: Path) -> None:
     print("PASS cross-asset skill evolution, skeleton transfer, and Claude Code SKILL.md sync")
 
 
+
+def test_run63_64_rfc7807_429_retry_and_meshkit_part_discovery(tmp: Path) -> None:
+    import judge_vision
+    import part_climb
+    import providers as prov
+
+    # 1. Run #64: RFC-7807 {"status": 429, "title": "Too Many Requests"} must retry in ask_image()
+    img = tmp / "dot.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n")
+    calls = {"n": 0}
+    orig_curl = judge_vision._curl_json
+    orig_sleep = judge_vision.time.sleep
+    try:
+        def fake_curl(payload, api_key, timeout, endpoint):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return {"status": 429, "title": "Too Many Requests"}
+            return {"choices": [{"message": {"content": "no"}}]}
+        judge_vision._curl_json = fake_curl
+        judge_vision.time.sleep = lambda _s: None
+        ans = judge_vision.ask_image(img, "Is this a plate?", "k", model="m", want="no", retries=2)
+        assert ans == "no" and calls["n"] == 2, (ans, calls)
+    finally:
+        judge_vision._curl_json = orig_curl
+        judge_vision.time.sleep = orig_sleep
+
+    # 2. Run #64: RFC-7807 {"status": 429} must retry inside TextModel.complete()
+    fake_prov = prov.Provider(id="nim", kind="openai", base_url="http://127.0.0.1:1/v1", model="m", api_key_env="")
+    tm = prov.TextModel(provider=fake_prov, model="m")
+    tcalls = {"n": 0}
+    orig_psleep = prov.time.sleep
+    try:
+        def fake_post(payload, timeout):
+            tcalls["n"] += 1
+            if tcalls["n"] == 1:
+                return {"status": 429, "title": "Too Many Requests"}
+            return {"choices": [{"message": {"content": "ok"}}]}
+        tm._post = fake_post
+        prov.time.sleep = lambda _s: None
+        out = tm.complete([{"role": "user", "content": "hi"}], retries=2)
+        assert out == "ok" and tcalls["n"] == 2, (out, tcalls)
+    finally:
+        prov.time.sleep = orig_psleep
+
+    # 3. Run #63: setup_llamacpp.sh handles HF siblings[].rfilename (not only filename)
+    setup_txt = (ROOT / "verify" / "improve" / "setup_llamacpp.sh").read_text(encoding="utf-8")
+    assert 'f.get("rfilename")' in setup_txt and "/opt/llamacpp/llama-server" in setup_txt
+
+    # 4. biped/v4 meshkit parts discovered dynamically (>= 10 sculpted parts)
+    v4_mesh = (ROOT / "recipes" / "biped" / "v4" / "mesh.py").read_text(encoding="utf-8")
+    v4_parts = part_climb.discover_parts(mesh_text=v4_mesh, is_blueprint=False)
+    assert len(v4_parts) >= 10 and "helmet_crest" in v4_parts, v4_parts
+    print(f"PASS Run #63/#64 fixes (RFC-7807 429 retry + HF rfilename + {len(v4_parts)} biped/v4 meshkit parts)")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -2149,6 +2204,8 @@ def main() -> int:
              test_generic_part_by_part_hillclimb_and_locking, (tmp,)),
             ("cross-asset skill evolution and Claude Code SKILL.md sync",
              test_cross_asset_skill_evolution_and_claude_sync, (tmp,)),
+            ("Run #63/#64 RFC-7807 429 retry, HF rfilename, and meshkit discovery",
+             test_run63_64_rfc7807_429_retry_and_meshkit_part_discovery, (tmp,)),
         ]:
             try:
                 fn(*args)

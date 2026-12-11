@@ -30,8 +30,9 @@ judge:
       - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
       - moonshotai/kimi-k3.1-pro
       - nvidia/nemotron-3.5-bolt-e4b
-    patterns: [vl, vision, omni, kimi, bolt, cosmos-reason, pixtral, neva]
-    max_probe: 4
+    patterns: [vl, vision, omni, kimi, bolt, gemma, cosmos-reason, pixtral, neva]
+    exclude: [embed, nvclip, guard, safety, parakeet, canary, riva, reward, parse, ocr, deplot, kosmos, paddleocr, diffusion, flux, tts, asr]
+    max_probe: 8
     extra_body:
       chat_template_kwargs: {thinking: false}
     note: >-

@@ -1,0 +1,5 @@
+# Keep the Docker build context tiny (~20 KB) so BuildKit layer cache hits
+# immediately on every push unless .github/Dockerfile or verify/web lockfiles change.
+*
+!verify/web/package.json
+!verify/web/package-lock.json

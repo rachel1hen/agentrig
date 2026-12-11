@@ -22,7 +22,7 @@ LEDGER_FILENAME = "parts_state.json"
 MAX_DISCOVERED_PARTS = 24
 
 _PY_NAME_RE = re.compile(
-    r"""(?:add_part|Part|mesh_name|part_name)\s*\(\s*["']([A-Za-z0-9_.-]{2,48})["']"""
+    r"""(?:add_part|Part|mesh_name|part_name|box_beveled|lathe|loft|extrude_poly|sphere|cone|torus|capsule|cylinder|tube)\s*\(\s*["']([A-Za-z0-9_.-]{2,48})["']"""
     r"""|(?:name|part)\s*=\s*["']([A-Za-z0-9_.-]{2,48})["']"""
 )
 _BD_PART_RE = re.compile(
