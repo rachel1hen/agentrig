@@ -494,10 +494,11 @@ def parse_blueprint_yaml(
 ) -> tuple[dict[str, Any] | None, str]:
     """Extract, parse, and deterministically normalize an LLM YAML/JSON blueprint reply."""
     raw = rewrite.parse_blueprint(reply)
-    if not raw or len(raw.splitlines()) < 5:
+    is_json_text = raw.lstrip().startswith("{")
+    if not raw or (not is_json_text and len(raw.splitlines()) < 5) or len(raw) < 40:
         return None, f"reply too short to be a blueprint ({len(raw.splitlines())} lines)"
     try:
-        parsed = yaml.safe_load(raw)
+        parsed = json.loads(raw) if is_json_text else yaml.safe_load(raw)
     except Exception as e:  # noqa: BLE001
         return None, f"invalid YAML/JSON blueprint: {e}"
     if not isinstance(parsed, dict) or not isinstance(parsed.get("parts"), list):
@@ -981,8 +982,8 @@ def synthesize_manifest(
     return manifest
 
 
-SCAFFOLD_SYSTEM = """You are a senior 3D game-asset sculptor authoring a declarative YAML Blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
-Reply with ONLY the complete YAML blueprint — no prose, no markdown commentary outside the YAML.
+SCAFFOLD_SYSTEM = """You are a senior 3D game-asset sculptor authoring a strict JSON Blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
+STRICT OUTPUT FORMAT: Reply with ONLY one valid raw JSON object (`{"version":1,"asset":{...},"materials":{...},"parts":[...]}`) — NO markdown fences (no ```), NO prose, NO comments, NO extra symbols before `{` or after `}`. Double-quote all keys/strings, no trailing commas.
 Every asset you design must look like a polished, recognizable, paid production 3D asset on pass #1:
 - Coordinate system: right-handed Z-up meters, +X forward, +Y left, -Y right, Z=0 ground plane.
 - Build ALL 3 detail tiers: Primary massing -> Secondary anatomy/gear/architectural modules -> Tertiary trim/eyes/ears/claws/battlements/rivets/collars/windows.
@@ -1252,13 +1253,14 @@ def scaffold_new_recipe(
         )
         print(f"[scaffold:{slug}] attempt {attempt + 1}/{total_tries} via {(getattr(model, 'model', None) or getattr(model, 'id', 'model'))} (archetype={archetype})")
         try:
-            reply = model.complete(
-                [
-                    {"role": "system", "content": SCAFFOLD_SYSTEM},
-                    {"role": "user", "content": prompt},
-                ],
-                max_tokens=8192,
-            )
+            _scaf_msgs = [
+                {"role": "system", "content": SCAFFOLD_SYSTEM},
+                {"role": "user", "content": prompt},
+            ]
+            try:
+                reply = model.complete(_scaf_msgs, max_tokens=12288, response_format={"type": "json_object"})
+            except TypeError:
+                reply = model.complete(_scaf_msgs, max_tokens=8192)
         except Exception as e:  # noqa: BLE001
             last_error = f"model unreachable: {e}"
             attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})

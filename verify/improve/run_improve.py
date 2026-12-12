@@ -1362,9 +1362,18 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                 if script is not None:
                     return i, model.model, "bd", script, why
             last_why = why
-            if "model unreachable" not in str(why).lower():
+            low_why = str(why).lower()
+            retriable_decline = any(k in low_why for k in (
+                "model unreachable",
+                "invalid yaml/json",
+                "reply too short",
+                "must be an object",
+                "empty content",
+                "still reasoning",
+            ))
+            if not retriable_decline:
                 break
-            _log(verbose, f"[{manifest.get('id')}] {model.model} unreachable ({why}); rotating to next fallback model...")
+            _log(verbose, f"[{manifest.get('id')}] {model.model} failed ({why}); rotating to next fallback model...")
         return i, last_mid, ("mesh" if edit_mesh else "bd"), None, last_why
 
     pool_size = min(max(1, int(workers)), n_tries)

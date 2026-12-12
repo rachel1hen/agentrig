@@ -351,7 +351,7 @@ class TextModel:
 
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
                  max_tokens: int = 4096, timeout: int = 180,
-                 retries: int = 2) -> str:
+                 retries: int = 2, response_format: dict | None = None) -> str:
         """One chat completion through curl, body to a file.
 
         Every transport failure becomes a ProviderError, including the ones this
@@ -378,6 +378,8 @@ class TextModel:
         payload = extra
         payload.update(model=self.model, messages=messages,
                        temperature=temperature, max_tokens=eff_max_tokens)
+        if response_format:
+            payload["response_format"] = response_format
         if local_ep:
             payload.setdefault("cache_prompt", True)
         for attempt in range(retries + 1):
@@ -396,6 +398,12 @@ class TextModel:
                 break
             except ProviderError as e:
                 low_e = str(e).lower()
+                if (
+                    "response_format" in payload
+                    and any(k in low_e for k in ("response_format", "json_object", "extra_forbidden", "unknown field", "not supported", "unsupported"))
+                ):
+                    payload.pop("response_format", None)
+                    continue
                 bad_tokens = (
                     ("not found", "404", "invalid extraction", "not a chat model")
                     if local_ep
@@ -415,9 +423,16 @@ class TextModel:
             msg = resp["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as e:
             raise ProviderError(f"unexpected response shape: {str(resp)[:300]}") from e
-        # Reasoners put the answer in reasoning_content when they ignore
-        # thinking:false; take either field rather than failing the round.
-        content = (msg.get("content") or "").strip() or (msg.get("reasoning_content") or "").strip()
+        # Reasoners may put output in reasoning_content if they hit max_tokens.
+        # In strict JSON mode, never return pure English reasoning prose with no JSON object.
+        content = (msg.get("content") or "").strip()
+        if not content:
+            rc = (msg.get("reasoning_content") or "").strip()
+            wants_json = isinstance(response_format, dict) and str(response_format.get("type") or "") == "json_object"
+            if rc and (not wants_json or ("{" in rc and "}" in rc)):
+                content = rc
+            elif rc and wants_json:
+                raise ProviderError("empty content (model spent token budget in reasoning_content without emitting JSON)")
         if not content:
             raise ProviderError("empty content (model still reasoning?)")
         return content

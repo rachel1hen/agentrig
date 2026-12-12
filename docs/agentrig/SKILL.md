@@ -103,6 +103,7 @@ pack = pack_clips([idle]) | lint(swept_collision=false)
 ---
 
 ### C. Golden `blueprint.yml` Sculpting Laws (1B–1T Safe, Rust `agentrig-kit`)
+- **Strict raw JSON output (zero extra symbols):** When generating or editing blueprints via an LLM, emit **ONLY one raw JSON object** (`{"version":1,"asset":{...},"materials":{...},"parts":[...]}`) with double quotes, no markdown fences, no comments, and no prose before `{` or after `}` — `agentrig-kit` parses JSON natively and CI normalizes it into canonical `blueprint.yml`.
 
 When authoring any new 3D asset via `mesh_blueprint: blueprint.yml`:
 1. **`loft` local-Z orientation law:** `loft` sweeps its `stations` along **local `Z`**. For vertical legs, necks, or towers keep `rot: [0, 0, 0]`; for **horizontal torsos, bodies, snouts, or tails running along `+X`**, you MUST set **`rot: [0.0, 90.0, 0.0]`** and set **BOTH `rx > 0` and `ry > 0`** on every station (never omit `ry` or leave it near zero!).

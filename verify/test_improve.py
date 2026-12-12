@@ -3083,6 +3083,61 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
         rw_mod.propose_blueprint = orig_propose_bp
         rw_mod.propose = orig_propose_bd
 
+    # 4. Strict JSON blueprint extraction: strips thoughts/prose/colons/trailing commas & handles 1-line JSON
+    noisy_reply = (
+        "<|thought|>Key issues:\nLet me figure out where the paws are:<thought|>\n"
+        "Key issues: fixed haunch_loft.\n"
+        '{"version":1,"asset":{"name":"cat_strict","ground_z":0.0},"materials":{"fur":{"preset":"fur_coat"}},'
+        '"parts":[{"name":"torso","type":"sphere","material":"fur","pos":[0,0,0.2],"radius":0.1},]}'
+        "\nHope that helps!"
+    )
+    extracted = rw_mod.parse_blueprint(noisy_reply)
+    parsed_strict = json.loads(extracted)
+    assert parsed_strict["asset"]["name"] == "cat_strict" and len(parsed_strict["parts"]) == 1, parsed_strict
+
+    # 5. TextModel.complete in strict JSON mode sends response_format and rejects prose-only reasoning_content
+    sent_payloads: list[dict] = []
+    orig_post = prov_mod.TextModel._post
+    try:
+        def fake_post(self, payload, timeout):
+            sent_payloads.append(dict(payload))
+            if payload.get("response_format") and len(sent_payloads) == 1:
+                return {"choices": [{"message": {"content": "", "reasoning_content": "Key issues:\nLet me figure out where the paws are:"}}]}
+            return {"choices": [{"message": {"content": '{"version":1,"asset":{"name":"ok"},"parts":[]}'}}]}
+        prov_mod.TextModel._post = fake_post
+        m_glm = prov_mod.TextModel(provider=p_step, model="z-ai/glm-5.3-flash")
+        raised = False
+        try:
+            m_glm.complete([{"role": "user", "content": "x"}], response_format={"type": "json_object"})
+        except prov_mod.ProviderError as e:
+            raised = "reasoning_content" in str(e)
+        assert raised, "prose-only reasoning_content must be rejected in strict JSON mode"
+        assert sent_payloads[0].get("response_format") == {"type": "json_object"}, sent_payloads[0]
+    finally:
+        prov_mod.TextModel._post = orig_post
+
+    # 6. _llm_variants rotates past invalid YAML/JSON prose replies (like GLM-5.3) to fallback gemma-local
+    called_prose: list[str] = []
+    orig_tm2 = prov_mod.text_models
+    orig_pb2 = rw_mod.propose_blueprint
+    try:
+        prov_mod.text_models = lambda *a, **kw: [m_step, m_gemma]
+        def fake_pb_prose(mesh_text, base_text, mfest, fails, model, **kw):
+            called_prose.append(model.model)
+            if model.model == "stepfun-ai/step-5-preview":
+                return None, "invalid YAML/JSON blueprint: mapping values are not allowed here: Key issues:"
+            return mesh_text + "# strict json fallback ok\n", "ok"
+        rw_mod.propose_blueprint = fake_pb_prose
+        v_rot = ri_mod._llm_variants(
+            rdir, tmp / "bp_prose_work", manifest,
+            failures=[{"question": "Cat?", "answer": "no", "why": "prose"}],
+            max_new=1, skip=set(), notes=[], round_no=1, verbose=False, workers=1,
+        )
+        assert len(v_rot) == 1 and called_prose == ["stepfun-ai/step-5-preview", "gemma-local"], (v_rot, called_prose)
+    finally:
+        prov_mod.text_models = orig_tm2
+        rw_mod.propose_blueprint = orig_pb2
+
     print("OK  Gemma local + Nemotron VL + Step 5 routing, loft ry preservation, auto-grounding, and fallback rotation")
 
 
