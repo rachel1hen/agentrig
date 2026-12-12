@@ -4,7 +4,7 @@
 # mesh.py -> build/knight_mesh.glb) with BoneDry skeletal binding, IK locomotion,
 # XPBD cloth simulation, and multi-engine export.
 
-id: biped/v4
+id: biped/v6
 rig: skeleton_bind_skin
 mesh_script: mesh.py
 mesh_out: build/knight_mesh.glb
