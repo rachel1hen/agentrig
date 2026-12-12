@@ -1,6 +1,6 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 9
+- **Run:** 10
 - **Last stage:** promote
 - **Benchmark attempts:** 0 (best score: 0/100)
 
@@ -9,6 +9,7 @@
 - `biped/v2`: `base` (score `None`)
 - `biped/v4`: `greatsword_scale-0.85` (score `7`)
 - `biped/v5`: `cape_width-0.9` (score `7`)
+- `biped/v6`: `base` (score `7`)
 - `quadruped/v2`: `llm_r2_nemotron-3.5-lightning-3_1` (score `7`)
 - `quadruped/v3`: `base` (score `6`)
 
@@ -20,7 +21,7 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **9** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **10** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -64,9 +65,6 @@
   - (waist_belt-type part) Proactively include: Leather punch holes and stitching detail
 
 ### Latest Distilled Field Lessons
-- [biped/v4] promoted cape_width-0.58 (quality 94.62): cape_width=0.58
-- [quadruped/v2] promoted llm_r2_nemotron-3.5-lightning-3_1 (quality 94.62): rewrite by nvidia/nemotron-3.5-lightning-30b-a3b
-- [biped/v5] promoted cape_width-0.9 (quality 94.62): cape_width=0.9
 - [biped/v5 gorget_ring] missing for 100/100: Thickness variation and neck-contact deformation
 - [biped/v5 helmet_crest] missing for 100/100: Defined mount socket and base plate geometry; Crest base attachment looks like a simple cylinder without a defined mount or socket detail. -> Model a small crest holder or riv
 - [biped/v5 helmet_visor] missing for 100/100: Clean flush contact with helmet shell and slit depth; Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment
@@ -74,3 +72,6 @@
 - [biped/v5 tabard_front] Tabard hem floats slightly above the leg armor in several views rather than resting on the thigh plates. -> Lower the tabard bottom edge or add a contact fold/deformation at the thigh interface.
 - [biped/v5 cuirass_shell] Shoulder pauldrons clip slightly into the upper arm geometry during arm-raised poses. -> Add corrective blendshapes or reduce pauldron inner radius to prevent interpenetration.
 - [biped/v5 helmet_crest] Crest base attachment looks like a simple cylinder without a defined mount or socket detail. -> Model a small crest holder or riveted base plate where the plume meets the helmet.
+- [biped/v6 gorget_ring] missing for 100/100: Thickness variation and neck-contact deformation
+- [biped/v6 helmet_crest] missing for 100/100: Defined mount socket and base plate geometry; Crest base attachment looks like a simple cylinder without a defined mount or socket detail. -> Model a small crest holder or riv
+- [biped/v6 helmet_visor] missing for 100/100: Clean flush contact with helmet shell and slit depth; Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment
