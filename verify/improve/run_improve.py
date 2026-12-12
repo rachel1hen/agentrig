@@ -142,7 +142,39 @@ def resolve_recipe_selector(
     for kind, rid in by_kind.items():
         if low.startswith(kind + "_") or low.startswith(kind + "/"):
             return rid
-    return item
+    # 5. Brand-new asset name not yet in recipes/ -> normalize to `<slug>/v1` for auto-scaffolding
+    import blueprint_scaffold
+    slug = blueprint_scaffold.slugify_asset(item)
+    if slug in by_kind:
+        return by_kind[slug]
+    return f"{slug}/v1"
+
+
+def detect_scaffold_request(
+    selectors: list[str],
+    recipes_root: Path | None = None,
+    *,
+    latest_only: bool = True,
+    gate_mode: bool = False,
+) -> dict[str, str]:
+    """Return scaffold metadata if the user requested a brand-new asset not yet in `recipes/`."""
+    import blueprint_scaffold
+
+    root = Path(recipes_root) if recipes_root is not None else RECIPES
+    for raw in selectors:
+        item = str(raw or "").strip()
+        if not item or item.lower() == "auto":
+            continue
+        resolved = resolve_recipe_selector(item, root, latest_only=latest_only, gate_mode=gate_mode)
+        if not (root / resolved / "manifest.yml").is_file():
+            slug = blueprint_scaffold.slugify_asset(item)
+            return {
+                "scaffold_recipe": f"{slug}/v1",
+                "scaffold_name": item,
+                "slug": slug,
+                "archetype": blueprint_scaffold.classify_archetype(item),
+            }
+    return {"scaffold_recipe": "", "scaffold_name": "", "slug": "", "archetype": ""}
 
 
 def run_gate(recipe_dir: Path, outdir: Path, report: Path) -> tuple[int, dict, float]:
@@ -1702,6 +1734,8 @@ def main(argv: list[str]) -> int:
                     help="recipe id, e.g. biped/v2, or 'auto' to discover all recipes (repeatable)")
     ap.add_argument("--list-recipes", action="store_true",
                     help="print auto-discovered recipe IDs as a JSON array and exit")
+    ap.add_argument("--scaffold-info", action="store_true",
+                    help="print JSON scaffold metadata if --recipe requests a brand-new asset not yet in recipes/")
     ap.add_argument("--gate", action="store_true",
                     help="discover active latest-per-kind recipes for CI gate/engine oracle lanes")
     ap.add_argument("--all-versions", action="store_true",
@@ -1761,6 +1795,9 @@ def main(argv: list[str]) -> int:
             else:
                 expanded.append(resolve_recipe_selector(item, **disc_kw))
         selected = list(dict.fromkeys(expanded))
+    if args.scaffold_info:
+        print(json.dumps(detect_scaffold_request(list(args.recipe), **disc_kw)))
+        return 0
     if args.list_recipes:
         print(json.dumps(selected))
         return 0

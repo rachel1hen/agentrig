@@ -37,6 +37,12 @@ fn preset_def(name: &str) -> PresetDef {
         "ceramic_gloss" => PresetDef { base: [0.82, 0.84, 0.88], roughness: 0.20, metallic: 0.05, bump_scale: 0.3, pattern: 7, seed: 1212 },
         "skin_warm" => PresetDef { base: [0.76, 0.58, 0.46], roughness: 0.68, metallic: 0.0, bump_scale: 0.45, pattern: 7, seed: 1313 },
         "emissive_accent" => PresetDef { base: [0.20, 0.85, 0.95], roughness: 0.25, metallic: 0.1, bump_scale: 0.2, pattern: 7, seed: 1414 },
+        "fur_coat" => PresetDef { base: [0.58, 0.42, 0.28], roughness: 0.88, metallic: 0.0, bump_scale: 1.9, pattern: 9, seed: 1616 },
+        "scales_chitin" => PresetDef { base: [0.22, 0.36, 0.26], roughness: 0.42, metallic: 0.18, bump_scale: 2.3, pattern: 10, seed: 1717 },
+        "foliage_leaf" => PresetDef { base: [0.22, 0.48, 0.20], roughness: 0.78, metallic: 0.0, bump_scale: 1.5, pattern: 11, seed: 1818 },
+        "bone_horn" => PresetDef { base: [0.82, 0.77, 0.65], roughness: 0.54, metallic: 0.0, bump_scale: 1.4, pattern: 12, seed: 1919 },
+        "brick_masonry" => PresetDef { base: [0.58, 0.26, 0.20], roughness: 0.90, metallic: 0.0, bump_scale: 2.4, pattern: 13, seed: 2020 },
+        "roof_slate" => PresetDef { base: [0.26, 0.30, 0.36], roughness: 0.72, metallic: 0.06, bump_scale: 2.1, pattern: 14, seed: 2121 },
         _ => PresetDef { base: [0.60, 0.62, 0.66], roughness: 0.35, metallic: 0.80, bump_scale: 1.0, pattern: 0, seed: 1515 },
     }
 }
@@ -152,6 +158,48 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
                 8 => {
                     // Matte technical rubber tread micro-grain
                     (0.35 * n_fine + 0.65 * n_hi).clamp(0.0, 1.0)
+                }
+                9 => {
+                    // Directional organic fur strands + soft undercoat clump
+                    let strand = tile_noise(uf * 5.0, vf * 0.45, 24, def.seed + 13);
+                    let tuft = tile_noise(uf * 2.0, vf * 0.8, 12, def.seed + 29);
+                    (0.55 * strand + 0.25 * tuft + 0.20 * n_fine).clamp(0.0, 1.0)
+                }
+                10 => {
+                    // Overlapping diamond reptile/dragon scales
+                    let row = (vf * 12.0).floor();
+                    let sx = ((uf * 12.0 + if (row as i32) % 2 == 0 { 0.0 } else { 0.5 }).fract() - 0.5).abs();
+                    let sy = ((vf * 12.0).fract() - 0.5).abs();
+                    let scale = (1.0 - (sx + sy) * 1.45).clamp(0.0, 1.0);
+                    (0.72 * scale + 0.28 * n_fine).clamp(0.0, 1.0)
+                }
+                11 => {
+                    // Organic foliage / moss mottled vein texture
+                    let vein = ((uf * 8.0 + n_fine * 1.8) * std::f32::consts::TAU).sin().abs();
+                    let mottle = tile_noise(uf, vf, 14, def.seed + 41);
+                    (0.45 * mottle + 0.30 * vein + 0.25 * n_hi).clamp(0.0, 1.0)
+                }
+                12 => {
+                    // Striated keratin / bone / horn ridges
+                    let ridge = ((vf * 16.0 + n_fine * 1.2) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                    let grain = tile_noise(uf * 3.0, vf * 0.5, 18, def.seed + 53);
+                    (0.50 * ridge + 0.35 * grain + 0.15 * n_hi).clamp(0.0, 1.0)
+                }
+                13 => {
+                    // Running-bond brick masonry with recessed mortar joints
+                    let row = (vf * 8.0).floor() as i32;
+                    let bx = (uf * 4.0 + if row % 2 == 0 { 0.0 } else { 0.5 }).fract();
+                    let by = (vf * 8.0).fract();
+                    let mortar = if bx < 0.05 || by < 0.08 { 0.10 } else { 0.72 };
+                    (0.62 * mortar + 0.38 * n_fine).clamp(0.0, 1.0)
+                }
+                14 => {
+                    // Overlapping castle roof slate / timber shingles
+                    let row = (vf * 10.0).floor() as i32;
+                    let sx = (uf * 6.0 + if row % 2 == 0 { 0.0 } else { 0.5 }).fract();
+                    let sy = (vf * 10.0).fract();
+                    let edge = if sx < 0.04 || sy < 0.06 { 0.16 } else { 0.45 + 0.35 * sy };
+                    (0.68 * edge + 0.32 * n_fine).clamp(0.0, 1.0)
                 }
                 _ => (0.5 + (n_fine - 0.5) * 0.25).clamp(0.0, 1.0),
             };

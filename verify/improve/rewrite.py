@@ -422,7 +422,10 @@ def kit_schema_context() -> str:
         "`parts: [{name, tier, material, at, rot, scale, mirror_y, crease_deg, attach_to, primitive, ...}]`. "
         "Primitives: beveled_box(size,bevel,segments), loft(stations:[{z,rx,ry,ox,oy,squareness}],segments,flute_count,flute_amp), "
         "lathe(profile:[[r,z],...],segments,flute_count,flute_amp), extrude_poly(points:[[x,y],...],depth,bevel), "
-        "capsule(r,len,axis), sphere(r), cone(r_bottom,r_top,h), torus(major_r,minor_r)."
+        "capsule(r,len,axis), sphere(r), cone(r_bottom,r_top,h), torus(major_r,minor_r). "
+        "Built-in PBR presets: forged_steel, brushed_titanium, blackened_steel, gilded_gold, chainmail, "
+        "stitched_leather, matte_rubber, woven_cloth, cream_tabard, polished_wood, carved_stone, ceramic_gloss, "
+        "skin_warm, emissive_accent, fur_coat, scales_chitin, foliage_leaf, bone_horn, brick_masonry, roof_slate."
     )
 
 
@@ -505,6 +508,16 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
         return None, "blueprint must be an object with a non-empty `parts` list"
     if not isinstance(parsed.get("asset"), dict):
         return None, "blueprint must declare an `asset` object"
+    try:
+        import blueprint_scaffold
+        asset_name = str((parsed.get("asset") or {}).get("name") or manifest.get("id") or "asset")
+        archetype = blueprint_scaffold.classify_archetype(
+            asset_name, str(manifest.get("brief") or (parsed.get("asset") or {}).get("category") or "")
+        )
+        norm = blueprint_scaffold.normalize_blueprint_dict(parsed, name=asset_name, archetype=archetype)
+        raw_bp = yaml.safe_dump(norm, sort_keys=False, allow_unicode=True).strip()
+    except Exception:  # noqa: BLE001
+        pass
     if raw_bp.strip() == blueprint_text.strip():
         return None, "reply is identical to current blueprint"
     return raw_bp, "ok"

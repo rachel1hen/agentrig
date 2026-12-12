@@ -2727,6 +2727,222 @@ keep = assembly()
     print("OK castle .bd syntax sanitizer & repair prompt with previous_script")
 
 
+
+def test_flow_a_auto_scaffold_and_skill_evolution(tmp: Path) -> None:
+    """Verify Flow A: auto-scaffolding any new asset name (Cat, Medieval Castle, etc.) into sculpted PBR blueprint + showcase + SKILL.md."""
+    import shutil
+    import yaml
+    import blueprint_scaffold
+    import skill_state
+    import sync_readme_assets
+
+    # 1. Archetype classification (including word-boundary check: cathedral -> architecture, not cat!)
+    assert blueprint_scaffold.classify_archetype("Cat") == "quadruped"
+    assert blueprint_scaffold.classify_archetype("Medieval Castle") == "architecture"
+    assert blueprint_scaffold.classify_archetype("Gothic Cathedral") == "architecture"
+    assert blueprint_scaffold.classify_archetype("Cyberpunk Samurai") == "biped"
+    assert blueprint_scaffold.classify_archetype("Crystal Dragon") == "prop_creature"
+    assert blueprint_scaffold.slugify_asset("Medieval Castle") == "medieval_castle"
+    assert blueprint_scaffold.slugify_asset("Cat/v1") == "cat"
+
+    # 2. Resilient Blueprint YAML normalization & semantic preset mapping
+    messy_yaml = """
+Here is your sculpted cat blueprint:
+```yaml
+version: 1
+asset:
+  name: Orange Tabby Cat
+  category: quadruped
+materials:
+  tabby: { preset: orange_tabby_fur, tint: [220, 130, 60] }
+  eyes: { preset: emerald_glass_eye, tint: [0.2, 0.85, 0.35] }
+  claws: { preset: sharp_claw_horn }
+  collar: { preset: red_leather }
+parts:
+  - name: torso
+    material: tabby
+    type: loft
+    pos: [0.0, 0.0, 0.24]
+    subdiv: 5
+    smooth: 9
+    stations:
+      - { z: -0.18, rx: 0.09, ry: 0.08 }
+      - { z: 0.0, rx: 0.11, ry: 0.09 }
+      - { z: 0.18, rx: 0.09, ry: 0.08 }
+  - name: head
+    material: tabby
+    kind: sphere
+    position: [0.24, 0.0, 0.34]
+    r: 0.085
+    subdiv: 1
+    smooth: 2
+  - name: ear
+    material: tabby
+    primitive: cone
+    pos: [0.25, 0.055, 0.43]
+    mirror: true
+    r_bottom: 0.032
+    r_top: 0.005
+    h: 0.075
+  - name: eye
+    material: eyes
+    primitive: sphere
+    pos: [0.31, 0.034, 0.36]
+    mirror: true
+    r: 0.014
+  - name: leg_front
+    material: tabby
+    primitive: cylinder
+    pos: [0.14, 0.065, 0.12]
+    mirror: true
+    r: 0.028
+    len: 0.18
+  - name: leg_back
+    material: tabby
+    primitive: capsule
+    pos: [-0.14, 0.065, 0.12]
+    mirror: true
+    r: 0.032
+    len: 0.18
+  - name: tail
+    material: tabby
+    primitive: capsule
+    pos: [-0.24, 0.0, 0.28]
+    rot: [0.0, -35.0, 0.0]
+    r: 0.022
+    len: 0.22
+  - name: collar_band
+    material: collar
+    primitive: torus
+    pos: [0.18, 0.0, 0.30]
+    rot: [0.0, 75.0, 0.0]
+    major_r: 0.062
+    minor_r: 0.012
+```
+"""
+    norm, st = blueprint_scaffold.parse_blueprint_yaml(messy_yaml, name="Cat", archetype="quadruped")
+    assert st == "ok" and norm is not None, f"expected clean parse, got {st}"
+    assert norm["materials"]["tabby"]["preset"] == "fur_coat"
+    assert norm["materials"]["eyes"]["preset"] == "ceramic_gloss"
+    assert norm["materials"]["claws"]["preset"] == "bone_horn"
+    assert norm["materials"]["collar"]["preset"] == "stitched_leather"
+    assert all(0.0 <= c <= 1.0 for c in norm["materials"]["tabby"]["tint"])
+    assert norm["parts"][0]["subdiv_levels"] == 2
+    assert norm["parts"][0]["smooth_passes"] == 6
+    assert norm["parts"][4]["primitive"] == "capsule" and norm["parts"][4]["mirror_y"] is True
+
+    # 3. End-to-end scaffold_new_recipe with fake LLM failing attempt 1 then succeeding attempt 2
+    class _FakeModel:
+        def __init__(self, mid: str, replies: list[str]) -> None:
+            self.id = mid
+            self._replies = list(replies)
+            self.prompts: list[str] = []
+
+        def complete(self, messages: list[dict], max_tokens: int = 4096) -> str:
+            self.prompts.append(messages[-1]["content"])
+            return self._replies.pop(0) if self._replies else messy_yaml
+
+    m1 = _FakeModel("fake_m1", ["not valid yaml: [[["])
+    m2 = _FakeModel("fake_m2", [messy_yaml])
+    cat_dir = tmp / "scaffold_cat" / "v1"
+    res = blueprint_scaffold.scaffold_new_recipe(
+        "Cat",
+        cat_dir,
+        brief="orange tabby cat with emerald eyes",
+        models=[m1, m2],
+        verify_gate=False,
+        max_repairs=2,
+    )
+    assert res["status"] == "ok" and res["recipe"] == "cat/v1"
+    assert res["archetype"] == "quadruped"
+    assert (cat_dir / "blueprint.yml").is_file()
+    assert (cat_dir / "cat_pack.bd").is_file()
+    assert (cat_dir / "manifest.yml").is_file()
+    assert (cat_dir / "improve.yml").is_file()
+    bd_txt = (cat_dir / "cat_pack.bd").read_text(encoding="utf-8")
+    assert 'load("build/cat_mesh.glb")' in bd_txt
+    assert 'quadruped_gait("trot"' in bd_txt
+    assert 'bind_skin(mesh="asset_body"' in bd_txt
+    assert "Previous blueprint draft failed" in m2.prompts[0] or "invalid YAML" in m2.prompts[0]
+    man = yaml.safe_load((cat_dir / "manifest.yml").read_text(encoding="utf-8"))
+    assert man["id"] == "cat/v1" and man["mesh_blueprint"] == "blueprint.yml"
+    assert len(man["judge_questions"]) >= 5
+    # Verify real compiled Rust agentrig-kit sculpt + critic ran cleanly!
+    if blueprint_scaffold.find_kit_binary() is not None:
+        assert (cat_dir / "build" / "cat_mesh.glb").is_file()
+        assert "sculpt" in res.get("details", {})
+
+    # 4. run_improve.py selector & --scaffold-info detection
+    fake_recipes = tmp / "fake_recipes_flow_a"
+    (fake_recipes / "biped" / "v6").mkdir(parents=True, exist_ok=True)
+    (fake_recipes / "biped" / "v6" / "manifest.yml").write_text("id: biped/v6\nimprove: true\n", encoding="utf-8")
+    assert run_improve.resolve_recipe_selector("Cat", fake_recipes) == "cat/v1"
+    assert run_improve.resolve_recipe_selector("Medieval Castle", fake_recipes) == "medieval_castle/v1"
+    assert run_improve.resolve_recipe_selector("biped", fake_recipes) == "biped/v6"
+    s_new = run_improve.detect_scaffold_request(["Cat"], fake_recipes)
+    assert s_new["scaffold_recipe"] == "cat/v1" and s_new["scaffold_name"] == "Cat"
+    s_exist = run_improve.detect_scaffold_request(["biped"], fake_recipes)
+    assert s_exist["scaffold_recipe"] == ""
+
+    # 5. sync_readme_assets --include-scaffolded + cross-asset skill evolution into SKILL.md
+    fake_repo = tmp / "fake_repo_flow_a"
+    (fake_repo / "recipes" / "cat" / "v1").mkdir(parents=True, exist_ok=True)
+    for fn in ("blueprint.yml", "cat_pack.bd", "manifest.yml", "improve.yml"):
+        shutil.copy2(cat_dir / fn, fake_repo / "recipes" / "cat" / "v1" / fn)
+    (fake_repo / "README.md").write_text(
+        f"# Demo\n{sync_readme_assets.START_MARK}\nold\n{sync_readme_assets.END_MARK}\n",
+        encoding="utf-8",
+    )
+    (fake_repo / "docs" / "agentrig").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "docs" / "agentrig" / "SKILL.md", fake_repo / "docs" / "agentrig" / "SKILL.md")
+
+    imp_dir = tmp / "imp_flow_a"
+    best_cat = imp_dir / "cat_v1" / "best"
+    (best_cat / "renders" / "shots").mkdir(parents=True, exist_ok=True)
+    (best_cat / "cat.glb").write_bytes(b"glTF" + b"\x00" * 64)
+    (best_cat / "renders" / "shots" / "three_quarter.png").write_bytes(b"\x89PNG" + b"\x00" * 32)
+    (best_cat / "renders" / "beauty.contact.png").write_bytes(b"\x89PNG" + b"\x00" * 32)
+    (imp_dir / "cat_v1" / "report.json").write_text(json.dumps({
+        "recipe": "cat/v1",
+        "winner": "base",
+        "promoted": False,
+        "variants": [{
+            "name": "base",
+            "status": "judged",
+            "score": 6,
+            "total": 7,
+            "quality_score": 88.5,
+            "aesthetic_score": 8,
+            "visual_defects": [{
+                "part": "ears",
+                "severity": "minor",
+                "issue": "inner ear cavity too shallow",
+                "fix_hint": "add recessed warm-tinted inner ear cone slightly forward of outer ear",
+            }],
+        }],
+    }), encoding="utf-8")
+
+    pack_dir = tmp / "pack_flow_a"
+    rows = sync_readme_assets.collect_showcase(imp_dir, pack_dir, render_missing=False, repo_root=fake_repo)
+    updated_docs = sync_readme_assets.apply_docs(
+        rows, pack_dir, repo_root=fake_repo, only_promoted=True, force_recipes={"cat/v1"},
+    )
+    assert updated_docs is True
+    assert (fake_repo / "docs" / "assets" / "models" / "cat_v1.glb").is_file()
+    assert (fake_repo / "docs" / "assets" / "cat_v1.png").is_file()
+    assert "`cat/v1`" in (fake_repo / "README.md").read_text(encoding="utf-8")
+
+    ev = skill_state.evolve_from_improve_dir(
+        imp_dir, fake_repo / "skills" / "state.yml", repo_root=fake_repo, sync_doc=True,
+    )
+    assert ev["reports_merged"] == 1
+    st_after = skill_state.load(fake_repo / "skills" / "state.yml")
+    assert "quadruped" in (st_after.get("skeleton_archetypes") or {})
+    assert "cat/v1" in (st_after["skeleton_archetypes"]["quadruped"].get("verified_recipes") or [])
+    assert (fake_repo / ".claude" / "skills" / "agentrig" / "SKILL.md").is_file()
+    print("OK  flow A auto-scaffold, Rust sculpt/critic, showcase, and SKILL.md evolution")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -2806,6 +3022,8 @@ def main() -> int:
              test_per_component_99_lock_plus1_and_n_component_merge, (tmp,)),
             ("Castle .bd syntax sanitizer and repair prompt rotation",
              test_castle_bd_syntax_sanitizer_and_repair_rotation, (tmp,)),
+            ("Flow A auto-scaffold, Rust sculpt/critic, showcase, and SKILL.md evolution",
+             test_flow_a_auto_scaffold_and_skill_evolution, (tmp,)),
         ]:
             try:
                 fn(*args)

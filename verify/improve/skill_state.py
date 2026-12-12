@@ -82,7 +82,7 @@ _ZONE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         re.IGNORECASE,
     )),
     ("rig_and_grounding", re.compile(
-        r"\b(skin|bone|rig|skeleton|ground|floor|float|clip|gap|symmetr|anim|clip|foot_slide|penetration|weight|joint|pose|upright|facing|z=0)\b",
+        r"\b(skin|bone|rig|skeleton|ground|floor|float|clip|gap|symmetr|anim|clip|foot_slide|penetration|weight|joint|pose|upright|facing|z=0|tower|wall|roof|battlement|gate|arch|spire|plinth|keep|foundation)\b",
         re.IGNORECASE,
     )),
 ]
@@ -159,9 +159,16 @@ def _rig_family_for(result: dict[str, Any]) -> str:
     if explicit:
         return explicit
     rid = str(result.get("recipe") or "").strip().lower()
-    if "/" in rid:
-        return rid.split("/", 1)[0]
-    return rid or "generic"
+    kind = rid.split("/", 1)[0] if "/" in rid else rid
+    if kind in ("biped", "quadruped", "architecture", "prop_creature"):
+        return kind
+    if kind:
+        try:
+            import blueprint_scaffold
+            return blueprint_scaffold.classify_archetype(kind.replace("_", " "))
+        except Exception:  # noqa: BLE001
+            return kind
+    return "generic"
 
 
 def extract_lessons(result: dict[str, Any], *, limit: int = 8) -> list[str]:

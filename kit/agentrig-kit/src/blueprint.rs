@@ -64,19 +64,19 @@ pub struct PartSpec {
     pub tier: String,
     #[serde(default = "default_material_ref")]
     pub material: String,
-    #[serde(default)]
+    #[serde(default, alias = "pos", alias = "position")]
     pub at: [f32; 3],
-    #[serde(default)]
+    #[serde(default, alias = "rotation")]
     pub rot: [f32; 3],
     #[serde(default = "default_vec3_one")]
     pub scale: [f32; 3],
-    #[serde(default)]
+    #[serde(default, alias = "mirror")]
     pub mirror_y: bool,
     #[serde(default)]
     pub crease_deg: Option<f32>,
-    #[serde(default)]
+    #[serde(default, alias = "subdiv")]
     pub subdiv_levels: u8,
-    #[serde(default)]
+    #[serde(default, alias = "smooth")]
     pub smooth_passes: u8,
     #[serde(default)]
     pub attach_to: Option<String>,
@@ -99,6 +99,7 @@ fn default_vec3_one() -> [f32; 3] {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "primitive", rename_all = "snake_case")]
 pub enum PrimitiveSpec {
+    #[serde(alias = "box")]
     BeveledBox {
         size: [f32; 3],
         #[serde(default = "default_bevel")]
@@ -134,6 +135,7 @@ pub enum PrimitiveSpec {
         #[serde(default)]
         bevel: f32,
     },
+    #[serde(alias = "cylinder", alias = "cyl")]
     Capsule {
         r: f32,
         len: f32,
@@ -225,7 +227,85 @@ pub const PRESET_NAMES: &[&str] = &[
     "ceramic_gloss",
     "skin_warm",
     "emissive_accent",
+    "fur_coat",
+    "scales_chitin",
+    "foliage_leaf",
+    "bone_horn",
+    "brick_masonry",
+    "roof_slate",
 ];
+
+/// Resolve canonical preset names plus common LLM material synonyms (e.g. `tabby_fur` -> `fur_coat`,
+/// `castle_brick` -> `brick_masonry`, `iron_bars` -> `blackened_steel`). Returns `None` for truly
+/// unclassifiable names so typos and invalid presets are still caught by validation.
+pub fn resolve_preset_alias(raw: &str) -> Option<&'static str> {
+    let key = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
+    if let Some(&exact) = PRESET_NAMES.iter().find(|&&p| p == key) {
+        return Some(exact);
+    }
+    let has = |tokens: &[&str]| tokens.iter().any(|t| key.contains(t));
+    if has(&["emissive", "glow", "neon", "plasma", "magic", "laser", "energy", "lantern"]) {
+        return Some("emissive_accent");
+    }
+    if has(&["fur", "pelt", "mane", "whisker", "fleece", "wool", "feather", "plume", "hair", "coat", "tabby", "calico", "tuxedo"]) {
+        return Some("fur_coat");
+    }
+    if has(&["scale", "chitin", "dragon", "reptile", "carapace", "shell", "lizard", "serpent"]) {
+        return Some("scales_chitin");
+    }
+    if has(&["leaf", "leaves", "foliage", "moss", "grass", "vine", "bush", "canopy", "fern", "ivy"]) {
+        return Some("foliage_leaf");
+    }
+    if has(&["bone", "horn", "ivory", "claw", "hoof", "tooth", "teeth", "fang", "antler", "tusk", "beak", "skull"]) {
+        return Some("bone_horn");
+    }
+    if has(&["brick", "terracotta", "cobble", "masonry"]) {
+        return Some("brick_masonry");
+    }
+    if has(&["slate", "shingle", "roof", "thatch", "tile"]) {
+        return Some("roof_slate");
+    }
+    if has(&["stone", "rock", "granite", "marble", "limestone", "concrete", "plaster", "castle", "wall", "flagstone"]) {
+        return Some("carved_stone");
+    }
+    if has(&["wood", "oak", "timber", "pine", "bark", "plank", "log", "mahogany", "walnut", "bamboo"]) {
+        return Some("polished_wood");
+    }
+    if has(&["chain", "mail", "mesh_metal"]) {
+        return Some("chainmail");
+    }
+    if has(&["gold", "brass", "bronze", "copper", "gilded", "crown", "amber"]) {
+        return Some("gilded_gold");
+    }
+    if has(&["black", "dark_iron", "gunmetal", "obsidian", "charcoal", "wrought", "cast_iron"]) {
+        return Some("blackened_steel");
+    }
+    if has(&["titanium", "aluminum", "brushed", "chrome", "silver", "alloy", "mech"]) {
+        return Some("brushed_titanium");
+    }
+    if has(&["steel", "iron", "metal", "armor", "plate", "blade", "sword"]) {
+        return Some("forged_steel");
+    }
+    if has(&["leather", "hide", "suede", "saddle", "strap", "belt", "boot", "harness", "bridle"]) {
+        return Some("stitched_leather");
+    }
+    if has(&["rubber", "tire", "tread", "grip", "vinyl", "matte_dark", "paw_pad", "nose"]) {
+        return Some("matte_rubber");
+    }
+    if has(&["tabard", "parchment", "cream", "canvas", "linen", "sail"]) {
+        return Some("cream_tabard");
+    }
+    if has(&["cloth", "fabric", "silk", "velvet", "cape", "cloak", "banner", "robe", "tunic", "collar", "ribbon"]) {
+        return Some("woven_cloth");
+    }
+    if has(&["ceramic", "porcelain", "glass", "enamel", "gloss", "eye", "gem", "crystal", "lacquer", "paint"]) {
+        return Some("ceramic_gloss");
+    }
+    if has(&["skin", "flesh", "face", "hand"]) {
+        return Some("skin_warm");
+    }
+    None
+}
 
 impl Blueprint {
     pub fn load(path: &Path) -> Result<Self, String> {
@@ -236,11 +316,16 @@ impl Blueprint {
 
     pub fn parse(raw: &str, ext_hint: Option<&str>) -> Result<Self, String> {
         let trimmed = raw.trim();
-        let bp: Self = if matches!(ext_hint, Some("json")) || trimmed.starts_with('{') {
+        let mut bp: Self = if matches!(ext_hint, Some("json")) || trimmed.starts_with('{') {
             serde_json::from_str(trimmed).map_err(|e| format!("invalid JSON blueprint: {e}"))?
         } else {
             serde_yaml::from_str(trimmed).map_err(|e| format!("invalid YAML blueprint: {e}"))?
         };
+        for mspec in bp.materials.values_mut() {
+            if let Some(canon) = resolve_preset_alias(&mspec.preset) {
+                mspec.preset = canon.to_string();
+            }
+        }
         bp.validate()?;
         Ok(bp)
     }
