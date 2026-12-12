@@ -92,6 +92,14 @@ lessons:
 - '[biped/v5 helmet_crest] Crest base attachment looks like a simple cylinder without
   a defined mount or socket detail. -> Model a small crest holder or riveted base
   plate where the plume meets the helmet.'
+- '[biped/v6 gorget_ring] missing for 100/100: Thickness variation and neck-contact
+  deformation'
+- '[biped/v6 helmet_crest] missing for 100/100: Defined mount socket and base plate
+  geometry; Crest base attachment looks like a simple cylinder without a defined mount
+  or socket detail. -> Model a small crest holder or riv'
+- '[biped/v6 helmet_visor] missing for 100/100: Clean flush contact with helmet shell
+  and slit depth; Visor edge appears slightly detached from helmet shell in side profile,
+  creating a micro-gap. -> Tighten vertex alignment'
 part_craft_rules:
   general_geometry:
   - Mesh 'breastplate_strap' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
@@ -181,13 +189,16 @@ recipes:
   biped/v5:
     score: 7
     winner: cape_width-0.9
+  biped/v6:
+    score: 7
+    winner: base
   quadruped/v2:
     score: 6
     winner: base
   quadruped/v3:
     score: 6
     winner: base
-run: 8
+run: 9
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -203,6 +214,7 @@ skeleton_archetypes:
     - biped/v2
     - biped/v4
     - biped/v5
+    - biped/v6
   quadruped:
     best_quality: 86.05
     best_score: 6/7
@@ -216,5 +228,5 @@ skeleton_archetypes:
     verified_recipes:
     - quadruped/v2
     - quadruped/v3
-stage: castle
+stage: packs
 version: 2

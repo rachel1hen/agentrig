@@ -1,0 +1,326 @@
+{
+  "lock_threshold": 99.0,
+  "locked_count": 0,
+  "parts": {
+    "belt_buckle": {
+      "best_score": 84.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        84.0,
+        84.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Beveled edges and prong/tongue geometry",
+      "score": 84.0
+    },
+    "cuirass_keel": {
+      "best_score": 82.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        82.0,
+        82.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Central ridge bevel and highlight contrast",
+      "score": 82.0
+    },
+    "cuirass_shell": {
+      "best_score": 81.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        81.0,
+        81.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Edge wear, scratch maps, and panel line depth; Shoulder pauldrons clip slightly into the upper arm geometry during arm-raised poses. -> Add corrective blendshapes or reduce pauldron inner",
+      "score": 81.0
+    },
+    "gorget_ring": {
+      "best_score": 77.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        77.0,
+        77.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Thickness variation and neck-contact deformation",
+      "score": 77.0
+    },
+    "head": {
+      "best_score": 85.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        85.0,
+        85.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Facial feature definition beneath the helmet opening",
+      "score": 85.0
+    },
+    "helmet_bevor": {
+      "best_score": 81.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        81.0,
+        81.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Articulation hinge detail and chin-strap separation",
+      "score": 81.0
+    },
+    "helmet_brow_band": {
+      "best_score": 82.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        82.0,
+        82.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Beveled edge detail and gold material contrast",
+      "score": 82.0
+    },
+    "helmet_crest": {
+      "best_score": 77.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        77.0,
+        77.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Defined mount socket and base plate geometry; Crest base attachment looks like a simple cylinder without a defined mount or socket detail. -> Model a small crest holder or riveted base p",
+      "score": 77.0
+    },
+    "helmet_nasal": {
+      "best_score": 83.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        83.0,
+        83.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Tapered tip and attachment rivets",
+      "score": 83.0
+    },
+    "helmet_plume": {
+      "best_score": 80.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        80.0,
+        80.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Individual strand volume and dynamic taper",
+      "score": 80.0
+    },
+    "helmet_skull": {
+      "best_score": 84.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        84.0,
+        84.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Rivet rows, panel seams, and slight surface wear",
+      "score": 84.0
+    },
+    "helmet_visor": {
+      "best_score": 78.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        78.0,
+        78.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Clean flush contact with helmet shell and slit depth; Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment or add a thin conn",
+      "score": 78.0
+    },
+    "knight": {
+      "best_score": 82.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        82.0,
+        82.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "More weathering, dent variation, and material layering across the full assembly",
+      "score": 82.0
+    },
+    "neck_col": {
+      "best_score": 78.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        78.0,
+        78.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Defined collar thickness and leather strap separation",
+      "score": 78.0
+    },
+    "pauldron_cap_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "pauldron_lame_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "rerebrace_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "tabard_back": {
+      "best_score": 79.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        79.0,
+        79.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Back hem drape and fold variation",
+      "score": 79.0
+    },
+    "tabard_cross_h": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "tabard_cross_v": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "tabard_front": {
+      "best_score": 78.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        78.0,
+        78.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Fabric weave, fold displacement, and hem contact with legs; Tabard hem floats slightly above the leg armor in several views rather than resting on the thigh plates. -> Lower the tabard bottom edge or ",
+      "score": 78.0
+    },
+    "torso_mail": {
+      "best_score": 80.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        80.0,
+        80.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Chainmail link micro-detail and subsurface occlusion under the cuirass",
+      "score": 80.0
+    },
+    "upper_arm_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "waist_belt": {
+      "best_score": 81.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        81.0,
+        81.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Leather punch holes and stitching detail",
+      "score": 81.0
+    }
+  },
+  "total_parts": 24,
+  "version": 1
+}

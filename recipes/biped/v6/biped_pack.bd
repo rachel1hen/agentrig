@@ -1,0 +1,97 @@
+// AgentRig biped pack v4 — the Sovereign Knight
+//
+// Sculpted, beveled, UV-mapped & PBR-textured mesh authored externally by
+// recipes/biped/v4/mesh.py (via verify/meshkit) and loaded directly into
+// BoneDry via load("build/knight_mesh.glb"). Every limb and plate sits on the
+// canonical biped bone positions so tagged skeleton() + bind_skin() carries all
+// sculpted geometry while BoneDry provides IK locomotion, XPBD cape/hair cloth,
+// greatsword combat socket, and multi-engine export.
+//
+// Post-export UV + procedural PBR texture maps (albedo/metallicRoughness/normal)
+// are grafted cleanly onto .glb/.godot.glb/.unity.glb/.ue.glb by
+// verify/glb_graft.py during verify/run_pipeline.py.
+
+hero_body = load("build/knight_mesh.glb")
+
+hero = hero_body
+  | skeleton("hero")
+  | bone("pelvis", head=(0.0, 0.0, 0.88), tail=(0.0, 0.0, 1.06), tag="pelvis")
+  | bone("spine", parent="pelvis", head=(0.0, 0.0, 1.06), tail=(0.0, 0.0, 1.28), tag="spine")
+  | bone("chest", parent="spine", head=(0.0, 0.0, 1.28), tail=(0.0, 0.0, 1.48), tag="chest")
+  | bone("head", parent="chest", head=(0.0, 0.0, 1.48), tail=(0.0, 0.0, 1.68), tag="head")
+  | bone("thigh_L", parent="pelvis", head=(0.0, 0.11, 0.88), tail=(0.0, 0.11, 0.46), tag="leg_L")
+  | bone("shin_L", parent="thigh_L", head=(0.0, 0.11, 0.46), tail=(0.0, 0.11, 0.05), tag="leg_L")
+  | bone("foot_L", parent="shin_L", head=(0.0, 0.11, 0.05), tail=(0.11, 0.11, 0.04), tag="foot_L")
+  | bone("thigh_R", parent="pelvis", head=(0.0, -0.11, 0.88), tail=(0.0, -0.11, 0.46), tag="leg_R")
+  | bone("shin_R", parent="thigh_R", head=(0.0, -0.11, 0.46), tail=(0.0, -0.11, 0.05), tag="leg_R")
+  | bone("foot_R", parent="shin_R", head=(0.0, -0.11, 0.05), tail=(0.11, -0.11, 0.04), tag="foot_R")
+  | bone("upper_arm_L", parent="chest", head=(0.0, 0.21, 1.38), tail=(0.0, 0.36, 1.13), tag="arm_L")
+  | bone("forearm_L", parent="upper_arm_L", head=(0.0, 0.36, 1.13), tail=(0.0, 0.48, 0.90), tag="arm_L")
+  | bone("upper_arm_R", parent="chest", head=(0.0, -0.21, 1.38), tail=(0.0, -0.36, 1.13), tag="arm_R")
+  | bone("forearm_R", parent="upper_arm_R", head=(0.0, -0.36, 1.13), tail=(0.0, -0.48, 0.90), tag="arm_R")
+  | bind_skin(mesh="hero_body", res=32, mode="cor")
+  | socket("weapon_R", parent="forearm_R", at=(0.0, 0.0, 0.265), rot=(0, 72, 0))
+  | equip("greatsword", socket="weapon_R", scale=0.85)
+  | cloth_cape("cape", attach="chest", width_top=0.40, width_bottom=0.9, length=0.94, cols=6, rows=8, color=(0.74, 0.15, 0.14))
+  | cloth_hair("hair", attach="head", width=0.14, length=0.40, cols=3, rows=6, color=(0.18, 0.16, 0.15))
+
+idle = hero
+  | animate(name="idle", duration=1.4, fps=30, loop=true)
+  | idle_breathe(amp=1.0)
+  | cloth_sim(wind=(-0.3, 0.0, 0.0), gust=0.2, substeps=6, iterations=5)
+
+walk = hero
+  | animate(name="walk", duration=0.9, fps=30, loop=true)
+  | walk_cycle(speed=1.1)
+  | cloth_sim(wind=(-0.5, 0.0, 0.0), gust=0.25, substeps=6, iterations=5)
+
+run = hero
+  | animate(name="run", duration=0.7, fps=30, loop=true)
+  | run_cycle(speed=3.0)
+  | cloth_sim(wind=(-1.0, 0.1, 0.0), gust=0.45, substeps=6, iterations=5)
+
+slash = hero
+  | animate(name="slash", duration=0.75, fps=30, loop=false)
+  | swing_attack(arm="right", damage=30, radius=0.24)
+  | cloth_sim(wind=(-1.6, 0.15, 0.0), gust=0.6, substeps=6, iterations=5)
+
+hit = hero
+  | animate(name="hit_react", duration=0.55, fps=30, loop=false)
+  | hit_react(dir=(-1, 0, 0), strength=1.0)
+  | cloth_sim(wind=(1.2, 0.0, 0.0), gust=0.4, substeps=6, iterations=5)
+
+walk_guard = hero
+  | animate(name="walk_guard", duration=0.9, fps=30, loop=true)
+  | walk_cycle(speed=1.35)
+  | look_at(target=(1.0, 0.5, 1.5), weight=1.0)
+  | cloth_sim(wind=(-0.7, 0.0, 0.0), gust=0.30, substeps=6, iterations=5)
+
+sprint = hero
+  | animate(name="sprint", duration=0.55, fps=30, loop=true)
+  | run_cycle(speed=4.2)
+  | cloth_sim(wind=(-2.0, 0.2, 0.0), gust=0.65, substeps=6, iterations=5)
+
+slash_heavy = hero
+  | animate(name="slash_heavy", duration=0.85, fps=30, loop=false)
+  | swing_attack(arm="right", damage=45, radius=0.28)
+  | cloth_sim(wind=(-2.2, 0.25, 0.0), gust=0.75, substeps=6, iterations=5)
+
+pack = pack_clips([idle, walk, run, slash, hit, walk_guard, sprint, slash_heavy])
+  | state_machine(
+      name="HumanoidSM",
+      entry="idle",
+      transitions=[
+        ("idle", "walk", 0.20, "speed > 0.2"),
+        ("walk", "walk_guard", 0.18, "guard"),
+        ("walk_guard", "walk", 0.18, "not guard"),
+        ("walk", "run", 0.18, "speed > 2.0"),
+        ("run", "sprint", 0.15, "speed > 3.6"),
+        ("sprint", "run", 0.20, "speed <= 3.6"),
+        ("run", "walk", 0.22, "speed <= 2.0"),
+        ("walk", "slash", 0.10, "attack"),
+        ("run", "slash_heavy", 0.12, "heavy_attack"),
+        ("slash", "idle", 0.25, "not attack"),
+        ("slash_heavy", "idle", 0.25, "not heavy_attack")
+      ]
+    )
+  | lint(swept_collision=false)
