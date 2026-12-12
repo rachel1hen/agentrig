@@ -1,6 +1,7 @@
 axes_proven:
 - greatsword_scale=0.85
 - cape_width=0.58
+- cape_width=0.9
 castle:
   attempts: 3
   best_score: 0
@@ -62,29 +63,62 @@ lessons:
 - godot measurement produced nothing — check the glb exports
 - 'engine rejected the script: eval failed rc=1: error: unexpected character ''`''
   in DSL'
+- '[biped/v5] promoted cape_width-0.9 (quality 94.62): cape_width=0.9'
+- '[biped/v5 gorget_ring] missing for 100/100: Thickness variation and neck-contact
+  deformation'
+- '[biped/v5 helmet_crest] missing for 100/100: Defined mount socket and base plate
+  geometry; Crest base attachment looks like a simple cylinder without a defined mount
+  or socket detail. -> Model a small crest holder or riv'
+- '[biped/v5 helmet_visor] missing for 100/100: Clean flush contact with helmet shell
+  and slit depth; Visor edge appears slightly detached from helmet shell in side profile,
+  creating a micro-gap. -> Tighten vertex alignment'
+- '[biped/v5 helmet_visor] Visor edge appears slightly detached from helmet shell
+  in side profile, creating a micro-gap. -> Tighten vertex alignment or add a thin
+  connecting flange to seal the seam.'
+- '[biped/v5 tabard_front] Tabard hem floats slightly above the leg armor in several
+  views rather than resting on the thigh plates. -> Lower the tabard bottom edge or
+  add a contact fold/deformation at the thigh interface.'
+- '[biped/v5 cuirass_shell] Shoulder pauldrons clip slightly into the upper arm geometry
+  during arm-raised poses. -> Add corrective blendshapes or reduce pauldron inner
+  radius to prevent interpenetration.'
+- '[biped/v5 helmet_crest] Crest base attachment looks like a simple cylinder without
+  a defined mount or socket detail. -> Model a small crest holder or riveted base
+  plate where the plume meets the helmet.'
 part_craft_rules:
   general_geometry:
-  - Mesh 'cloth_mane' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
-    UVs in blueprint/mesh script
-  - Mesh 'cloth_tuft' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
-    UVs in blueprint/mesh script
-  - Mesh 'cloth_cape' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
-    UVs in blueprint/mesh script
-  - Mesh 'cloth_hair' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
-    UVs in blueprint/mesh script
-  - Mesh 'greatsword' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
-    UVs in blueprint/mesh script
-  - Mesh 'stirrup_R' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
-    in blueprint/mesh script
   - Mesh 'breastplate_strap' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
     UVs in blueprint/mesh script
   - Mesh 'crupper' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
+  - '(belt_buckle-type part) Proactively include: Beveled edges and prong/tongue geometry'
+  - '(gorget_ring-type part) Proactively include: Thickness variation and neck-contact
+    deformation'
+  - '(helmet_bevor-type part) Proactively include: Articulation hinge detail and chin-strap
+    separation'
+  - '(helmet_nasal-type part) Proactively include: Tapered tip and attachment rivets'
+  - '(helmet_plume-type part) Proactively include: Individual strand volume and dynamic
+    taper'
+  - '(waist_belt-type part) Proactively include: Leather punch holes and stitching
+    detail'
   head_and_crown:
   - '(head-type part) Proactively include: Run agentrig-kit graft or generate UVs
     in blueprint/mesh script'
   - Mesh 'head' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in
     blueprint/mesh script
+  - '(head-type part) Proactively include: Facial feature definition beneath the helmet
+    opening'
+  - '(helmet_crest-type part) Proactively include: Defined mount socket and base plate
+    geometry; Crest base attachment looks like a simple cylinder without a defined
+    mount or socket detail. -> Model a small crest holder or ri'
+  - '(helmet_visor-type part) Proactively include: Clean flush contact with helmet
+    shell and slit depth; Visor edge appears slightly detached from helmet shell in
+    side profile, creating a micro-gap. -> Tighten vertex alignmen'
+  - (helmet_visor-type part) Avoid Visor edge appears slightly detached from helmet
+    shell in side profile, creating a micro-gap. — Tighten vertex alignment or add
+    a thin connecting flange to seal the seam
+  - (helmet_crest-type part) Avoid Crest base attachment looks like a simple cylinder
+    without a defined mount or socket detail. — Model a small crest holder or riveted
+    base plate where the plume meets the helmet
   held_props_and_attachments:
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
@@ -101,27 +135,34 @@ part_craft_rules:
   materials_and_surface:
   - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt
     via agentrig-kit or graft baked PBR maps from mesh.glb
+  - '(cuirass_keel-type part) Proactively include: Central ridge bevel and highlight
+    contrast'
+  - '(helmet_brow_band-type part) Proactively include: Beveled edge detail and gold
+    material contrast'
+  - '(helmet_skull-type part) Proactively include: Rivet rows, panel seams, and slight
+    surface wear'
+  - '(knight-type part) Proactively include: More weathering, dent variation, and
+    material layering across the full assembly'
   torso_and_outerwear:
-  - '(chest-type part) Proactively include: Run agentrig-kit graft or generate UVs
-    in blueprint/mesh script'
-  - '(belt-type part) Proactively include: Run agentrig-kit graft or generate UVs
-    in blueprint/mesh script'
-  - Avoid SOCKET_weapon_R on forearm_R has negative limb-axis offset y=-0.220m (extends
-    backward toward torso instead of positive wrist/tail; use positive socket at.z)
-    — set positive limb-tail socket at.z (e.g. +0.265 on for
-  - Avoid SOCKET_shield_L on forearm_L has negative limb-axis offset y=-0.220m (extends
-    backward toward torso instead of positive wrist/tail; use positive socket at.z)
-    — set positive limb-tail socket at.z (e.g. +0.265 on for
-  - Avoid PROP_greatsword on forearm_R has negative limb-axis offset y=-0.220m (extends
-    backward toward torso instead of positive wrist/tail; use positive socket at.z)
-    — set positive limb-tail socket at.z (e.g. +0.265 on for
-  - Avoid PROP_shield on forearm_L has negative limb-axis offset y=-0.220m (extends
-    backward toward torso instead of positive wrist/tail; use positive socket at.z)
-    — set positive limb-tail socket at.z (e.g. +0.265 on forearm
-  - Mesh 'chest' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in
-    blueprint/mesh script
   - Mesh 'belt' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in
     blueprint/mesh script
+  - '(cuirass_shell-type part) Proactively include: Edge wear, scratch maps, and panel
+    line depth; Shoulder pauldrons clip slightly into the upper arm geometry during
+    arm-raised poses. -> Add corrective blendshapes or reduce'
+  - '(neck_col-type part) Proactively include: Defined collar thickness and leather
+    strap separation'
+  - '(tabard_back-type part) Proactively include: Back hem drape and fold variation'
+  - '(tabard_front-type part) Proactively include: Fabric weave, fold displacement,
+    and hem contact with legs; Tabard hem floats slightly above the leg armor in several
+    views rather than resting on the thigh plates. -> Lower'
+  - '(torso_mail-type part) Proactively include: Chainmail link micro-detail and subsurface
+    occlusion under the cuirass'
+  - (tabard_front-type part) Avoid Tabard hem floats slightly above the leg armor
+    in several views rather than resting on the thigh plates. — Lower the tabard bottom
+    edge or add a contact fold/deformation at the thigh interf
+  - (cuirass_shell-type part) Avoid Shoulder pauldrons clip slightly into the upper
+    arm geometry during arm-raised poses. — Add corrective blendshapes or reduce pauldron
+    inner radius to prevent interpenetration
 recipes:
   biped/v2:
     score: null
@@ -129,13 +170,16 @@ recipes:
   biped/v4:
     score: 7
     winner: greatsword_scale-0.85
+  biped/v5:
+    score: 7
+    winner: cape_width-0.9
   quadruped/v2:
     score: 6
     winner: base
   quadruped/v3:
     score: 6
     winner: base
-run: 7
+run: 8
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -150,6 +194,7 @@ skeleton_archetypes:
     verified_recipes:
     - biped/v2
     - biped/v4
+    - biped/v5
   quadruped:
     best_quality: 86.05
     best_score: 6/7
@@ -163,5 +208,5 @@ skeleton_archetypes:
     verified_recipes:
     - quadruped/v2
     - quadruped/v3
-stage: castle
+stage: packs
 version: 2
