@@ -2,7 +2,7 @@ axes_proven:
 - greatsword_scale=0.85
 - cape_width=0.58
 castle:
-  attempts: 2
+  attempts: 3
   best_score: 0
   history:
   - lessons: []
@@ -16,6 +16,14 @@ castle:
     - godot measurement produced nothing — check the glb exports
     parts: []
     run: 6
+    score: 0
+    target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unexpected character ''`''
+      in DSL'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 7
     score: 0
     target: castle
 lessons:
@@ -52,6 +60,8 @@ lessons:
 - 'engine rejected the script: eval failed rc=1: error: unexpected character ''.''
   in DSL'
 - godot measurement produced nothing — check the glb exports
+- 'engine rejected the script: eval failed rc=1: error: unexpected character ''`''
+  in DSL'
 part_craft_rules:
   general_geometry:
   - Mesh 'cloth_mane' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
@@ -153,5 +163,5 @@ skeleton_archetypes:
     verified_recipes:
     - quadruped/v2
     - quadruped/v3
-stage: packs
+stage: castle
 version: 2

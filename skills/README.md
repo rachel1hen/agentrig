@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
 - **Run:** 7
-- **Last stage:** packs
-- **Benchmark attempts:** 2 (best score: 0/100)
+- **Last stage:** castle
+- **Benchmark attempts:** 3 (best score: 0/100)
 
 ## Proven Recipe Winners
 - `biped/v2`: `base` (score `None`)
@@ -52,7 +52,6 @@
   - Mesh 'crupper' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
 
 ### Latest Distilled Field Lessons
-- [biped/v2 socket] PROP_shield on forearm_L has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. +0.2
 - [biped/v4 greatsword] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
 - [biped/v4 cloth_cape] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
 - [quadruped/v2 pelvis] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
@@ -62,3 +61,4 @@
 - [biped/v4] promoted cape_width-0.58 (quality 94.62): cape_width=0.58
 - engine rejected the script: eval failed rc=1: error: unexpected character '.' in DSL
 - godot measurement produced nothing — check the glb exports
+- engine rejected the script: eval failed rc=1: error: unexpected character '`' in DSL
