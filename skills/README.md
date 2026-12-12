@@ -1,6 +1,6 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 12
+- **Run:** 13
 - **Last stage:** promote
 - **Benchmark attempts:** 0 (best score: 0/100)
 
@@ -10,6 +10,7 @@
 - `biped/v4`: `greatsword_scale-0.85` (score `7`)
 - `biped/v5`: `cape_width-0.9` (score `7`)
 - `biped/v6`: `base` (score `7`)
+- `cat/v1`: `base` (score `3`)
 - `quadruped/v2`: `llm_r2_nemotron-3.5-lightning-3_1` (score `7`)
 - `quadruped/v3`: `base` (score `6`)
 
@@ -21,7 +22,7 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **12** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **13** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -29,7 +30,7 @@
 |---|---|---|---|---|---|---|
 | `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v2`, `biped/v4`, `biped/v5` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
-| `quadruped` | rigid | 5 | 94.6/100 | 0/24 | `quadruped/v2`, `quadruped/v3` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `quadruped` | skinned | 5 | 94.6/100 | 0/24 | `cat/v1`, `quadruped/v2`, `quadruped/v3` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters.; Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
@@ -48,24 +49,24 @@
   - Asset lowest Z is -0.220m, expected ground_z=0.000m (off by -0.220m). -> Shift the asset/feet up by 0.220m along Z so min_z rests flush on ground_z=0.000m
   - Asset slightly off ground: min_z=-0.013m vs ground_z=0.000m. -> Adjust foot/base Z by +0.013m
   - Asset slightly off ground: min_z=-0.012m vs ground_z=0.000m. -> Adjust foot/base Z by +0.012m
+  - Asset lowest Z is -0.131m, expected ground_z=0.000m (off by -0.131m). -> Shift the asset/feet up by 0.131m along Z so min_z rests flush on ground_z=0.000m
 - **Held Props, Sockets & Attachments:**
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
   - Floating/disconnected part 'shield' is 0.742m away from nearest body part 'thigh_L'. -> Translate 'shield' by [+0.000, +0.000, -0.742]m (or bridge it with a connector) to attach to 'thigh_L'
 - **Materials, PBR Contrast & Surface Detail:**
-  - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt via agentrig-kit or graft baked PBR maps from mesh.glb
-  - (cuirass_keel-type part) Proactively include: Central ridge bevel and highlight contrast
-  - (helmet_brow_band-type part) Proactively include: Beveled edge detail and gold material contrast
-  - (helmet_skull-type part) Proactively include: Rivet rows, panel seams, and slight surface wear
-  - (knight-type part) Proactively include: More weathering, dent variation, and material layering across the full assembly
+  - Mesh 'back_leg_lower_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
+  - Mesh 'back_leg_lower_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
+  - Mesh 'back_paw_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
+  - Mesh 'back_paw_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
+  - Mesh 'chest_fluff' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
 - **General Multi-Part Geometry:**
-  - (gorget_ring-type part) Proactively include: Thickness variation and neck-contact deformation
-  - (helmet_bevor-type part) Proactively include: Articulation hinge detail and chin-strap separation
-  - (helmet_nasal-type part) Proactively include: Tapered tip and attachment rivets
-  - (helmet_plume-type part) Proactively include: Individual strand volume and dynamic taper
-  - (waist_belt-type part) Proactively include: Leather punch holes and stitching detail
+  - Floating/disconnected part 'back_paw_R' is 0.067m away from nearest body part 'belly_fluff'. -> Translate 'back_paw_R' by [+0.059, +0.032, +0.000]m (or bridge it with a connector) to attach to 'belly_fluff'
+  - Floating/disconnected part 'back_claw_L' is 0.082m away from nearest body part 'belly_fluff'. -> Translate 'back_claw_L' by [+0.064, -0.051, +0.000]m (or bridge it with a connector) to attach to 'belly_fluff'
+  - Floating/disconnected part 'back_claw_R' is 0.082m away from nearest body part 'belly_fluff'. -> Translate 'back_claw_R' by [+0.064, +0.051, +0.000]m (or bridge it with a connector) to attach to 'belly_fluff'
+  - Floating/disconnected part 'tail_loft' is 0.087m away from nearest body part 'belly_fluff'. -> Translate 'tail_loft' by [+0.087, +0.000, +0.000]m (or bridge it with a connector) to attach to 'belly_fluff'
+  - Floating/disconnected part 'tabby_stripe_4' is 0.050m away from nearest body part 'belly_fluff'. -> Translate 'tabby_stripe_4' by [+0.049, +0.000, -0.008]m (or bridge it with a connector) to attach to 'belly_fluff'
 
 ### Latest Distilled Field Lessons
-- [biped/v5 gorget_ring] missing for 100/100: Thickness variation and neck-contact deformation
 - [biped/v5 helmet_crest] missing for 100/100: Defined mount socket and base plate geometry; Crest base attachment looks like a simple cylinder without a defined mount or socket detail. -> Model a small crest holder or riv
 - [biped/v5 helmet_visor] missing for 100/100: Clean flush contact with helmet shell and slit depth; Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment
 - [biped/v5 helmet_visor] Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment or add a thin connecting flange to seal the seam.
@@ -75,3 +76,4 @@
 - [biped/v6 gorget_ring] missing for 100/100: Thickness variation and neck-contact deformation
 - [biped/v6 helmet_crest] missing for 100/100: Defined mount socket and base plate geometry; Crest base attachment looks like a simple cylinder without a defined mount or socket detail. -> Model a small crest holder or riv
 - [biped/v6 helmet_visor] missing for 100/100: Clean flush contact with helmet shell and slit depth; Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment
+- [cat/v1 haunch_loft] missing for 100/100: Floating/disconnected part 'haunch_loft' is 0.050m away from nearest body part 'torso_loft'. -> Translate 'haunch_loft' by [+0.050, +0.000,

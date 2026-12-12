@@ -1,0 +1,913 @@
+version: 1
+asset:
+  name: orange_tabby_cat
+  category: quadruped
+  ground_z: 0.0
+  scale: 1.0
+materials:
+  fur_orange_tabby:
+    preset: fur_coat
+    tint:
+    - 1.0
+    - 0.65
+    - 0.25
+    roughness: 0.7
+    metallic: 0.0
+    wear: 0.1
+  fur_cream:
+    preset: fur_coat
+    tint:
+    - 0.95
+    - 0.9
+    - 0.8
+    roughness: 0.75
+    metallic: 0.0
+    wear: 0.05
+  skin_pink:
+    preset: skin_warm
+    tint:
+    - 1.0
+    - 0.7
+    - 0.75
+    roughness: 0.5
+    metallic: 0.0
+    wear: 0.0
+  eye_emerald:
+    preset: ceramic_gloss
+    tint:
+    - 0.1
+    - 0.8
+    - 0.4
+    roughness: 0.05
+    metallic: 0.0
+    wear: 0.0
+    emissive:
+    - 0.05
+    - 0.2
+    - 0.1
+  brass_collar:
+    preset: gilded_gold
+    tint:
+    - 0.85
+    - 0.7
+    - 0.3
+    roughness: 0.3
+    metallic: 0.9
+    wear: 0.15
+  claw_ivory:
+    preset: bone_horn
+    tint:
+    - 0.95
+    - 0.95
+    - 0.9
+    roughness: 0.4
+    metallic: 0.0
+    wear: 0.1
+  whisker_pad:
+    preset: skin_warm
+    tint:
+    - 0.9
+    - 0.6
+    - 0.65
+    roughness: 0.55
+    metallic: 0.0
+    wear: 0.0
+parts:
+- name: torso_loft
+  tier: primary
+  material: fur_orange_tabby
+  at:
+  - 0.0
+  - 0.0
+  - 0.12
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.22
+    rx: 0.07
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.12
+    rx: 0.08
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.0
+    rx: 0.09
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.1
+    rx: 0.085
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.18
+    rx: 0.07
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 24
+- name: haunch_loft
+  tier: primary
+  material: fur_orange_tabby
+  at:
+  - -0.22
+  - 0.0
+  - 0.12
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.07
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.06
+    rx: 0.08
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.12
+    rx: 0.09
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 20
+- name: neck_loft
+  tier: primary
+  material: fur_orange_tabby
+  at:
+  - 0.18
+  - 0.0
+  - 0.14
+  rot:
+  - -15.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.055
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.04
+    rx: 0.045
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.08
+    rx: 0.04
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 16
+- name: head_cranium
+  tier: primary
+  material: fur_orange_tabby
+  at:
+  - 0.26
+  - 0.0
+  - 0.18
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: sphere
+  r: 0.055
+  segments: 20
+  rings: 14
+- name: muzzle_loft
+  tier: secondary
+  material: fur_cream
+  at:
+  - 0.31
+  - 0.0
+  - 0.15
+  rot:
+  - -5.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.035
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.025
+    rx: 0.03
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.05
+    rx: 0.02
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 16
+- name: nose_tip
+  tier: tertiary
+  material: skin_pink
+  at:
+  - 0.36
+  - 0.0
+  - 0.145
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: sphere
+  r: 0.012
+  segments: 20
+  rings: 14
+- name: eye
+  tier: tertiary
+  material: eye_emerald
+  at:
+  - 0.29
+  - 0.022
+  - 0.19
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: sphere
+  r: 0.018
+  segments: 20
+  rings: 14
+- name: ear
+  tier: secondary
+  material: fur_orange_tabby
+  at:
+  - 0.25
+  - 0.035
+  - 0.21
+  rot:
+  - -30.0
+  - 0.0
+  - 15.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: cone
+  r_bottom: 0.025
+  r_top: 0.005
+  h: 0.05
+  segments: 20
+- name: ear_inner
+  tier: tertiary
+  material: skin_pink
+  at:
+  - 0.25
+  - 0.035
+  - 0.21
+  rot:
+  - -30.0
+  - 0.0
+  - 15.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: cone
+  r_bottom: 0.015
+  r_top: 0.003
+  h: 0.045
+  segments: 20
+- name: whisker_pad_L
+  tier: tertiary
+  material: whisker_pad
+  at:
+  - 0.32
+  - 0.025
+  - 0.14
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: sphere
+  r: 0.015
+  segments: 20
+  rings: 14
+- name: whisker_pad_R
+  tier: tertiary
+  material: whisker_pad
+  at:
+  - 0.32
+  - -0.025
+  - 0.14
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: sphere
+  r: 0.015
+  segments: 20
+  rings: 14
+- name: collar_band
+  tier: secondary
+  material: brass_collar
+  at:
+  - 0.22
+  - 0.0
+  - 0.13
+  rot:
+  - 90.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  crease_deg: 45.0
+  primitive: torus
+  major_r: 0.045
+  minor_r: 0.006
+  segments: 24
+  tube_segments: 12
+- name: bell
+  tier: tertiary
+  material: brass_collar
+  at:
+  - 0.22
+  - 0.0
+  - 0.09
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: sphere
+  r: 0.012
+  segments: 20
+  rings: 14
+- name: bell_clapper
+  tier: tertiary
+  material: brass_collar
+  at:
+  - 0.22
+  - 0.0
+  - 0.075
+  rot:
+  - 90.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: capsule
+  r: 0.004
+  len: 0.015
+  axis: z
+  segments: 20
+  rings: 8
+- name: front_leg_upper
+  tier: primary
+  material: fur_orange_tabby
+  at:
+  - 0.12
+  - 0.055
+  - 0.07
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: capsule
+  r: 0.025
+  len: 0.09
+  axis: z
+  segments: 20
+  rings: 8
+- name: front_leg_lower
+  tier: primary
+  material: fur_orange_tabby
+  at:
+  - 0.12
+  - 0.055
+  - -0.02
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: capsule
+  r: 0.02
+  len: 0.08
+  axis: z
+  segments: 20
+  rings: 8
+- name: front_paw
+  tier: secondary
+  material: fur_orange_tabby
+  at:
+  - 0.12
+  - 0.055
+  - -0.06
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: sphere
+  r: 0.022
+  segments: 20
+  rings: 14
+- name: front_claw
+  tier: tertiary
+  material: claw_ivory
+  at:
+  - 0.135
+  - 0.055
+  - -0.06
+  rot:
+  - 0.0
+  - 0.0
+  - -90.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: cone
+  r_bottom: 0.006
+  r_top: 0.001
+  h: 0.015
+  segments: 20
+- name: back_leg_upper
+  tier: primary
+  material: fur_orange_tabby
+  at:
+  - -0.18
+  - 0.06
+  - 0.07
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: capsule
+  r: 0.03
+  len: 0.1
+  axis: z
+  segments: 20
+  rings: 8
+- name: back_leg_lower
+  tier: primary
+  material: fur_orange_tabby
+  at:
+  - -0.18
+  - 0.06
+  - -0.03
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: capsule
+  r: 0.022
+  len: 0.09
+  axis: z
+  segments: 20
+  rings: 8
+- name: back_paw
+  tier: secondary
+  material: fur_orange_tabby
+  at:
+  - -0.18
+  - 0.06
+  - -0.06
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: sphere
+  r: 0.025
+  segments: 20
+  rings: 14
+- name: back_claw
+  tier: tertiary
+  material: claw_ivory
+  at:
+  - -0.165
+  - 0.06
+  - -0.06
+  rot:
+  - 0.0
+  - 0.0
+  - -90.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: cone
+  r_bottom: 0.006
+  r_top: 0.001
+  h: 0.015
+  segments: 20
+- name: tail_loft
+  tier: primary
+  material: fur_orange_tabby
+  at:
+  - -0.22
+  - 0.0
+  - 0.12
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.04
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.05
+    rx: 0.035
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.1
+    rx: 0.03
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.15
+    rx: 0.025
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.2
+    rx: 0.02
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.25
+    rx: 0.015
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 20
+- name: tabby_stripe_1
+  tier: tertiary
+  material: fur_orange_tabby
+  at:
+  - 0.05
+  - 0.0
+  - 0.15
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.005
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.1
+    rx: 0.005
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.2
+    rx: 0.005
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 12
+- name: tabby_stripe_2
+  tier: tertiary
+  material: fur_orange_tabby
+  at:
+  - -0.05
+  - 0.0
+  - 0.15
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.005
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.1
+    rx: 0.005
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.2
+    rx: 0.005
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 12
+- name: tabby_stripe_3
+  tier: tertiary
+  material: fur_orange_tabby
+  at:
+  - 0.15
+  - 0.0
+  - 0.15
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.005
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.08
+    rx: 0.005
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 10
+- name: tabby_stripe_4
+  tier: tertiary
+  material: fur_orange_tabby
+  at:
+  - -0.15
+  - 0.0
+  - 0.15
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.005
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.08
+    rx: 0.005
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 10
+- name: chest_fluff
+  tier: secondary
+  material: fur_cream
+  at:
+  - 0.1
+  - 0.0
+  - 0.08
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: sphere
+  r: 0.04
+  segments: 20
+  rings: 14
+- name: belly_fluff
+  tier: secondary
+  material: fur_cream
+  at:
+  - -0.05
+  - 0.0
+  - 0.06
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.05
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.1
+    rx: 0.045
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: -0.18
+    rx: 0.04
+    ry: 0.004
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 16

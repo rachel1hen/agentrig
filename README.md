@@ -47,10 +47,11 @@ Every image and animated `.glb` below was generated, verified, and rendered in h
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `biped/v4` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `biped/v5 -> biped/v6` | `cape_width-0.9` | **promoted** | 7/7 | 94.6 | n/a |
+| `biped/v5` | `base` | shipped (`base`) | n/a | n/a | n/a |
+| `biped/v6` | `base` | shipped (`base`) | n/a | n/a | n/a |
+| `cat/v1` | `base` | shipped (`base`) | 3/7 | 51.8 | n/a |
 | `quadruped/v2` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `quadruped/v3` | `base` | shipped (`base`) | 6/7 | 86.0 | n/a |
+| `quadruped/v3` | `base` | shipped (`base`) | n/a | n/a | n/a |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`docs/assets/models/`](docs/assets/models/) and are updated automatically whenever `improve-promote` promotes a stronger variant.
