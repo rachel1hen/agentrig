@@ -29,7 +29,7 @@ MODEL="$(cat "$PREFIX/model.path" 2>/dev/null || ls "$PREFIX"/models/*.gguf | he
 MMPROJ="$(cat "$PREFIX/mmproj.path" 2>/dev/null || true)"
 
 THREADS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
-ALIAS="${AGENTRIG_VLM_ALIAS:-qwen3-vl}"
+ALIAS="${AGENTRIG_VLM_ALIAS:-gemma-local}"
 ARGS=(-m "$MODEL" --alias "$ALIAS" --host 127.0.0.1 --port "$PORT" -ngl 0 -c 8192
       --threads "$THREADS" --parallel 1)
 [ -n "$MMPROJ" ] && [ -f "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")

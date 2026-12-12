@@ -56,7 +56,7 @@ on:
         default: false
         type: boolean
       provider_mode:
-        description: "LLM/VLM backend: hybrid (NIM + local Qwen3-VL fallback), local_gguf (100% local Qwen3-VL per VM), or cloud (NVIDIA NIM only)"
+        description: "LLM/VLM backend: hybrid (Nemotron vision + Step 5 reasoning + local Gemma GGUF fallback), local_gguf (100% local Gemma GGUF), or cloud (NVIDIA NIM only)"
         required: false
         default: "hybrid"
         type: choice
@@ -65,13 +65,15 @@ on:
           - local_gguf
           - cloud
       local_vlm_repo:
-        description: "Hugging Face GGUF VLM repo for local llama.cpp runners"
+        description: "Hugging Face GGUF model repo for local llama.cpp runners (default: Gemma 3 4B multimodal)"
         required: false
-        default: "Qwen/Qwen3-VL-4B-Instruct-GGUF"
+        default: "ggml-org/gemma-3-4b-it-GGUF"
         type: choice
         options:
+          - ggml-org/gemma-3-4b-it-GGUF
+          - unsloth/gemma-4-E2B-it-GGUF
+          - unsloth/gemma-4-E4B-it-GGUF
           - Qwen/Qwen3-VL-4B-Instruct-GGUF
-          - Qwen/Qwen3-VL-8B-Instruct-GGUF
       agentos_mode:
         description: "AgentOS bare-metal Rust kernel workload (selftest, gguf_infer, or simd_bench)"
         required: false
@@ -737,17 +739,17 @@ jobs:
           mkdir -p target/release
           cp artifacts/agentrig-native-x86_64-unknown-linux-gnu/bonedry target/release/bonedry
           chmod +x target/release/bonedry kit/target/release/agentrig-kit
-      - name: Cache llama.cpp & GGUF weights (when local_gguf mode requested)
-        if: (inputs.provider_mode || 'hybrid') == 'local_gguf'
+      - name: Cache llama.cpp & local Gemma GGUF weights
+        if: (inputs.provider_mode || 'hybrid') != 'cloud'
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
-      - name: Start local llama.cpp server (when local_gguf mode requested)
-        if: (inputs.provider_mode || 'hybrid') == 'local_gguf'
+          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+      - name: Start local Gemma llama.cpp server
+        if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}
+          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}
         run: |
           set -euo pipefail
           bash os/scripts/debloat_runner.sh || true
@@ -775,10 +777,12 @@ jobs:
             discover: false
             rotate: false
             local_fallback_url: http://127.0.0.1:8080/v1
-            local_fallback_model: qwen3-vl
+            local_fallback_model: gemma-local
           YAML
-          else
+          elif [ "${PROVIDER_MODE}" = "cloud" ]; then
             cp verify/improve/providers.yml providers.scaffold.yml
+          else
+            python3 -c 'import yaml; cfg=yaml.safe_load(open("verify/improve/providers.yml", encoding="utf-8")); cfg["text"].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}); open("providers.scaffold.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
           fi
           ARGS=(
             --name "${SCAFFOLD_NAME}"
@@ -911,13 +915,13 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
 
       - name: Build and start local llama.cpp GGUF server (dedicated VM)
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}
+          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"
@@ -934,18 +938,18 @@ jobs:
             cat > providers.ci.yml <<'YAML'
           version: 1
           judge:
-            - id: llamacpp_qwen3vl
+            - id: llamacpp_gemma
               kind: openai
               base_url: http://127.0.0.1:8080/v1
-              model: qwen3-vl
+              model: gemma-local
           text:
             base_url: http://127.0.0.1:8080/v1
-            prefer: [qwen3-vl]
+            prefer: [gemma-local]
             discover: true
             rotate: false
           decider:
             base_url: http://127.0.0.1:8080/v1
-            prefer: [qwen3-vl]
+            prefer: [gemma-local]
             discover: true
             rotate: false
           YAML
@@ -975,17 +979,20 @@ jobs:
                 - mistralai/mistral-small-3.1-24b-instruct-2503
                 - google/gemma-3-27b-it
                 - nvidia/nemotron-3.5-bolt-e4b
-              patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, gemma-3, mistral-small-3, pixtral, internvl, neva]
+              patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, gemma-4, gemma-3, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, mistral-small-3, pixtral, internvl, neva]
               max_probe: 10
               extra_body:
                 chat_template_kwargs: {thinking: false}
           text:
             prefer:
-              - minimaxai/minimax-m3.1-flash
-              - nvidia/nemotron-3-ultra-550b-a55b
+              - stepfun-ai/step-5-preview
+              - stepfun-ai/step-3.5-flash
+              - stepfun-ai/step-3-reasoning
               - z-ai/glm-5.3-flash
               - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-            patterns: [minimax, glm, nemotron, qwen, llama, mistral]
+              - minimaxai/minimax-m3.1-flash
+              - nvidia/nemotron-3-ultra-550b-a55b
+            patterns: [step, glm, nemotron, minimax, qwen, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -995,11 +1002,14 @@ jobs:
             rotate: true
           decider:
             prefer:
+              - stepfun-ai/step-5-preview
+              - stepfun-ai/step-3.5-flash
+              - stepfun-ai/step-3-reasoning
               - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+              - z-ai/glm-5.3-flash
               - minimaxai/minimax-m3.1-flash
               - nvidia/nemotron-3-ultra-550b-a55b
-              - z-ai/glm-5.3-flash
-            patterns: [nemotron, minimax, glm, qwen, llama, mistral]
+            patterns: [step, nemotron, glm, minimax, qwen, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -1034,21 +1044,24 @@ jobs:
                 - mistralai/mistral-small-3.1-24b-instruct-2503
                 - google/gemma-3-27b-it
                 - nvidia/nemotron-3.5-bolt-e4b
-              patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, gemma-3, mistral-small-3, pixtral, internvl, neva]
+              patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, gemma-4, gemma-3, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, mistral-small-3, pixtral, internvl, neva]
               max_probe: 10
               extra_body:
                 chat_template_kwargs: {thinking: false}
-            - id: llamacpp_qwen3vl
+            - id: llamacpp_gemma
               kind: openai
               base_url: http://127.0.0.1:8080/v1
-              model: qwen3-vl
+              model: gemma-local
           text:
             prefer:
-              - minimaxai/minimax-m3.1-flash
-              - nvidia/nemotron-3-ultra-550b-a55b
+              - stepfun-ai/step-5-preview
+              - stepfun-ai/step-3.5-flash
+              - stepfun-ai/step-3-reasoning
               - z-ai/glm-5.3-flash
               - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-            patterns: [minimax, glm, nemotron, qwen, llama, mistral]
+              - minimaxai/minimax-m3.1-flash
+              - nvidia/nemotron-3-ultra-550b-a55b
+            patterns: [step, glm, nemotron, minimax, qwen, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -1057,14 +1070,17 @@ jobs:
             discover: true
             rotate: true
             local_fallback_url: http://127.0.0.1:8080/v1
-            local_fallback_model: qwen3-vl
+            local_fallback_model: gemma-local
           decider:
             prefer:
+              - stepfun-ai/step-5-preview
+              - stepfun-ai/step-3.5-flash
+              - stepfun-ai/step-3-reasoning
               - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+              - z-ai/glm-5.3-flash
               - minimaxai/minimax-m3.1-flash
               - nvidia/nemotron-3-ultra-550b-a55b
-              - z-ai/glm-5.3-flash
-            patterns: [nemotron, minimax, glm, qwen, llama, mistral]
+            patterns: [step, nemotron, glm, minimax, qwen, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -1073,7 +1089,7 @@ jobs:
             discover: true
             rotate: false
             local_fallback_url: http://127.0.0.1:8080/v1
-            local_fallback_model: qwen3-vl
+            local_fallback_model: gemma-local
           YAML
           fi
 
@@ -1142,10 +1158,10 @@ jobs:
             echo "::warning::All NVIDIA cloud vision judges failed (exit 2) — starting on-demand local Qwen3-VL fallback while keeping cloud text models"
             bash os/scripts/debloat_runner.sh || true
             export JOBS="$(nproc)"
-            export AGENTRIG_VLM_REPO="${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}"
+            export AGENTRIG_VLM_REPO="${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}"
             bash verify/improve/setup_llamacpp.sh .llamacpp
             bash verify/improve/start_llamacpp.sh .llamacpp
-            python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_qwen3vl", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "qwen3-vl"}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "qwen3-vl"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
+            python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_gemma", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "gemma-local"}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
             rc=0
             rm -rf improve-run improve-out
             python3 -u verify/improve/run_improve.py \
@@ -1388,12 +1404,12 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
 
       - name: Build and start the local llama.cpp judge rung
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}
+          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"

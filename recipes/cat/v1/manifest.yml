@@ -1,0 +1,66 @@
+id: cat/v1
+rig: skeleton_bind_skin
+mesh_blueprint: blueprint.yml
+mesh_out: build/cat_mesh.glb
+script: cat_pack.bd
+render_mode: character
+fps: 30
+clips:
+- idle
+- trot
+- gallop
+expect:
+  clips_count: 3
+  animations_min: 3
+  rig_mode: skinned
+exports:
+- out/cat.glb
+- out/cat.godot.tscn
+- out/cat.godot.glb
+- out/cat.unity.glb
+- out/cat.ue.glb
+- out/cat.ue.usda
+- out/cat.usda
+- out/cat.contact.png
+judge_canary:
+  id: canary_not_a_plate
+  q: Is this a flat rectangular mechanical plate with circular holes?
+  want: 'no'
+judge_questions:
+- id: subject_identity
+  view: three_quarter
+  q: Does the render clearly show a recognizable 3D Cat (orange tabby cat with emerald
+    eyes and brass collar bell) rather than an unrelated abstract blob?
+  want: 'yes'
+- id: four_legged_silhouette
+  view: beauty
+  q: Does the Cat have a horizontal torso/body supported cleanly by four distinct
+    legs?
+  want: 'yes'
+- id: head_and_tail
+  view: three_quarter
+  q: Does the Cat have a distinct sculpted head with facial features/ears and a tail
+    at the rear?
+  want: 'yes'
+- id: not_a_mechanical_part
+  view: beauty
+  q: Is the subject a rigid mechanical component such as a flange, bracket, or flat
+    metal plate?
+  want: 'no'
+- id: sculpted_materials
+  view: three_quarter
+  q: Does the Cat show contoured 3D sculpting and contrasting surface materials/colors
+    rather than plain flat untextured cubes?
+  want: 'yes'
+- id: coherent_body
+  view: beauty
+  q: Does the Cat remain one coherent connected figure without disconnected floating
+    chunks?
+  want: 'yes'
+- id: ground_contact
+  view: beauty
+  q: Are the feet/paws resting cleanly on or near a ground plane rather than floating
+    high in mid-air?
+  want: 'yes'
+state_machine: QuadrupedSM
+brief: orange tabby cat with emerald eyes and brass collar bell

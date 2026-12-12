@@ -244,7 +244,7 @@ recipes:
   quadruped/v3:
     score: 6
     winner: base
-run: 12
+run: 13
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -277,5 +277,5 @@ skeleton_archetypes:
     - cat/v1
     - quadruped/v2
     - quadruped/v3
-stage: castle
+stage: packs
 version: 2

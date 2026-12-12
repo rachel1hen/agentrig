@@ -1328,24 +1328,44 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
     out: list[sweep.Variant] = []
     n_tries = max(1, max_new)
 
+    has_rig_or_socket_defect = any(
+        isinstance(d, dict) and str(d.get("source") or "").lower() == "socket"
+        for d in (defects or [])
+    )
+
     def _propose_one(i: int) -> tuple[int, str, str, str | None, str]:
-        # A failed model costs one call, not the round: rotate to the next model.
-        model = models[i % len(models)]
-        edit_mesh = bool(mesh_text and (i % 2 == 1))
+        # Blueprint recipes put all geometry in blueprint.yml; focus LLM slots there unless a socket/rig defect exists.
+        edit_mesh = bool(mesh_text and ((is_blueprint and not has_rig_or_socket_defect) or (i % 2 == 1)))
         kind = ("blueprint" if is_blueprint else "mesh.py") if edit_mesh else ".bd"
-        _log(verbose, f"[{manifest.get('id')}] proposing LLM {kind} rewrite {i + 1}/{n_tries} via {model.model}...")
-        if edit_mesh and mesh_text is not None:
-            proposer = rw.propose_blueprint if is_blueprint else rw.propose_mesh
-            script, why = proposer(
-                mesh_text, base_text, manifest, failures, model,
-                defects=defects, notes=notes, skill_lessons=skill_lessons,
-                part_directive=part_directive,
-            )
-            return i, model.model, "mesh", script, why
-        script, why = rw.propose(base_text, manifest, failures, model,
-                                 defects=defects, notes=notes, skill_lessons=skill_lessons,
-                                 part_directive=part_directive)
-        return i, model.model, "bd", script, why
+        max_fallbacks = min(len(models), 3)
+        last_mid = models[i % len(models)].model
+        last_why = "no models available"
+        for offset in range(max_fallbacks):
+            model = models[(i + offset) % len(models)]
+            last_mid = model.model
+            _log(verbose, f"[{manifest.get('id')}] proposing LLM {kind} rewrite {i + 1}/{n_tries} via {model.model}...")
+            if edit_mesh and mesh_text is not None:
+                proposer = rw.propose_blueprint if is_blueprint else rw.propose_mesh
+                script, why = proposer(
+                    mesh_text, base_text, manifest, failures, model,
+                    defects=defects, notes=notes, skill_lessons=skill_lessons,
+                    part_directive=part_directive,
+                )
+                if script is not None:
+                    return i, model.model, "mesh", script, why
+            else:
+                script, why = rw.propose(
+                    base_text, manifest, failures, model,
+                    defects=defects, notes=notes, skill_lessons=skill_lessons,
+                    part_directive=part_directive,
+                )
+                if script is not None:
+                    return i, model.model, "bd", script, why
+            last_why = why
+            if "model unreachable" not in str(why).lower():
+                break
+            _log(verbose, f"[{manifest.get('id')}] {model.model} unreachable ({why}); rotating to next fallback model...")
+        return i, last_mid, ("mesh" if edit_mesh else "bd"), None, last_why
 
     pool_size = min(max(1, int(workers)), n_tries)
     if pool_size <= 1:
