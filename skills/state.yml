@@ -109,7 +109,10 @@ recipes:
   quadruped/v2:
     score: 7
     winner: llm_r2_nemotron-3.5-lightning-3_1
-run: 6
+  quadruped/v3:
+    score: 6
+    winner: base
+run: 7
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -126,7 +129,7 @@ skeleton_archetypes:
     - biped/v4
   quadruped:
     best_quality: 94.62
-    best_score: 7/7
+    best_score: 6/7
     clips_count: 5
     locked_parts: 0
     rig_mode: rigid
@@ -136,5 +139,6 @@ skeleton_archetypes:
     total_parts: 24
     verified_recipes:
     - quadruped/v2
+    - quadruped/v3
 stage: promote
 version: 2
