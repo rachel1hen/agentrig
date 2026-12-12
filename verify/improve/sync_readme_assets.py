@@ -257,15 +257,29 @@ def render_showcase_table(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def apply_docs(rows: list[dict], pack_dir: Path, *, repo_root: Path = ROOT, only_promoted: bool = False) -> bool:
+def apply_docs(
+    rows: list[dict],
+    pack_dir: Path,
+    *,
+    repo_root: Path = ROOT,
+    only_promoted: bool = False,
+    force_recipes: set[str] | None = None,
+) -> bool:
     """Copy selected renders & GLBs into `docs/assets/` and refresh the README showcase table."""
     changed = False
-    has_promoted = any(r["promoted"] for r in rows)
-    if only_promoted and not has_promoted:
+    forced = {s.strip() for s in (force_recipes or set()) if s.strip()}
+
+    def _is_eligible(r: dict) -> bool:
+        if r.get("promoted"):
+            return True
+        rid_base = str(r.get("recipe") or "").split("->", 1)[0].strip()
+        return rid_base in forced or str(r.get("recipe") or "").strip() in forced
+
+    if only_promoted and not any(_is_eligible(r) for r in rows):
         return False
 
     for r in rows:
-        if only_promoted and not r["promoted"]:
+        if only_promoted and not _is_eligible(r):
             continue
         key = r["key"]
         pdir = pack_dir / key
@@ -466,6 +480,8 @@ def main(argv: list[str]) -> int:
                     help="create a new version directory (vN+1) on promotion instead of overwriting vN in place")
     ap.add_argument("--keep-versions", type=int, default=2,
                     help="rolling version buffer size per asset kind when --bump-version is enabled (default: 2)")
+    ap.add_argument("--include-scaffolded", action="append", default=[],
+                    help="newly scaffolded recipe IDs (e.g. cat/v1) to include in docs/README showcase even on v1")
     ap.add_argument("--no-render", action="store_true",
                     help="skip exporting/rendering if packs are missing")
     args = ap.parse_args(argv)
@@ -495,11 +511,18 @@ def main(argv: list[str]) -> int:
     (Path(args.out) / "README_SHOWCASE.md").write_text(table_md + "\n", encoding="utf-8")
     print(table_md)
 
+    force_set = {
+        part.strip()
+        for raw in (args.include_scaffolded or [])
+        for part in str(raw).split(",")
+        if part.strip()
+    }
     if args.apply_docs or args.apply_docs_if_promoted:
         updated = apply_docs(
             rows,
             Path(args.out),
             only_promoted=args.apply_docs_if_promoted and not args.apply_docs,
+            force_recipes=force_set,
         )
         print(f"docs showcase updated: {updated}")
     return 0

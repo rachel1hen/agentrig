@@ -732,4 +732,50 @@ parts:
         let err = Blueprint::parse(bad, Some("yml")).unwrap_err();
         assert!(err.contains("unknown preset"));
     }
+
+    #[test]
+    fn test_organic_presets_and_semantic_aliases() {
+        let bp_yaml = r#"
+version: 1
+asset: { name: forest_cat, category: quadruped, ground_z: 0.0 }
+materials:
+  coat: { preset: tabby_fur, tint: [0.76, 0.48, 0.24] }
+  claws: { preset: claw_horn }
+  eyes: { preset: glass_eye, tint: [0.22, 0.78, 0.30] }
+  roof: { preset: slate_shingle }
+  walls: { preset: castle_brick }
+  wings: { preset: dragon_scale }
+  vines: { preset: moss_foliage }
+parts:
+  - name: torso
+    material: coat
+    primitive: box
+    pos: [0.0, 0.0, 0.35]
+    rotation: [0.0, 0.0, 0.0]
+    size: [0.45, 0.20, 0.22]
+    bevel: 0.03
+    subdiv: 1
+    smooth: 2
+  - name: ear
+    material: coat
+    primitive: cone
+    pos: [0.26, 0.06, 0.56]
+    mirror: true
+    r_bottom: 0.035
+    r_top: 0.005
+    h: 0.08
+"#;
+        let bp = Blueprint::parse(bp_yaml, Some("yml")).expect("aliased organic blueprint should parse");
+        assert_eq!(bp.materials["coat"].preset, "fur_coat");
+        assert_eq!(bp.materials["claws"].preset, "bone_horn");
+        assert_eq!(bp.materials["eyes"].preset, "ceramic_gloss");
+        assert_eq!(bp.materials["roof"].preset, "roof_slate");
+        assert_eq!(bp.materials["walls"].preset, "brick_masonry");
+        assert_eq!(bp.materials["wings"].preset, "scales_chitin");
+        assert_eq!(bp.materials["vines"].preset, "foliage_leaf");
+        assert_eq!(bp.parts.len(), 2);
+        assert!(bp.parts[1].mirror_y);
+        assert_eq!(bp.parts[0].subdiv_levels, 1);
+        assert_eq!(bp.parts[0].smooth_passes, 2);
+    }
 }

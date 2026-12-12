@@ -16,9 +16,14 @@ on:
   workflow_dispatch:
     inputs:
       recipe:
-        description: "Recipe ID to improve (e.g. biped/v4) or 'auto' for all discovered recipes"
+        description: "Existing recipe ID (e.g. biped/v6), 'auto' for all, OR any brand-new asset name (e.g. Cat, Dragon, Medieval Castle) to auto-scaffold & improve"
         required: false
         default: "auto"
+        type: string
+      asset_brief:
+        description: "Optional natural-language design brief when auto-scaffolding a brand-new asset (e.g. 'orange tabby cat with emerald eyes and brass collar bell')"
+        required: false
+        default: ""
         type: string
       rounds:
         description: "Improvement rounds per recipe"
@@ -289,8 +294,8 @@ jobs:
     name: recipe gate (${{ matrix.recipe }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    needs: [wasm, native, agentrig-kit, docker-publish, discover-recipes]
-    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && needs.discover-recipes.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [wasm, native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
+    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && needs.discover-recipes.result == 'success' && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped') && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
@@ -307,6 +312,13 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
+
+      - name: Overlay newly scaffolded recipe (if created this run)
+        if: needs.discover-recipes.outputs.scaffold_recipe != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-scaffolded-recipe
+          path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
 
       - name: Fetch native linux binary
         uses: actions/download-artifact@v7
@@ -659,6 +671,8 @@ jobs:
     outputs:
       recipes: ${{ steps.discover.outputs.recipes }}
       gate_recipes: ${{ steps.discover.outputs.gate_recipes }}
+      scaffold_recipe: ${{ steps.discover.outputs.scaffold_recipe }}
+      scaffold_name: ${{ steps.discover.outputs.scaffold_name }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -669,16 +683,145 @@ jobs:
         run: |
           set -euo pipefail
           python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
-          RECIPES="$(python3 verify/improve/run_improve.py --list-recipes --recipe "${{ inputs.recipe || 'auto' }}")"
-          GATE_RECIPES="$(python3 verify/improve/run_improve.py --list-recipes --gate --recipe "${{ inputs.recipe || 'auto' }}")"
+          REQ="${{ inputs.recipe || 'auto' }}"
+          RECIPES="$(python3 verify/improve/run_improve.py --list-recipes --recipe "${REQ}")"
+          GATE_RECIPES="$(python3 verify/improve/run_improve.py --list-recipes --gate --recipe "${REQ}")"
+          SINFO="$(python3 verify/improve/run_improve.py --scaffold-info --recipe "${REQ}")"
+          SCAFFOLD_RECIPE="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("scaffold_recipe",""))' "${SINFO}")"
+          SCAFFOLD_NAME="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("scaffold_name",""))' "${SINFO}")"
           echo "Active improve recipes (latest per kind): ${RECIPES}"
           echo "Active gate recipes (latest per kind): ${GATE_RECIPES}"
+          echo "Auto-scaffold request: recipe='${SCAFFOLD_RECIPE}' name='${SCAFFOLD_NAME}'"
           echo "recipes=${RECIPES}" >> "$GITHUB_OUTPUT"
           echo "gate_recipes=${GATE_RECIPES}" >> "$GITHUB_OUTPUT"
+          echo "scaffold_recipe=${SCAFFOLD_RECIPE}" >> "$GITHUB_OUTPUT"
+          echo "scaffold_name=${SCAFFOLD_NAME}" >> "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------- auto-scaffold new asset (Flow A)
+  scaffold-recipe:
+    name: auto-scaffold (${{ needs.discover-recipes.outputs.scaffold_recipe }})
+    needs: [native, agentrig-kit, docker-publish, discover-recipes]
+    if: >-
+      always() &&
+      needs.discover-recipes.result == 'success' &&
+      needs.discover-recipes.outputs.scaffold_recipe != '' &&
+      needs.native.result == 'success' &&
+      needs.agentrig-kit.result == 'success' &&
+      (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Fetch native linux binary
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-native-x86_64-unknown-linux-gnu
+          path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
+      - name: Fetch agentrig-kit binary
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release
+      - name: Assemble binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/release
+          cp artifacts/agentrig-native-x86_64-unknown-linux-gnu/bonedry target/release/bonedry
+          chmod +x target/release/bonedry kit/target/release/agentrig-kit
+      - name: Cache llama.cpp & GGUF weights (when local_gguf mode requested)
+        if: (inputs.provider_mode || 'hybrid') == 'local_gguf'
+        uses: actions/cache@v5
+        with:
+          path: .llamacpp
+          key: llamacpp-${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+      - name: Start local llama.cpp server (when local_gguf mode requested)
+        if: (inputs.provider_mode || 'hybrid') == 'local_gguf'
+        shell: bash
+        env:
+          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'Qwen/Qwen3-VL-4B-Instruct-GGUF' }}
+        run: |
+          set -euo pipefail
+          bash os/scripts/debloat_runner.sh || true
+          export JOBS="$(nproc)"
+          bash verify/improve/setup_llamacpp.sh .llamacpp
+          bash verify/improve/start_llamacpp.sh .llamacpp
+      - name: Auto-scaffold sculpted PBR Blueprint recipe
+        shell: bash
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
+          SCAFFOLD_NAME: ${{ needs.discover-recipes.outputs.scaffold_name }}
+          ASSET_BRIEF: ${{ inputs.asset_brief || inputs.benchmark_brief || '' }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$PWD" 2>/dev/null || true
+          git fetch --quiet origin skill/auto 2>/dev/null || true
+          git show origin/skill/auto:skills/state.yml > skill-state.yml 2>/dev/null || rm -f skill-state.yml
+          if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+            cat > providers.scaffold.yml <<'YAML'
+          version: 1
+          text:
+            prefer: []
+            discover: false
+            rotate: false
+            local_fallback_url: http://127.0.0.1:8080/v1
+            local_fallback_model: qwen3-vl
+          YAML
+          else
+            cp verify/improve/providers.yml providers.scaffold.yml
+          fi
+          ARGS=(
+            --name "${SCAFFOLD_NAME}"
+            --out "recipes/${SCAFFOLD_RECIPE}"
+            --providers providers.scaffold.yml
+            --max-repairs 3
+            --report scaffold-report.json
+          )
+          if [ -n "${ASSET_BRIEF}" ]; then
+            ARGS+=(--brief "${ASSET_BRIEF}")
+          fi
+          if [ -f skill-state.yml ]; then
+            ARGS+=(--skill-state skill-state.yml)
+          fi
+          python3 -u verify/improve/blueprint_scaffold.py "${ARGS[@]}"
+          ls -la "recipes/${SCAFFOLD_RECIPE}"
+      - name: Stop local llama-server (if started)
+        if: always()
+        shell: bash
+        run: |
+          if [ -f .llamacpp/server.pid ]; then
+            kill -TERM "$(cat .llamacpp/server.pid)" 2>/dev/null || true
+            rm -f .llamacpp/server.pid
+          fi
+          pkill -f llama-server 2>/dev/null || true
+      - name: Upload newly scaffolded recipe
+        uses: actions/upload-artifact@v6
+        with:
+          name: agentrig-scaffolded-recipe
+          path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
+          retention-days: 14
+      - name: Upload scaffold report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: agentrig-scaffold-report
+          path: scaffold-report.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   improve-loop:
     name: improve loop (${{ matrix.recipe }})
-    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate, discover-recipes]
+    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate, discover-recipes, scaffold-recipe]
     if: >-
       always() &&
       (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
@@ -686,6 +829,7 @@ jobs:
       needs.wasm.result == 'success' &&
       needs.agentrig-kit.result == 'success' &&
       needs.discover-recipes.result == 'success' &&
+      (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped') &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
       (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'failure' || needs.recipe-gate.result == 'skipped')
     runs-on: ubuntu-latest
@@ -709,6 +853,13 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
+
+      - name: Overlay newly scaffolded recipe (if created this run)
+        if: needs.discover-recipes.outputs.scaffold_recipe != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-scaffolded-recipe
+          path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
 
       - name: Fetch native linux binary
         uses: actions/download-artifact@v7
@@ -1037,7 +1188,7 @@ jobs:
 
   improve-promote:
     name: improve loop (promote & showcase)
-    needs: [improve-loop]
+    needs: [discover-recipes, scaffold-recipe, improve-loop]
     if: always() && (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1061,6 +1212,14 @@ jobs:
           merge-multiple: true
           path: improve-out
 
+      - name: Download newly scaffolded recipe into staging dir (if created this run)
+        if: needs.discover-recipes.outputs.scaffold_recipe != ''
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: agentrig-scaffolded-recipe
+          path: _scaffolded_stage
+
       - name: Upload merged ranked reports and winning exports
         if: always()
         uses: actions/upload-artifact@v6
@@ -1072,9 +1231,26 @@ jobs:
 
       - name: Sync promoted recipes, README showcase & evolve Claude Code SKILL.md
         shell: bash
+        env:
+          SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
         run: |
           set -uo pipefail
-          python3 verify/improve/sync_readme_assets.py             --improve-dir improve-out --out pack-assets             --apply-docs-if-promoted             --apply-recipes-if-promoted             --bump-version --keep-versions 2             --no-render
+          INCLUDE_ARGS=()
+          if [ -n "${SCAFFOLD_RECIPE}" ] && [ -d "_scaffolded_stage" ]; then
+            KEY="${SCAFFOLD_RECIPE//\//_}"
+            KIND="${SCAFFOLD_RECIPE%%/*}"
+            REP="improve-out/${KEY}/report.json"
+            GLB="improve-out/${KEY}/best/${KIND}.glb"
+            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if not d.get("error") else 1)' "${REP}"; then
+              mkdir -p "recipes/${SCAFFOLD_RECIPE}"
+              cp -a _scaffolded_stage/. "recipes/${SCAFFOLD_RECIPE}/"
+              INCLUDE_ARGS+=(--include-scaffolded "${SCAFFOLD_RECIPE}")
+              echo "Verified newly scaffolded recipe ${SCAFFOLD_RECIPE} — staged for commit & showcase"
+            else
+              echo "::warning::Scaffolded recipe ${SCAFFOLD_RECIPE} did not produce a clean verified export; skipping commit"
+            fi
+          fi
+          python3 verify/improve/sync_readme_assets.py             --improve-dir improve-out --out pack-assets             --apply-docs-if-promoted             --apply-recipes-if-promoted             --bump-version --keep-versions 2             "${INCLUDE_ARGS[@]}"             --no-render
           python3 verify/improve/skill_state.py             --evolve-from improve-out             --state skills/state.yml             --sync-skill-doc
           find pack-assets -type f | sort
 
@@ -1123,12 +1299,15 @@ jobs:
   # cloud judge outage costs a slower report rather than no report.
   skill-loop:
     name: hourly skill loop
-    needs: [native, wasm, agentrig-kit, docker-publish, improve-promote]
+    needs: [native, wasm, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe, improve-promote]
     if: >-
+      always() &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.native.result == 'success' &&
       needs.wasm.result == 'success' &&
       needs.agentrig-kit.result == 'success' &&
+      needs.discover-recipes.result == 'success' &&
+      (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped') &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
       (needs.improve-promote.result == 'success' || needs.improve-promote.result == 'failure' || needs.improve-promote.result == 'skipped')
     runs-on: ubuntu-latest
@@ -1220,6 +1399,14 @@ jobs:
           export JOBS="$(nproc)"
           bash verify/improve/setup_llamacpp.sh .llamacpp
           bash verify/improve/start_llamacpp.sh .llamacpp
+
+      - name: Overlay newly scaffolded recipe (if created this run)
+        if: needs.discover-recipes.outputs.scaffold_recipe != ''
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: agentrig-scaffolded-recipe
+          path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
 
       - name: Reuse pack reports from improve-loop (if present)
         uses: actions/download-artifact@v7
