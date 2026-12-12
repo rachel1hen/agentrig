@@ -100,6 +100,9 @@ part_craft_rules:
   - Mesh 'belt' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in
     blueprint/mesh script
 recipes:
+  Cat:
+    score: null
+    winner: base
   biped/v2:
     score: null
     winner: base
@@ -112,7 +115,7 @@ recipes:
   quadruped/v3:
     score: 6
     winner: base
-run: 7
+run: 8
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -127,6 +130,16 @@ skeleton_archetypes:
     verified_recipes:
     - biped/v2
     - biped/v4
+  cat:
+    best_quality: null
+    best_score: null
+    clips_count: null
+    locked_parts: 0
+    rig_mode: null
+    skeleton_rules: []
+    total_parts: 0
+    verified_recipes:
+    - Cat
   quadruped:
     best_quality: 94.62
     best_score: 6/7

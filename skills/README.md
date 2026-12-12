@@ -1,10 +1,11 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 7
+- **Run:** 8
 - **Last stage:** promote
 - **Benchmark attempts:** 0 (best score: 0/100)
 
 ## Proven Recipe Winners
+- `Cat`: `base` (score `None`)
 - `biped/v2`: `base` (score `None`)
 - `biped/v4`: `greatsword_scale-0.85` (score `7`)
 - `quadruped/v2`: `llm_r2_nemotron-3.5-lightning-3_1` (score `7`)
@@ -17,13 +18,14 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **7** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **8** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
 | `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v2`, `biped/v4` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
 | `quadruped` | rigid | 5 | 94.6/100 | 0/24 | `quadruped/v2`, `quadruped/v3` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
