@@ -186,7 +186,7 @@ recipes:
     score: 7
     winner: base
   cat/v1:
-    score: 3
+    score: 4
     winner: base
   quadruped/v2:
     score: 7
@@ -194,7 +194,7 @@ recipes:
   quadruped/v3:
     score: 6
     winner: base
-run: 14
+run: 15
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -223,7 +223,7 @@ skeleton_archetypes:
     - Cat
   quadruped:
     best_quality: 94.62
-    best_score: 3/7
+    best_score: 4/7
     clips_count: 5
     locked_parts: 0
     rig_mode: skinned
