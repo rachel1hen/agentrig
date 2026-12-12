@@ -39,7 +39,7 @@ DEFAULT_MAX_RPM = min(float(os.environ.get("AGENTRIG_MAX_RPM", "32") or "32"), H
 
 # The model is a reasoner: without this it returns content=null and puts the
 # whole answer in reasoning_content, silently consuming max_tokens.
-THINKING_OFF = {"chat_template_kwargs": {"thinking": False}}
+THINKING_OFF = {"chat_template_kwargs": {"thinking": False, "enable_thinking": False}}
 
 _LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1", "[::1]"})
 
@@ -378,7 +378,10 @@ def answer_matches(got: str, want) -> tuple[bool, str]:
     if isinstance(want, bool):
         want = "yes" if want else "no"
     want_s = str(want).strip().lower()
-    got_l = got.lower()
+    # Strip inline thought blocks (Gemma 4 <|thought|>...<thought|> or <think>...</think>)
+    cleaned_got = re.sub(r"<\|?thought\|?>.*?<\|?/?thought\|?>", " ", got, flags=re.S | re.I)
+    cleaned_got = re.sub(r"<think>.*?</think>", " ", cleaned_got, flags=re.S | re.I)
+    got_l = (cleaned_got.strip() or got.strip()).lower()
     if want_s in ("yes", "no"):
         # The model sometimes emits reasoning prose before its answer, so scan
         # the whole response and take the earliest polarity token. A sentence

@@ -2970,9 +2970,32 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
 
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
     wf_inputs = wf[True]["workflow_dispatch"]["inputs"]
-    assert wf_inputs["local_vlm_repo"]["default"] == "ggml-org/gemma-3-4b-it-GGUF"
-    assert "unsloth/gemma-4-E2B-it-GGUF" in wf_inputs["local_vlm_repo"]["options"]
-    assert "unsloth/gemma-4-E4B-it-GGUF" in wf_inputs["local_vlm_repo"]["options"]
+    assert wf_inputs["local_vlm_repo"]["default"] == "ggml-org/gemma-4-E4B-it-GGUF"
+    assert "ggml-org/gemma-4-E2B-it-GGUF" in wf_inputs["local_vlm_repo"]["options"]
+    assert "google/gemma-4-E4B-it-qat-q4_0-gguf" in wf_inputs["local_vlm_repo"]["options"]
+    assert "google/gemma-4-E2B-it-qat-q4_0-gguf" in wf_inputs["local_vlm_repo"]["options"]
+    assert "agentos_ram" not in wf_inputs, "agentos_ram should be auto-sized, not a manual input"
+
+    # Run #102/#103 regression: local_fallback_url works even when judge is omitted and prefer is empty
+    local_only_yml = tmp / "providers_local_only.yml"
+    local_only_yml.write_text(yaml.safe_dump({
+        "version": 1,
+        "text": {
+            "prefer": [],
+            "discover": False,
+            "rotate": False,
+            "local_fallback_url": "http://127.0.0.1:8080/v1",
+            "local_fallback_model": "gemma-local",
+        },
+    }), encoding="utf-8")
+    lo_models = prov_mod.text_models("text", providers_path=local_only_yml)
+    assert len(lo_models) == 1 and lo_models[0].model == "gemma-local", lo_models
+
+    # Run #101 regression: Gemma 4 thought blocks stripped before polarity matching + --reasoning-budget 0 in start_llamacpp.sh
+    import judge_vision as jv_mod
+    ok_g4, _ = jv_mod.answer_matches("<|thought|>Wait, is this yes? Let me look closely.<thought|>No, it is a cat.", "no")
+    assert ok_g4 is True
+    assert "--reasoning-budget" in (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
 
     # 2. normalize_blueprint_dict preserves loft rx when ry is missing/zero (never collapses to 0.004)
     #    AND shifts underground assets onto ground_z=0.0 with rotation-aware horizontal loft bounds

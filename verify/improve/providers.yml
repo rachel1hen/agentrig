@@ -44,11 +44,12 @@ judge:
     base_url: http://127.0.0.1:8080/v1
     model: gemma-local
     setup: llamacpp
-    extra_body: {}
+    extra_body:
+      chat_template_kwargs: {enable_thinking: false, thinking: false}
     note: >-
       Runs on the CI runner itself: CPU, no API key, no network dependency.
       The improve-loop job builds llama.cpp's latest release and fetches
-      Gemma 3/4 GGUF (default ggml-org/gemma-3-4b-it-GGUF, Q4_K_M) plus its mmproj from Hugging Face
+      Gemma 3/4 GGUF (default ggml-org/gemma-4-E4B-it-GGUF, Q4_0) plus its mmproj from Hugging Face
       through verify/improve/setup_llamacpp.sh, which resolves both by API
       rather than by hard-coded URL. `verify/improve/start_llamacpp.sh`
       starts llama-server on 127.0.0.1:8080. A llama-server already running on

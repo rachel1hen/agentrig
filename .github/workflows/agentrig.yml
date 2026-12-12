@@ -65,15 +65,16 @@ on:
           - local_gguf
           - cloud
       local_vlm_repo:
-        description: "Hugging Face GGUF model repo for local llama.cpp runners (default: Gemma 3 4B multimodal)"
+        description: "Official Hugging Face Gemma GGUF vision repo for local llama.cpp runners"
         required: false
-        default: "ggml-org/gemma-3-4b-it-GGUF"
+        default: "ggml-org/gemma-4-E4B-it-GGUF"
         type: choice
         options:
+          - ggml-org/gemma-4-E4B-it-GGUF
+          - ggml-org/gemma-4-E2B-it-GGUF
+          - google/gemma-4-E4B-it-qat-q4_0-gguf
+          - google/gemma-4-E2B-it-qat-q4_0-gguf
           - ggml-org/gemma-3-4b-it-GGUF
-          - unsloth/gemma-4-E2B-it-GGUF
-          - unsloth/gemma-4-E4B-it-GGUF
-          - Qwen/Qwen3-VL-4B-Instruct-GGUF
       agentos_mode:
         description: "AgentOS bare-metal Rust kernel workload (selftest, gguf_infer, or simd_bench)"
         required: false
@@ -83,11 +84,6 @@ on:
           - selftest
           - gguf_infer
           - simd_bench
-      agentos_ram:
-        description: "AgentOS bare-metal VM RAM allocation (e.g. 2G, 4G, 8G)"
-        required: false
-        default: "4G"
-        type: string
 
 concurrency:
   group: agentrig-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'interactive' }}
@@ -260,7 +256,13 @@ jobs:
         run: |
           set -euo pipefail
           MODE="${{ inputs.agentos_mode || 'selftest' }}"
-          RAM="${{ inputs.agentos_ram || '4G' }}"
+          # Auto-size VM RAM from host MemAvailable (reserving 2 GiB for Linux/QEMU, capped at 16 GiB mapped by boot.rs)
+          AVAIL_MIB="$(awk '/^MemAvailable:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 6144)"
+          RAM_GIB="$(( (AVAIL_MIB - 2048) / 1024 ))"
+          [ "$RAM_GIB" -lt 2 ] && RAM_GIB=2
+          [ "$RAM_GIB" -gt 16 ] && RAM_GIB=16
+          RAM="${RAM_GIB}G"
+          echo "Auto-sized AgentOS VM RAM: ${RAM} (host MemAvailable=${AVAIL_MIB} MiB)"
           python3 os/scripts/pack_and_run.py             --kernel os/target/x86_64-unknown-none/release/agentos-kernel             --mode "${MODE}" --ram "${RAM}" --cpus 4             --report agentos-out/agentos-report.json
           if [ "${MODE}" = "selftest" ]; then
             python3 os/scripts/pack_and_run.py               --kernel os/target/x86_64-unknown-none/release/agentos-kernel               --mode simd_bench --ram "${RAM}" --cpus 4               --report agentos-out/agentos-bench.json
@@ -744,12 +746,12 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
       - name: Start local Gemma llama.cpp server
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}
+          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
         run: |
           set -euo pipefail
           bash os/scripts/debloat_runner.sh || true
@@ -772,8 +774,15 @@ jobs:
           if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
             cat > providers.scaffold.yml <<'YAML'
           version: 1
+          judge:
+            - id: llamacpp_gemma
+              kind: openai
+              base_url: http://127.0.0.1:8080/v1
+              model: gemma-local
+              extra_body:
+                chat_template_kwargs: {enable_thinking: false, thinking: false}
           text:
-            prefer: []
+            prefer: [gemma-local]
             discover: false
             rotate: false
             local_fallback_url: http://127.0.0.1:8080/v1
@@ -915,13 +924,13 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
 
       - name: Build and start local llama.cpp GGUF server (dedicated VM)
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}
+          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"
@@ -942,6 +951,8 @@ jobs:
               kind: openai
               base_url: http://127.0.0.1:8080/v1
               model: gemma-local
+              extra_body:
+                chat_template_kwargs: {enable_thinking: false, thinking: false}
           text:
             base_url: http://127.0.0.1:8080/v1
             prefer: [gemma-local]
@@ -1052,6 +1063,8 @@ jobs:
               kind: openai
               base_url: http://127.0.0.1:8080/v1
               model: gemma-local
+              extra_body:
+                chat_template_kwargs: {enable_thinking: false, thinking: false}
           text:
             prefer:
               - stepfun-ai/step-5-preview
@@ -1158,10 +1171,10 @@ jobs:
             echo "::warning::All NVIDIA cloud vision judges failed (exit 2) — starting on-demand local Qwen3-VL fallback while keeping cloud text models"
             bash os/scripts/debloat_runner.sh || true
             export JOBS="$(nproc)"
-            export AGENTRIG_VLM_REPO="${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}"
+            export AGENTRIG_VLM_REPO="${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}"
             bash verify/improve/setup_llamacpp.sh .llamacpp
             bash verify/improve/start_llamacpp.sh .llamacpp
-            python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_gemma", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "gemma-local"}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
+            python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_gemma", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "gemma-local", "extra_body": {"chat_template_kwargs": {"enable_thinking": False, "thinking": False}}}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
             rc=0
             rm -rf improve-run improve-out
             python3 -u verify/improve/run_improve.py \
@@ -1404,12 +1417,12 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
 
       - name: Build and start the local llama.cpp judge rung
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-3-4b-it-GGUF' }}
+          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"
