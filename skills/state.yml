@@ -2,12 +2,20 @@ axes_proven:
 - greatsword_scale=0.85
 - cape_width=0.58
 castle:
-  attempts: 1
+  attempts: 2
   best_score: 0
   history:
   - lessons: []
     parts: []
     run: 5
+    score: 0
+    target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unexpected character ''.''
+      in DSL'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 6
     score: 0
     target: castle
 lessons:
@@ -41,6 +49,9 @@ lessons:
   in blueprint/mesh script.'
 - '[biped/v4] promoted greatsword_scale-0.85 (quality 94.62): greatsword_scale=0.85'
 - '[biped/v4] promoted cape_width-0.58 (quality 94.62): cape_width=0.58'
+- 'engine rejected the script: eval failed rc=1: error: unexpected character ''.''
+  in DSL'
+- godot measurement produced nothing — check the glb exports
 part_craft_rules:
   general_geometry:
   - Mesh 'cloth_mane' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate
@@ -142,5 +153,5 @@ skeleton_archetypes:
     verified_recipes:
     - quadruped/v2
     - quadruped/v3
-stage: packs
+stage: castle
 version: 2
