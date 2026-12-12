@@ -182,24 +182,28 @@ def parse_script(text: str) -> str:
     script = "\n".join(out_lines[:last_code]).strip()
 
     # Deterministic small-model syntax repair outside quoted strings:
-    # - Convert leading `#` comments into `//` comments.
+    # - Convert leading `#`, numbered prose (`1. ...`), or bare ellipsis (`...`) into `//` comments.
     # - Normalize Python booleans `True`/`False` into `true`/`false`.
-    # - Add leading zero on floats (`.5` -> `0.5`, `-.5` -> `-0.5`).
+    # - Add leading zero on `.5` -> `0.5` AND trailing zero on `2.` -> `2.0`.
     # - Strip stray trailing semicolons.
     fixed_lines: list[str] = []
     for ln in script.splitlines():
         lstripped = ln.lstrip()
+        indent = ln[:len(ln) - len(lstripped)]
         if lstripped.startswith("//"):
             fixed_lines.append(ln)
             continue
         if lstripped.startswith("#"):
-            indent = ln[:len(ln) - len(lstripped)]
             fixed_lines.append(indent + "//" + lstripped[1:])
+            continue
+        if re.match(r"^(?:\d+\.\s+[A-Za-z]|\.\.\.\s*$)", lstripped):
+            fixed_lines.append(indent + "// " + lstripped)
             continue
         parts = re.split(r'("(?:[^"\\]|\\.)*")', ln)
         for idx in range(0, len(parts), 2):
             seg = parts[idx]
             seg = re.sub(r"(?<![\dA-Za-z_])\.(\d+)", r"0.\1", seg)
+            seg = re.sub(r"(?<![A-Za-z_])(\d+)\.(?!\d)", r"\1.0", seg)
             seg = re.sub(r"\bTrue\b", "true", seg)
             seg = re.sub(r"\bFalse\b", "false", seg)
             parts[idx] = seg
