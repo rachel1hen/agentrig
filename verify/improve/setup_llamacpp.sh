@@ -9,7 +9,7 @@
 set -euo pipefail
 
 PREFIX="${1:-.llamacpp}"
-VLM_REPO="${AGENTRIG_VLM_REPO:-ggml-org/gemma-3-4b-it-GGUF}"
+VLM_REPO="${AGENTRIG_VLM_REPO:-ggml-org/gemma-4-E4B-it-GGUF}"
 JOBS="${JOBS:-$(nproc)}"
 PREBAKED="${AGENTRIG_LLAMA_SERVER:-/opt/llamacpp/llama-server}"
 
@@ -53,10 +53,17 @@ printf '%s\n' "$VLM_REPO" > "$PREFIX/repo.id"
 
 FILES="$(curl -sSf --max-time 60 "https://huggingface.co/api/models/$VLM_REPO" \
   | python3 -c 'import json,sys; [print(f.get("rfilename") or f.get("filename") or "") for f in json.load(sys.stdin).get("siblings", [])]')"
-MODEL_FILE="$(echo "$FILES" | grep -Ei 'Q4_K_M' | grep -v mmproj | head -1 || true)"
-MMPROJ_FILE="$(echo "$FILES" | grep -Ei 'mmproj.*Q8_0' | head -1 || echo "$FILES" | grep -Ei 'mmproj.*(F16|BF16)' | head -1 || echo "$FILES" | grep -Ei 'mmproj' | head -1 || true)"
+MAIN_GGUFS="$(echo "$FILES" | grep -Ei '\.gguf$' | grep -Eiv '(mmproj|^mtp-|^dflash-|/mtp-|/dflash-)' || true)"
+MODEL_FILE="$(echo "$MAIN_GGUFS" | grep -Ei 'Q4_K_M' | head -1 || true)"
+[ -z "$MODEL_FILE" ] && MODEL_FILE="$(echo "$MAIN_GGUFS" | grep -Ei 'Q4_0' | head -1 || true)"
+[ -z "$MODEL_FILE" ] && MODEL_FILE="$(echo "$MAIN_GGUFS" | grep -Ei 'Q8_0' | head -1 || true)"
+[ -z "$MODEL_FILE" ] && MODEL_FILE="$(echo "$MAIN_GGUFS" | head -1 || true)"
+MMPROJ_CANDS="$(echo "$FILES" | grep -Ei 'mmproj.*\.gguf$' || true)"
+MMPROJ_FILE="$(echo "$MMPROJ_CANDS" | grep -Ei 'Q8_0' | head -1 || true)"
+[ -z "$MMPROJ_FILE" ] && MMPROJ_FILE="$(echo "$MMPROJ_CANDS" | grep -Ei '(F16|BF16)' | head -1 || true)"
+[ -z "$MMPROJ_FILE" ] && MMPROJ_FILE="$(echo "$MMPROJ_CANDS" | head -1 || true)"
 if [ -z "$MODEL_FILE" ]; then
-  echo "no Q4_K_M in $VLM_REPO; available:"; echo "$FILES"
+  echo "no main GGUF found in $VLM_REPO; available:"; echo "$FILES"
   exit 1
 fi
 echo "model: $MODEL_FILE"

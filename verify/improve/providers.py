@@ -561,12 +561,25 @@ def text_models(role: str = "text", providers_path: Path | None = None,
     loaded = load_providers(providers_path)
     cfg = loaded.get(role) or {}
     judges = loaded["judge"]
+    local_fb = cfg.get("local_fallback_url")
+    fb_model: TextModel | None = None
+    if local_fb:
+        fb_hub = Provider(
+            id=f"{role}_local_fallback",
+            kind="openai",
+            base_url=expand_env(str(local_fb)),
+            model=str(cfg.get("local_fallback_model") or "gemma-local"),
+            api_key_env=None,
+            extra_body={},
+        )
+        fb_model = TextModel(fb_hub, fb_hub.model)
+
     hub = _text_hub(role, cfg, judges)
     if hub is None:
-        return []
+        return [fb_model] if fb_model is not None else []
     ordered = _candidates(hub, cfg)
     if not ordered:
-        return []
+        return [fb_model] if fb_model is not None else []
     all_models = _healthy_first([TextModel(hub, m) for m in ordered])
     # Separate verified healthy models from unprobed/bad so rotation stays on working models.
     good_m: list[TextModel] = []
@@ -579,18 +592,6 @@ def text_models(role: str = "text", providers_path: Path | None = None,
             good_m.append(m)
         elif st != "bad":
             other_m.append(m)
-    local_fb = cfg.get("local_fallback_url")
-    fb_model: TextModel | None = None
-    if local_fb:
-        fb_hub = Provider(
-            id=f"{role}_local_fallback",
-            kind="openai",
-            base_url=expand_env(str(local_fb)),
-            model=str(cfg.get("local_fallback_model") or "qwen3-vl"),
-            api_key_env=None,
-            extra_body={},
-        )
-        fb_model = TextModel(fb_hub, fb_hub.model)
 
     if good_m:
         if index and cfg.get("rotate", True):

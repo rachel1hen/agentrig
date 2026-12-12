@@ -40,6 +40,9 @@ fi
 if printf '%s' "$HELP_TXT" | grep -q -- '--flash-attn'; then
   ARGS+=(--flash-attn auto)
 fi
+if printf '%s' "$HELP_TXT" | grep -q -- '--reasoning-budget'; then
+  ARGS+=(--reasoning-budget 0)
+fi
 
 echo "starting llama-server: ${ARGS[*]}"
 "$BIN" "${ARGS[@]}" </dev/null > "$LOG" 2>&1 &
