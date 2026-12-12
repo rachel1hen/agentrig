@@ -12,7 +12,7 @@ on:
     # hour, and GitHub only ever runs schedules against the default branch.
     # A full run measures ~45-50 min; scheduled runs do not cancel each other.
     # workflow_dispatch is what makes it runnable by hand while testing it.
-    - cron: "23 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       recipe:
@@ -83,7 +83,7 @@ on:
         type: string
 
 concurrency:
-  group: agentrig-${{ github.ref }}
+  group: agentrig-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'interactive' }}
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
@@ -689,7 +689,7 @@ jobs:
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
       (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'failure' || needs.recipe-gate.result == 'skipped')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

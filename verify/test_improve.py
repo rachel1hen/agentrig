@@ -2444,7 +2444,7 @@ def test_local_vlm_kv_cache_fast_abort_and_clean_cancel(tmp: Path):
     sl_txt = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
     assert "</dev/null" in sl_txt and "server.pid" in sl_txt and "nohup" not in sl_txt
     wf_txt = (ROOT / ".github/workflows/agentrig.yml").read_text(encoding="utf-8")
-    assert "timeout-minutes: 45" in wf_txt and "trap cleanup_loop INT TERM" in wf_txt
+    assert "timeout-minutes: 120" in wf_txt and "trap cleanup_loop INT TERM" in wf_txt
     assert "Stop local llama-server" in wf_txt
     print("OK local VLM KV-cache, fast timeout abort, and clean workflow cancellation")
 
@@ -2670,11 +2670,17 @@ def test_per_component_99_lock_plus1_and_n_component_merge(tmp: Path) -> None:
     assert by_nm["helmet_crest"]["depth"] == 0.029
     assert by_nm["heater_shield"]["depth"] == 0.042
     assert by_nm["helmet_skull"]["r"] == 0.11
-    # 5. Single-recipe selector resolution (handles kind shorthand and asset-name forms like quadruped_v2_horse)
-    assert run_improve.resolve_recipe_selector("quadruped/v2") == "quadruped/v2"
-    assert run_improve.resolve_recipe_selector("quadruped_v2_horse") == _latest_recipe("quadruped")
-    assert run_improve.resolve_recipe_selector("biped") == _latest_recipe("biped")
-    assert run_improve.resolve_recipe_selector("biped_v2_knight") == _latest_recipe("biped")
+    # 5. Single-recipe selector resolution (handles kind shorthand and asset-name forms like quadruped_v3_horse)
+    q_latest = _latest_recipe("quadruped")
+    b_latest = _latest_recipe("biped")
+    assert run_improve.resolve_recipe_selector(q_latest) == q_latest
+    assert run_improve.resolve_recipe_selector(q_latest.replace("/", "_") + "_horse") == q_latest
+    assert run_improve.resolve_recipe_selector("quadruped") == q_latest
+    assert run_improve.resolve_recipe_selector("quadruped_v1_horse") == q_latest
+    assert run_improve.resolve_recipe_selector("biped") == b_latest
+    assert run_improve.resolve_recipe_selector("biped_v1_knight") == b_latest
+    assert "`" not in rewrite_mod.parse_script("```bd\nh = assembly()\n```\n")
+    assert "`" not in rewrite_mod.parse_script("h = assembly()\n  | part_box(\"a\")\n```\n")
     print("OK per-component >=99 lock, +1 incremental gains (95->96), n-component merge, and recipe selector")
 
 
