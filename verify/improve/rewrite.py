@@ -156,6 +156,9 @@ def parse_script(text: str) -> str:
                 break
         script = "\n".join(lines[start:]).strip()
 
+    # Strip any stray unclosed/trailing markdown fence lines that break the .bd lexer.
+    script = re.sub(r"(?m)^\s*```[^\n]*$\n?", "", script).strip()
+
     # Normalize smart quotes that small models frequently emit.
     script = (
         script.replace("\u201c", '"').replace("\u201d", '"')

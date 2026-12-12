@@ -1,0 +1,200 @@
+{
+  "lock_threshold": 99.0,
+  "locked_count": 0,
+  "parts": {
+    "chest": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "ear_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "ear_R": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "head": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "mane_forelock": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "mane_tuft_1": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "mane_tuft_2": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "mane_tuft_3": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "mane_tuft_4": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "muzzle": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "neck": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "pelvis": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "shin_BL": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "shin_BR": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "shin_FL": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "shin_FR": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "shoulder_roll_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "spine": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "tail_1": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "tail_2": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "thigh_BL": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "thigh_BR": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "thigh_FL": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "thigh_FR": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    }
+  },
+  "total_parts": 24,
+  "version": 1
+}
