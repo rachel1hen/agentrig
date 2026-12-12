@@ -1240,9 +1240,17 @@ def scaffold_new_recipe(
     last_yaml = ""
     attempts: list[dict[str, Any]] = []
     total_tries = max(1, 1 + int(max_repairs))
+    remote_ms = [m for m in models if getattr(m, "provider", None) and providers.judge_vision.is_remote_endpoint(m.provider.base_url)]
+    local_ms = [m for m in models if m not in remote_ms]
+    ordered_attempts: list[Any]
+    if remote_ms and local_ms and models[0] in remote_ms:
+        # Try at most 2 cloud models first; if both fail/timeout, switch immediately to local CPU Gemma.
+        ordered_attempts = remote_ms[:2] + local_ms[:1] + local_ms[:1]
+    else:
+        ordered_attempts = models
 
     for attempt in range(total_tries):
-        model = models[attempt % len(models)]
+        model = ordered_attempts[attempt % len(ordered_attempts)]
         prompt = build_scaffold_prompt(
             name,
             archetype,

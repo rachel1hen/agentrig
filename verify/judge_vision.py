@@ -317,7 +317,8 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     resp: dict = {}
     for attempt in range(retries + 1):
         try:
-            resp = _curl_json(payload, api_key, timeout, endpoint)
+            eff_req_timeout = max(timeout, 240) if local_ep else timeout
+            resp = _curl_json(payload, api_key, eff_req_timeout, endpoint)
         except JudgeError as e:
             if _is_capacity(str(e)) and attempt < retries:
                 time.sleep(min(20, 5 * (attempt + 1)))
@@ -533,7 +534,7 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         )
     )
     local_ep = not is_remote_endpoint(endpoint)
-    crit_timeout = max(timeout, 120) if local_ep else timeout
+    crit_timeout = max(timeout, 300) if local_ep else timeout
     crit_tokens = (450 if part_names else 320) if local_ep else (900 if part_names else 550)
     try:
         raw = ask_image(

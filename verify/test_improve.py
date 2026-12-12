@@ -3138,6 +3138,76 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
         prov_mod.text_models = orig_tm2
         rw_mod.propose_blueprint = orig_pb2
 
+    # 7. Multiple cloud timeouts automatically switch to local CPU gemma-local (even with 5+ cloud models) & give ample 600s CPU timeout
+    cloud_ms = [
+        prov_mod.TextModel(provider=p_step, model=f"cloud/m{k}") for k in range(5)
+    ]
+    called_cloud_to_local: list[str] = []
+    orig_tm3 = prov_mod.text_models
+    orig_pb3 = rw_mod.propose_blueprint
+    try:
+        prov_mod.text_models = lambda *a, **kw: cloud_ms + [m_gemma]
+        def fake_pb_timeout(mesh_text, base_text, mfest, fails, model, **kw):
+            called_cloud_to_local.append(model.model)
+            if model.model.startswith("cloud/"):
+                return None, f"model unreachable: {model.model} timed out after 120000 ms"
+            return mesh_text + "# rescued by local cpu gemma\n", "ok"
+        rw_mod.propose_blueprint = fake_pb_timeout
+        v_local = ri_mod._llm_variants(
+            rdir, tmp / "bp_cloud_to_local", manifest,
+            failures=[{"question": "Cat?", "answer": "no", "why": "timeout"}],
+            max_new=1, skip=set(), notes=[], round_no=1, verbose=False, workers=1,
+        )
+        assert len(v_local) == 1, v_local
+        assert called_cloud_to_local == ["cloud/m0", "cloud/m1", "gemma-local"], called_cloud_to_local
+    finally:
+        prov_mod.text_models = orig_tm3
+        rw_mod.propose_blueprint = orig_pb3
+
+    # 8. Circuit breaker promotes local fallback to index 0 after 2 cloud timeouts, and local CPU gets >=600s timeout
+    local_timeouts: list[int] = []
+    orig_post2 = prov_mod.TextModel._post
+    orig_ct = prov_mod._CLOUD_TIMEOUTS
+    try:
+        def fake_post_local(self, payload, timeout):
+            local_timeouts.append(timeout)
+            return {"choices": [{"message": {"content": "ok"}}]}
+        prov_mod.TextModel._post = fake_post_local
+        m_gemma.complete([{"role": "user", "content": "hi"}], timeout=120)
+        assert local_timeouts and local_timeouts[-1] >= 600, local_timeouts
+
+        prov_mod._CLOUD_TIMEOUTS = 2
+        cb_yml = tmp / "cb_providers.yml"
+        cb_yml.write_text(yaml.safe_dump({
+            "version": 1,
+            "judge": [{"id": "nim", "kind": "openai", "base_url": "https://integrate.api.nvidia.com/v1", "model": "nvidia/vl", "api_key_env": "FAKE_CB_KEY"}],
+            "text": {
+                "prefer": ["cloud/a", "cloud/b"],
+                "discover": False,
+                "rotate": True,
+                "local_fallback_url": "http://127.0.0.1:8080/v1",
+                "local_fallback_model": "gemma-local",
+            },
+        }), encoding="utf-8")
+        os.environ["FAKE_CB_KEY"] = "test"
+        orig_h = prov_mod.TextModel.health
+        try:
+            prov_mod.TextModel.health = lambda self: "ok"
+            prov_mod._HEALTH.clear()
+            cb_ms = prov_mod.text_models("text", providers_path=cb_yml)
+            assert cb_ms and cb_ms[0].model == "gemma-local", cb_ms
+        finally:
+            prov_mod.TextModel.health = orig_h
+            os.environ.pop("FAKE_CB_KEY", None)
+    finally:
+        prov_mod.TextModel._post = orig_post2
+        prov_mod._CLOUD_TIMEOUTS = orig_ct
+
+    # 9. start_llamacpp.sh explicitly sets CPU-only flags (--device none, --no-mmproj-offload, --threads-batch, --timeout 600)
+    sl_txt2 = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
+    for flag in ("-ngl 0", "--device none", "--no-mmproj-offload", "--threads-batch", "--timeout 600"):
+        assert flag in sl_txt2, f"missing CPU-only flag {flag} in start_llamacpp.sh"
+
     print("OK  Gemma local + Nemotron VL + Step 5 routing, loft ry preservation, auto-grounding, and fallback rotation")
 
 

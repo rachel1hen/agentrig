@@ -30,10 +30,26 @@ MMPROJ="$(cat "$PREFIX/mmproj.path" 2>/dev/null || true)"
 
 THREADS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 ALIAS="${AGENTRIG_VLM_ALIAS:-gemma-local}"
+# Explicit CPU-only execution (no GPU offloading, full CPU thread utilization, ample CPU timeout).
 ARGS=(-m "$MODEL" --alias "$ALIAS" --host 127.0.0.1 --port "$PORT" -ngl 0 -c 8192
-      --threads "$THREADS" --parallel 1)
+      --threads "$THREADS" --parallel 1 -b 512 -ub 256)
 [ -n "$MMPROJ" ] && [ -f "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")
 HELP_TXT="$("$BIN" --help 2>&1 || true)"
+if printf '%s' "$HELP_TXT" | grep -q -- '--device'; then
+  ARGS+=(--device none)
+fi
+if printf '%s' "$HELP_TXT" | grep -q -- '--no-mmproj-offload'; then
+  ARGS+=(--no-mmproj-offload)
+fi
+if printf '%s' "$HELP_TXT" | grep -q -- '--threads-batch'; then
+  ARGS+=(--threads-batch "$THREADS")
+fi
+if printf '%s' "$HELP_TXT" | grep -q -- '--timeout'; then
+  ARGS+=(--timeout 600)
+fi
+if printf '%s' "$HELP_TXT" | grep -q -- '--cache-type-k'; then
+  ARGS+=(--cache-type-k q8_0 --cache-type-v q8_0)
+fi
 if printf '%s' "$HELP_TXT" | grep -q -- '--cache-reuse'; then
   ARGS+=(--cache-reuse 256)
 fi
@@ -51,7 +67,7 @@ printf '%s\n' "$SERVER_PID" > "$PREFIX/server.pid"
 echo "pid $SERVER_PID"
 
 # A cold CPU load of a 2B-4B VLM takes a while; poll rather than guess.
-for i in $(seq 1 60); do
+for i in $(seq 1 90); do
   if curl -sSf --max-time 5 "http://127.0.0.1:$PORT/v1/models" >/dev/null 2>&1; then
     echo "llama-server ready after ~$((i * 5))s"
     curl -sS --max-time 5 "http://127.0.0.1:$PORT/v1/models" | head -c 300; echo
@@ -65,6 +81,6 @@ for i in $(seq 1 60); do
   sleep 5
 done
 
-echo "FAIL: llama-server not ready within 300s; last 40 lines of $LOG:"
+echo "FAIL: llama-server not ready within 450s; last 40 lines of $LOG:"
 tail -40 "$LOG"
 exit 1

@@ -350,7 +350,7 @@ class TextModel:
     model: str
 
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
-                 max_tokens: int = 4096, timeout: int = 180,
+                 max_tokens: int = 4096, timeout: int = 120,
                  retries: int = 2, response_format: dict | None = None) -> str:
         """One chat completion through curl, body to a file.
 
@@ -373,7 +373,8 @@ class TextModel:
         ):
             extra.pop("chat_template_kwargs", None)
         local_ep = not judge_vision.is_remote_endpoint(self.provider.base_url)
-        eff_timeout = max(timeout, 240) if local_ep else timeout
+        # Give CPU-only local GGUF models ample generation time (10 min) & room for full JSON blueprints.
+        eff_timeout = max(timeout, 600) if local_ep else timeout
         eff_max_tokens = min(max_tokens, 4096) if local_ep else max_tokens
         payload = extra
         payload.update(model=self.model, messages=messages,
@@ -395,9 +396,16 @@ class TextModel:
                         resp.get("error") or resp.get("detail") or resp.get("message") or resp
                     )[:300]
                     raise ProviderError(msg_err)
+                if not local_ep:
+                    with _HEALTH_LOCK:
+                        global _CLOUD_TIMEOUTS
+                        _CLOUD_TIMEOUTS = 0
                 break
             except ProviderError as e:
                 low_e = str(e).lower()
+                if not local_ep and ("timed out" in low_e or "curl exited 28" in low_e):
+                    with _HEALTH_LOCK:
+                        _CLOUD_TIMEOUTS += 1
                 if (
                     "response_format" in payload
                     and any(k in low_e for k in ("response_format", "json_object", "extra_forbidden", "unknown field", "not supported", "unsupported"))
@@ -459,8 +467,9 @@ class TextModel:
     def health(self) -> str:
         """One tiny call, three answers: "ok", "bad" (not provisioned), "unknown"."""
         try:
+            _is_local = not judge_vision.is_remote_endpoint(self.provider.base_url)
             self.complete([{"role": "user", "content": "reply with the word: ok"}],
-                          max_tokens=16, timeout=60, retries=0)
+                          max_tokens=16, timeout=180 if _is_local else 60, retries=0)
             return "ok"
         except ProviderError as e:
             message = str(e)
@@ -491,6 +500,8 @@ def _is_capacity(message: str) -> bool:
 
 _HEALTH: dict[tuple[str, str], str] = {}
 _HEALTH_LOCK = threading.Lock()
+_CLOUD_TIMEOUTS: int = 0
+_CLOUD_TIMEOUT_THRESHOLD: int = 2
 
 
 def _candidates(hub: Provider, cfg: dict) -> list[str]:
@@ -627,7 +638,13 @@ def text_models(role: str = "text", providers_path: Path | None = None,
     if not cfg.get("rotate", True):
         models = models[:1]
     if fb_model is not None:
-        models.append(fb_model)
+        with _HEALTH_LOCK:
+            cloud_stalled = _CLOUD_TIMEOUTS >= _CLOUD_TIMEOUT_THRESHOLD
+        if cloud_stalled:
+            # Multiple cloud timeouts detected: switch immediately to local CPU model first.
+            models = [fb_model] + [m for m in models if m.model != fb_model.model]
+        else:
+            models.append(fb_model)
     return models
 
 
