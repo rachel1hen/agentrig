@@ -3,7 +3,7 @@ axes_proven:
 - cape_width=0.58
 - cape_width=0.9
 castle:
-  attempts: 6
+  attempts: 7
   best_score: 0
   history:
   - lessons: []
@@ -45,6 +45,11 @@ castle:
   - lessons: []
     parts: []
     run: 10
+    score: 0
+    target: castle
+  - lessons: []
+    parts: []
+    run: 11
     score: 0
     target: castle
 lessons:
@@ -240,5 +245,5 @@ skeleton_archetypes:
     verified_recipes:
     - quadruped/v2
     - quadruped/v3
-stage: packs
+stage: castle
 version: 2
