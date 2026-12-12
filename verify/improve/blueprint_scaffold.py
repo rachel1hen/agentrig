@@ -356,10 +356,18 @@ def normalize_blueprint_dict(
             for st in raw_st:
                 if not isinstance(st, dict):
                     continue
+                rx_val = abs(_as_float(st.get("rx", st.get("r", st.get("radius"))), 0.0))
+                ry_val = abs(_as_float(st.get("ry", st.get("rz", st.get("r", st.get("radius")))), 0.0))
+                if rx_val <= 0.006 and ry_val <= 0.006:
+                    rx_val = ry_val = 0.06
+                elif rx_val <= 0.006:
+                    rx_val = ry_val
+                elif ry_val <= 0.006:
+                    ry_val = rx_val
                 stations.append({
                     "z": round(_as_float(st.get("z"), 0.0), 5),
-                    "rx": round(max(0.004, abs(_as_float(st.get("rx", st.get("r", 0.08)), 0.08))), 5),
-                    "ry": round(max(0.004, abs(_as_float(st.get("ry", st.get("r", 0.08)), 0.08))), 5),
+                    "rx": round(max(0.008, rx_val), 5),
+                    "ry": round(max(0.008, ry_val), 5),
                     "ox": round(_as_float(st.get("ox"), 0.0), 5),
                     "oy": round(_as_float(st.get("oy"), 0.0), 5),
                     "squareness": round(max(1.2, min(8.0, _as_float(st.get("squareness"), 2.0))), 3),
@@ -460,12 +468,21 @@ def normalize_blueprint_dict(
 
         parts_out.append(part_out)
 
-    return {
+    result = {
         "version": 1,
         "asset": asset_out,
         "materials": mats_out,
         "parts": parts_out,
     }
+    if parts_out:
+        lo, _hi = estimate_blueprint_bounds(result)
+        dz = asset_out["ground_z"] - lo[2]
+        if math.isfinite(dz) and abs(dz) > 0.015:
+            scale_g = max(0.05, asset_out["scale"])
+            shift = dz / scale_g
+            for p in parts_out:
+                p["at"][2] = round(p["at"][2] + shift, 5)
+    return result
 
 
 def parse_blueprint_yaml(
@@ -497,13 +514,30 @@ def estimate_blueprint_bounds(bp: dict[str, Any]) -> tuple[list[float], list[flo
     hi = [-math.inf, -math.inf, -math.inf]
     scale_global = _as_float((bp.get("asset") or {}).get("scale"), 1.0)
 
-    def _expand(x: float, y: float, z: float, hx: float, hy: float, hz: float) -> None:
-        lo[0] = min(lo[0], (x - hx) * scale_global)
-        lo[1] = min(lo[1], (y - hy) * scale_global)
-        lo[2] = min(lo[2], (z - hz) * scale_global)
-        hi[0] = max(hi[0], (x + hx) * scale_global)
-        hi[1] = max(hi[1], (y + hy) * scale_global)
-        hi[2] = max(hi[2], (z + hz) * scale_global)
+    def _rot_xyz(vx: float, vy: float, vz: float, rx_d: float, ry_d: float, rz_d: float) -> tuple[float, float, float]:
+        rx, ry, rz = math.radians(rx_d), math.radians(ry_d), math.radians(rz_d)
+        cx, sx = math.cos(rx), math.sin(rx)
+        vy, vz = vy * cx - vz * sx, vy * sx + vz * cx
+        cy, sy = math.cos(ry), math.sin(ry)
+        vx, vz = vx * cy + vz * sy, -vx * sy + vz * cy
+        cz, sz = math.cos(rz), math.sin(rz)
+        vx, vy = vx * cz - vy * sz, vx * sz + vy * cz
+        return vx, vy, vz
+
+    def _expand_rot(
+        at_v: list[float], rot_v: list[float],
+        zc: float, hx: float, hy: float, hz: float,
+    ) -> None:
+        for dx in (-hx, hx):
+            for dy in (-hy, hy):
+                for dz in (zc - hz, zc + hz):
+                    wx, wy, wz = _rot_xyz(dx, dy, dz, rot_v[0], rot_v[1], rot_v[2])
+                    lo[0] = min(lo[0], (at_v[0] + wx) * scale_global)
+                    lo[1] = min(lo[1], (at_v[1] + wy) * scale_global)
+                    lo[2] = min(lo[2], (at_v[2] + wz) * scale_global)
+                    hi[0] = max(hi[0], (at_v[0] + wx) * scale_global)
+                    hi[1] = max(hi[1], (at_v[1] + wy) * scale_global)
+                    hi[2] = max(hi[2], (at_v[2] + wz) * scale_global)
 
     for p in bp.get("parts") or []:
         if not isinstance(p, dict):
@@ -561,9 +595,10 @@ def estimate_blueprint_bounds(bp: dict[str, Any]) -> tuple[list[float], list[flo
                 d = _as_float(p.get("depth"), 0.04)
                 hx, hy, hz = max(xs) * sc[0], max(ys) * sc[1], 0.5 * d * sc[2]
 
-        _expand(at[0], at[1], at[2] + z_center_shift, hx, hy, hz)
+        rot = _as_vec3(p.get("rot"), (0.0, 0.0, 0.0))
+        _expand_rot(at, rot, z_center_shift, hx, hy, hz)
         if p.get("mirror_y"):
-            _expand(at[0], -at[1], at[2] + z_center_shift, hx, hy, hz)
+            _expand_rot([at[0], -at[1], at[2]], [-rot[0], rot[1], -rot[2]], z_center_shift, hx, hy, hz)
 
     if not all(math.isfinite(v) for v in lo + hi):
         return [-0.5, -0.5, 0.0], [0.5, 0.5, 1.0]
@@ -955,7 +990,8 @@ Every asset you design must look like a polished, recognizable, paid production 
 - Pair at least 3-5 contrasting PBR materials from the built-in presets with tasteful `tint` RGB [0..1] overrides.
 - Use `loft`, `lathe`, `capsule`, `sphere`, `cone`, `torus`, `extrude_poly`, and `beveled_box` — never build an organic creature out of raw unsmoothed boxes!
 - Enable `subdiv_levels: 1` and `smooth_passes: 2..4` on organic curved forms (torso, head, limbs, tail); set `crease_deg: 45` on hard-surface / architectural edges.
-- Ground all feet / paws / base foundations cleanly at `Z = 0.0` with zero disconnected floating parts."""
+- CRITICAL LOFT ORIENTATION LAW: `loft` sweeps along its LOCAL Z axis (`z` in `stations`). For vertical limbs/necks/towers keep `rot: [0, 0, 0]`; for HORIZONTAL torsos/bodies/muzzles running along +X, you MUST set `rot: [0.0, 90.0, 0.0]` AND give every station BOTH `rx > 0` AND `ry > 0` (never set `ry: 0` or omit `ry`).
+- OVERLAP & GROUNDING LAW: Every attached part (neck, head, haunch, legs, ears, tail, towers, roofs) MUST physically overlap its parent part by at least 0.02 m (zero floating gaps), and all feet / paws / base foundations must rest cleanly at `Z = 0.0`."""
 
 
 def _archetype_guidance(name: str, archetype: str) -> str:
@@ -963,7 +999,7 @@ def _archetype_guidance(name: str, archetype: str) -> str:
         return (
             f"Archetype: QUADRUPED ({name}).\n"
             "- Face +X (head at +X, tail at -X), body centered at Y=0, all 4 paws/hooves resting cleanly on Z=0.0.\n"
-            "- Include: tapered multi-station `loft` torso/ribcage + haunches, arched neck, sculpted head (`sphere`/`loft` cranium + distinct muzzle/snout + nose tip + mirrored glossy eyes + mirrored ears), 4 articulated legs (upper thigh + lower shin + paws/hooves via `mirror_y: true` on front & back pairs), and a curved multi-segment tail (`capsule`/`loft`), plus secondary details (collar/bell or mane/stripes/whisker pads/claws).\n"
+            "- Include: HORIZONTAL tapered multi-station `loft` torso/ribcage (`rot: [0.0, 90.0, 0.0]` so local Z runs along +X, with full rounded `rx` AND `ry` >= 0.06m!), overlapping haunches, arched neck (`rot: [0.0, 35.0, 0.0]`), sculpted head (`sphere`/`loft` cranium + distinct horizontal muzzle + nose tip + mirrored glossy eyes + mirrored pointed ears with inner-ear cones), 4 articulated legs anchored cleanly INTO the torso/haunches (upper thigh + lower shin + paws resting at `Z = 0.0` via `mirror_y: true` on front & back pairs), and a curved multi-segment tail overlapping the rear pelvis, plus secondary details (collar/bell or mane/whisker pads/claws).\n"
             "- Typical scale: cat ~0.35-0.45m tall & ~0.55m long; dog/wolf ~0.65m tall; horse ~1.5m tall. Keep all parts seamlessly overlapped/joined with zero gaps."
         )
     if archetype == "biped":
@@ -1092,14 +1128,14 @@ def verify_scaffold_dir(
             try:
                 cdata = json.loads(critic.stdout)
                 details["critic"] = cdata
-                # Reject catastrophic geometric failures (NaN, empty mesh, massive floating gap)
-                criticals = [
+                # Reject critical OR major geometric failures (NaN, empty mesh, floating/disconnected parts, ground gap)
+                blocking = [
                     f for f in (cdata.get("findings") or [])
-                    if isinstance(f, dict) and str(f.get("severity") or "").lower() == "critical"
+                    if isinstance(f, dict) and str(f.get("severity") or "").lower() in ("critical", "major")
                 ]
-                if criticals:
-                    msg = "; ".join(str(f.get("issue") or f.get("code")) for f in criticals[:3])
-                    return False, f"agentrig-kit critic found critical geometry error(s): {msg}", details
+                if blocking:
+                    msg = "; ".join(str(f.get("issue") or f.get("code")) for f in blocking[:4])
+                    return False, f"agentrig-kit critic found geometry error(s): {msg}", details
             except Exception:  # noqa: BLE001
                 pass
 
@@ -1214,7 +1250,7 @@ def scaffold_new_recipe(
             previous_yaml=last_yaml,
             repair_error=last_error,
         )
-        print(f"[scaffold:{slug}] attempt {attempt + 1}/{total_tries} via {getattr(model, 'id', 'model')} (archetype={archetype})")
+        print(f"[scaffold:{slug}] attempt {attempt + 1}/{total_tries} via {(getattr(model, 'model', None) or getattr(model, 'id', 'model'))} (archetype={archetype})")
         try:
             reply = model.complete(
                 [
@@ -1225,7 +1261,7 @@ def scaffold_new_recipe(
             )
         except Exception as e:  # noqa: BLE001
             last_error = f"model unreachable: {e}"
-            attempts.append({"attempt": attempt + 1, "model": getattr(model, "id", "?"), "error": last_error})
+            attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
             print(f"[scaffold:{slug}] {last_error}")
             continue
 
@@ -1233,7 +1269,7 @@ def scaffold_new_recipe(
         if bp is None:
             last_error = status
             last_yaml = rewrite.parse_blueprint(reply)
-            attempts.append({"attempt": attempt + 1, "model": getattr(model, "id", "?"), "error": last_error})
+            attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
             print(f"[scaffold:{slug}] parse/normalize rejected: {last_error}")
             continue
 
@@ -1262,12 +1298,12 @@ def scaffold_new_recipe(
                 "out_dir": str(out_dir),
                 "parts": len(bp["parts"]),
                 "materials": len(bp["materials"]),
-                "attempts": attempts + [{"attempt": attempt + 1, "model": getattr(model, "id", "?"), "status": "ok"}],
+                "attempts": attempts + [{"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "status": "ok"}],
                 "details": details,
             }
 
         last_error = vmsg
-        attempts.append({"attempt": attempt + 1, "model": getattr(model, "id", "?"), "error": last_error})
+        attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
         print(f"[scaffold:{slug}] verify failed: {last_error}")
 
     raise RuntimeError(f"failed to scaffold '{name}' after {total_tries} attempt(s): {last_error}")

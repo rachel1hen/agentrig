@@ -39,16 +39,16 @@ judge:
       Dynamic NIM vision fallback discovered from /v1/models and canary-probed
       when the primary NIM vision model is unprovisioned or degraded.
 
-  - id: llamacpp_qwen3vl
+  - id: llamacpp_gemma
     kind: openai
     base_url: http://127.0.0.1:8080/v1
-    model: qwen3-vl
+    model: gemma-local
     setup: llamacpp
     extra_body: {}
     note: >-
       Runs on the CI runner itself: CPU, no API key, no network dependency.
       The improve-loop job builds llama.cpp's latest release and fetches
-      Qwen2-VL-2B-Instruct (Q4_K_M) plus the Qwen2 mmproj from Hugging Face
+      Gemma 3/4 GGUF (default ggml-org/gemma-3-4b-it-GGUF, Q4_K_M) plus its mmproj from Hugging Face
       through verify/improve/setup_llamacpp.sh, which resolves both by API
       rather than by hard-coded URL. `verify/improve/start_llamacpp.sh`
       starts llama-server on 127.0.0.1:8080. A llama-server already running on
@@ -77,11 +77,14 @@ judge:
 # generative (calibration probes, embedders, rerankers, safety classifiers).
 text:
   prefer:
-    - minimaxai/minimax-m3.1-flash
-    - nvidia/nemotron-3-ultra-550b-a55b
+    - stepfun-ai/step-5-preview
+    - stepfun-ai/step-3.5-flash
+    - stepfun-ai/step-3-reasoning
     - z-ai/glm-5.3-flash
     - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-  patterns: [minimax, glm, nemotron, qwen, llama, mistral]
+    - minimaxai/minimax-m3.1-flash
+    - nvidia/nemotron-3-ultra-550b-a55b
+  patterns: [step, glm, nemotron, minimax, qwen, llama, mistral]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -94,11 +97,14 @@ text:
 # advisory — the report's ordering always comes from the numeric score.
 decider:
   prefer:
+    - stepfun-ai/step-5-preview
+    - stepfun-ai/step-3.5-flash
+    - stepfun-ai/step-3-reasoning
     - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+    - z-ai/glm-5.3-flash
     - minimaxai/minimax-m3.1-flash
     - nvidia/nemotron-3-ultra-550b-a55b
-    - z-ai/glm-5.3-flash
-  patterns: [nemotron, minimax, glm, qwen, llama, mistral]
+  patterns: [step, nemotron, glm, minimax, qwen, llama, mistral]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,

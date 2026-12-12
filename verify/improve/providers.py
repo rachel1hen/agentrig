@@ -350,7 +350,7 @@ class TextModel:
     model: str
 
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
-                 max_tokens: int = 4096, timeout: int = 90,
+                 max_tokens: int = 4096, timeout: int = 180,
                  retries: int = 2) -> str:
         """One chat completion through curl, body to a file.
 

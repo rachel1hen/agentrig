@@ -9,7 +9,7 @@
 set -euo pipefail
 
 PREFIX="${1:-.llamacpp}"
-VLM_REPO="${AGENTRIG_VLM_REPO:-Qwen/Qwen3-VL-4B-Instruct-GGUF}"
+VLM_REPO="${AGENTRIG_VLM_REPO:-ggml-org/gemma-3-4b-it-GGUF}"
 JOBS="${JOBS:-$(nproc)}"
 PREBAKED="${AGENTRIG_LLAMA_SERVER:-/opt/llamacpp/llama-server}"
 

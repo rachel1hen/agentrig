@@ -102,6 +102,44 @@ pack = pack_clips([idle]) | lint(swept_collision=false)
 
 ---
 
+### C. Golden `blueprint.yml` Sculpting Laws (1B–1T Safe, Rust `agentrig-kit`)
+
+When authoring any new 3D asset via `mesh_blueprint: blueprint.yml`:
+1. **`loft` local-Z orientation law:** `loft` sweeps its `stations` along **local `Z`**. For vertical legs, necks, or towers keep `rot: [0, 0, 0]`; for **horizontal torsos, bodies, snouts, or tails running along `+X`**, you MUST set **`rot: [0.0, 90.0, 0.0]`** and set **BOTH `rx > 0` and `ry > 0`** on every station (never omit `ry` or leave it near zero!).
+2. **Overlap & grounding law:** Every child part (neck, head, haunches, limbs, ears, tail, roofs, towers) MUST physically overlap its parent volume by at least `0.02 m` (zero floating gaps), and the lowest feet/paws/foundation MUST rest at **`Z = 0.0`**.
+3. **Organic smoothing vs hard creases:** Set `subdiv_levels: 1` and `smooth_passes: 2..4` (omit `crease_deg`) on organic creatures/limbs; set `crease_deg: 45` on armor/architecture/vehicles.
+
+```yaml
+version: 1
+asset: { name: tabby_cat, category: quadruped, ground_z: 0.0 }
+materials:
+  coat:  { preset: fur_coat, tint: [0.82, 0.48, 0.22], roughness: 0.85 }
+  belly: { preset: fur_coat, tint: [0.94, 0.88, 0.78], roughness: 0.88 }
+  eyes:  { preset: ceramic_gloss, tint: [0.18, 0.80, 0.34], roughness: 0.08 }
+  brass: { preset: gilded_gold, metallic: 0.92, roughness: 0.22 }
+parts:
+  - name: torso
+    material: coat
+    primitive: loft
+    at: [0.0, 0.0, 0.22]
+    rot: [0.0, 90.0, 0.0]     # local +Z -> world +X (horizontal spine!)
+    subdiv_levels: 1
+    smooth_passes: 3
+    stations:
+      - { z: -0.18, rx: 0.075, ry: 0.068 }
+      - { z:  0.00, rx: 0.095, ry: 0.082 }
+      - { z:  0.17, rx: 0.082, ry: 0.074 }
+  - name: leg_front
+    material: coat
+    primitive: capsule
+    at: [0.12, 0.055, 0.11]   # overlaps torso top, paw reaches Z = 0.0
+    mirror_y: true
+    r: 0.026
+    len: 0.168
+```
+
+---
+
 ## Authoring Paid-Asset Quality 3D Models (Any AI Model)
 
 Read `recipes/registry.yml` and [MESHKIT.md](MESHKIT.md) before writing geometry:

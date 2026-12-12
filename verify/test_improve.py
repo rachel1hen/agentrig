@@ -1827,13 +1827,19 @@ def test_hillclimb_scoring_healthy_rotation_and_matrix_discovery(tmp: Path) -> N
         text=True,
     )
     listed = json.loads(out)
-    assert listed == [_latest_recipe("biped"), _latest_recipe("quadruped")], f"expected only latest version per kind, got {listed}"
+    expected_kinds = sorted(
+        d.name for d in (ROOT / "recipes").iterdir()
+        if d.is_dir() and d.name != "castle" and any(v.is_dir() and (v / "manifest.yml").is_file() for v in d.iterdir())
+    )
+    expected_latest = [_latest_recipe(k) for k in expected_kinds]
+    assert _latest_recipe("biped") in listed and _latest_recipe("quadruped") in listed, listed
+    assert listed == expected_latest, f"expected only latest version per kind {expected_latest}, got {listed}"
     gate_out = subprocess.check_output(
         [sys.executable, str(ROOT / "verify" / "improve" / "run_improve.py"), "--list-recipes", "--gate", "--recipe", "auto"],
         text=True,
     )
     gate_listed = json.loads(gate_out)
-    assert gate_listed == [_latest_recipe("biped"), _latest_recipe("quadruped")], f"expected latest-per-kind gate recipes, got {gate_listed}"
+    assert gate_listed == expected_latest, f"expected latest-per-kind gate recipes {expected_latest}, got {gate_listed}"
     all_out = subprocess.check_output(
         [sys.executable, str(ROOT / "verify" / "improve" / "run_improve.py"), "--list-recipes", "--gate", "--all-versions", "--recipe", "auto"],
         text=True,
@@ -2943,6 +2949,120 @@ parts:
     print("OK  flow A auto-scaffold, Rust sculpt/critic, showcase, and SKILL.md evolution")
 
 
+
+
+def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) -> None:
+    """Verify Step 5 reasoning, Nemotron VL vision, Gemma local fallback, loft ry preservation, auto-grounding, and unreachable fallback rotation."""
+    import yaml
+    import blueprint_scaffold as bsc
+    import providers as prov_mod
+    import rewrite as rw_mod
+    import run_improve as ri_mod
+
+    # 1. providers.yml + workflow routing: Step 5 first for text/decider, Nemotron VL first for judge, Gemma local fallback
+    cfg = yaml.safe_load((ROOT / "verify" / "improve" / "providers.yml").read_text(encoding="utf-8"))
+    assert cfg["judge"][0]["model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b", cfg["judge"][0]
+    assert any(j["id"] == "llamacpp_gemma" and j["model"] == "gemma-local" for j in cfg["judge"]), cfg["judge"]
+    assert cfg["text"]["prefer"][0] == "stepfun-ai/step-5-preview", cfg["text"]["prefer"]
+    assert cfg["text"]["patterns"][0] == "step", cfg["text"]["patterns"]
+    assert cfg["decider"]["prefer"][0] == "stepfun-ai/step-5-preview", cfg["decider"]["prefer"]
+    assert cfg["decider"]["patterns"][0] == "step", cfg["decider"]["patterns"]
+
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
+    wf_inputs = wf[True]["workflow_dispatch"]["inputs"]
+    assert wf_inputs["local_vlm_repo"]["default"] == "ggml-org/gemma-3-4b-it-GGUF"
+    assert "unsloth/gemma-4-E2B-it-GGUF" in wf_inputs["local_vlm_repo"]["options"]
+    assert "unsloth/gemma-4-E4B-it-GGUF" in wf_inputs["local_vlm_repo"]["options"]
+
+    # 2. normalize_blueprint_dict preserves loft rx when ry is missing/zero (never collapses to 0.004)
+    #    AND shifts underground assets onto ground_z=0.0 with rotation-aware horizontal loft bounds
+    raw_bp = {
+        "asset": {"name": "cat_test", "archetype": "quadruped", "ground_z": 0.0},
+        "materials": {"fur": {"preset": "fur_coat", "color": [0.75, 0.45, 0.22]}},
+        "parts": [
+            {
+                "name": "torso",
+                "type": "loft",
+                "material": "fur",
+                "pos": [0.0, 0.0, 0.10],
+                "rot": [0.0, 90.0, 0.0],
+                "stations": [
+                    {"z": -0.20, "rx": 0.09, "ry": 0.0},
+                    {"z": 0.00, "rx": 0.11},
+                    {"z": 0.20, "rx": 0.08, "ry": -0.05},
+                ],
+            },
+            {
+                "name": "paw_fl",
+                "type": "capsule",
+                "material": "fur",
+                "pos": [0.14, 0.05, -0.05],
+                "radius": 0.025,
+                "height": 0.16,
+            },
+        ],
+    }
+    norm = bsc.normalize_blueprint_dict(raw_bp, name="cat_test", archetype="quadruped")
+    stations = norm["parts"][0]["stations"]
+    assert all(st["ry"] >= 0.05 for st in stations), f"loft ry collapsed: {stations}"
+    assert abs(stations[0]["ry"] - 0.09) < 1e-6, stations
+    assert abs(stations[1]["ry"] - 0.11) < 1e-6, stations
+    assert abs(stations[2]["ry"] - 0.05) < 1e-6, stations
+
+    lo, hi = bsc.estimate_blueprint_bounds(norm)
+    assert abs(lo[2] - 0.0) < 1e-3, f"expected auto-grounded z_min=0.0, got {(lo, hi)}"
+    # Horizontal rot=[0,90,0] torso spans X=[-0.20, +0.20] -> width_x >= 0.35m (not vertical Z)
+    assert (hi[0] - lo[0]) >= 0.35, f"rotation-aware bounds wrong: {(lo, hi)}"
+
+    # 3. _llm_variants focuses on blueprint.yml for Blueprint recipes and rotates past unreachable primary model
+    rdir = tmp / "bp_fallback_recipe"
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "pack.bd").write_text("rig \"bp\" {\n  bone \"root\" at [0,0,0] -> [0,0,0.2]\n}\n", encoding="utf-8")
+    (rdir / "blueprint.yml").write_text(yaml.safe_dump(norm, sort_keys=False), encoding="utf-8")
+    manifest = {
+        "id": "cat_test/v1",
+        "kind": "cat_test",
+        "script": "pack.bd",
+        "mesh_blueprint": "blueprint.yml",
+        "material_class": "fur",
+    }
+    (rdir / "manifest.yml").write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    p_step = prov_mod.Provider(id="nim", kind="openai", base_url="https://example.invalid/v1", model="stepfun-ai/step-5-preview")
+    p_gemma = prov_mod.Provider(id="llamacpp_gemma", kind="openai", base_url="http://127.0.0.1:8080/v1", model="gemma-local")
+    m_step = prov_mod.TextModel(provider=p_step, model="stepfun-ai/step-5-preview")
+    m_gemma = prov_mod.TextModel(provider=p_gemma, model="gemma-local")
+
+    called_models: list[str] = []
+    orig_text_models = prov_mod.text_models
+    orig_propose_bp = rw_mod.propose_blueprint
+    orig_propose_bd = rw_mod.propose
+    try:
+        prov_mod.text_models = lambda *a, **kw: [m_step, m_gemma]
+        def fake_propose_bp(mesh_text, base_text, mfest, fails, model, **kw):
+            called_models.append(model.model)
+            if model.model == "stepfun-ai/step-5-preview":
+                return None, "model unreachable (stepfun-ai/step-5-preview): curl exited 28"
+            return mesh_text + "# improved by gemma-local\n", "gemma-local ok"
+        rw_mod.propose_blueprint = fake_propose_bp
+        rw_mod.propose = lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should edit blueprint.yml, not .bd"))
+
+        variants = ri_mod._llm_variants(
+            rdir, tmp / "bp_fallback_work", manifest,
+            failures=[{"question": "Does it look like a cat?", "answer": "no", "why": "flat"}],
+            max_new=2, skip=set(), notes=[], round_no=1, verbose=False, workers=1,
+        )
+        assert len(variants) >= 1, f"expected fallback variant from gemma-local, got {variants}"
+        assert "stepfun-ai/step-5-preview" in called_models and "gemma-local" in called_models, called_models
+        assert all((v.recipe_dir / "blueprint.yml").is_file() and "improved by gemma-local" in (v.recipe_dir / "blueprint.yml").read_text(encoding="utf-8") for v in variants), variants
+    finally:
+        prov_mod.text_models = orig_text_models
+        rw_mod.propose_blueprint = orig_propose_bp
+        rw_mod.propose = orig_propose_bd
+
+    print("OK  Gemma local + Nemotron VL + Step 5 routing, loft ry preservation, auto-grounding, and fallback rotation")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -3024,6 +3144,8 @@ def main() -> int:
              test_castle_bd_syntax_sanitizer_and_repair_rotation, (tmp,)),
             ("Flow A auto-scaffold, Rust sculpt/critic, showcase, and SKILL.md evolution",
              test_flow_a_auto_scaffold_and_skill_evolution, (tmp,)),
+            ("Gemma local + Nemotron VL + Step 5 routing, loft ry preservation, and fallback rotation",
+             test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding, (tmp,)),
         ]:
             try:
                 fn(*args)
