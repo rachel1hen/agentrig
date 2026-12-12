@@ -122,10 +122,15 @@ Read `recipes/registry.yml` and [MESHKIT.md](MESHKIT.md) before writing geometry
      faceting or UV-seam shading creases appear in studio close-ups.
 2. **Always attach baked PBR textures (`bake_material`) — no flat plastic blocks:**
    - Pair contrasting materials (e.g., brushed/forged metal + matte leather/rubber/cloth +
-     accent trim/emissive-style highlight) using procedural presets (`forged_steel`,
-     `blackened_steel`, `gilded_gold`, `chainmail`, `stitched_leather`, `woven_cloth`,
-     `cream_tabard`, `polished_wood`, `carved_stone`, `skin_warm`) so every part carries
-     albedo, metallic/roughness, and Sobel normal maps.
+     accent trim/emissive-style highlight) using Rust `agentrig-kit`'s 20 built-in PBR presets (`forged_steel`, `brushed_titanium`,
+      `blackened_steel`, `gilded_gold`, `chainmail`, `stitched_leather`, `matte_rubber`,
+      `woven_cloth`, `cream_tabard`, `polished_wood`, `carved_stone`, `ceramic_gloss`,
+      `skin_warm`, `emissive_accent`, `fur_coat`, `scales_chitin`, `foliage_leaf`,
+      `bone_horn`, `brick_masonry`, `roof_slate`) so every part carries baked albedo,
+      metallic/roughness, and Sobel normal maps. For any brand-new asset, prefer declarative
+      `blueprint.yml` (`mesh_blueprint: blueprint.yml`, sculpted by Rust `agentrig-kit sculpt`)
+      over hand-writing raw BoneDry `.bd` geometry so any 1B–1T LLM produces clean, beveled,
+      UV-mapped PBR meshes on pass #1.
 3. **Anchor every rigged part to canonical joint coordinates:**
    - Ground contact rests cleanly at **`Z = 0`**; subject faces **`+X`** with **`+Y` left / `-Y` right**.
    - Keep `ROOT` auto-discovery in `mesh.py` so variant copies resolve `verify/meshkit`:
