@@ -2684,6 +2684,49 @@ def test_per_component_99_lock_plus1_and_n_component_merge(tmp: Path) -> None:
     print("OK per-component >=99 lock, +1 incremental gains (95->96), n-component merge, and recipe selector")
 
 
+
+def test_castle_bd_syntax_sanitizer_and_repair_rotation(tmp: Path) -> None:
+    """Verify .bd syntax sanitization for trailing dots / numbered prose and castle repair retry with previous_script."""
+    raw = """```bd
+1. Build the stone floor
+keep = assembly()
+  | part_box("floor", size=(26., .5, 12.), at=(0., -.5, 0.))
+...
+  | pack_clips(["idle"]) | lint(swept_collision=False);
+```
+"""
+    cleaned = rewrite_mod.parse_script(raw)
+    assert "// 1. Build the stone floor" in cleaned, cleaned
+    assert "// ..." in cleaned, cleaned
+    assert "size=(26.0, 0.5, 12.0)" in cleaned, cleaned
+    assert "at=(0.0, -0.5, 0.0)" in cleaned, cleaned
+    assert "swept_collision=false)" in cleaned and ";" not in cleaned, cleaned
+    assert "`" not in cleaned, cleaned
+
+    # Verify castle.author includes previous_script in the repair prompt
+    captured: list[str] = []
+
+    class FakeModel:
+        def __init__(self, name: str, reply: str) -> None:
+            self.model = name
+            self._reply = reply
+
+        def complete(self, messages):
+            captured.append(messages[-1]["content"])
+            return self._reply
+
+    fm = FakeModel("fake/repair-model", CANNED_CASTLE)
+    repaired, why = castle.author(
+        fm,
+        repair_error="eval failed rc=1: error: unexpected character '.' in DSL",
+        previous_script='keep = assembly()\n  | part_box("floor", size=(26., 1., 1.))',
+    )
+    assert repaired is not None and why == "ok", (repaired, why)
+    assert captured and "size=(26., 1., 1.)" in captured[0], captured
+    assert "unexpected character '.' in DSL" in captured[0], captured
+    print("OK castle .bd syntax sanitizer & repair prompt with previous_script")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -2761,6 +2804,8 @@ def main() -> int:
              test_run_skill_cycle_root_fix_and_rolling_version_buffer, (tmp,)),
             ("Per-component >=99 lock, +1 gains (95->96), and n-component merge",
              test_per_component_99_lock_plus1_and_n_component_merge, (tmp,)),
+            ("Castle .bd syntax sanitizer and repair prompt rotation",
+             test_castle_bd_syntax_sanitizer_and_repair_rotation, (tmp,)),
         ]:
             try:
                 fn(*args)

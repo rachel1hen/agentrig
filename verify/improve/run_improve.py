@@ -1603,13 +1603,27 @@ def run_castle(workdir: Path, *, providers_path: Path | None = None,
     rc, verdict, _ = run_gate(attempt_dir, out, out / "verdict.json")
 
     if rc not in (0, 3):
-        err = "; ".join(map(str, verdict.get("problems") or [f"gate exit {rc}"]))
-        repaired, _ = castle.author(author_model, lessons=lessons, repair_error=err,
-                                    target=target, custom_brief=custom_brief)
-        if repaired is not None:
+        current_script = script
+        repair_models = [author_model] + [m for m in models if m is not author_model][:2]
+        for attempt_idx, rmodel in enumerate(repair_models, 1):
+            err = "; ".join(map(str, verdict.get("problems") or [f"gate exit {rc}"]))
+            print(f"[{kind}] gate rejected attempt {attempt_idx - 1} ({err[:140]}); "
+                  f"repairing via {rmodel.model}...", flush=True)
+            repaired, why_r = castle.author(
+                rmodel, lessons=lessons, repair_error=err,
+                previous_script=current_script,
+                target=target, custom_brief=custom_brief,
+            )
+            if repaired is None:
+                print(f"[{kind}] repair {attempt_idx} declined by {rmodel.model}: {why_r}", flush=True)
+                continue
+            current_script = repaired
             castle.make_recipe(attempt_dir, repaired, f"{kind}/v1",
                                target=target, custom_brief=custom_brief)
             rc, verdict, _ = run_gate(attempt_dir, out, out / "verdict.json")
+            if rc in (0, 3):
+                print(f"[{kind}] repair {attempt_idx} via {rmodel.model} passed the gate!", flush=True)
+                break
 
     result: dict = {"status": "judged", "target": kind, "script": True, "gate": verdict,
                     "score": 0, "parts": [], "judge": {}, "godot": {}}

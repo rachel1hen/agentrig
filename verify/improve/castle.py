@@ -313,19 +313,34 @@ def resolve_benchmark(target: str = "castle", custom_brief: str = "") -> dict:
 
 
 def author(model, *, lessons: str = "", repair_error: str | None = None,
+           previous_script: str | None = None,
            target: str = "castle", custom_brief: str = "") -> tuple[str | None, str]:
     spec = resolve_benchmark(target, custom_brief)
     system = (
         "You author generic BoneDry `.bd` game & animation asset scripts for AgentRig. "
         "Reply with ONLY the complete `.bd` script — no prose, no markdown fences, no explanation. "
-        "Syntax laws: pipe `|` only, leading zero on all floats (`0.5`), lowercase `true`/`false`, "
-        "`//` comments only, and end with `pack_clips([...]) | lint(swept_collision=false)`."
+        "Syntax laws: pipe `|` only (NEVER dot-method calls like `a.b()`), floats must have digits "
+        "on both sides (`0.5`, `2.0` — NEVER `.5` or `2.`), lowercase `true`/`false`, "
+        "`//` comments only (no `#` or numbered prose), and end with `pack_clips([...]) | lint(swept_collision=false)`."
     )
     prompt = [spec["brief"], "", "The skill pack — universal rules, engine constraints, "
               "and worked examples from this repo:", "", skill_pack(lessons), ""]
     if repair_error:
-        prompt += ["Your previous script was rejected by the engine with this error. "
-                   "Fix exactly that and re-emit the whole script:", repair_error, ""]
+        prompt += [
+            "Your previous script was rejected by the engine with this EXACT error:",
+            repair_error,
+            "",
+        ]
+        if previous_script:
+            prompt += [
+                "Rejected script (fix the exact syntax/engine error above and re-emit the complete valid `.bd` script):",
+                "```bd",
+                previous_script.strip(),
+                "```",
+                "",
+            ]
+        else:
+            prompt += ["Fix exactly that and re-emit the whole script.", ""]
     prompt.append(f"Write the {spec['kind']} script now.")
     try:
         reply = model.complete([{"role": "system", "content": system},
