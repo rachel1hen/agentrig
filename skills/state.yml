@@ -3,7 +3,7 @@ axes_proven:
 - cape_width=0.58
 - cape_width=0.9
 castle:
-  attempts: 3
+  attempts: 4
   best_score: 0
   history:
   - lessons: []
@@ -25,6 +25,14 @@ castle:
     - godot measurement produced nothing — check the glb exports
     parts: []
     run: 7
+    score: 0
+    target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unexpected character ''`''
+      in DSL'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 8
     score: 0
     target: castle
 lessons:
@@ -208,5 +216,5 @@ skeleton_archetypes:
     verified_recipes:
     - quadruped/v2
     - quadruped/v3
-stage: packs
+stage: castle
 version: 2
