@@ -33,7 +33,9 @@ ALIAS="${AGENTRIG_VLM_ALIAS:-gemma-local}"
 # Explicit CPU-only execution (no GPU offloading, full CPU thread utilization, ample CPU timeout).
 ARGS=(-m "$MODEL" --alias "$ALIAS" --host 127.0.0.1 --port "$PORT" -ngl 0 -c 8192
       --threads "$THREADS" --parallel 1 -b 512 -ub 256)
-[ -n "$MMPROJ" ] && [ -f "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")
+if [ "${AGENTRIG_TEXT_ONLY:-0}" != "1" ] && [ -n "$MMPROJ" ] && [ -f "$MMPROJ" ]; then
+  ARGS+=(--mmproj "$MMPROJ")
+fi
 HELP_TXT="$("$BIN" --help 2>&1 || true)"
 if printf '%s' "$HELP_TXT" | grep -q -- '--device'; then
   ARGS+=(--device none)

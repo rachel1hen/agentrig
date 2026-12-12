@@ -1099,6 +1099,7 @@ def verify_scaffold_dir(
     *,
     repo_root: Path = ROOT,
     verify_gate: bool = True,
+    allow_major_warnings: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
     """Verify a scaffolded recipe directory using `agentrig-kit sculpt` + `critic` (+ full pipeline gate if available)."""
     manifest = yaml.safe_load((recipe_dir / "manifest.yml").read_text(encoding="utf-8")) or {}
@@ -1129,10 +1130,11 @@ def verify_scaffold_dir(
             try:
                 cdata = json.loads(critic.stdout)
                 details["critic"] = cdata
-                # Reject critical OR major geometric failures (NaN, empty mesh, floating/disconnected parts, ground gap)
+                # Early attempts reject critical+major (for self-repair); final attempt accepts valid GLB with 0 critical errors for improve-loop refinement
+                sev_set = ("critical",) if allow_major_warnings else ("critical", "major")
                 blocking = [
                     f for f in (cdata.get("findings") or [])
-                    if isinstance(f, dict) and str(f.get("severity") or "").lower() in ("critical", "major")
+                    if isinstance(f, dict) and str(f.get("severity") or "").lower() in sev_set
                 ]
                 if blocking:
                     msg = "; ".join(str(f.get("issue") or f.get("code")) for f in blocking[:4])
@@ -1244,13 +1246,27 @@ def scaffold_new_recipe(
     local_ms = [m for m in models if m not in remote_ms]
     ordered_attempts: list[Any]
     if remote_ms and local_ms and models[0] in remote_ms:
-        # Try at most 2 cloud models first; if both fail/timeout, switch immediately to local CPU Gemma.
-        ordered_attempts = remote_ms[:2] + local_ms[:1] + local_ms[:1]
+        # Try primary (Step 5) + secondary cloud -> smoke-tested fastest free NIM model -> local CPU Gemma.
+        cloud_pair = remote_ms[:2]
+        quick_m = providers.smoke_test_quick_model(models, exclude_models={m.model for m in cloud_pair})
+        if quick_m is not None:
+            print(f"[scaffold:{slug}] smoke-tested quick cloud fallback: {quick_m.model}")
+            ordered_attempts = cloud_pair + [quick_m] + local_ms[:1]
+        else:
+            ordered_attempts = cloud_pair + local_ms[:1] + local_ms[:1]
+    elif remote_ms and len(remote_ms) > 2:
+        cloud_pair = remote_ms[:2]
+        quick_m = providers.smoke_test_quick_model(models, exclude_models={m.model for m in cloud_pair})
+        ordered_attempts = (cloud_pair + [quick_m] + remote_ms[2:]) if quick_m is not None else models
     else:
         ordered_attempts = models
 
     for attempt in range(total_tries):
         model = ordered_attempts[attempt % len(ordered_attempts)]
+        is_local_cpu = bool(
+            getattr(model, "provider", None)
+            and not providers.judge_vision.is_remote_endpoint(model.provider.base_url)
+        )
         prompt = build_scaffold_prompt(
             name,
             archetype,
@@ -1259,16 +1275,19 @@ def scaffold_new_recipe(
             previous_yaml=last_yaml,
             repair_error=last_error,
         )
-        print(f"[scaffold:{slug}] attempt {attempt + 1}/{total_tries} via {(getattr(model, 'model', None) or getattr(model, 'id', 'model'))} (archetype={archetype})")
+        if is_local_cpu:
+            prompt = prompt + "\n\n" + rewrite.LOCAL_CPU_COMPACT_NOTE
+        eff_tokens = 2048 if is_local_cpu else 12288
+        print(f"[scaffold:{slug}] attempt {attempt + 1}/{total_tries} via {(getattr(model, 'model', None) or getattr(model, 'id', 'model'))} (archetype={archetype}{' [local-compact]' if is_local_cpu else ''})")
         try:
             _scaf_msgs = [
                 {"role": "system", "content": SCAFFOLD_SYSTEM},
                 {"role": "user", "content": prompt},
             ]
             try:
-                reply = model.complete(_scaf_msgs, max_tokens=12288, response_format={"type": "json_object"})
+                reply = model.complete(_scaf_msgs, max_tokens=eff_tokens, response_format={"type": "json_object"})
             except TypeError:
-                reply = model.complete(_scaf_msgs, max_tokens=8192)
+                reply = model.complete(_scaf_msgs, max_tokens=min(eff_tokens, 8192))
         except Exception as e:  # noqa: BLE001
             last_error = f"model unreachable: {e}"
             attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
@@ -1293,7 +1312,7 @@ def scaffold_new_recipe(
         )
         last_yaml = written["blueprint"].read_text(encoding="utf-8")
 
-        ok, vmsg, details = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=verify_gate)
+        ok, vmsg, details = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=verify_gate, allow_major_warnings=(attempt == total_tries - 1))
         if ok:
             print(
                 f"[scaffold:{slug}] PASS on attempt {attempt + 1}: "

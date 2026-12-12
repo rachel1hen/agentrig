@@ -351,7 +351,8 @@ class TextModel:
 
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
                  max_tokens: int = 4096, timeout: int = 120,
-                 retries: int = 2, response_format: dict | None = None) -> str:
+                 retries: int = 2, response_format: dict | None = None,
+                 stream: bool = True) -> str:
         """One chat completion through curl, body to a file.
 
         Every transport failure becomes a ProviderError, including the ones this
@@ -381,8 +382,11 @@ class TextModel:
                        temperature=temperature, max_tokens=eff_max_tokens)
         if response_format:
             payload["response_format"] = response_format
+        if stream:
+            payload["stream"] = True
         if local_ep:
             payload.setdefault("cache_prompt", True)
+        resp: dict | None = None
         for attempt in range(retries + 1):
             try:
                 resp = self._post(payload, eff_timeout)
@@ -407,10 +411,18 @@ class TextModel:
                     with _HEALTH_LOCK:
                         _CLOUD_TIMEOUTS += 1
                 if (
-                    "response_format" in payload
+                    attempt < retries
+                    and "response_format" in payload
                     and any(k in low_e for k in ("response_format", "json_object", "extra_forbidden", "unknown field", "not supported", "unsupported"))
                 ):
                     payload.pop("response_format", None)
+                    continue
+                if (
+                    attempt < retries
+                    and payload.get("stream")
+                    and any(k in low_e for k in ("stream", "sse", "event-stream"))
+                ):
+                    payload.pop("stream", None)
                     continue
                 bad_tokens = (
                     ("not found", "404", "invalid extraction", "not a chat model")
@@ -447,8 +459,18 @@ class TextModel:
 
     def _post(self, payload: dict, timeout: int) -> dict:
         try:
-            resp = judge_vision._curl_json(payload, self.provider.api_key(), timeout,
-                                           self.provider.endpoint)
+            if payload.get("stream"):
+                local_ep = not judge_vision.is_remote_endpoint(self.provider.base_url)
+                idle_to = 180 if local_ep else min(max(timeout, 60), 120)
+                max_to = max(timeout, 600) if local_ep else max(timeout, 300)
+                resp = judge_vision._curl_stream_chat(
+                    payload, self.provider.api_key(),
+                    idle_timeout=idle_to, max_time=max_to,
+                    endpoint=self.provider.endpoint,
+                )
+            else:
+                resp = judge_vision._curl_json(payload, self.provider.api_key(), timeout,
+                                               self.provider.endpoint)
         except judge_vision.JudgeError as e:
             raise ProviderError(f"{self.model} unreachable: {e}") from e
         except json.JSONDecodeError as e:
@@ -464,12 +486,17 @@ class TextModel:
                                 f"{str(resp.get('message') or resp.get('error'))[:200]}")
         return resp
 
-    def health(self) -> str:
-        """One tiny call, three answers: "ok", "bad" (not provisioned), "unknown"."""
+    def health(self, *, timeout: int | None = None) -> str:
+        """One tiny call, three answers: "ok", "bad" (not provisioned), "unknown". Records latency."""
         try:
             _is_local = not judge_vision.is_remote_endpoint(self.provider.base_url)
+            _to = int(timeout) if timeout is not None else (180 if _is_local else 45)
+            t0 = time.monotonic()
             self.complete([{"role": "user", "content": "reply with the word: ok"}],
-                          max_tokens=16, timeout=180 if _is_local else 60, retries=0)
+                          max_tokens=16, timeout=_to, retries=0, stream=False)
+            dt = time.monotonic() - t0
+            with _HEALTH_LOCK:
+                _HEALTH_LATENCY[(self.provider.base_url.rstrip("/"), self.model)] = round(dt, 3)
             return "ok"
         except ProviderError as e:
             message = str(e)
@@ -502,6 +529,18 @@ _HEALTH: dict[tuple[str, str], str] = {}
 _HEALTH_LOCK = threading.Lock()
 _CLOUD_TIMEOUTS: int = 0
 _CLOUD_TIMEOUT_THRESHOLD: int = 2
+_HEALTH_LATENCY: dict[tuple[str, str], float] = {}
+_QUICK_MODEL_CACHE: dict[str, tuple[str, float]] = {}
+
+# Verified live fast free NVIDIA NIM models used for quick-cloud smoke test right before local CPU fallback.
+QUICK_CLOUD_MODELS: tuple[str, ...] = (
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "nvidia/nemotron-3.5-bolt-e4b",
+    "google/gemma-3-12b-it",
+    "minimaxai/minimax-m3.1-flash",
+    "google/gemma-3-4b-it",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+)
 
 
 def _candidates(hub: Provider, cfg: dict) -> list[str]:
@@ -676,3 +715,50 @@ def _healthy_first(models: list[TextModel], *, max_probe: int = 8,
                 continue
         (good if state == "ok" else unknown if state == "unknown" else bad).append(m)
     return good + unknown + bad
+
+def smoke_test_quick_model(models: list[TextModel], *, timeout: int = 20,
+                           exclude_models: set[str] | None = None) -> TextModel | None:
+    """Smoke-test fast free cloud endpoints (e.g. Nemotron Lightning/Bolt, Gemma 3, MiniMax Flash)
+    and return the quickest verified responder to use as the last cloud try before local CPU Gemma."""
+    excl = set(exclude_models or ())
+    remotes = [
+        m for m in models
+        if getattr(m, "provider", None)
+        and judge_vision.is_remote_endpoint(m.provider.base_url)
+        and m.model not in excl
+    ]
+    if not remotes:
+        return None
+    # Prioritize verified fast free NIM slugs first, then any lightning/bolt/flash/gemma-3/mini model
+    quick_rank = {slug: idx for idx, slug in enumerate(QUICK_CLOUD_MODELS)}
+    cands: list[TextModel] = []
+    for m in remotes:
+        low = m.model.lower()
+        if m.model in quick_rank or any(k in low for k in ("lightning", "bolt", "flash", "gemma-3-", "mini", "laguna")):
+            cands.append(m)
+    if not cands:
+        cands = remotes[:4]
+    cands.sort(key=lambda m: quick_rank.get(m.model, 999))
+    cands = cands[:5]
+
+    best: tuple[float, TextModel] | None = None
+    for m in cands:
+        key = (m.provider.base_url.rstrip("/"), m.model)
+        with _HEALTH_LOCK:
+            st = _HEALTH.get(key)
+            lat = _HEALTH_LATENCY.get(key)
+        if st == "bad":
+            continue
+        if st != "ok" or lat is None:
+            st = m.health(timeout=timeout)
+            with _HEALTH_LOCK:
+                _HEALTH[key] = st
+                lat = _HEALTH_LATENCY.get(key, 99.0)
+        if st == "ok":
+            cand_lat = float(lat if lat is not None else 99.0)
+            if best is None or cand_lat < best[0]:
+                best = (cand_lat, m)
+            # Fast enough (<4s) — stop probing to keep overhead minimal
+            if cand_lat <= 4.0:
+                break
+    return best[1] if best is not None else None

@@ -1343,10 +1343,11 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
             # Already in local-only mode or cloud-timeout circuit breaker promoted local first
             slot_models = local_ms[:1] + remote_ms[:1]
         elif remote_ms and local_ms:
-            # Try at most 2 cloud models, then ALWAYS switch to local CPU model instead of stalling on more cloud timeouts
+            # Try up to 2 primary cloud models -> smoke-tested fastest free cloud model -> local CPU Gemma (short & detailed)
             r_start = i % len(remote_ms)
             r_pair = [remote_ms[(r_start + off) % len(remote_ms)] for off in range(min(len(remote_ms), 2))]
-            slot_models = r_pair + [local_ms[0]]
+            quick_m = prov.smoke_test_quick_model(models, exclude_models={m.model for m in r_pair})
+            slot_models = r_pair + ([quick_m] if quick_m is not None else []) + [local_ms[0]]
         else:
             slot_models = [models[(i + off) % len(models)] for off in range(min(len(models), 3))]
         last_mid = slot_models[0].model

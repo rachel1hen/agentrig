@@ -535,6 +535,15 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
     return "\n".join(parts)
 
 
+LOCAL_CPU_COMPACT_NOTE = (
+    "LOCAL CPU COMPACT MODE (keep output short, fast, AND visually detailed): "
+    "Output MINIFIED single-line JSON (no indentation or extra whitespace). "
+    "Use 10-14 high-impact sculpted parts with `mirror_y: true` on all left/right pairs "
+    "(giving 16-22 effective silhouette parts in half the tokens), 3-4 contrasting PBR materials, "
+    "and 3-4 stations per loft. Keep every part overlapped >=0.02m and grounded at Z=0.0."
+)
+
+
 def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failures: list[dict],
                       model: TextModel, *, defects: list[dict] | None = None,
                       notes: list[str] | None = None,
@@ -542,18 +551,28 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
                       skill_lessons: str = "",
                       part_directive: str = "") -> tuple[str | None, str]:
     """Propose one `agentrig-kit` YAML/JSON blueprint improvement; validates schema strictly."""
+    import judge_vision as _jv
+    is_local_cpu = bool(
+        getattr(model, "provider", None)
+        and not _jv.is_remote_endpoint(model.provider.base_url)
+    )
+    user_prompt = build_blueprint_prompt(
+        blueprint_text, pack_text, manifest, failures,
+        defects=defects, notes=notes, repair_error=repair_error,
+        skill_lessons=skill_lessons, part_directive=part_directive,
+    )
+    if is_local_cpu:
+        user_prompt = user_prompt + "\n\n" + LOCAL_CPU_COMPACT_NOTE
+    eff_tokens = 2048 if is_local_cpu else 12288
     msgs = [
         {"role": "system", "content": BLUEPRINT_SYSTEM},
-        {"role": "user", "content": build_blueprint_prompt(
-            blueprint_text, pack_text, manifest, failures,
-            defects=defects, notes=notes, repair_error=repair_error,
-            skill_lessons=skill_lessons, part_directive=part_directive)},
+        {"role": "user", "content": user_prompt},
     ]
     try:
         try:
-            reply = model.complete(msgs, max_tokens=12288, response_format={"type": "json_object"})
+            reply = model.complete(msgs, max_tokens=eff_tokens, response_format={"type": "json_object"})
         except TypeError:
-            reply = model.complete(msgs, max_tokens=8192)
+            reply = model.complete(msgs, max_tokens=min(eff_tokens, 8192))
     except ProviderError as e:
         return None, f"model unreachable: {e}"
     raw_bp = parse_blueprint(reply)

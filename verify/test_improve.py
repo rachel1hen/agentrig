@@ -3145,8 +3145,10 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     called_cloud_to_local: list[str] = []
     orig_tm3 = prov_mod.text_models
     orig_pb3 = rw_mod.propose_blueprint
+    orig_sm3 = prov_mod.smoke_test_quick_model
     try:
         prov_mod.text_models = lambda *a, **kw: cloud_ms + [m_gemma]
+        prov_mod.smoke_test_quick_model = lambda *a, **kw: None
         def fake_pb_timeout(mesh_text, base_text, mfest, fails, model, **kw):
             called_cloud_to_local.append(model.model)
             if model.model.startswith("cloud/"):
@@ -3163,6 +3165,7 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     finally:
         prov_mod.text_models = orig_tm3
         rw_mod.propose_blueprint = orig_pb3
+        prov_mod.smoke_test_quick_model = orig_sm3
 
     # 8. Circuit breaker promotes local fallback to index 0 after 2 cloud timeouts, and local CPU gets >=600s timeout
     local_timeouts: list[int] = []
@@ -3207,6 +3210,82 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     sl_txt2 = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
     for flag in ("-ngl 0", "--device none", "--no-mmproj-offload", "--threads-batch", "--timeout 600"):
         assert flag in sl_txt2, f"missing CPU-only flag {flag} in start_llamacpp.sh"
+
+    # 10. Real SSE streaming (`stream: true`) reassembles delta.content chunks cleanly without timing out
+    class SSEServer(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            p1 = '{"version":1,'
+            p2 = '"asset":{"name":"streamed"},"parts":[]}'
+            chunks = [
+                'data: ' + json.dumps({'choices': [{'delta': {'reasoning_content': 'thinking...'}}]}) + '\n\n',
+                'data: ' + json.dumps({'choices': [{'delta': {'content': p1}}]}) + '\n\n',
+                'data: ' + json.dumps({'choices': [{'delta': {'content': p2}}]}) + '\n\n',
+                'data: [DONE]\n\n',
+            ]
+            for ch in chunks:
+                self.wfile.write(ch.encode("utf-8"))
+                self.wfile.flush()
+    sse_srv, sse_port = _serve(SSEServer)
+    try:
+        p_sse = prov_mod.Provider(id="sse_test", kind="openai", base_url=f"http://127.0.0.1:{sse_port}/v1", model="stepfun-ai/step-5-preview")
+        m_sse = prov_mod.TextModel(provider=p_sse, model="stepfun-ai/step-5-preview")
+        out_sse = m_sse.complete([{"role": "user", "content": "emit"}], stream=True)
+        assert json.loads(out_sse)["asset"]["name"] == "streamed", out_sse
+    finally:
+        sse_srv.shutdown()
+        sse_srv.server_close()
+
+    # 11. Smoke-test quick free NVIDIA NIM model runs as last cloud try before local CPU Gemma
+    m_lightning = prov_mod.TextModel(provider=p_step, model="nvidia/nemotron-3.5-lightning-30b-a3b")
+    m_bolt = prov_mod.TextModel(provider=p_step, model="nvidia/nemotron-3.5-bolt-e4b")
+    orig_h_sm = prov_mod.TextModel.health
+    try:
+        prov_mod._HEALTH.clear()
+        prov_mod._HEALTH_LATENCY.clear()
+        def fake_health_speed(self, *, timeout=None):
+            prov_mod._HEALTH_LATENCY[(self.provider.base_url.rstrip("/"), self.model)] = (
+                1.2 if "lightning" in self.model else 5.5
+            )
+            return "ok"
+        prov_mod.TextModel.health = fake_health_speed
+        picked_q = prov_mod.smoke_test_quick_model([m_step, m_bolt, m_lightning, m_gemma], exclude_models={"stepfun-ai/step-5-preview"})
+        assert picked_q is not None and picked_q.model == "nvidia/nemotron-3.5-lightning-30b-a3b", picked_q
+    finally:
+        prov_mod.TextModel.health = orig_h_sm
+        prov_mod._HEALTH.clear()
+        prov_mod._HEALTH_LATENCY.clear()
+
+    # 12. Local CPU compact mode sends short & detailed directive + 2048 token cap for local Gemma, and AGENTRIG_TEXT_ONLY=1 skips mmproj
+    captured_local_req: dict = {}
+    orig_comp = prov_mod.TextModel.complete
+    try:
+        def fake_comp_capture(self, messages, **kw):
+            captured_local_req["messages"] = messages
+            captured_local_req["kw"] = kw
+            return json.dumps({
+                "version": 1,
+                "asset": {"name": "cat_compact", "ground_z": 0.0},
+                "materials": {"fur": {"preset": "fur_coat"}},
+                "parts": [{"name": "torso", "type": "sphere", "material": "fur", "pos": [0, 0, 0.2], "radius": 0.1}],
+            })
+        prov_mod.TextModel.complete = fake_comp_capture
+        bp_out, bp_why = rw_mod.propose_blueprint(
+            yaml.safe_dump(norm, sort_keys=False), "rig \"bp\" {}", manifest,
+            failures=[{"question": "Cat?", "answer": "no", "why": "fix"}],
+            model=m_gemma,
+        )
+        assert bp_out is not None and bp_why == "ok", (bp_out, bp_why)
+        assert captured_local_req["kw"].get("max_tokens") == 2048, captured_local_req["kw"]
+        assert "LOCAL CPU COMPACT MODE" in captured_local_req["messages"][1]["content"]
+    finally:
+        prov_mod.TextModel.complete = orig_comp
+    assert "AGENTRIG_TEXT_ONLY" in (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
 
     print("OK  Gemma local + Nemotron VL + Step 5 routing, loft ry preservation, auto-grounding, and fallback rotation")
 
