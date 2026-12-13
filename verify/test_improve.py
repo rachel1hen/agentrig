@@ -4656,7 +4656,7 @@ def test_audit_50_point_hardening(tmp: Path) -> None:
     comment_only = "# def main():\n# write_glb()\nx = 1\n"
     ok_cmt, _ = rewrite_mod.validate_mesh_python_ast(comment_only)
     assert not ok_cmt, "comment-only def main / write_glb should be rejected"
-    good_py = "import math\nfrom verify.meshkit import write_glb\ndef main():\n    write_glb(None, [])\n"
+    good_py = "from __future__ import annotations\nimport math\nfrom verify.meshkit import write_glb\ndef main():\n    write_glb(None, [])\n"
     ok_good, reason_good = rewrite_mod.validate_mesh_python_ast(good_py)
     assert ok_good, reason_good
 

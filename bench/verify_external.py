@@ -532,9 +532,26 @@ def main() -> int:
         # 2b. Shipped AgentRig recipes (recipes/*/*/manifest.yml)
         recipes_root = ROOT / "recipes"
         recipe_manifests = sorted(recipes_root.glob("*/*/manifest.yml")) if recipes_root.is_dir() else []
+        has_kit_bin = any(
+            p.exists() for p in (
+                ROOT / "kit" / "target" / "release" / "agentrig-kit",
+                ROOT / "kit" / "target" / "release" / "agentrig-kit.exe",
+                ROOT / "target" / "release" / "agentrig-kit",
+                ROOT / "target" / "release" / "agentrig-kit.exe",
+            )
+        ) or bool(shutil.which("agentrig-kit"))
         recipes_pass = 0
+        recipes_skipped_kit: list[str] = []
         for mpath in recipe_manifests:
             rkey = f"{mpath.parent.parent.name}_{mpath.parent.name}"
+            mtxt = mpath.read_text(encoding="utf-8", errors="replace")
+            needs_kit = (
+                "mesh_blueprint:" in mtxt
+                or any((mpath.parent / cand).is_file() for cand in ("blueprint.yml", "blueprint.yaml", "blueprint.json"))
+            )
+            if needs_kit and not has_kit_bin:
+                recipes_skipped_kit.append(rkey)
+                continue
             rout = tmpdir / f"recipe_{rkey}"
             rcmd = [
                 sys.executable,
@@ -563,7 +580,10 @@ def main() -> int:
             for t in sorted(rout.glob("*.godot.tscn")):
                 format_counts["godot_tscn"] += 1
                 failures.extend(verify_tscn(t))
-        report["recipes_verified"] = f"{recipes_pass}/{len(recipe_manifests)}"
+        verified_total = len(recipe_manifests) - len(recipes_skipped_kit)
+        report["recipes_verified"] = f"{recipes_pass}/{verified_total}"
+        if recipes_skipped_kit:
+            report["recipes_skipped_no_agentrig_kit"] = recipes_skipped_kit
         report["formats_verified"] = format_counts
 
         # 3. Headless Blender 3D import judge on ALL 3D GLBs (examples + shipped recipes)

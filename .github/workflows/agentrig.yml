@@ -434,21 +434,28 @@ jobs:
   external-oracle:
     name: third-party format oracle
     runs-on: ubuntu-latest
-    needs: [native]
+    needs: [native, agentrig-kit]
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - name: Install judge dependencies
-        run: python3 -m pip install --quiet pygltflib trimesh tiktoken
+        run: python3 -m pip install --quiet pygltflib trimesh tiktoken pyyaml
       - name: Download native linux binary
         uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: dist
+      - name: Download agentrig-kit binary
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: dist-kit
       - run: |
-          mkdir -p target/release
+          mkdir -p target/release kit/target/release
           cp dist/bonedry target/release/bonedry
           chmod +x target/release/bonedry
+          cp dist-kit/agentrig-kit kit/target/release/agentrig-kit
+          chmod +x kit/target/release/agentrig-kit
       - name: Run external-engine format oracle
         run: python3 bench/verify_external.py
 
@@ -1410,28 +1417,7 @@ jobs:
             KIND="${SCAFFOLD_RECIPE%%/*}"
             REP="improve-out/${KEY}/report.json"
             GLB="improve-out/${KEY}/best/${KIND}.glb"
-            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c '
-import json, sys
-d = json.load(open(sys.argv[1], encoding="utf-8"))
-assert not d.get("error"), d.get("error")
-vs = d.get("variants") or []
-wname = str(d.get("winner") or "base")
-best = next((v for v in vs if v.get("name") == wname), None)
-if best is None:
-    best = next((v for v in vs if v.get("name") != "base" and v.get("score") is not None), vs[0] if vs else {})
-score = best.get("score")
-total = best.get("total") or 0
-qscore = best.get("quality_score")
-jstat = str(best.get("judge_status") or "").upper()
-pct = (100.0 * float(score) / float(total)) if (isinstance(score, (int, float)) and total > 0) else None
-print(f"winner ({best.get(\"name\")}) quality check: judge={jstat} score={score}/{total} ({pct}%) quality_score={qscore}")
-bad = (
-    (jstat in ("PASS", "FAIL") and pct is not None and pct < 50.0)
-    or (isinstance(qscore, (int, float)) and qscore < 50.0)
-    or (jstat == "INCONCLUSIVE")
-)
-sys.exit(2 if bad else 0)
-' "${REP}"; then
+            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert not d.get("error"), d.get("error"); vs = d.get("variants") or []; wname = str(d.get("winner") or "base"); best = next((v for v in vs if v.get("name") == wname), None) or next((v for v in vs if v.get("name") != "base" and v.get("score") is not None), vs[0] if vs else {}); bname = best.get("name"); score = best.get("score"); total = best.get("total") or 0; qscore = best.get("quality_score"); jstat = str(best.get("judge_status") or "").upper(); pct = (100.0 * float(score) / float(total)) if (isinstance(score, (int, float)) and total > 0) else None; print(f"winner ({bname}) quality check: judge={jstat} score={score}/{total} ({pct}%) quality_score={qscore}"); bad = (jstat in ("PASS", "FAIL") and pct is not None and pct < 50.0) or (isinstance(qscore, (int, float)) and qscore < 50.0) or (jstat == "INCONCLUSIVE"); sys.exit(2 if bad else 0)' "${REP}"; then
               mkdir -p "recipes/${SCAFFOLD_RECIPE}"
               cp -a _scaffolded_stage/. "recipes/${SCAFFOLD_RECIPE}/"
               INCLUDE_ARGS+=(--include-scaffolded "${SCAFFOLD_RECIPE}")

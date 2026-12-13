@@ -201,7 +201,7 @@ def run_mesh_script(manifest: dict, mdir: Path) -> tuple[bool, Path | None, str]
         except SyntaxError as e:
             return False, None, f"mesh_script syntax error: {e}"
         _safe_mods = {
-            "math", "sys", "os", "pathlib", "json", "argparse", "dataclasses",
+            "__future__", "math", "sys", "os", "pathlib", "json", "argparse", "dataclasses",
             "typing", "itertools", "functools", "collections", "random", "copy",
             "re", "struct", "numpy", "verify", "meshkit", "mesh_common",
         }

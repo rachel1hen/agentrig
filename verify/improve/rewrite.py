@@ -137,7 +137,7 @@ def required_tokens(manifest: dict, base_text: str = "") -> list[str]:
 
 
 _SAFE_MESH_IMPORTS = frozenset({
-    "math", "sys", "os", "pathlib", "json", "argparse", "dataclasses",
+    "__future__", "math", "sys", "os", "pathlib", "json", "argparse", "dataclasses",
     "typing", "itertools", "functools", "collections", "random", "copy",
     "re", "struct", "numpy", "verify", "meshkit", "mesh_common",
 })
