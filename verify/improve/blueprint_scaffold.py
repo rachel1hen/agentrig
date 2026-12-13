@@ -871,6 +871,52 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                     ),
                 })
 
+    # Check upright-biped torso sideways roll & arms collapsed inward into torso/thigh space
+    if total_z > 1.15 * max(total_x, 0.20) and leg_boxes:
+        for p, pboxes in boxes_by_part:
+            nm = str(p.get("name") or "")
+            lo, hi = pboxes[0]
+            rot_v = p.get("rot") or p.get("rot_deg") or [0.0, 0.0, 0.0]
+            if isinstance(rot_v, (list, tuple)) and len(rot_v) == 3:
+                try:
+                    rx, _ry, rz = float(rot_v[0]), float(rot_v[1]), float(rot_v[2])
+                except (TypeError, ValueError):
+                    rx, rz = 0.0, 0.0
+                if not p.get("mirror_y") and re.search(r"(?:torso|ribcage|chest|pelvis|abdomen|spine)", nm, re.I):
+                    if abs(rx) > 25.0 or abs(rz) > 30.0:
+                        findings.append({
+                            "code": "TORSO_SIDEWAYS_TILT",
+                            "severity": "major",
+                            "part": nm,
+                            "issue": (
+                                f"Midline torso part '{nm}' is tilted/twisted sideways (rot=[{rx:.1f}, {_ry:.1f}, {rz:.1f}] deg), "
+                                "breaking bilateral humanoid symmetry."
+                            ),
+                            "fix_hint": (
+                                f"Keep midline `{nm}` roll X=0 and yaw Z=0 (`rot: [0, 10..20, 0]` for forward hunch only)."
+                            ),
+                        })
+        if torso_boxes:
+            torso_half_y = max(0.10, max(abs(b[0][1]) for b in torso_boxes + [([0, 0, 0], [0, 0, 0])]) if False else max(max(abs(b[0][1]), abs(b[1][1])) for b in torso_boxes))
+            for p, pboxes in boxes_by_part:
+                nm = str(p.get("name") or "")
+                if re.search(r"(?:humerus|upper_?arm|forearm|bicep|tricep|bracer)", nm, re.I) and p.get("mirror_y"):
+                    lo, hi = pboxes[0]
+                    arm_center_y = 0.5 * (lo[1] + hi[1])
+                    if arm_center_y < max(0.18, torso_half_y * 0.65):
+                        findings.append({
+                            "code": "ARM_COLLAPSED_INWARD",
+                            "severity": "major",
+                            "part": nm,
+                            "issue": (
+                                f"Paired arm part '{nm}' sits too close to midline (center Y={arm_center_y:.2f}m vs torso half-width {torso_half_y:.2f}m), "
+                                "collapsing into the torso/leg space."
+                            ),
+                            "fix_hint": (
+                                f"Shift `{nm}` outward along +Y so its center Y >= {torso_half_y + 0.08:.2f}m outside the shoulder/ribcage."
+                            ),
+                        })
+
     if torso_boxes and leg_boxes and total_z >= 0.25:
         leg_min_z = min(b[0][2] for b in leg_boxes)
         leg_max_z = max(b[1][2] for b in leg_boxes)
@@ -1920,7 +1966,8 @@ Build ONLY a clean, lightweight bare structural skeleton in strict raw JSON (`ag
 Hard rules:
 1. Build 10-16 core primary structural blocks (pelvis, spine/ribcage frame, neck/skull block, articulated thighs/shins/feet, shoulders/upper arms/forearms/hands, tail/wing spars as applicable) matching EVERY Stage-1 landmark and exact Euler `rot_deg`.
 2. Use simple neutral bone/joint materials (`bone_frame` preset `bone_horn`, `joint_marker` preset `carved_stone`) — DO NOT waste tokens on decorative armor, trims, or skin textures yet.
-3. Ground feet/base cleanly at Z=0.0, keep legged torsos lifted cleanly above ground clearance, overlap every connected segment by >=0.02m (zero floating parts!), and set `mirror_y: true` ONLY on left (`+Y`) paired parts."""
+3. Ground feet/base cleanly at Z=0.0, keep legged torsos lifted cleanly above ground clearance, overlap every connected segment by >=0.02m (zero floating parts!), and set `mirror_y: true` ONLY on left (`+Y`) paired parts.
+4. BILATERAL SYMMETRY & LIMB SEPARATION (CRITICAL FOR BIPEDS): Midline parts (`pelvis`, `spine`, `ribcage`, `neck`, `skull`) MUST have `rot[0] = 0` and `rot[2] = 0` (lean forward using Y pitch `[0, 10..20, 0]` ONLY — NEVER tilt sideways!). Place left arms (`humerus_L`, `forearm_L`, `hand_L` with `mirror_y: true`) OUTSIDE shoulder/ribcage width (`y >= torso_half_y + 0.08m`), NEVER inside the thigh/leg space, and NEVER place floating flat bars/plates at the pelvis."""
 
 MESH_COVER_SYSTEM = """You are a Lead 3D Character & Prop Sculptor executing Stage 3 (Mesh Covering Pass) for AgentRig.
 You are given the APPROVED Stage-2 skeleton blueprint and its exact world anchors. Wrap rich, cohesive sculpted anatomical/armored mesh volumes directly around that approved skeleton.
@@ -1990,6 +2037,13 @@ def save_design_spec(out_dir: Path, design_spec: dict[str, Any]) -> Path:
     return p
 
 
+class ScaffoldQualityError(RuntimeError):
+    """Raised when an asset fails the overall quality threshold (< 50/100) even after retry."""
+    def __init__(self, message: str, *, report: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.report = report or {}
+
+
 def render_glb_turnaround(
     glb_path: Path,
     render_dir: Path,
@@ -2004,17 +2058,27 @@ def render_glb_turnaround(
         return []
     render_dir.mkdir(parents=True, exist_ok=True)
     mode = "castle" if archetype == "architecture" else "character"
+    idx_json = render_dir / "index.json"
     try:
         proc = subprocess.run(
-            [node, str(render_js), "--file", str(glb_path), "--out", str(render_dir), "--mode", mode],
+            [
+                node, str(render_js),
+                "--file", str(glb_path),
+                "--outdir", str(render_dir),
+                "--json", str(idx_json),
+                "--mode", mode,
+            ],
             cwd=str(repo_root),
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=180,
         )
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        print(f"[scaffold:render] render_shots.mjs exception for {glb_path.name}: {e}")
         return []
     if proc.returncode != 0:
+        err_snip = ((proc.stderr or "") + " " + (proc.stdout or "")).strip()[:280]
+        print(f"[scaffold:render] render_shots.mjs exited {proc.returncode} for {glb_path.name}: {err_snip}")
         return []
     sheet = render_dir / ("castle.contact.png" if mode == "castle" else "beauty.contact.png")
     shots = sorted((render_dir / "shots").glob("*.png")) if (render_dir / "shots").is_dir() else []
@@ -2022,6 +2086,8 @@ def render_glb_turnaround(
     if sheet.is_file():
         out.append(sheet)
     out.extend(s for s in shots if s.is_file())
+    if not out:
+        print(f"[scaffold:render] WARNING: render_shots.mjs exited 0 but wrote no PNGs into {render_dir}")
     return out
 
 
@@ -2418,6 +2484,32 @@ def review_skeleton_end_to_end(
     return True, "ok", details, judge_provider
 
 
+def compute_stage5_overall_score(
+    *,
+    passed: int,
+    total: int,
+    aesthetic_score: Any = None,
+    silhouette_match: Any = None,
+    critic_score: float = 100.0,
+) -> float:
+    """Compute a 0..100 overall quality score for the Stage-5 visual comparison gate."""
+    pass_rate = (float(passed) / float(total)) if total > 0 else 0.0
+    c_score = max(0.0, min(100.0, float(critic_score)))
+    aes_val: float | None = None
+    if isinstance(aesthetic_score, (int, float)):
+        aes_val = max(0.0, min(10.0, float(aesthetic_score)))
+    if aes_val is not None:
+        raw = pass_rate * 50.0 + (aes_val / 10.0) * 30.0 + (c_score / 100.0) * 20.0
+    else:
+        raw = pass_rate * 80.0 + (c_score / 100.0) * 20.0
+    sil_s = str(silhouette_match or "").strip().lower()
+    if sil_s == "no" or pass_rate < 0.25:
+        raw = min(raw, 35.0)
+    elif pass_rate < 0.50 and sil_s != "yes":
+        raw = min(raw, 48.0)
+    return round(max(0.0, min(100.0, raw)), 1)
+
+
 def compare_final_against_spec(
     out_dir: Path,
     design_spec: dict[str, Any],
@@ -2427,6 +2519,8 @@ def compare_final_against_spec(
     repo_root: Path = ROOT,
     providers_path: Path | None = None,
     judge_provider: Any | None = None,
+    critic_score: float = 100.0,
+    min_overall_score: float = 50.0,
 ) -> tuple[dict[str, Any], Any | None]:
     """Stage-5 Final Comparison Gate: render final GLB and compare against every Stage-1 saved_point."""
     glb_path = out_dir / "build" / "mesh.glb"
@@ -2437,6 +2531,9 @@ def compare_final_against_spec(
         "passed": 0,
         "total": len(saved_points),
         "pass_rate": 0.0,
+        "overall_score": None,
+        "threshold": float(min_overall_score),
+        "threshold_passed": True,
         "perceived_subject": "",
         "silhouette_match": None,
         "aesthetic_score": None,
@@ -2511,9 +2608,26 @@ def compare_final_against_spec(
     report["pass_rate"] = round(passed / total, 3) if total else 1.0
     report["checkpoints"] = cp_rows
     report["missed_points"] = missed
-    report["status"] = "pass" if (jrep.get("status") != "INCONCLUSIVE" and not missed and total > 0) else (
-        "advisory_no_judge" if jrep.get("status") == "INCONCLUSIVE" else "partial"
-    )
+    if jrep.get("status") == "INCONCLUSIVE":
+        report["status"] = "advisory_no_judge"
+        report["overall_score"] = None
+        report["threshold_passed"] = True
+    else:
+        ov = compute_stage5_overall_score(
+            passed=passed,
+            total=total,
+            aesthetic_score=report.get("aesthetic_score"),
+            silhouette_match=report.get("silhouette_match"),
+            critic_score=critic_score,
+        )
+        report["overall_score"] = ov
+        report["threshold_passed"] = ov >= float(min_overall_score)
+        if not missed and total > 0 and ov >= float(min_overall_score):
+            report["status"] = "pass"
+        elif ov < float(min_overall_score):
+            report["status"] = "fail_below_threshold"
+        else:
+            report["status"] = "partial"
     handoff: list[str] = []
     for m in missed:
         handoff.append(f"[Stage-5 missed {m['category']} checkpoint '{m['id']}'] {m['question']} (got '{m['got']}')")
@@ -2524,7 +2638,34 @@ def compare_final_against_spec(
     return report, judge_provider
 
 
-def _run_five_stage_scaffold(
+def _extract_failure_lessons(name: str, comp_report: dict[str, Any], stage_log: dict[str, Any]) -> list[str]:
+    """Build crisp, actionable lessons from a low-scoring (< 50) generation so retry and future runs learn."""
+    lessons: list[str] = []
+    ov = comp_report.get("overall_score")
+    perceived = str(comp_report.get("perceived_subject") or "").strip()
+    if perceived:
+        lessons.append(
+            f"Previous attempt for {name} scored {ov}/100 and looked like '{perceived}' instead of {name} — "
+            "rebuild core silhouette proportions, posture, and signature landmarks cleanly."
+        )
+    for m in (comp_report.get("missed_points") or [])[:5]:
+        cat = str(m.get("category") or "silhouette")
+        q = str(m.get("question") or "").strip()
+        if q:
+            lessons.append(f"Fix missed {cat} requirement: {q[:180]}")
+    for g in (comp_report.get("guidance") or [])[:4]:
+        gs = str(g).strip()
+        if gs:
+            lessons.append(f"Vision critique: {gs[:180]}")
+    if not lessons:
+        lessons.append(
+            f"Previous attempt for {name} scored {ov}/100 (<50); keep bilateral symmetry, clear limb separation, "
+            "accurate silhouette proportions, and distinct skin/tone material contrast."
+        )
+    return lessons[:8]
+
+
+def _run_five_stage_once(
     name: str,
     slug: str,
     archetype: str,
@@ -2534,17 +2675,16 @@ def _run_five_stage_scaffold(
     ordered_attempts: list[Any],
     remote_ms: list[Any],
     skill_lessons: str,
-    skill_state_path: Path | None,
     providers_path: Path | None,
     repo_root: Path,
     verify_gate: bool,
     max_repairs: int,
-    sync_skill_doc: bool = False,
-) -> dict[str, Any]:
-    """Execute the full 5-Stage Studio Asset Creation Pipeline end-to-end."""
+    min_overall_score: float,
+    judge_provider: Any | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], Any | None]:
+    """Run one complete pass of Stages 1 -> 2 -> 3 -> 4 -> 5 (+ targeted Stage-5 repair)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     stage_log: dict[str, Any] = {}
-    judge_provider: Any | None = None
 
     # STAGE 1: Visual Understanding & Saved Design Spec
     skeleton_plan: dict[str, Any] | None = None
@@ -2601,29 +2741,41 @@ def _run_five_stage_scaffold(
             sbp, out_dir, design_spec,
             name=name, archetype=archetype, repo_root=repo_root,
             providers_path=providers_path, judge_provider=judge_provider,
-            allow_major_warnings=(attempt == skel_tries - 1),
         )
-        skel_last_yaml = (out_dir / "skeleton_blueprint.yml").read_text(encoding="utf-8") if (out_dir / "skeleton_blueprint.yml").is_file() else ""
-        if ok:
-            approved_skeleton = yaml.safe_load(skel_last_yaml) if skel_last_yaml else sbp
-            skel_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok", "details": sdet})
-            print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED on attempt {attempt + 1}: {len(approved_skeleton.get('parts') or [])} structural block(s)")
-            break
-        skel_last_err = vmsg
-        skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": skel_last_err})
-        print(f"[scaffold:{slug}] stage-2 review failed: {skel_last_err}")
+        if not ok:
+            skel_last_err = vmsg
+            skel_last_yaml = yaml.safe_dump(sbp, sort_keys=False, allow_unicode=True)
+            skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": vmsg})
+            print(f"[scaffold:{slug}] stage-2 review failed: {vmsg}")
+            continue
+        approved_skeleton = sbp
+        skel_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok", "details": sdet})
+        print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED on attempt {attempt + 1}: {len(sbp.get('parts') or [])} structural block(s)")
+        break
 
     if approved_skeleton is None:
-        raise RuntimeError(f"stage-2 skeleton failed for '{name}' after {skel_tries} attempt(s): {skel_last_err}")
-    stage_log["stage2_skeleton"] = {"status": "approved", "parts": len(approved_skeleton.get("parts") or []), "attempts": skel_attempts}
+        raise RuntimeError(f"stage-2 bare skeleton failed review for '{name}' after {skel_tries} attempt(s): {skel_last_err}")
+    (out_dir / "skeleton_blueprint.yml").write_text(
+        yaml.safe_dump(approved_skeleton, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    stage_log["stage2_skeleton"] = {
+        "status": "approved",
+        "parts": len(approved_skeleton.get("parts") or []),
+        "attempts": skel_attempts,
+    }
 
-    # STAGE 3: Mesh Covering Pass (Locked to Approved Skeleton)
-    mesh_tries = max(2, 1 + int(max_repairs))
+    # STAGE 3: Mesh Covering Pass Locked to Approved Skeleton
+    custom_qs = [
+        {"id": sp["id"], "view": sp.get("view", "three_quarter"), "q": sp["q"], "want": sp.get("want", "yes")}
+        for sp in (design_spec.get("saved_points") or []) if isinstance(sp, dict) and sp.get("q")
+    ]
+    mesh_tries = max(2, min(4, 1 + int(max_repairs)))
     stage3_bp: dict[str, Any] | None = None
     mesh_last_err = ""
     mesh_last_yaml = ""
     mesh_attempts: list[dict[str, Any]] = []
-    custom_qs = list(design_spec.get("saved_points") or [])
+    stage3_critic_score = 100.0
     for attempt in range(mesh_tries):
         model = ordered_attempts[attempt % len(ordered_attempts)]
         mname = getattr(model, "model", None) or getattr(model, "id", "model")
@@ -2631,7 +2783,8 @@ def _run_five_stage_scaffold(
         print(f"[scaffold:{slug}] stage-3 mesh cover attempt {attempt + 1}/{mesh_tries} via {mname}{' [local-compact]' if is_local else ''}")
         mprompt = build_mesh_cover_prompt(
             name, archetype, design_spec, approved_skeleton,
-            skill_lessons=skill_lessons, previous_yaml=mesh_last_yaml, repair_error=mesh_last_err, compact=is_local,
+            skill_lessons=skill_lessons, previous_yaml=mesh_last_yaml,
+            repair_error=mesh_last_err, compact=is_local,
         )
         try:
             mreply = _invoke_model_json(model, MESH_COVER_SYSTEM, mprompt, is_local_cpu=is_local)
@@ -2649,80 +2802,88 @@ def _run_five_stage_scaffold(
             continue
         lock_issues = check_skeleton_anchor_lock(approved_skeleton, mbp)
         if lock_issues and attempt < mesh_tries - 1:
-            mesh_last_err = "stage-3 skeleton anchor lock failed: " + "; ".join(lock_issues)
+            mesh_last_err = "stage-3 skeleton anchor drift: " + "; ".join(lock_issues)
             mesh_last_yaml = yaml.safe_dump(mbp, sort_keys=False, allow_unicode=True)
             mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": mesh_last_err})
             print(f"[scaffold:{slug}] {mesh_last_err}")
             continue
-        written = write_scaffold_files(
+        write_scaffold_files(
             out_dir, name=name, slug=slug, archetype=archetype, blueprint=mbp,
             brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
         )
-        ok, vmsg, _vdet = verify_scaffold_dir(
-            out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=(attempt == mesh_tries - 1),
+        ok, vmsg, mdet = verify_scaffold_dir(
+            out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=(attempt >= mesh_tries - 1),
         )
-        mesh_last_yaml = written["blueprint"].read_text(encoding="utf-8")
-        if ok:
-            stage3_bp = yaml.safe_load(mesh_last_yaml) or mbp
-            mesh_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok"})
-            print(f"[scaffold:{slug}] stage-3 MESH COVER PASSED on attempt {attempt + 1}: {len(stage3_bp.get('parts') or [])} part(s)")
-            break
-        mesh_last_err = vmsg
-        mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": mesh_last_err})
-        print(f"[scaffold:{slug}] stage-3 verify failed: {mesh_last_err}")
+        if not ok:
+            mesh_last_err = vmsg
+            mesh_last_yaml = yaml.safe_dump(mbp, sort_keys=False, allow_unicode=True)
+            mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": vmsg})
+            print(f"[scaffold:{slug}] stage-3 verify failed: {vmsg}")
+            continue
+        stage3_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or mbp
+        try:
+            stage3_critic_score = float(((mdet or {}).get("critic") or {}).get("score_0_100", 100.0))
+        except (TypeError, ValueError):
+            stage3_critic_score = 100.0
+        mesh_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok"})
+        print(f"[scaffold:{slug}] stage-3 MESH COVER PASSED on attempt {attempt + 1}: {len(stage3_bp.get('parts') or [])} part(s)")
+        break
 
     if stage3_bp is None:
         raise RuntimeError(f"stage-3 mesh cover failed for '{name}' after {mesh_tries} attempt(s): {mesh_last_err}")
-    stage_log["stage3_mesh_cover"] = {"status": "ok", "parts": len(stage3_bp.get("parts") or []), "attempts": mesh_attempts}
+    stage_log["stage3_mesh_cover"] = {"status": "passed", "parts": len(stage3_bp.get("parts") or []), "attempts": mesh_attempts}
 
-    # STAGE 4: Dedicated Skin, Tone & PBR Material Polish Pass
+    # STAGE 4: Dedicated Skin & Tone / PBR Material Pass (Geometry Preservation Guard)
     stage4_bp = stage3_bp
-    stage4_note = "kept stage-3 materials (stage-4 skipped)"
+    stage4_note = "kept stage-3 materials (stage-4 model unavailable)"
     for s4_idx in range(min(2, len(ordered_attempts))):
-        model = ordered_attempts[s4_idx]
-        mname = getattr(model, "model", None) or getattr(model, "id", "model")
-        is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
+        s4_model = ordered_attempts[s4_idx]
+        mname = getattr(s4_model, "model", None) or getattr(s4_model, "id", "model")
+        is_local = bool(getattr(s4_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(s4_model.provider.base_url))
         print(f"[scaffold:{slug}] stage-4 skin & tone polish via {mname}...")
-        tprompt = build_skin_tone_prompt(name, archetype, design_spec, stage3_bp, compact=is_local)
         try:
-            treply = _invoke_model_json(model, SKIN_TONE_SYSTEM, tprompt, is_local_cpu=is_local)
+            s4_prompt = build_skin_tone_prompt(name, archetype, design_spec, stage3_bp, compact=is_local)
+            s4_reply = _invoke_model_json(s4_model, SKIN_TONE_SYSTEM, s4_prompt, is_local_cpu=is_local)
+            cand_bp, _cstatus = parse_blueprint_yaml(s4_reply, name=name, archetype=archetype)
+            if cand_bp is not None:
+                stage4_bp, stage4_note = apply_skin_tone_with_geometry_guard(stage3_bp, cand_bp, name=name, archetype=archetype)
+                print(f"[scaffold:{slug}] stage-4 SKIN & TONE COMPLETE: {stage4_note}")
+                break
         except Exception as e:  # noqa: BLE001
-            stage4_note = f"stage-4 unreachable ({e})"
-            continue
-        tbp, tstatus = parse_blueprint_yaml(treply, name=name, archetype=archetype)
-        if tbp is None:
-            stage4_note = f"stage-4 parse rejected ({tstatus})"
-            continue
-        guarded_bp, _grafted, gnote = apply_skin_tone_with_geometry_guard(stage3_bp, tbp, name=name, archetype=archetype)
-        write_scaffold_files(
-            out_dir, name=name, slug=slug, archetype=archetype, blueprint=guarded_bp,
-            brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
-        )
-        ok4, vmsg4, _ = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
-        if ok4:
-            stage4_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or guarded_bp
-            stage4_note = f"{gnote} ({len(stage4_bp.get('materials') or {})} materials)"
-            print(f"[scaffold:{slug}] stage-4 SKIN & TONE COMPLETE: {stage4_note}")
-            break
+            stage4_note = f"stage-4 fallback ({mname}): {str(e)[:120]}"
+    write_scaffold_files(
+        out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage4_bp,
+        brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+    )
+    ok4, vmsg4, det4 = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
+    if not ok4:
+        stage4_bp = stage3_bp
         write_scaffold_files(
             out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage3_bp,
             brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
         )
         verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
         stage4_note = f"restored stage-3 after stage-4 verify error: {vmsg4[:140]}"
+    else:
+        try:
+            stage3_critic_score = float(((det4 or {}).get("critic") or {}).get("score_0_100", stage3_critic_score))
+        except (TypeError, ValueError):
+            pass
     stage_log["stage4_skin_tone"] = {"note": stage4_note, "materials": len(stage4_bp.get("materials") or {})}
 
-    # STAGE 5: Final Comparison vs. Stage-1 Saved Points + Auto-Repair + Handoff
+    # STAGE 5: Final Comparison vs. Stage-1 Saved Points + Targeted Auto-Repair
     final_bp = stage4_bp
     comp_report, judge_provider = compare_final_against_spec(
         out_dir, design_spec, name=name, archetype=archetype,
         repo_root=repo_root, providers_path=providers_path, judge_provider=judge_provider,
+        critic_score=stage3_critic_score, min_overall_score=min_overall_score,
     )
     repairs_run: list[dict[str, Any]] = []
-    if comp_report.get("status") == "partial" and comp_report.get("missed_points"):
+    if comp_report.get("status") in ("partial", "fail_below_threshold") and comp_report.get("missed_points"):
         missed_pts = comp_report["missed_points"]
         print(
-            f"[scaffold:{slug}] stage-5 comparison: {comp_report['passed']}/{comp_report['total']} saved points passed "
+            f"[scaffold:{slug}] stage-5 comparison: {comp_report['passed']}/{comp_report['total']} saved points passed, "
+            f"overall={comp_report.get('overall_score')}/100 "
             f"(perceived={comp_report.get('perceived_subject') or '?'}) -> running targeted auto-repair..."
         )
         only_skin = all(m.get("category") == "skin_tone" for m in missed_pts)
@@ -2751,36 +2912,199 @@ def _run_five_stage_scaffold(
                     out_dir, name=name, slug=slug, archetype=archetype, blueprint=cand_bp,
                     brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
                 )
-                ok_r, _vmsg_r, _ = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
+                ok_r, _vmsg_r, det_r = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
                 if ok_r:
+                    try:
+                        rep_critic = float(((det_r or {}).get("critic") or {}).get("score_0_100", stage3_critic_score))
+                    except (TypeError, ValueError):
+                        rep_critic = stage3_critic_score
                     comp2, judge_provider = compare_final_against_spec(
                         out_dir, design_spec, name=name, archetype=archetype,
                         repo_root=repo_root, providers_path=providers_path, judge_provider=judge_provider,
+                        critic_score=rep_critic, min_overall_score=min_overall_score,
                     )
-                    if comp2.get("passed", 0) >= comp_report.get("passed", 0):
+                    ov_old = comp_report.get("overall_score") if comp_report.get("overall_score") is not None else -1.0
+                    ov_new = comp2.get("overall_score") if comp2.get("overall_score") is not None else -1.0
+                    if comp2.get("passed", 0) >= comp_report.get("passed", 0) and ov_new >= ov_old:
                         final_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or cand_bp
                         comp_report = comp2
-                        repairs_run.append({"mode": "skin_tone" if only_skin else "mesh_cover", "model": mname, "accepted": True, "score": f"{comp2['passed']}/{comp2['total']}"})
+                        repairs_run.append({
+                            "mode": "skin_tone" if only_skin else "mesh_cover",
+                            "model": mname,
+                            "accepted": True,
+                            "score": f"{comp2['passed']}/{comp2['total']}",
+                            "overall_score": comp2.get("overall_score"),
+                        })
                     else:
                         write_scaffold_files(
                             out_dir, name=name, slug=slug, archetype=archetype, blueprint=final_bp,
                             brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
                         )
                         verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
-                        repairs_run.append({"mode": "skin_tone" if only_skin else "mesh_cover", "model": mname, "accepted": False, "score": f"{comp2['passed']}/{comp2['total']}"})
+                        repairs_run.append({
+                            "mode": "skin_tone" if only_skin else "mesh_cover",
+                            "model": mname,
+                            "accepted": False,
+                            "score": f"{comp2['passed']}/{comp2['total']}",
+                            "overall_score": comp2.get("overall_score"),
+                        })
         except Exception as e:  # noqa: BLE001
             repairs_run.append({"error": str(e)[:160]})
 
     comp_report["repairs_run"] = repairs_run
+    stage_log["stage5_comparison"] = comp_report
+    return design_spec, approved_skeleton, final_bp, comp_report, stage_log, judge_provider
+
+
+def _run_five_stage_scaffold(
+    name: str,
+    slug: str,
+    archetype: str,
+    out_dir: Path,
+    *,
+    brief: str,
+    ordered_attempts: list[Any],
+    remote_ms: list[Any],
+    skill_lessons: str,
+    skill_state_path: Path | None,
+    providers_path: Path | None,
+    repo_root: Path,
+    verify_gate: bool,
+    max_repairs: int,
+    sync_skill_doc: bool = False,
+    min_overall_score: float = 50.0,
+    max_generation_retries: int = 1,
+) -> dict[str, Any]:
+    """Execute the full 5-Stage Studio Asset Creation Pipeline with < 50 fail -> retry -> stop + learn."""
+    total_generations = max(1, 1 + int(max_generation_retries))
+    generation_history: list[dict[str, Any]] = []
+    learned_notes: list[str] = []
+    judge_provider: Any | None = None
+    active_brief = brief
+    active_lessons = skill_lessons
+
+    last_design_spec: dict[str, Any] = {}
+    last_final_bp: dict[str, Any] = {}
+    last_comp: dict[str, Any] = {}
+    last_stage_log: dict[str, Any] = {}
+
+    for gen_idx in range(1, total_generations + 1):
+        if gen_idx > 1:
+            print(
+                f"[scaffold:{slug}] === FULL GENERATION RETRY {gen_idx}/{total_generations} "
+                f"(applying {len(learned_notes)} learned failure constraint(s)) ==="
+            )
+            retry_block = "CRITICAL FIXES LEARNED FROM PREVIOUS FAILED GENERATION: " + " | ".join(learned_notes[:5])
+            active_brief = (f"{brief.strip()} — {retry_block}" if brief.strip() else retry_block)[:1200]
+            active_lessons = (
+                (skill_lessons + "\n" if skill_lessons else "")
+                + "\n".join(f"- {ln}" for ln in learned_notes[:6])
+            )
+
+        design_spec, _approved_skel, final_bp, comp_report, stage_log, judge_provider = _run_five_stage_once(
+            name, slug, archetype, out_dir,
+            brief=active_brief,
+            ordered_attempts=ordered_attempts,
+            remote_ms=remote_ms,
+            skill_lessons=active_lessons,
+            providers_path=providers_path,
+            repo_root=repo_root,
+            verify_gate=verify_gate,
+            max_repairs=max_repairs,
+            min_overall_score=min_overall_score,
+            judge_provider=judge_provider,
+        )
+        last_design_spec, last_final_bp, last_comp, last_stage_log = design_spec, final_bp, comp_report, stage_log
+        ov = comp_report.get("overall_score")
+        gen_rec = {
+            "generation": gen_idx,
+            "overall_score": ov,
+            "saved_points": f"{comp_report.get('passed', 0)}/{comp_report.get('total', 0)}",
+            "status": comp_report.get("status"),
+            "perceived_subject": comp_report.get("perceived_subject") or "",
+            "missed_points": [m.get("id") for m in (comp_report.get("missed_points") or [])],
+        }
+        generation_history.append(gen_rec)
+
+        # Always persist design_spec + comparison lessons to skill_state (even on failure!)
+        if ov is not None and ov < float(min_overall_score):
+            fail_lessons = _extract_failure_lessons(name, comp_report, stage_log)
+            for fl in fail_lessons:
+                if fl not in learned_notes:
+                    learned_notes.append(fl)
+            comp_report["learned_lessons"] = list(learned_notes)
+            if skill_state_path is not None:
+                try:
+                    st_obj = skill_state.load(Path(skill_state_path))
+                    skill_state.record_design_spec_knowledge(st_obj, design_spec, comp_report)
+                    skill_state.save(Path(skill_state_path), st_obj)
+                    if sync_skill_doc:
+                        skill_state.sync_skill_doc(st_obj, repo_root=repo_root)
+                except Exception:  # noqa: BLE001
+                    pass
+            if gen_idx < total_generations:
+                print(
+                    f"[scaffold:{slug}] OVERALL FAIL (score={ov:.1f} < {min_overall_score:.1f}) on generation "
+                    f"{gen_idx}/{total_generations} -> learned {len(fail_lessons)} lesson(s); retrying from scratch..."
+                )
+                continue
+            # Still < 50 after retry: save diagnostics + learned lessons, remove broken shippable files, STOP & FAIL!
+            diag_dir = out_dir / "_failed_diagnostics"
+            diag_dir.mkdir(parents=True, exist_ok=True)
+            (diag_dir / "design_spec.yml").write_text(
+                yaml.safe_dump(design_spec, sort_keys=False, allow_unicode=True), encoding="utf-8",
+            )
+            (diag_dir / "stage_comparison.json").write_text(
+                json.dumps(comp_report, indent=2), encoding="utf-8",
+            )
+            for ship_file in ("manifest.yml", "blueprint.yml", f"{slug}_pack.bd", "improve.yml"):
+                fp = out_dir / ship_file
+                if fp.is_file():
+                    try:
+                        fp.unlink()
+                    except OSError:
+                        pass
+            fail_report = {
+                "status": "failed_quality_gate",
+                "pipeline": "five_stage",
+                "recipe": f"{slug}/v1",
+                "name": name,
+                "slug": slug,
+                "archetype": archetype,
+                "out_dir": str(out_dir),
+                "overall_score": ov,
+                "threshold": float(min_overall_score),
+                "generations": generation_history,
+                "learned_lessons": learned_notes,
+                "stages": stage_log,
+            }
+            print(
+                f"[scaffold:{slug}] STOPPED: overall score {ov:.1f}/100 < {min_overall_score:.1f} after "
+                f"{total_generations} full generation(s); failure lessons saved to skill state."
+            )
+            raise ScaffoldQualityError(
+                f"asset '{name}' failed quality threshold ({ov:.1f}/100 < {min_overall_score:.1f}) after "
+                f"{total_generations} generation(s); stopped after saving {len(learned_notes)} learned lesson(s)",
+                report=fail_report,
+            )
+
+        # Passed threshold (or vision unavailable offline) -> finalize recipe & ship!
+        break
+
+    custom_qs = [
+        {"id": sp["id"], "view": sp.get("view", "three_quarter"), "q": sp["q"], "want": sp.get("want", "yes")}
+        for sp in (last_design_spec.get("saved_points") or []) if isinstance(sp, dict) and sp.get("q")
+    ]
+    last_comp["generations"] = generation_history
     comp_path = out_dir / "stage_comparison.json"
-    comp_path.write_text(json.dumps(comp_report, indent=2), encoding="utf-8")
+    comp_path.write_text(json.dumps(last_comp, indent=2), encoding="utf-8")
 
     write_scaffold_files(
-        out_dir, name=name, slug=slug, archetype=archetype, blueprint=final_bp,
+        out_dir, name=name, slug=slug, archetype=archetype, blueprint=last_final_bp,
         brief=brief, custom_questions=custom_qs,
         design_spec_file="design_spec.yml",
         stage_comparison_file="stage_comparison.json",
-        stage5_gaps=list(comp_report.get("handoff_directives") or []),
+        stage5_gaps=list(last_comp.get("handoff_directives") or []),
     )
     ok_final, vmsg_final, final_details = verify_scaffold_dir(
         out_dir, repo_root=repo_root, verify_gate=verify_gate, allow_major_warnings=True,
@@ -2791,19 +3115,20 @@ def _run_five_stage_scaffold(
     if skill_state_path is not None:
         try:
             st_obj = skill_state.load(Path(skill_state_path))
-            skill_state.record_design_spec_knowledge(st_obj, design_spec, comp_report)
+            skill_state.record_design_spec_knowledge(st_obj, last_design_spec, last_comp)
             skill_state.save(Path(skill_state_path), st_obj)
             if sync_skill_doc:
                 skill_state.sync_skill_doc(st_obj, repo_root=repo_root)
         except Exception:  # noqa: BLE001
             pass
 
+    ov_str = f"{last_comp['overall_score']:.1f}/100" if last_comp.get("overall_score") is not None else "n/a"
     print(
-        f"[scaffold:{slug}] 5-STAGE PASS: {len(final_bp.get('parts') or [])} parts, "
-        f"{len(final_bp.get('materials') or {})} materials, "
-        f"stage-5 saved_points={comp_report['passed']}/{comp_report['total']} ({comp_report['status']}) -> {out_dir}"
+        f"[scaffold:{slug}] 5-STAGE PASS (gen {len(generation_history)}/{total_generations}): "
+        f"{len(last_final_bp.get('parts') or [])} parts, {len(last_final_bp.get('materials') or {})} materials, "
+        f"overall={ov_str}, stage-5 saved_points={last_comp['passed']}/{last_comp['total']} "
+        f"({last_comp['status']}) -> {out_dir}"
     )
-    stage_log["stage5_comparison"] = comp_report
     return {
         "status": "ok",
         "pipeline": "five_stage",
@@ -2812,9 +3137,11 @@ def _run_five_stage_scaffold(
         "slug": slug,
         "archetype": archetype,
         "out_dir": str(out_dir),
-        "parts": len(final_bp.get("parts") or []),
-        "materials": len(final_bp.get("materials") or {}),
-        "stages": stage_log,
+        "overall_score": last_comp.get("overall_score"),
+        "parts": len(last_final_bp.get("parts") or []),
+        "materials": len(last_final_bp.get("materials") or {}),
+        "generations": generation_history,
+        "stages": last_stage_log,
         "details": final_details,
     }
 
@@ -2833,6 +3160,8 @@ def scaffold_new_recipe(
     enable_planning: bool | None = None,
     staged_pipeline: bool | None = None,
     sync_skill_doc: bool = False,
+    min_overall_score: float = 50.0,
+    max_generation_retries: int = 1,
 ) -> dict[str, Any]:
     """End-to-end LLM Blueprint authoring + normalization + gate verification with self-repair retries."""
     slug = slugify_asset(name)
@@ -2886,6 +3215,8 @@ def scaffold_new_recipe(
             verify_gate=verify_gate,
             max_repairs=max_repairs,
             sync_skill_doc=sync_skill_doc,
+            min_overall_score=min_overall_score,
+            max_generation_retries=max_generation_retries,
         )
 
     skeleton_plan: dict[str, Any] | None = None
@@ -2997,20 +3328,32 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--no-gate", action="store_true", help="Skip full BoneDry run_pipeline gate check")
     ap.add_argument("--report", help="Optional JSON report output path")
     ap.add_argument("--sync-skill-doc", action="store_true", help="Distill Stage-1/Stage-5 knowledge into SKILL.md")
+    ap.add_argument("--min-score", type=float, default=50.0, help="Minimum Stage-5 overall score (0-100); below this retries then stops")
+    ap.add_argument("--max-generations", type=int, default=2, help="Max full 5-stage generations before stopping on score < min-score")
     args = ap.parse_args(argv)
 
     slug = slugify_asset(args.name)
     out_dir = Path(args.out) if args.out else (ROOT / "recipes" / slug / "v1")
-    res = scaffold_new_recipe(
-        args.name,
-        out_dir,
-        brief=args.brief,
-        providers_path=Path(args.providers) if args.providers else None,
-        skill_state_path=Path(args.skill_state) if args.skill_state else None,
-        verify_gate=not args.no_gate,
-        max_repairs=args.max_repairs,
-        sync_skill_doc=args.sync_skill_doc,
-    )
+    try:
+        res = scaffold_new_recipe(
+            args.name,
+            out_dir,
+            brief=args.brief,
+            providers_path=Path(args.providers) if args.providers else None,
+            skill_state_path=Path(args.skill_state) if args.skill_state else None,
+            verify_gate=not args.no_gate,
+            max_repairs=args.max_repairs,
+            sync_skill_doc=args.sync_skill_doc,
+            min_overall_score=args.min_score,
+            max_generation_retries=max(0, args.max_generations - 1),
+        )
+    except ScaffoldQualityError as qe:
+        if args.report:
+            Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.report).write_text(json.dumps(qe.report, indent=2), encoding="utf-8")
+        print(json.dumps(qe.report, indent=2))
+        print(f"ERROR: {qe}", file=sys.stderr)
+        return 2
     if args.report:
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)
         Path(args.report).write_text(json.dumps(res, indent=2), encoding="utf-8")

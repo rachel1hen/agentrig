@@ -7,12 +7,10 @@ on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    # Every hour, on an off minute: the scheduler is heavily loaded on the
-    # hour, and GitHub only ever runs schedules against the default branch.
-    # A full run measures ~45-50 min; scheduled runs do not cancel each other.
-    # workflow_dispatch is what makes it runnable by hand while testing it.
-    - cron: "17 * * * *"
+  # Hourly cron schedule paused so CI only runs on push/PR or manual workflow_dispatch
+  # for the specific recipe requested (avoids running all recipes every hour and racing on skills/state.yml).
+  # schedule:
+  #   - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       recipe:
@@ -713,9 +711,9 @@ jobs:
       needs.agentrig-kit.result == 'success' &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
-      contents: read
+      contents: write
       packages: read
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
@@ -797,17 +795,38 @@ jobs:
             --name "${SCAFFOLD_NAME}"
             --out "recipes/${SCAFFOLD_RECIPE}"
             --providers providers.scaffold.yml
+            --skill-state skills/state.yml
+            --sync-skill-doc
+            --min-score 50
+            --max-generations 2
             --max-repairs 3
             --report scaffold-report.json
           )
           if [ -n "${ASSET_BRIEF}" ]; then
             ARGS+=(--brief "${ASSET_BRIEF}")
           fi
-          if [ -f skill-state.yml ]; then
-            ARGS+=(--skill-state skill-state.yml)
-          fi
           python3 -u verify/improve/blueprint_scaffold.py "${ARGS[@]}"
           ls -la "recipes/${SCAFFOLD_RECIPE}"
+      - name: Persist learned skill lessons if generation stopped (< 50 quality gate)
+        if: failure() && inputs.dry_run != true && github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$PWD"
+          if [ -n "$(git status --porcelain -- skills/state.yml docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md)" ]; then
+            branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- skills/state.yml docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md
+            git commit -m "chore(skill): record failure lessons from stopped <50 asset generation [skip ci]"
+            git pull --rebase -X ours origin "${branch}" || {
+              git rebase --abort || true
+              git pull --no-rebase -X ours origin "${branch}"
+            }
+            git push origin "HEAD:${branch}" || echo "::warning::could not push failure lessons (non-fatal)"
+          fi
       - name: Stop local llama-server (if started)
         if: always()
         shell: bash
@@ -817,11 +836,13 @@ jobs:
             rm -f .llamacpp/server.pid
           fi
           pkill -f llama-server 2>/dev/null || true
-      - name: Upload newly scaffolded recipe
+      - name: Upload newly scaffolded recipe (or failed diagnostics)
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: agentrig-scaffolded-recipe
           path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
+          if-no-files-found: ignore
           retention-days: 14
       - name: Upload scaffold report
         if: always()
@@ -1271,23 +1292,47 @@ jobs:
         run: |
           set -uo pipefail
           INCLUDE_ARGS=()
+          QUALITY_GATE_FAILED=0
           if [ -n "${SCAFFOLD_RECIPE}" ] && [ -d "_scaffolded_stage" ]; then
             KEY="${SCAFFOLD_RECIPE//\//_}"
             KIND="${SCAFFOLD_RECIPE%%/*}"
             REP="improve-out/${KEY}/report.json"
             GLB="improve-out/${KEY}/best/${KIND}.glb"
-            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if not d.get("error") else 1)' "${REP}"; then
+            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+if d.get("error"):
+    print("report error:", d.get("error"))
+    sys.exit(1)
+vs = d.get("variants") or []
+best = vs[0] if vs else {}
+score = best.get("score")
+total = best.get("total") or 0
+qscore = best.get("quality_score")
+jstat = str(best.get("judge_status") or "").upper()
+pct = (100.0 * float(score) / float(total)) if (isinstance(score, (int, float)) and total > 0) else None
+print(f"best variant quality check: judge={jstat} score={score}/{total} ({pct}%) quality_score={qscore}")
+if jstat in ("FAIL", "JUDGED") and pct is not None and pct < 50.0:
+    print(f"REJECTED: vision score {pct:.1f}% < 50% threshold — will not ship broken recipe")
+    sys.exit(2)
+if isinstance(qscore, (int, float)) and qscore < 50.0:
+    print(f"REJECTED: quality_score {qscore:.1f} < 50 threshold — will not ship broken recipe")
+    sys.exit(2)
+sys.exit(0)
+' "${REP}"; then
               mkdir -p "recipes/${SCAFFOLD_RECIPE}"
               cp -a _scaffolded_stage/. "recipes/${SCAFFOLD_RECIPE}/"
               INCLUDE_ARGS+=(--include-scaffolded "${SCAFFOLD_RECIPE}")
-              echo "Verified newly scaffolded recipe ${SCAFFOLD_RECIPE} — staged for commit & showcase"
+              echo "Verified newly scaffolded recipe ${SCAFFOLD_RECIPE} (>=50 quality) — staged for commit & showcase"
             else
-              echo "::warning::Scaffolded recipe ${SCAFFOLD_RECIPE} did not produce a clean verified export; skipping commit"
+              QUALITY_GATE_FAILED=1
+              echo "::error::Scaffolded recipe ${SCAFFOLD_RECIPE} failed the >=50 overall quality gate; withholding recipe commit while saving learned skill lessons"
             fi
           fi
           python3 verify/improve/sync_readme_assets.py             --improve-dir improve-out --out pack-assets             --apply-docs-if-promoted             --apply-recipes-if-promoted             --bump-version --keep-versions 2             "${INCLUDE_ARGS[@]}"             --no-render
           python3 verify/improve/skill_state.py             --evolve-from improve-out             --state skills/state.yml             --sync-skill-doc
           find pack-assets -type f | sort
+          echo "QUALITY_GATE_FAILED=${QUALITY_GATE_FAILED}" >> "$GITHUB_ENV"
 
       - name: Commit promoted recipes, showcase & evolved SKILL.md (if updated)
         if: >-
@@ -1309,10 +1354,17 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -A -- recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md
             git commit -m "chore(recipes,skill): promote winner and evolve cross-asset SKILL.md [skip ci]"
-            git pull --rebase origin "${branch}"
+            git pull --rebase -X ours origin "${branch}" || {
+              git rebase --abort || true
+              git pull --no-rebase -X ours origin "${branch}"
+            }
             git push origin "HEAD:${branch}"
           else
             echo "no promoted variant or skill updates; repository left unchanged"
+          fi
+          if [ "${QUALITY_GATE_FAILED:-0}" = "1" ]; then
+            echo "::error::Stopping run because newly scaffolded asset scored below 50/100 (learned lessons were still saved to SKILL.md)."
+            exit 1
           fi
 
       - name: Upload pack assets

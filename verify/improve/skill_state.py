@@ -558,20 +558,38 @@ def record_design_spec_knowledge(
         pr["materials"] = _dedupe_rules(list(pr.get("materials") or []) + [contrast_notes[:180]], cap=12)
         new_lessons.append(f"[{fam}] Skin & tone finish: {contrast_notes[:160]}")
 
-    # 3. Record Stage-5 comparison results (what passed & what needed repair)
+    # 3. Record Stage-5 comparison results (what passed, what failed <50, & what needed repair)
     if isinstance(comparison_report, dict):
         passed_n = int(comparison_report.get("passed") or 0)
         total_n = int(comparison_report.get("total") or 0)
+        ov_score = comparison_report.get("overall_score")
         if total_n > 0:
-            pct = round(100.0 * passed_n / total_n, 1)
-            arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), pct)
-        for missed in (comparison_report.get("missed_points") or [])[:3]:
+            pct = float(ov_score) if isinstance(ov_score, (int, float)) else round(100.0 * passed_n / total_n, 1)
+            if pct >= 50.0:
+                arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), pct)
+        if (isinstance(ov_score, (int, float)) and ov_score < 50.0) or comparison_report.get("status") in ("fail_below_threshold", "failed_quality_gate"):
+            perceived = str(comparison_report.get("perceived_subject") or "").strip()
+            fail_msg = f"[{fam}] Failed <50 quality gate for {name} (score={ov_score}/100"
+            if perceived:
+                fail_msg += f", looked like '{perceived}'"
+            fail_msg += ") — enforce strict Stage-2 skeleton symmetry, limb separation, and silhouette accuracy."
+            new_lessons.append(fail_msg[:200])
+            for fl in (comparison_report.get("learned_lessons") or [])[:4]:
+                fls = str(fl).strip()
+                if fls:
+                    new_lessons.append(f"[{fam}] Failure lesson: {fls[:170]}")
+                    zone = _classify_zone(fam, fls)
+                    pr = state.setdefault("part_rules", {})
+                    pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [fls[:180]], cap=12)
+        for missed in (comparison_report.get("missed_points") or [])[:4]:
             if isinstance(missed, dict):
                 q = str(missed.get("question") or missed.get("id") or "").strip()
                 cat = str(missed.get("category") or "visual").strip()
                 if q:
                     new_lessons.append(f"[{fam}] Stage-5 {cat} watch-out: {q[:140]}")
-
+                    zone = _classify_zone(fam, q)
+                    pr = state.setdefault("part_rules", {})
+                    pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [f"Ensure {cat}: {q[:150]}"], cap=12)
     state["lessons"] = _dedupe_rules(list(state.get("lessons") or []) + new_lessons, cap=60)
     return state
 
