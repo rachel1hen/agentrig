@@ -20,7 +20,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SHOWCASE_RECIPES = ("biped/v2", "quadruped/v2", "biped/v4")
+SHOWCASE_RECIPES = ("biped/v7", "quadruped/v4", "cat/v2", "dragon/v3")
+MIN_PROMOTION_QUALITY = 50.0
 START_MARK = "<!-- AGENTRIG_SHOWCASE:START -->"
 END_MARK = "<!-- AGENTRIG_SHOWCASE:END -->"
 
@@ -63,7 +64,7 @@ def _export_shipped(rid: str, outdir: Path) -> Path | None:
     kind = rid.split("/", 1)[0]
     manifest = ROOT / "recipes" / rid / "manifest.yml"
     run_out = outdir / "out"
-    subprocess.run(
+    proc = subprocess.run(
         [
             sys.executable, str(ROOT / "verify" / "run_pipeline.py"),
             "--manifest", str(manifest),
@@ -73,6 +74,12 @@ def _export_shipped(rid: str, outdir: Path) -> Path | None:
         cwd=str(ROOT),
         check=False,
     )
+    if proc.returncode != 0:
+        print(
+            f"[sync_readme_assets] shipped export failed for {rid} (rc={proc.returncode})",
+            file=sys.stderr,
+        )
+        return None
     glb = run_out / f"{kind}.glb"
     return glb if glb.exists() and glb.stat().st_size > 0 else None
 
@@ -135,13 +142,8 @@ def discover_showcase_recipes(
 def _doc_mapping_for(key: str) -> tuple[str, str, str | None]:
     if key in DOC_IMAGE_MAP:
         return DOC_IMAGE_MAP[key]
-    m = re.fullmatch(r"([a-z0-9_]+)_v(\d+)", key)
-    if m:
-        kind, num = m.group(1), int(m.group(2))
-        if kind == "biped" and num >= 4:
-            return DOC_IMAGE_MAP["biped_v4"]
-        if kind == "quadruped" and num >= 2:
-            return DOC_IMAGE_MAP["quadruped_v2"]
+    # Keep every newer version (e.g. biped_v6, biped_v7, quadruped_v4) version-keyed
+    # instead of overwriting historical biped_v4_knight.png / quadruped_v2_horse.png.
     return ("three_quarter.png", f"docs/assets/{key}.png", f"docs/assets/{key}_turnaround.png")
 
 
@@ -203,8 +205,12 @@ def collect_showcase(
             if (dest / "out" / "renders" / "shots").is_dir():
                 src_views = dest / "out" / "renders" / "shots"
 
-        if src_glb and src_glb.exists():
+        export_ok = bool(src_glb and src_glb.exists() and src_glb.stat().st_size > 0)
+        if export_ok and src_glb is not None:
             shutil.copy2(src_glb, dest / f"{key}.glb")
+        else:
+            used_source = "missing"
+            promoted = False
         if src_contact and src_contact.exists():
             shutil.copy2(src_contact, dest / "contact.png")
 
@@ -230,6 +236,7 @@ def collect_showcase(
             "recipe": rid,
             "key": key,
             "source": used_source,
+            "export_ok": export_ok,
             "promoted": promoted,
             "winner": winner_name,
             "score": score_s,
@@ -249,7 +256,12 @@ def render_showcase_table(rows: list[dict]) -> str:
         "|---|---|---|---|---|---|",
     ]
     for r in rows:
-        origin = "**promoted**" if r["promoted"] else "shipped (`base`)"
+        if r.get("source") == "missing" or r.get("export_ok") is False:
+            origin = "export failed"
+        elif r["promoted"]:
+            origin = "**promoted**"
+        else:
+            origin = "shipped (`base`)"
         lines.append(
             f"| `{r['recipe']}` | `{r['winner']}` | {origin} | "
             f"{r['score']} | {r['quality_score']} | {r['aesthetic_score']} |"
@@ -279,6 +291,8 @@ def apply_docs(
         return False
 
     for r in rows:
+        if r.get("source") == "missing" or r.get("export_ok") is False:
+            continue
         if only_promoted and not _is_eligible(r):
             continue
         key = r["key"]
@@ -292,22 +306,35 @@ def apply_docs(
         mapping = _doc_mapping_for(key)
         if mapping:
             shot_name, hero_rel, turn_rel = mapping
-            shot_src = pdir / "views" / shot_name
+            views_dir = pdir / "views"
+            shot_src = views_dir / shot_name
             if not shot_src.exists():
-                shot_src = pdir / "contact.png"
-            if shot_src.exists():
+                for alt in ("three_quarter.png", "front_three_quarter.png", "iso.png", "front.png", "side.png"):
+                    cand = views_dir / alt
+                    if cand.exists() and cand.stat().st_size > 0:
+                        shot_src = cand
+                        break
+            contact_src = pdir / "contact.png"
+            hero_is_contact = False
+            if not shot_src.exists():
+                shot_src = contact_src
+                hero_is_contact = True
+            if shot_src.exists() and shot_src.stat().st_size > 0:
                 dst_hero = repo_root / hero_rel
                 dst_hero.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(shot_src, dst_hero)
                 changed = True
-            if turn_rel and (pdir / "contact.png").exists():
+            # Avoid duplicating contact.png identically into both hero and turnaround PNGs.
+            if turn_rel and contact_src.exists() and contact_src.stat().st_size > 0 and not hero_is_contact:
                 dst_turn = repo_root / turn_rel
                 dst_turn.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(pdir / "contact.png", dst_turn)
+                shutil.copy2(contact_src, dst_turn)
                 changed = True
 
     readme = repo_root / "README.md"
-    if readme.exists():
+    valid_rows = [r for r in rows if r.get("source") != "missing" and r.get("export_ok") is not False]
+    if readme.exists() and valid_rows:
+        rows = valid_rows
         txt = readme.read_text(encoding="utf-8")
         table = f"{START_MARK}\n{render_showcase_table(rows)}\n{END_MARK}"
         if START_MARK in txt and END_MARK in txt:
@@ -338,7 +365,7 @@ def _numeric_versions(kind: str, repo_root: Path) -> list[tuple[int, str, Path]]
     return vers
 
 
-def _prune_old_versions(kind: str, repo_root: Path, keep_versions: int = 2) -> list[str]:
+def _prune_old_versions(kind: str, repo_root: Path, keep_versions: int = 0) -> list[str]:
     """Keep only the newest `keep_versions` directories under `recipes/<kind>/`."""
     if keep_versions <= 0:
         return []
@@ -378,7 +405,7 @@ def apply_promoted_recipes(
     recipes: tuple[str, ...] | None = None,
     repo_root: Path = ROOT,
     bump_version: bool = False,
-    keep_versions: int = 2,
+    keep_versions: int = 0,
 ) -> list[str]:
     """Promote winning recipe source files into `recipes/`.
 
@@ -404,7 +431,18 @@ def apply_promoted_recipes(
         if not report.get("promoted") or winner == "base":
             continue
         wrec = _winner_record(report) or {}
-        if wrec.get("status") not in (None, "judged") or (wrec.get("total") or 0) <= 0:
+        w_total = int(wrec.get("total") or 0)
+        w_score = int(wrec.get("score") or 0)
+        raw_qual = wrec.get("quality_score")
+        w_qual = float(raw_qual) if raw_qual is not None else (100.0 * w_score / max(1, w_total))
+        if wrec.get("status") not in (None, "judged") or w_total <= 0:
+            continue
+        if w_qual < MIN_PROMOTION_QUALITY or (w_score / max(1, w_total)) < 0.50:
+            print(
+                f"[sync_readme_assets] skipping {rid} winner {winner}: "
+                f"below quality floor ({w_qual:.1f}/100, {w_score}/{w_total})",
+                file=sys.stderr,
+            )
             continue
         best_glb = best_dir / f"{kind}.glb"
         if not best_glb.exists() or best_glb.stat().st_size <= 0:
@@ -478,8 +516,8 @@ def main(argv: list[str]) -> int:
                     help="promote winning recipe source scripts (.bd / mesh.py) into recipes/")
     ap.add_argument("--bump-version", action="store_true",
                     help="create a new version directory (vN+1) on promotion instead of overwriting vN in place")
-    ap.add_argument("--keep-versions", type=int, default=2,
-                    help="rolling version buffer size per asset kind when --bump-version is enabled (default: 2)")
+    ap.add_argument("--keep-versions", type=int, default=0,
+                    help="rolling version buffer size per asset kind when --bump-version is enabled (0 = never prune, default: 0)")
     ap.add_argument("--include-scaffolded", action="append", default=[],
                     help="newly scaffolded recipe IDs (e.g. cat/v1) to include in docs/README showcase even on v1")
     ap.add_argument("--no-render", action="store_true",

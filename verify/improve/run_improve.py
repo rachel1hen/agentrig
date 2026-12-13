@@ -43,6 +43,40 @@ import part_climb  # noqa: E402
 import providers as prov  # noqa: E402
 import rewrite as rw  # noqa: E402
 import sweep  # noqa: E402
+
+MIN_PROMOTION_QUALITY = 50.0
+
+
+def _regressed_passing_question(base_rec: dict, cand_rec: dict) -> bool:
+    """True if candidate broke a previously passing judge question without a net score gain (#47)."""
+    if (cand_rec.get("score") or 0) > (base_rec.get("score") or 0):
+        return False
+    base_fail_ids = {
+        str(f.get("id") or f.get("question") or "")
+        for f in (base_rec.get("failures") or [])
+        if isinstance(f, dict) and (f.get("id") or f.get("question"))
+    }
+    cand_fail_ids = {
+        str(f.get("id") or f.get("question") or "")
+        for f in (cand_rec.get("failures") or [])
+        if isinstance(f, dict) and (f.get("id") or f.get("question"))
+    }
+    if cand_fail_ids - base_fail_ids:
+        return True
+    base_qs = {
+        str(q.get("id") or q.get("question") or ""): bool(q.get("passed"))
+        for q in (base_rec.get("questions") or [])
+        if isinstance(q, dict) and (q.get("id") or q.get("question"))
+    }
+    cand_qs = {
+        str(q.get("id") or q.get("question") or ""): bool(q.get("passed"))
+        for q in (cand_rec.get("questions") or [])
+        if isinstance(q, dict) and (q.get("id") or q.get("question"))
+    }
+    for qk, passed in base_qs.items():
+        if passed and qk in cand_qs and not cand_qs[qk]:
+            return True
+    return False
 ROOT = Path(__file__).resolve().parent.parent.parent
 RECIPES = ROOT / "recipes"
 
@@ -414,7 +448,7 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
         raw = (
             45.0 * j_frac
             + (10.0 if gate_ok else 0.0)
-            + 10.0 * (0.6 * critic_frac + 0.4 * rich_frac)
+            + 10.0 * (0.85 * critic_frac + 0.15 * rich_frac)
             + 30.0 * craft_frac
             + ab_pts
             - sock_penalty
@@ -695,8 +729,11 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 provider = secondary_provider
                 secondary_provider = None
                 result["judge"]["secondary_provider"] = None
+        _jclass = "cloud_vlm" if judge_vision.is_remote_endpoint(provider.base_url) else "local_cpu_vlm"
+        result["judge"]["judge_class"] = _jclass
+        result["judge"]["model"] = provider.model or "auto"
         result["judge"]["provider"] = {"id": provider.id, "model": provider.model or "auto",
-                                       "endpoint": provider.endpoint}
+                                       "endpoint": provider.endpoint, "judge_class": _jclass}
         result["judge"]["spend"] += len(manifest.get("judge_questions") or [])
     else:
         result["judge"]["note"] = "no provider answered the canary; judging is advisory-only"
@@ -946,15 +983,16 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                                axes=axis_names)
         result["decider"] = triage
         round_notes = [str(c) for c in (triage.get("changes") or []) if c]
-        for keep_name in (triage.get("keep") or []):
-            kept = next((v for v in result["variants"] if v.get("name") == keep_name), None)
-            if kept and kept.get("status") == "judged" and (kept.get("score") or 0) >= best_score:
-                best_name = keep_name
-                break
-        _log(verbose, f"[{recipe_id}] decider: continue={triage['continue']} "
+        # Decider triage is strictly advisory (#16/#48): record its guidance without
+        # halting rounds early or overriding the numeric leader.
+        result.setdefault("triage_notes", []).append({
+            "round": round_no,
+            "continue": bool(triage.get("continue", True)),
+            "keep": list(triage.get("keep") or []),
+            "rationale": str(triage.get("rationale") or "")[:200],
+        })
+        _log(verbose, f"[{recipe_id}] decider (advisory): continue={triage['continue']} "
                       f"{triage['rationale'][:120]}")
-        if not triage["continue"]:
-            break
 
     # ---- Per-component comparison & multi-component cherry-pick merge --------
     def _major_defects_pre(rec: dict) -> int:
@@ -1088,13 +1126,15 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             elif yes_votes == len(votes):
                 won = True
             elif yes_votes > 0 and decider_model is not None:
+                # Split A/B vote: decider arbitration is strictly advisory (#16) and never
+                # awards +5.0 quality or flips promotion on a non-unanimous VLM vote.
                 arb = decide.arbitrate_promotion(
                     _decider_view(base), _decider_view(cand), votes, decider_model,
                 )
-                cand["arbitration"] = arb
-                won = (arb.get("decision") == "promote")
-                _log(verbose, f"[{recipe_id}] A/B tie arbiter on {cand['name']}: "
-                              f"{arb.get('decision')} ({arb.get('rationale', '')[:100]})")
+                cand["advisory_arbitration"] = arb
+                won = False
+                _log(verbose, f"[{recipe_id}] A/B split vote on {cand['name']} (HOLD; advisory arbiter="
+                              f"{arb.get('decision')}: {arb.get('rationale', '')[:100]})")
             if won:
                 cand["ab_wins"] = 1
                 cand["quality_score"] = round(float(cand.get("quality_score") or 0.0) + 5.0, 2)
@@ -1157,19 +1197,33 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         ):
             top = merged_rec
 
+    # MIN_PROMOTION_QUALITY and _regressed_passing_question are module-level.
     top_q = float((top or {}).get("quality_score") or 0.0)
+    top_total = int((top or {}).get("total") or 0)
+    top_pct = (100.0 * float((top or {}).get("score") or 0) / float(top_total)) if top_total > 0 else 0.0
+    meets_quality_floor = bool(top_q >= MIN_PROMOTION_QUALITY and (top_total == 0 or top_pct >= 50.0))
+    no_q_regression = bool(top is not None and not _regressed_passing_question(base, top))
+    base_craft_v = base.get("craftsmanship_score")
+    top_craft_v = (top or {}).get("craftsmanship_score")
+    genuine_craft_delta = (
+        (isinstance(top_craft_v, (int, float)) and isinstance(base_craft_v, (int, float)) and top_craft_v >= base_craft_v + 1.0)
+        or (top_q >= base_q + 2.0)
+    )
     top_prog = (top or {}).get("part_progress") or {}
     craft_gain = bool(
         top is not None
         and not _locked_regressed(top)
+        and no_q_regression
         and (top.get("score") or 0) >= (base.get("score") or 0)
         and top_q >= base_q + 0.5
+        and genuine_craft_delta
         and _major_defects(top) <= _major_defects(base)
         and not _lost_ab_unanimously(top)
     )
     part_gain = bool(
         top is not None
         and not _locked_regressed(top)
+        and no_q_regression
         and (top.get("score") or 0) >= (base.get("score") or 0)
         and (
             float(top_prog.get("focus_delta") or 0.0) >= 1.0
@@ -1182,6 +1236,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     beats_base = bool(
         top and top["name"] != "base" and not _locked_regressed(top)
         and not _lost_ab_unanimously(top)
+        and meets_quality_floor
         and (base.get("total") or 0) > 0 and (
             (top.get("score") or 0) > (base.get("score") or 0)
             or int(top.get("ab_wins") or 0) > 0
@@ -1326,13 +1381,19 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
 
 
 def _record(variant, passed, total, failures, structural, rc, jrep=None) -> dict:
-    return {"name": variant.name, "origin": variant.origin, "changes": list(variant.changes),
-            "status": variant.status, "score": passed, "total": total,
-            "ab_wins": 0, "quality_score": 0.0,
-            "failures": failures, "judge_status": (jrep or {}).get("status", "not judged"),
-            "exports": [p.name for p in variant_exports(variant.recipe_dir / "out")]
-            if (variant.recipe_dir / "out").exists() else [],
-            "structural": structural, "detail": variant.detail}
+    detail_s = str(getattr(variant, "detail", "") or "")
+    m_resc = re.search(r"(?:rescued_via|formatter):([^)\s]+)", detail_s)
+    rescued_by = m_resc.group(1) if m_resc else None
+    rec = {"name": variant.name, "origin": variant.origin, "changes": list(variant.changes),
+           "status": variant.status, "score": passed, "total": total,
+           "ab_wins": 0, "quality_score": 0.0,
+           "failures": failures, "judge_status": (jrep or {}).get("status", "not judged"),
+           "exports": [p.name for p in variant_exports(variant.recipe_dir / "out")]
+           if (variant.recipe_dir / "out").exists() else [],
+           "structural": structural, "detail": variant.detail}
+    if rescued_by:
+        rec["rescued_by"] = rescued_by
+    return rec
 
 
 def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],

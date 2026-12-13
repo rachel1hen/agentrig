@@ -136,6 +136,105 @@ def required_tokens(manifest: dict, base_text: str = "") -> list[str]:
     return tokens
 
 
+_SAFE_MESH_IMPORTS = frozenset({
+    "math", "sys", "os", "pathlib", "json", "argparse", "dataclasses",
+    "typing", "itertools", "functools", "collections", "random", "copy",
+    "re", "struct", "numpy", "verify", "meshkit", "mesh_common",
+})
+_FORBIDDEN_MESH_CALLS = frozenset({
+    "eval", "exec", "compile", "__import__", "breakpoint", "input",
+})
+_FORBIDDEN_OS_ATTRS = frozenset({
+    "system", "popen", "spawnl", "spawnv", "execv", "execl", "fork",
+    "kill", "remove", "unlink", "rmdir", "removedirs", "rename", "replace",
+    "chmod", "chown", "environ", "putenv", "unsetenv",
+})
+
+
+def _strip_bd_comments(script: str) -> str:
+    """Strip BoneDry `//` and `#` comments outside quoted strings so comments cannot satisfy required operators."""
+    out: list[str] = []
+    for ln in (script or "").splitlines():
+        in_str = False
+        esc = False
+        buf: list[str] = []
+        i = 0
+        n = len(ln)
+        while i < n:
+            ch = ln[i]
+            if esc:
+                buf.append(ch)
+                esc = False
+                i += 1
+                continue
+            if ch == "\\" and in_str:
+                buf.append(ch)
+                esc = True
+                i += 1
+                continue
+            if ch == '"':
+                in_str = not in_str
+                buf.append(ch)
+                i += 1
+                continue
+            if not in_str:
+                if ch == "#" or (ch == "/" and i + 1 < n and ln[i + 1] == "/"):
+                    break
+            buf.append(ch)
+            i += 1
+        out.append("".join(buf))
+    return "\n".join(out)
+
+
+def validate_mesh_python_ast(code: str) -> tuple[bool, str]:
+    """Validate LLM-authored `mesh.py` via AST: enforce safe import allowlist, block shell/network/exec,
+    and require a real `def main(...)` function plus a real `write_glb(...)` call (never comments).
+    """
+    try:
+        tree = ast.parse(code or "")
+    except SyntaxError as e:
+        return False, f"syntax error: {e.msg} (line {e.lineno})"
+
+    has_main = False
+    has_write_glb_call = False
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "main":
+            has_main = True
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                root_mod = (alias.name or "").split(".", 1)[0]
+                if root_mod not in _SAFE_MESH_IMPORTS:
+                    return False, f"disallowed import `{alias.name}` in LLM mesh script"
+        elif isinstance(node, ast.ImportFrom):
+            mod = (node.module or "").split(".", 1)[0]
+            if mod and mod not in _SAFE_MESH_IMPORTS:
+                return False, f"disallowed import-from `{node.module}` in LLM mesh script"
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Name):
+                if fn.id in _FORBIDDEN_MESH_CALLS:
+                    return False, f"disallowed builtin call `{fn.id}()` in LLM mesh script"
+                if fn.id == "write_glb":
+                    has_write_glb_call = True
+            elif isinstance(fn, ast.Attribute):
+                if fn.attr == "write_glb":
+                    has_write_glb_call = True
+                if isinstance(fn.value, ast.Name) and fn.value.id == "os" and fn.attr in _FORBIDDEN_OS_ATTRS:
+                    return False, f"disallowed os.{fn.attr} call in LLM mesh script"
+                if fn.attr in ("system", "popen", "Popen", "check_output", "check_call"):
+                    return False, f"disallowed process call `.{fn.attr}()` in LLM mesh script"
+        elif isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and node.value.id == "os" and node.attr == "environ":
+                return False, "disallowed access to `os.environ` in LLM mesh script"
+
+    if not has_main:
+        return False, "missing real `def main(...)` function in AST"
+    if not has_write_glb_call:
+        return False, "missing real `write_glb(...)` call in AST"
+    return True, "ok"
+
+
 def parse_script(text: str) -> str:
     """Take the script out of a model reply, fences and reasoning and all.
 
@@ -302,7 +401,8 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
         sc = parse_script(raw_out)
         if len(sc.splitlines()) < 5:
             return False
-        if any(t not in sc for t in required):
+        code_only = _strip_bd_comments(sc)
+        if any(t not in code_only for t in required):
             return False
         return sc
 
@@ -339,7 +439,8 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
     if len(script.splitlines()) < 5:
         invalid_reason = f"reply too short to be a pack script ({len(script.splitlines())} lines)"
     else:
-        missing = [t for t in required if t not in script]
+        code_only = _strip_bd_comments(script)
+        missing = [t for t in required if t not in code_only]
         if missing:
             invalid_reason = f"reply dropped required operators {missing}"
     if invalid_reason and len((reply or "").strip()) >= 60:
@@ -438,16 +539,14 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
         c = parse_python(raw_out)
         if len(c.splitlines()) < 20:
             return False
-        if any(tok not in c for tok in ("write_glb", "def main")):
-            return False
-        try:
-            ast.parse(c)
-        except SyntaxError:
+        ok_ast, _ = validate_mesh_python_ast(c)
+        if not ok_ast:
             return False
         return c
 
     reply = ""
     code = ""
+    rescue_note = ""
     try:
         reply = model.complete([
             {"role": "system", "content": MESH_SYSTEM},
@@ -468,6 +567,7 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
             if rescued:
                 code = rescued
                 reply = rescued
+                rescue_note = f" ({_rsrc})"
         if not reply:
             return None, f"model unreachable: {e}"
 
@@ -477,15 +577,9 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
     if len(code.splitlines()) < 20:
         invalid_reason = f"reply too short to be mesh.py ({len(code.splitlines())} lines)"
     else:
-        for tok in ("write_glb", "def main"):
-            if tok not in code:
-                invalid_reason = f"reply dropped required symbol {tok!r}"
-                break
-        if not invalid_reason:
-            try:
-                ast.parse(code)
-            except SyntaxError as e:
-                invalid_reason = f"python syntax error: {e.msg} (line {e.lineno})"
+        ok_ast, ast_msg = validate_mesh_python_ast(code)
+        if not ok_ast:
+            invalid_reason = f"invalid/unsafe mesh.py: {ast_msg}"
     if invalid_reason and len((reply or "").strip()) >= 80:
         rescued, _rsrc = _prov.rescue_and_format_output(
             reply, output_kind="python", schema_hint=py_hint,
@@ -494,13 +588,14 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
             validate_fn=_validate_py,
         )
         if rescued:
-            code = parse_python(rescued)
+            code = rescued
+            rescue_note = f" ({_rsrc})"
             invalid_reason = ""
     if invalid_reason:
         return None, invalid_reason
     if code.strip() == mesh_text.strip():
         return None, "reply is identical to current mesh.py"
-    return code, "ok"
+    return code, f"ok{rescue_note}"
 
 BLUEPRINT_SYSTEM = """You are a 3D asset director improving a strict JSON blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
 STRICT OUTPUT FORMAT:

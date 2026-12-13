@@ -288,8 +288,14 @@ def _extract_partial_sse_text(raw_stdout: str) -> str:
     if content_str and (len(content_str) >= 400 or not reason_str):
         return content_str
     if content_str and reason_str:
-        tail_reason = reason_str[-18000:] if len(reason_str) > 18000 else reason_str
-        return f"{tail_reason}\n\n{content_str}".strip()
+        tail_reason = reason_str[-6000:] if len(reason_str) > 6000 else reason_str
+        return (
+            "[MODEL_REASONING_DRAFT]\n"
+            f"{tail_reason}\n"
+            "[/MODEL_REASONING_DRAFT]\n\n"
+            "[PARTIAL_OUTPUT]\n"
+            f"{content_str}"
+        ).strip()
     if content_str or reason_str:
         return content_str or reason_str
     if not saw_sse:
@@ -378,6 +384,7 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
     saw_event = False
+    saw_done = False
     for line in raw.splitlines():
         ls = line.strip()
         if not ls or ls.startswith(":"):
@@ -386,6 +393,7 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
             data_str = ls[5:].strip()
             if data_str == "[DONE]":
                 saw_event = True
+                saw_done = True
                 break
             try:
                 evt = json.loads(data_str)
@@ -397,6 +405,8 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
             choices = evt.get("choices") if isinstance(evt, dict) else None
             if isinstance(choices, list) and choices:
                 ch0 = choices[0] or {}
+                if ch0.get("finish_reason") is not None:
+                    saw_done = True
                 delta = ch0.get("delta") or ch0.get("message") or {}
                 if isinstance(delta, dict):
                     if delta.get("content"):
@@ -406,6 +416,15 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
     if not saw_event:
         err = JudgeError(f"non-JSON streaming response: {raw[:200]}")
         err.partial_content = _extract_partial_sse_text(raw)  # type: ignore[attr-defined]
+        raise err
+    if not saw_done:
+        partial_txt = _extract_partial_sse_text(raw)
+        err = JudgeError(
+            f"truncated SSE stream (connection closed before [DONE] / finish_reason; "
+            f"captured {len(partial_txt)} chars of partial output)"
+        )
+        err.partial_content = partial_txt  # type: ignore[attr-defined]
+        err.partial_bytes = len(raw)  # type: ignore[attr-defined]
         raise err
     return {
         "choices": [{
@@ -441,11 +460,22 @@ def _format_instruction(want) -> str:
     return "Answer in two sentences."
 
 
+_CAPACITY_HTTP_RE = re.compile(
+    r'(?:\b(?:http|status|code|returned|error)\s*[:=]?\s*["\']?(?:429|502|503|504)\b'
+    r'|\b(?:429|502|503|504)\s+(?:too many|bad gateway|service unavailable|gateway timeout))',
+    re.I,
+)
+
+
 def _is_capacity(message: str) -> bool:
     low = message.lower()
-    return any(tok in low for tok in ("overloaded", "max_wait_ms", "503", "429", "502", "504",
-                                      "rate limit", "too many requests", "capacity", "queue",
-                                      "temporarily unavailable", "content safety", "service unavailable"))
+    if _CAPACITY_HTTP_RE.search(low):
+        return True
+    return any(tok in low for tok in (
+        "overloaded", "max_wait_ms", "rate limit", "rate_limit",
+        "too many requests", "at capacity", "server capacity", "request queue",
+        "temporarily unavailable", "content safety", "service unavailable",
+    ))
 
 
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,

@@ -528,9 +528,45 @@ def main() -> int:
                         failures.append(f"{o.name}: unity2d missing bones")
 
         report["strict_deny_warnings_pass"] = f"{strict_pass}/{len(EXAMPLES_3D) + len(EXAMPLES_2D)}"
+
+        # 2b. Shipped AgentRig recipes (recipes/*/*/manifest.yml)
+        recipes_root = ROOT / "recipes"
+        recipe_manifests = sorted(recipes_root.glob("*/*/manifest.yml")) if recipes_root.is_dir() else []
+        recipes_pass = 0
+        for mpath in recipe_manifests:
+            rkey = f"{mpath.parent.parent.name}_{mpath.parent.name}"
+            rout = tmpdir / f"recipe_{rkey}"
+            rcmd = [
+                sys.executable,
+                str(ROOT / "verify" / "run_pipeline.py"),
+                "--manifest", str(mpath),
+                "--outdir", str(rout),
+                "--no-judge",
+                "--no-renders",
+            ]
+            rp_proc = subprocess.run(rcmd, cwd=ROOT, capture_output=True, text=True)
+            if rp_proc.returncode != 0:
+                failures.append(
+                    f"recipe {rkey}: run_pipeline failed (rc={rp_proc.returncode}): "
+                    f"{(rp_proc.stderr or rp_proc.stdout).strip()[:200]}"
+                )
+                continue
+            recipes_pass += 1
+            for g in sorted(rout.glob("*.glb")):
+                if not g.name.endswith((".godot.glb", ".unity.glb", ".ue.glb")):
+                    glb_paths.append(g)
+                format_counts["glb"] += 1
+                failures.extend(verify_glb_deep(g))
+            for u in sorted(rout.glob("*.usda")):
+                format_counts["usda"] += 1
+                failures.extend(verify_usda(u))
+            for t in sorted(rout.glob("*.godot.tscn")):
+                format_counts["godot_tscn"] += 1
+                failures.extend(verify_tscn(t))
+        report["recipes_verified"] = f"{recipes_pass}/{len(recipe_manifests)}"
         report["formats_verified"] = format_counts
 
-        # 3. Headless Blender 3D import judge on ALL 11 3D GLBs
+        # 3. Headless Blender 3D import judge on ALL 3D GLBs (examples + shipped recipes)
         blender_res, blender_errs = verify_glbs_in_blender(glb_paths)
         failures.extend(blender_errs)
         report["blender_judge"] = {k: v for k, v in blender_res.items() if k != "details"}

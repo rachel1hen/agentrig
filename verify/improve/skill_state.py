@@ -19,6 +19,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
+import tempfile
+import time
 import re
 import sys
 from pathlib import Path
@@ -91,17 +95,48 @@ _RECIPE_TAG_RE = re.compile(r"^\[[^\]]+\]\s*")
 _VARIANT_NAME_RE = re.compile(r"\b(?:llm_r\d+_[A-Za-z0-9_.-]+|grid_[A-Za-z0-9_.-]+)\b")
 
 
-def load(path: Path) -> dict[str, Any]:
+_LEGACY_ZONE_MAP = {
+    "materials": "materials_and_surface",
+    "head": "head_and_face",
+    "torso": "torso_and_outerwear",
+    "limbs": "limbs_and_footwear",
+    "props": "props_and_sockets",
+    "rig": "rig_and_architecture",
+}
+
+
+def load(path: Path, *, strict: bool = False) -> dict[str, Any]:
     p = Path(path)
     if not p.exists():
         return json.loads(json.dumps(DEFAULT))
+    raw_txt = p.read_text(encoding="utf-8")
     try:
-        state = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError:
-        return json.loads(json.dumps(DEFAULT))
+        state = yaml.safe_load(raw_txt) or {}
+        if not isinstance(state, dict):
+            raise yaml.YAMLError("top-level state.yml is not a mapping")
+    except yaml.YAMLError as e:
+        if strict:
+            raise
+        backup = p.with_name(f"{p.stem}.corrupt.{int(time.time())}{p.suffix}")
+        try:
+            shutil.copy2(p, backup)
+        except OSError:
+            pass
+        fresh = json.loads(json.dumps(DEFAULT))
+        if raw_txt.strip():
+            fresh["_corrupt_source"] = str(backup)
+            fresh["_corrupt_error"] = str(e)[:200]
+        return fresh
     merged = json.loads(json.dumps(DEFAULT))
     for key, value in state.items():
-        if key in ("recipes", "castle", "skeleton_archetypes", "part_craft_rules") and isinstance(value, dict):
+        if key == "part_rules" and isinstance(value, dict):
+            # Migrate legacy dead-store `part_rules` into canonical `part_craft_rules`
+            dst = merged.setdefault("part_craft_rules", {})
+            for z, rules in value.items():
+                canon_z = _LEGACY_ZONE_MAP.get(str(z), str(z))
+                if isinstance(rules, list):
+                    dst[canon_z] = _dedupe_rules(list(dst.get(canon_z) or []) + [str(r) for r in rules], cap=12)
+        elif key in ("recipes", "castle", "skeleton_archetypes", "part_craft_rules") and isinstance(value, dict):
             merged[key].update(value)
         else:
             merged[key] = value
@@ -114,23 +149,105 @@ def lessons_text(state: dict[str, Any], limit: int = 40) -> str:
     return "\n".join(lines)
 
 
+_STOP_WORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "into", "onto",
+    "have", "has", "are", "was", "were", "use", "ensure", "keep", "avoid",
+})
+_PROMO_LOG_RE = re.compile(r"^\[[^\]]+\]\s*promoted\s+\S+\s*\(quality\s+[\d.]+\)", re.I)
+
+
+def _trim_word_boundary(text: str, limit: int = 320) -> str:
+    s = re.sub(r"\s+", " ", str(text or "").strip())
+    if len(s) <= limit:
+        return s
+    cut = s[:limit]
+    # Prefer trimming at a clause or word boundary instead of mid-word
+    for sep in (". ", "; ", ", ", " "):
+        idx = cut.rfind(sep)
+        if idx >= int(limit * 0.65):
+            return cut[:idx].rstrip(" ,;:-")
+    return cut.rstrip(" ,;:-")
+
+
 def _norm_rule_key(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
 
 
-def _dedupe_rules(items: list[str], cap: int) -> list[str]:
-    seen: set[str] = set()
+def _rule_tokens(text: str) -> frozenset[str]:
+    cleaned = re.sub(r"\b\d+(?:\.\d+)?\b", "", str(text or "").lower())
+    toks = [t for t in re.findall(r"[a-z]{3,}", cleaned) if t not in _STOP_WORDS]
+    return frozenset(toks)
+
+
+def _dedupe_rules(items: list[str], cap: int = 12, *, max_len: int = 320) -> list[str]:
     out: list[str] = []
+    out_keys: list[str] = []
+    out_toks: list[frozenset[str]] = []
     for raw in items:
-        s = re.sub(r"\s+", " ", str(raw or "").strip())
+        s = _trim_word_boundary(str(raw or ""), limit=max_len)
         if len(s) < 8:
             continue
         k = _norm_rule_key(s)
-        if not k or k in seen:
+        if not k:
             continue
-        seen.add(k)
-        out.append(s[:220])
+        toks = _rule_tokens(s)
+        dup_idx: int | None = None
+        for idx, (ek, et) in enumerate(zip(out_keys, out_toks)):
+            if k == ek:
+                dup_idx = idx
+                break
+            if toks and et:
+                inter = len(toks & et)
+                union = len(toks | et)
+                if union > 0 and (inter / union) >= 0.72:
+                    dup_idx = idx
+                    break
+        if dup_idx is not None:
+            # Supersede older near-duplicate with the fresher/more detailed phrasing
+            if len(s) >= len(out[dup_idx]):
+                out[dup_idx] = s
+                out_keys[dup_idx] = k
+                out_toks[dup_idx] = toks
+            continue
+        out.append(s)
+        out_keys.append(k)
+        out_toks.append(toks)
     return out[-cap:]
+
+
+def retract_lesson(state: dict[str, Any], substring: str) -> int:
+    """Remove obsolete or incorrect lessons/rules matching `substring` (case-insensitive)."""
+    needle = str(substring or "").strip().lower()
+    if not needle:
+        return 0
+    removed = 0
+    kept_lessons = []
+    for l in state.get("lessons") or []:
+        if needle in str(l).lower():
+            removed += 1
+        else:
+            kept_lessons.append(l)
+    state["lessons"] = kept_lessons
+    pcr = state.get("part_craft_rules") or {}
+    for z, rules in list(pcr.items()):
+        if not isinstance(rules, list):
+            continue
+        kept = [r for r in rules if needle not in str(r).lower()]
+        removed += len(rules) - len(kept)
+        pcr[z] = kept
+    return removed
+
+
+def supersede_rule(state: dict[str, Any], zone: str, old_substring: str, new_rule: str) -> dict[str, Any]:
+    """Replace an outdated zone craft rule matching `old_substring` with `new_rule`."""
+    canon_z = _LEGACY_ZONE_MAP.get(zone, zone)
+    pcr = state.setdefault("part_craft_rules", {})
+    existing = list(pcr.get(canon_z) or [])
+    needle = str(old_substring or "").strip().lower()
+    filtered = [r for r in existing if not needle or needle not in str(r).lower()]
+    filtered.append(_trim_word_boundary(new_rule, limit=320))
+    pcr[canon_z] = _dedupe_rules(filtered, cap=12)
+    return state
 
 
 def _classify_zone(part: str, text: str) -> str:
@@ -150,8 +267,8 @@ def _generalize_rule(part: str, text: str) -> str:
     part_clean = str(part or "").strip()
     if part_clean and part_clean.lower() not in ("asset", "mesh", "base", "general"):
         if part_clean.lower() not in cleaned.lower():
-            return f"({part_clean}-type part) {cleaned}"[:220]
-    return cleaned[:220]
+            return _trim_word_boundary(f"({part_clean}-type part) {cleaned}", limit=320)
+    return _trim_word_boundary(cleaned, limit=320)
 
 
 def _rig_family_for(result: dict[str, Any]) -> str:
@@ -334,10 +451,18 @@ def merge(
             rec["winner"] = "base"
 
     lessons = list(state.get("lessons") or [])
+    promo_log = list(state.get("promotion_log") or [])
     for item in new_lessons or []:
-        if item and item not in lessons:
-            lessons.append(item)
-    state["lessons"] = lessons[-MAX_LESSONS:]
+        if not item:
+            continue
+        if _PROMO_LOG_RE.match(str(item).strip()):
+            if item not in promo_log:
+                promo_log.append(str(item).strip())
+            continue
+        lessons.append(str(item).strip())
+    state["lessons"] = _dedupe_rules(lessons, cap=MAX_LESSONS)
+    if promo_log:
+        state["promotion_log"] = promo_log[-MAX_LESSONS:]
 
     axes = list(state.get("axes_proven") or [])
     if winner and winner != "base":
@@ -458,9 +583,10 @@ def render_evolved_skill_section(state: dict[str, Any]) -> str:
             "- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.",
         ]
 
-    if lessons:
+    craft_lessons = [l for l in lessons if not _PROMO_LOG_RE.match(str(l).strip())]
+    if craft_lessons:
         lines += ["", "### Latest Distilled Field Lessons"]
-        for item in lessons[-10:]:
+        for item in craft_lessons[-10:]:
             lines.append(f"- {item}")
 
     return "\n".join(lines).strip()
@@ -505,7 +631,7 @@ def record_design_spec_knowledge(
 ) -> dict[str, Any]:
     """Distill reusable visual understanding, skeleton landmarks, skin/tone rules,
     anti-patterns, and Stage-5 comparison outcomes from a 5-stage asset creation run
-    into cross-asset skill state (`skeleton_archetypes`, `part_rules`, `lessons`).
+    into cross-asset skill state (`skeleton_archetypes`, `part_craft_rules`, `lessons`).
     """
     if not isinstance(design_spec, dict):
         return state
@@ -546,17 +672,19 @@ def record_design_spec_knowledge(
     for ap in (design_spec.get("anti_patterns") or [])[:4]:
         ap_s = str(ap).strip()
         if ap_s:
-            new_lessons.append(f"[{fam}] Avoid: {ap_s[:160]}")
+            new_lessons.append(_trim_word_boundary(f"[{fam}] Avoid: {ap_s}", limit=260))
             zone = _classify_zone(fam, ap_s)
-            pr = state.setdefault("part_rules", {})
-            pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [ap_s[:180]], cap=12)
+            pr = state.setdefault("part_craft_rules", {})
+            pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [ap_s], cap=12)
 
     skin_tone = design_spec.get("skin_and_tone") if isinstance(design_spec.get("skin_and_tone"), dict) else {}
     contrast_notes = str(skin_tone.get("contrast_notes") or "").strip()
     if contrast_notes:
-        pr = state.setdefault("part_rules", {})
-        pr["materials"] = _dedupe_rules(list(pr.get("materials") or []) + [contrast_notes[:180]], cap=12)
-        new_lessons.append(f"[{fam}] Skin & tone finish: {contrast_notes[:160]}")
+        pr = state.setdefault("part_craft_rules", {})
+        pr["materials_and_surface"] = _dedupe_rules(
+            list(pr.get("materials_and_surface") or []) + [contrast_notes], cap=12,
+        )
+        new_lessons.append(_trim_word_boundary(f"[{fam}] Skin & tone finish: {contrast_notes}", limit=260))
 
     # 3. Record Stage-5 comparison results (what passed, what failed <50, & what needed repair)
     if isinstance(comparison_report, dict):
@@ -573,23 +701,23 @@ def record_design_spec_knowledge(
             if perceived:
                 fail_msg += f", looked like '{perceived}'"
             fail_msg += ") — enforce strict Stage-2 skeleton symmetry, limb separation, and silhouette accuracy."
-            new_lessons.append(fail_msg[:200])
+            new_lessons.append(_trim_word_boundary(fail_msg, limit=260))
             for fl in (comparison_report.get("learned_lessons") or [])[:4]:
                 fls = str(fl).strip()
                 if fls:
-                    new_lessons.append(f"[{fam}] Failure lesson: {fls[:170]}")
+                    new_lessons.append(_trim_word_boundary(f"[{fam}] Failure lesson: {fls}", limit=260))
                     zone = _classify_zone(fam, fls)
-                    pr = state.setdefault("part_rules", {})
-                    pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [fls[:180]], cap=12)
+                    pr = state.setdefault("part_craft_rules", {})
+                    pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [fls], cap=12)
         for missed in (comparison_report.get("missed_points") or [])[:4]:
             if isinstance(missed, dict):
                 q = str(missed.get("question") or missed.get("id") or "").strip()
                 cat = str(missed.get("category") or "visual").strip()
                 if q:
-                    new_lessons.append(f"[{fam}] Stage-5 {cat} watch-out: {q[:140]}")
+                    new_lessons.append(_trim_word_boundary(f"[{fam}] Stage-5 {cat} watch-out: {q}", limit=240))
                     zone = _classify_zone(fam, q)
-                    pr = state.setdefault("part_rules", {})
-                    pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [f"Ensure {cat}: {q[:150]}"], cap=12)
+                    pr = state.setdefault("part_craft_rules", {})
+                    pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [f"Ensure {cat}: {q}"], cap=12)
     state["lessons"] = _dedupe_rules(list(state.get("lessons") or []) + new_lessons, cap=60)
     return state
 
@@ -651,11 +779,86 @@ def render_summary(state: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def save(path: Path, state: dict[str, Any]) -> None:
+def _atomic_write_text(dest: Path, text: str) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(dest.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, dest)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def merge_states(base_state: dict[str, Any], incoming_state: dict[str, Any]) -> dict[str, Any]:
+    """Non-destructively merge two skill states (e.g. scaffold lessons + improve-promote state)
+    so neither writer silently drops the other's accumulated lessons or part_craft_rules.
+    """
+    out = json.loads(json.dumps(base_state))
+    inc = incoming_state or {}
+    out["run"] = max(int(out.get("run") or 0), int(inc.get("run") or 0))
+    out["lessons"] = _dedupe_rules(
+        list(out.get("lessons") or []) + list(inc.get("lessons") or []),
+        cap=MAX_LESSONS,
+    )
+    out["axes_proven"] = list(dict.fromkeys(
+        list(out.get("axes_proven") or []) + list(inc.get("axes_proven") or [])
+    ))[-MAX_LESSONS:]
+    if inc.get("promotion_log") or out.get("promotion_log"):
+        out["promotion_log"] = list(dict.fromkeys(
+            list(out.get("promotion_log") or []) + list(inc.get("promotion_log") or [])
+        ))[-MAX_LESSONS:]
+    for rid, rinfo in (inc.get("recipes") or {}).items():
+        if not isinstance(rinfo, dict):
+            continue
+        cur = out.setdefault("recipes", {}).get(rid)
+        if cur is None or (
+            isinstance(rinfo.get("score"), (int, float))
+            and (cur.get("score") is None or rinfo["score"] > cur["score"])
+        ):
+            out["recipes"][rid] = dict(rinfo)
+    for fam, ainfo in (inc.get("skeleton_archetypes") or {}).items():
+        if not isinstance(ainfo, dict):
+            continue
+        cur_a = out.setdefault("skeleton_archetypes", {}).setdefault(fam, dict(ainfo))
+        for k_list in ("verified_recipes", "recipes", "core_parts", "skeleton_rules"):
+            if isinstance(ainfo.get(k_list), list):
+                cur_a[k_list] = list(dict.fromkeys(list(cur_a.get(k_list) or []) + list(ainfo[k_list])))[-24:]
+        for k_num in ("best_score", "best_quality"):
+            if isinstance(ainfo.get(k_num), (int, float)):
+                cur_a[k_num] = max(float(cur_a.get(k_num) or 0.0), float(ainfo[k_num]))
+    dst_pcr = out.setdefault("part_craft_rules", {})
+    for z, rules in (inc.get("part_craft_rules") or {}).items():
+        if isinstance(rules, list):
+            canon_z = _LEGACY_ZONE_MAP.get(str(z), str(z))
+            dst_pcr[canon_z] = _dedupe_rules(list(dst_pcr.get(canon_z) or []) + [str(r) for r in rules], cap=12)
+    return out
+
+
+def save(path: Path, state: dict[str, Any], *, force: bool = False) -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(yaml.safe_dump(state, sort_keys=True, allow_unicode=True), encoding="utf-8")
-    (p.parent / "README.md").write_text(render_summary(state), encoding="utf-8")
+    if (
+        not force
+        and state.get("_corrupt_source")
+        and p.exists()
+        and p.stat().st_size > 0
+        and int(state.get("run") or 0) == 0
+        and not (state.get("lessons") or [])
+    ):
+        raise RuntimeError(
+            f"Refusing to overwrite corrupt state file {p} (backup at {state.get('_corrupt_source')}) "
+            "with empty default state."
+        )
+    clean_state = {k: v for k, v in state.items() if not str(k).startswith("_")}
+    _atomic_write_text(p, yaml.safe_dump(clean_state, sort_keys=True, allow_unicode=True))
+    _atomic_write_text(p.parent / "README.md", render_summary(clean_state))
 
 
 def evolve_from_improve_dir(
@@ -664,9 +867,17 @@ def evolve_from_improve_dir(
     *,
     repo_root: Path = ROOT,
     sync_doc: bool = True,
+    merge_state_paths: list[Path] | None = None,
 ) -> dict[str, Any]:
     """Fold all `improve_dir/*/report.json` reports into `skills/state.yml` and evolve SKILL.md."""
     state = load(state_path)
+    extra_merged = 0
+    for mp in (merge_state_paths or []):
+        if mp and Path(mp).is_file():
+            inc = load(Path(mp))
+            if not inc.get("_corrupt_source"):
+                state = merge_states(state, inc)
+                extra_merged += 1
     reports = sorted(improve_dir.glob("*/report.json")) if improve_dir.is_dir() else []
     merged_count = 0
     for rep_path in reports:
@@ -693,6 +904,10 @@ def evolve_from_improve_dir(
             knowledge=knowledge,
             bump_run=False,
         )
+        j_info = res.get("judge") or {}
+        if j_info.get("judge_class") and rid in (state.get("recipes") or {}):
+            state["recipes"][rid]["judge_class"] = j_info["judge_class"]
+            state["recipes"][rid]["judge_model"] = j_info.get("model")
         merged_count += 1
     spec_count = 0
     recipes_root = repo_root / "recipes"
@@ -706,12 +921,12 @@ def evolve_from_improve_dir(
                 spec_count += 1
             except Exception:  # noqa: BLE001
                 continue
-    if merged_count > 0 or spec_count > 0:
+    if merged_count > 0 or spec_count > 0 or extra_merged > 0:
         if merged_count > 0:
             state["run"] = int(state.get("run", 0)) + 1
             state["stage"] = "promote"
         save(state_path, state)
-    doc_changed = sync_skill_doc(state, repo_root=repo_root) if (sync_doc and (merged_count > 0 or spec_count > 0 or not (repo_root / CLAUDE_SKILL_REL).exists())) else False
+    doc_changed = sync_skill_doc(state, repo_root=repo_root) if (sync_doc and (merged_count > 0 or spec_count > 0 or extra_merged > 0 or not (repo_root / CLAUDE_SKILL_REL).exists())) else False
     return {"reports_merged": merged_count, "doc_changed": doc_changed, "run": state.get("run", 0)}
 
 
@@ -720,10 +935,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--evolve-from", type=Path, required=True, help="directory containing <recipe>/report.json")
     ap.add_argument("--state", type=Path, default=ROOT / "skills" / "state.yml")
     ap.add_argument("--repo-root", type=Path, default=ROOT)
+    ap.add_argument("--merge-state", type=Path, action="append", default=[],
+                    help="additional state.yml file(s) (e.g. from scaffold-recipe) to merge non-destructively")
     ap.add_argument("--sync-skill-doc", action="store_true")
     args = ap.parse_args(argv)
     summary = evolve_from_improve_dir(
         args.evolve_from, args.state, repo_root=args.repo_root, sync_doc=args.sync_skill_doc,
+        merge_state_paths=list(args.merge_state or []),
     )
     print(json.dumps(summary, indent=2))
     return 0

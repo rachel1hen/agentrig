@@ -15,7 +15,7 @@ Scoring splits by what can actually see what:
                         grade a contact sheet of an exterior render's interior)
 
 The skill pack handed to the authoring model is read from the repo each run, so
-what the cron learned on `skill/auto` is exactly what the castle attempt starts
+what `skill-loop` learned on `skill/auto` is exactly what the castle attempt starts
 from — and its failures come back as lessons for the next run.
 """
 
