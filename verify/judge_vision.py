@@ -216,7 +216,10 @@ def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
             "-H", "Content-Type: application/json",
             "--data-binary", f"@{body_path}",
         ]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace",
+        )
         stdout, stderr = proc.communicate()
     except BaseException:
         if proc is not None and proc.poll() is None:
@@ -235,40 +238,75 @@ def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
         except OSError:
             pass
     if proc.returncode != 0:
-        # Preserve any partial SSE content already received before curl timed out or dropped!
-        partial_txt = ""
-        raw_partial = (stdout or "").strip()
-        if raw_partial:
-            p_content: list[str] = []
-            p_reason: list[str] = []
-            for _ln in raw_partial.splitlines():
-                _ls = _ln.strip()
-                if not _ls.startswith("data:"):
-                    continue
-                _ds = _ls[5:].strip()
-                if not _ds or _ds == "[DONE]":
-                    continue
-                try:
-                    _ev = json.loads(_ds)
-                except json.JSONDecodeError:
-                    continue
-                _chs = _ev.get("choices") if isinstance(_ev, dict) else None
-                if isinstance(_chs, list) and _chs:
-                    _dl = (_chs[0] or {}).get("delta") or {}
-                    if isinstance(_dl.get("content"), str) and _dl["content"]:
-                        p_content.append(_dl["content"])
-                    if isinstance(_dl.get("reasoning_content"), str) and _dl["reasoning_content"]:
-                        p_reason.append(_dl["reasoning_content"])
-            partial_txt = "".join(p_content).strip() or "".join(p_reason).strip()
-            if not partial_txt and "{" in raw_partial:
-                partial_txt = raw_partial[raw_partial.find("{"):].strip()
-        err = JudgeError(f"curl exited {proc.returncode}: {stderr.strip()[:200]}")
+        partial_txt = _extract_partial_sse_text(stdout or "")
+        extra = f" (captured {len(partial_txt)} chars of partial output)" if partial_txt else ""
+        err = JudgeError(f"curl exited {proc.returncode}: {stderr.strip()[:200]}{extra}")
         err.partial_content = partial_txt  # type: ignore[attr-defined]
+        err.partial_bytes = len(stdout or "")  # type: ignore[attr-defined]
         raise err
     try:
         return json.loads(stdout)
     except json.JSONDecodeError as e:
-        raise JudgeError(f"non-JSON response: {stdout[:200]}") from e
+        err = JudgeError(f"non-JSON response: {stdout[:200]}")
+        err.partial_content = _extract_partial_sse_text(stdout or "")  # type: ignore[attr-defined]
+        raise err from e
+
+
+def _extract_partial_sse_text(raw_stdout: str) -> str:
+    """Extract all streamed SSE `content` and `reasoning_content` tokens (or raw JSON/code)
+    already received before `curl` timed out or disconnected (e.g., exit 28 with 1MB+ received).
+    """
+    raw_partial = (raw_stdout or "").strip()
+    if not raw_partial:
+        return ""
+    p_content: list[str] = []
+    p_reason: list[str] = []
+    saw_sse = False
+    for ln in raw_partial.splitlines():
+        ls = ln.strip()
+        if not ls.startswith("data:"):
+            continue
+        ds = ls[5:].strip()
+        if not ds or ds == "[DONE]":
+            continue
+        try:
+            ev = json.loads(ds)
+        except json.JSONDecodeError:
+            continue
+        saw_sse = True
+        chs = ev.get("choices") if isinstance(ev, dict) else None
+        if isinstance(chs, list) and chs:
+            ch0 = chs[0] or {}
+            dl = ch0.get("delta") or ch0.get("message") or {}
+            if isinstance(dl, dict):
+                if isinstance(dl.get("content"), str) and dl["content"]:
+                    p_content.append(dl["content"])
+                if isinstance(dl.get("reasoning_content"), str) and dl["reasoning_content"]:
+                    p_reason.append(dl["reasoning_content"])
+    content_str = "".join(p_content).strip()
+    reason_str = "".join(p_reason).strip()
+    if content_str and (len(content_str) >= 400 or not reason_str):
+        return content_str
+    if content_str and reason_str:
+        tail_reason = reason_str[-18000:] if len(reason_str) > 18000 else reason_str
+        return f"{tail_reason}\n\n{content_str}".strip()
+    if content_str or reason_str:
+        return content_str or reason_str
+    if not saw_sse:
+        # Plain non-SSE response body received partially before timeout
+        if "{" in raw_partial:
+            try:
+                obj = json.loads(raw_partial[raw_partial.find("{"):])
+                msg = ((obj.get("choices") or [{}])[0] or {}).get("message") or {}
+                c = (msg.get("content") or "").strip()
+                r = (msg.get("reasoning_content") or "").strip()
+                if c or r:
+                    return c or r
+            except Exception:  # noqa: BLE001
+                pass
+            return raw_partial[raw_partial.find("{"):].strip()
+        return raw_partial
+    return ""
 
 
 _REAL_CURL_JSON = _curl_json
@@ -300,7 +338,10 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
             "-H", "Accept: text/event-stream, application/json",
             "--data-binary", f"@{body_path}",
         ]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace",
+        )
         stdout, stderr = proc.communicate()
     except BaseException:
         if proc is not None and proc.poll() is None:
@@ -319,7 +360,12 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
         except OSError:
             pass
     if proc.returncode != 0:
-        raise JudgeError(f"curl exited {proc.returncode}: {stderr.strip()[:200]}")
+        partial_txt = _extract_partial_sse_text(stdout or "")
+        extra = f" (captured {len(partial_txt)} chars of partial output)" if partial_txt else ""
+        err = JudgeError(f"curl exited {proc.returncode}: {stderr.strip()[:200]}{extra}")
+        err.partial_content = partial_txt  # type: ignore[attr-defined]
+        err.partial_bytes = len(stdout or "")  # type: ignore[attr-defined]
+        raise err
     raw = (stdout or "").strip()
     if not raw:
         raise JudgeError("empty streaming response")
@@ -358,7 +404,9 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
                     if delta.get("reasoning_content"):
                         reasoning_parts.append(str(delta["reasoning_content"]))
     if not saw_event:
-        raise JudgeError(f"non-JSON streaming response: {raw[:200]}")
+        err = JudgeError(f"non-JSON streaming response: {raw[:200]}")
+        err.partial_content = _extract_partial_sse_text(raw)  # type: ignore[attr-defined]
+        raise err
     return {
         "choices": [{
             "message": {
