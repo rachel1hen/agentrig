@@ -7,7 +7,7 @@ axes_proven:
 - mesh rewrite by nvidia/nemotron-3.5-lightning-30b-a3b
 - idle_breathe=0.3
 castle:
-  attempts: 17
+  attempts: 18
   best_score: 0
   history:
   - lessons: []
@@ -112,6 +112,13 @@ castle:
     - godot measurement produced nothing — check the glb exports
     parts: []
     run: 21
+    score: 0
+    target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: part_cyl() requires r'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 22
     score: 0
     target: castle
 lessons:
@@ -449,5 +456,5 @@ skeleton_archetypes:
     - quadruped/v2
     - quadruped/v3
     - quadruped/v4
-stage: packs
+stage: castle
 version: 2
