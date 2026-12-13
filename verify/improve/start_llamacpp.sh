@@ -30,8 +30,15 @@ MMPROJ="$(cat "$PREFIX/mmproj.path" 2>/dev/null || true)"
 
 THREADS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 ALIAS="${AGENTRIG_VLM_ALIAS:-gemma-local}"
+# Generous context window (24K text-only scaffolding, 16K multimodal vision; overridable via AGENTRIG_LLAMACPP_CTX).
+if [ "${AGENTRIG_TEXT_ONLY:-0}" = "1" ]; then
+  DEFAULT_CTX=24576
+else
+  DEFAULT_CTX=16384
+fi
+CTX_SIZE="${AGENTRIG_LLAMACPP_CTX:-$DEFAULT_CTX}"
 # Explicit CPU-only execution (no GPU offloading, full CPU thread utilization, ample CPU timeout).
-ARGS=(-m "$MODEL" --alias "$ALIAS" --host 127.0.0.1 --port "$PORT" -ngl 0 -c 8192
+ARGS=(-m "$MODEL" --alias "$ALIAS" --host 127.0.0.1 --port "$PORT" -ngl 0 -c "$CTX_SIZE"
       --threads "$THREADS" --parallel 1 -b 512 -ub 256)
 if [ "${AGENTRIG_TEXT_ONLY:-0}" != "1" ] && [ -n "$MMPROJ" ] && [ -f "$MMPROJ" ]; then
   ARGS+=(--mmproj "$MMPROJ")

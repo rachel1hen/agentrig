@@ -290,12 +290,32 @@ def normalize_blueprint_dict(
         "polygon": "extrude_poly",
     }
 
+    # Pre-scan for double-mirrored `_L`/`_R` sibling pairs: when `<stem>_L` already sets
+    # `mirror_y: true`, drop any redundant `<stem>_R` sibling so geometry never overlaps itself.
+    mirrored_left_stems: set[str] = set()
+    for raw_p in raw_parts:
+        if not isinstance(raw_p, dict):
+            continue
+        nm = _clean_part_name(str(raw_p.get("name") or ""), 0)
+        mir = bool(raw_p.get("mirror_y") if "mirror_y" in raw_p else raw_p.get("mirror", False))
+        if mir and nm.lower().endswith("_l") and len(nm) > 2:
+            mirrored_left_stems.add(nm[:-2].lower())
+
     for idx, raw_p in enumerate(raw_parts):
         if not isinstance(raw_p, dict):
             continue
         p = dict(raw_p)
         base_name = _clean_part_name(str(p.get("name") or f"part_{idx + 1}"), idx)
         mirror_y = bool(p.get("mirror_y") if "mirror_y" in p else p.get("mirror", False))
+        if base_name.lower().endswith("_r") and len(base_name) > 2 and base_name[:-2].lower() in mirrored_left_stems:
+            continue
+        at_pre = _as_vec3(p.get("at", p.get("pos", p.get("position"))), (0.0, 0.0, 0.0))
+        if mirror_y:
+            if abs(at_pre[1]) < 0.004 and not re.search(r"_(?:l|r|left|right|fl|fr|bl|br)$", base_name, re.I):
+                mirror_y = False
+            elif at_pre[1] < -0.004:
+                at_pre[1] = abs(at_pre[1])
+                p["at"] = at_pre
 
         # Avoid duplicate mesh names (accounting for mirror_y `_L` / `_R` expansion)
         cand = base_name
@@ -509,101 +529,403 @@ def parse_blueprint_yaml(
     return norm, "ok"
 
 
+def _rot_xyz(vx: float, vy: float, vz: float, rx_d: float, ry_d: float, rz_d: float) -> tuple[float, float, float]:
+    """Exact Euler XYZ rotation R = Rz(rz) * Ry(ry) * Rx(rx) matching Rust `agentrig-kit/src/geom.rs`."""
+    rx, ry, rz = math.radians(rx_d), math.radians(ry_d), math.radians(rz_d)
+    cx, sx = math.cos(rx), math.sin(rx)
+    vy, vz = vy * cx - vz * sx, vy * sx + vz * cx
+    cy, sy = math.cos(ry), math.sin(ry)
+    vx, vz = vx * cy + vz * sy, -vx * sy + vz * cy
+    cz, sz = math.cos(rz), math.sin(rz)
+    vx, vy = vx * cz - vy * sz, vx * sz + vy * cz
+    return vx, vy, vz
+
+
+def _part_local_extents(p: dict[str, Any]) -> tuple[float, float, float, float, float, float]:
+    """Return local `(x_lo, x_hi, y_lo, y_hi, z_lo, z_hi)` before rotation/translation."""
+    sc = _as_vec3(p.get("scale"), (1.0, 1.0, 1.0))
+    prim = p.get("primitive")
+    x_lo, x_hi = -0.08, 0.08
+    y_lo, y_hi = -0.08, 0.08
+    z_lo, z_hi = -0.08, 0.08
+    if prim == "beveled_box":
+        sz = _as_vec3(p.get("size"), (0.2, 0.2, 0.2))
+        x_lo, x_hi = -0.5 * sz[0], 0.5 * sz[0]
+        y_lo, y_hi = -0.5 * sz[1], 0.5 * sz[1]
+        z_lo, z_hi = -0.5 * sz[2], 0.5 * sz[2]
+    elif prim == "sphere":
+        r = _as_float(p.get("r"), 0.1)
+        x_lo, x_hi = -r, r
+        y_lo, y_hi = -r, r
+        z_lo, z_hi = -r, r
+    elif prim == "capsule":
+        r = _as_float(p.get("r"), 0.06)
+        ln = _as_float(p.get("len"), 0.18)
+        axis = str(p.get("axis") or "z").lower()
+        half = 0.5 * ln + r
+        hx = half if axis == "x" else r
+        hy = half if axis == "y" else r
+        hz = half if axis == "z" else r
+        x_lo, x_hi = -hx, hx
+        y_lo, y_hi = -hy, hy
+        z_lo, z_hi = -hz, hz
+    elif prim == "cone":
+        r = max(_as_float(p.get("r_bottom"), 0.08), _as_float(p.get("r_top"), 0.0))
+        h = _as_float(p.get("h"), 0.16)
+        x_lo, x_hi = -r, r
+        y_lo, y_hi = -r, r
+        z_lo, z_hi = -0.5 * h, 0.5 * h
+    elif prim == "torus":
+        r = _as_float(p.get("major_r"), 0.12) + _as_float(p.get("minor_r"), 0.025)
+        m = _as_float(p.get("minor_r"), 0.025)
+        x_lo, x_hi = -r, r
+        y_lo, y_hi = -r, r
+        z_lo, z_hi = -m, m
+    elif prim == "loft":
+        sts = p.get("stations") or []
+        if sts:
+            zs = [_as_float(s.get("z"), 0.0) for s in sts]
+            rx = max(_as_float(s.get("rx"), 0.05) + abs(_as_float(s.get("ox"), 0.0)) for s in sts)
+            ry = max(_as_float(s.get("ry"), 0.05) + abs(_as_float(s.get("oy"), 0.0)) for s in sts)
+            x_lo, x_hi = -rx, rx
+            y_lo, y_hi = -ry, ry
+            z_lo, z_hi = min(zs), max(zs)
+            if z_hi - z_lo < 0.02:
+                mid = 0.5 * (z_lo + z_hi)
+                z_lo, z_hi = mid - 0.01, mid + 0.01
+    elif prim == "lathe":
+        prof = p.get("profile") or []
+        if prof:
+            rs = [abs(_as_float(pt[0], 0.05)) for pt in prof]
+            zs = [_as_float(pt[1], 0.0) for pt in prof]
+            rm = max(rs)
+            x_lo, x_hi = -rm, rm
+            y_lo, y_hi = -rm, rm
+            z_lo, z_hi = min(zs), max(zs)
+            if z_hi - z_lo < 0.02:
+                mid = 0.5 * (z_lo + z_hi)
+                z_lo, z_hi = mid - 0.01, mid + 0.01
+    elif prim == "extrude_poly":
+        pts = p.get("points") or []
+        if pts:
+            xs = [_as_float(pt[0], 0.0) for pt in pts]
+            ys = [_as_float(pt[1], 0.0) for pt in pts]
+            d = _as_float(p.get("depth"), 0.04)
+            x_lo, x_hi = min(xs), max(xs)
+            y_lo, y_hi = min(ys), max(ys)
+            z_lo, z_hi = -0.5 * d, 0.5 * d
+    return (
+        x_lo * sc[0], x_hi * sc[0],
+        y_lo * sc[1], y_hi * sc[1],
+        z_lo * sc[2], z_hi * sc[2],
+    )
+
+
+def _part_local_sample_points(p: dict[str, Any]) -> list[tuple[float, float, float]]:
+    """Return tight local-space extremal sample points (scaled by part.scale) matching Rust `geom.rs`."""
+    sc = _as_vec3(p.get("scale"), (1.0, 1.0, 1.0))
+    prim = p.get("primitive")
+    pts: list[tuple[float, float, float]] = []
+    if prim == "loft":
+        sts = p.get("stations") or []
+        for s in sts:
+            if not isinstance(s, dict):
+                continue
+            z = _as_float(s.get("z"), 0.0)
+            rx = abs(_as_float(s.get("rx"), 0.05))
+            ry = abs(_as_float(s.get("ry"), 0.05))
+            ox = _as_float(s.get("ox"), 0.0)
+            oy = _as_float(s.get("oy"), 0.0)
+            for sx in (ox - rx, ox + rx):
+                for sy in (oy - ry, oy + ry):
+                    pts.append((sx * sc[0], sy * sc[1], z * sc[2]))
+    elif prim == "lathe":
+        prof = p.get("profile") or []
+        for pt in prof:
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                r = abs(_as_float(pt[0], 0.05))
+                z = _as_float(pt[1], 0.0)
+                for sx in (-r, r):
+                    for sy in (-r, r):
+                        pts.append((sx * sc[0], sy * sc[1], z * sc[2]))
+    elif prim == "extrude_poly":
+        poly = p.get("points") or []
+        hz = 0.5 * abs(_as_float(p.get("depth"), 0.04))
+        for pt in poly:
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                x = _as_float(pt[0], 0.0)
+                y = _as_float(pt[1], 0.0)
+                pts.append((x * sc[0], y * sc[1], -hz * sc[2]))
+                pts.append((x * sc[0], y * sc[1], hz * sc[2]))
+    if not pts:
+        x0, x1, y0, y1, z0, z1 = _part_local_extents(p)
+        for dx in (x0, x1):
+            for dy in (y0, y1):
+                for dz in (z0, z1):
+                    pts.append((dx, dy, dz))
+    return pts
+
+
+def part_world_boxes(p: dict[str, Any], scale_global: float = 1.0) -> list[tuple[list[float], list[float]]]:
+    """Compute world-space AABB(s) for a blueprint part (1 box normally, 2 if `mirror_y: true`)."""
+    at = _as_vec3(p.get("at"), (0.0, 0.0, 0.0))
+    rot = _as_vec3(p.get("rot"), (0.0, 0.0, 0.0))
+    sample_pts = _part_local_sample_points(p)
+
+    def _one(at_v: list[float], rot_v: list[float]) -> tuple[list[float], list[float]]:
+        lo = [math.inf, math.inf, math.inf]
+        hi = [-math.inf, -math.inf, -math.inf]
+        for dx, dy, dz in sample_pts:
+            wx, wy, wz = _rot_xyz(dx, dy, dz, rot_v[0], rot_v[1], rot_v[2])
+            px = (at_v[0] + wx) * scale_global
+            py = (at_v[1] + wy) * scale_global
+            pz = (at_v[2] + wz) * scale_global
+            lo[0], hi[0] = min(lo[0], px), max(hi[0], px)
+            lo[1], hi[1] = min(lo[1], py), max(hi[1], py)
+            lo[2], hi[2] = min(lo[2], pz), max(hi[2], pz)
+        return lo, hi
+
+    boxes = [_one(at, rot)]
+    if p.get("mirror_y"):
+        # Mirror world-space box across Y=0 to match Rust `RawMesh::mirror_y()`.
+        blo, bhi = boxes[0]
+        boxes.append([[blo[0], -bhi[1], blo[2]], [bhi[0], -blo[1], bhi[2]]])
+    return boxes
+
+
 def estimate_blueprint_bounds(bp: dict[str, Any]) -> tuple[list[float], list[float]]:
     """Compute an approximate world-space AABB ``(lo, hi)`` of a Blueprint in meters."""
     lo = [math.inf, math.inf, math.inf]
     hi = [-math.inf, -math.inf, -math.inf]
     scale_global = _as_float((bp.get("asset") or {}).get("scale"), 1.0)
-
-    def _rot_xyz(vx: float, vy: float, vz: float, rx_d: float, ry_d: float, rz_d: float) -> tuple[float, float, float]:
-        rx, ry, rz = math.radians(rx_d), math.radians(ry_d), math.radians(rz_d)
-        cx, sx = math.cos(rx), math.sin(rx)
-        vy, vz = vy * cx - vz * sx, vy * sx + vz * cx
-        cy, sy = math.cos(ry), math.sin(ry)
-        vx, vz = vx * cy + vz * sy, -vx * sy + vz * cy
-        cz, sz = math.cos(rz), math.sin(rz)
-        vx, vy = vx * cz - vy * sz, vx * sz + vy * cz
-        return vx, vy, vz
-
-    def _expand_rot(
-        at_v: list[float], rot_v: list[float],
-        zc: float, hx: float, hy: float, hz: float,
-    ) -> None:
-        for dx in (-hx, hx):
-            for dy in (-hy, hy):
-                for dz in (zc - hz, zc + hz):
-                    wx, wy, wz = _rot_xyz(dx, dy, dz, rot_v[0], rot_v[1], rot_v[2])
-                    lo[0] = min(lo[0], (at_v[0] + wx) * scale_global)
-                    lo[1] = min(lo[1], (at_v[1] + wy) * scale_global)
-                    lo[2] = min(lo[2], (at_v[2] + wz) * scale_global)
-                    hi[0] = max(hi[0], (at_v[0] + wx) * scale_global)
-                    hi[1] = max(hi[1], (at_v[1] + wy) * scale_global)
-                    hi[2] = max(hi[2], (at_v[2] + wz) * scale_global)
-
     for p in bp.get("parts") or []:
         if not isinstance(p, dict):
             continue
-        at = _as_vec3(p.get("at"), (0.0, 0.0, 0.0))
-        sc = _as_vec3(p.get("scale"), (1.0, 1.0, 1.0))
-        prim = p.get("primitive")
-        hx = hy = hz = 0.08
-        z_center_shift = 0.0
-        if prim == "beveled_box":
-            sz = _as_vec3(p.get("size"), (0.2, 0.2, 0.2))
-            hx, hy, hz = 0.5 * sz[0] * sc[0], 0.5 * sz[1] * sc[1], 0.5 * sz[2] * sc[2]
-        elif prim == "sphere":
-            r = _as_float(p.get("r"), 0.1)
-            hx, hy, hz = r * sc[0], r * sc[1], r * sc[2]
-        elif prim == "capsule":
-            r = _as_float(p.get("r"), 0.06)
-            ln = _as_float(p.get("len"), 0.18)
-            axis = str(p.get("axis") or "z").lower()
-            half = 0.5 * ln + r
-            hx = (half if axis == "x" else r) * sc[0]
-            hy = (half if axis == "y" else r) * sc[1]
-            hz = (half if axis == "z" else r) * sc[2]
-        elif prim == "cone":
-            r = max(_as_float(p.get("r_bottom"), 0.08), _as_float(p.get("r_top"), 0.0))
-            h = _as_float(p.get("h"), 0.16)
-            hx, hy, hz = r * sc[0], r * sc[1], 0.5 * h * sc[2]
-        elif prim == "torus":
-            r = _as_float(p.get("major_r"), 0.12) + _as_float(p.get("minor_r"), 0.025)
-            m = _as_float(p.get("minor_r"), 0.025)
-            hx, hy, hz = r * sc[0], r * sc[1], m * sc[2]
-        elif prim == "loft":
-            sts = p.get("stations") or []
-            if sts:
-                zs = [_as_float(s.get("z"), 0.0) for s in sts]
-                rx = max(_as_float(s.get("rx"), 0.05) + abs(_as_float(s.get("ox"), 0.0)) for s in sts)
-                ry = max(_as_float(s.get("ry"), 0.05) + abs(_as_float(s.get("oy"), 0.0)) for s in sts)
-                z_lo, z_hi = min(zs), max(zs)
-                z_center_shift = 0.5 * (z_lo + z_hi) * sc[2]
-                hx, hy, hz = rx * sc[0], ry * sc[1], 0.5 * max(0.02, z_hi - z_lo) * sc[2]
-        elif prim == "lathe":
-            prof = p.get("profile") or []
-            if prof:
-                rs = [abs(_as_float(pt[0], 0.05)) for pt in prof]
-                zs = [_as_float(pt[1], 0.0) for pt in prof]
-                z_lo, z_hi = min(zs), max(zs)
-                z_center_shift = 0.5 * (z_lo + z_hi) * sc[2]
-                rm = max(rs)
-                hx, hy, hz = rm * sc[0], rm * sc[1], 0.5 * max(0.02, z_hi - z_lo) * sc[2]
-        elif prim == "extrude_poly":
-            pts = p.get("points") or []
-            if pts:
-                xs = [abs(_as_float(pt[0], 0.05)) for pt in pts]
-                ys = [abs(_as_float(pt[1], 0.05)) for pt in pts]
-                d = _as_float(p.get("depth"), 0.04)
-                hx, hy, hz = max(xs) * sc[0], max(ys) * sc[1], 0.5 * d * sc[2]
-
-        rot = _as_vec3(p.get("rot"), (0.0, 0.0, 0.0))
-        _expand_rot(at, rot, z_center_shift, hx, hy, hz)
-        if p.get("mirror_y"):
-            _expand_rot([at[0], -at[1], at[2]], [-rot[0], rot[1], -rot[2]], z_center_shift, hx, hy, hz)
-
+        for blo, bhi in part_world_boxes(p, scale_global):
+            for i in range(3):
+                lo[i] = min(lo[i], blo[i])
+                hi[i] = max(hi[i], bhi[i])
     if not all(math.isfinite(v) for v in lo + hi):
         return [-0.5, -0.5, 0.0], [0.5, 0.5, 1.0]
     return lo, hi
+
+
+def _aabb_gap(a_lo: list[float], a_hi: list[float], b_lo: list[float], b_hi: list[float]) -> tuple[float, list[float]]:
+    """Euclidean gap between two 3D AABBs (0.0 if touching/overlapping) and translation from A toward B."""
+    vec = [0.0, 0.0, 0.0]
+    for i in range(3):
+        if a_hi[i] < b_lo[i]:
+            vec[i] = b_lo[i] - a_hi[i]
+        elif b_hi[i] < a_lo[i]:
+            vec[i] = b_hi[i] - a_lo[i]
+    dist = math.sqrt(vec[0] * vec[0] + vec[1] * vec[1] + vec[2] * vec[2])
+    return dist, vec
+
+
+_PLANAR_NAME_RE = re.compile(
+    r"(?:wing_?(?:membrane|web|flap|sheet|cloth|panel)|membrane|sail|dorsal_?fin|tail_?fin|cape|banner|flag|blade_?flat)",
+    re.I,
+)
+_TAIL_NAME_RE = re.compile(r"(?:^|_)tail(?:_|$|\d)", re.I)
+_WING_NAME_RE = re.compile(r"(?:^|_)wing(?:_|$|\d)", re.I)
+_TORSO_NAME_RE = re.compile(r"(?:^|_)(?:torso|body|chest|ribcage|spine_guard|belly|abdomen|chassis|hull|fuselage)(?:_|$|\d)", re.I)
+_LEG_NAME_RE = re.compile(r"(?:^|_)(?:leg|thigh|shin|calf|femur|tibia|foreleg|hindleg|hind_leg|front_leg|back_leg)(?:_|$|\d)", re.I)
+_HEAD_NECK_RE = re.compile(r"(?:^|_)(?:head|neck|skull|snout|jaw|muzzle|cranium)(?:_|$|\d)", re.I)
+
+
+def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
+    """Subject-agnostic geometric & anatomical sanity audit for any `agentrig-kit` Blueprint.
+
+    Catches high-severity structural bugs (wrong primitive for flat membranes, tails sweeping
+    forward into the torso, vertical stick wings, legs buried in a ground-scraping egg belly,
+    bloated blob torsos, and detached floating primary parts) with exact Euler/coordinate fixes.
+    """
+    if not isinstance(bp, dict):
+        return []
+    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
+    if len(parts) < 2:
+        return []
+
+    scale_global = max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0))
+    all_lo, all_hi = estimate_blueprint_bounds(bp)
+    total_x = max(0.05, all_hi[0] - all_lo[0])
+    total_y = max(0.05, all_hi[1] - all_lo[1])
+    total_z = max(0.05, all_hi[2] - all_lo[2])
+
+    boxes_by_part: list[tuple[dict[str, Any], list[tuple[list[float], list[float]]]]] = [
+        (p, part_world_boxes(p, scale_global)) for p in parts
+    ]
+
+    torso_boxes: list[tuple[list[float], list[float]]] = []
+    leg_boxes: list[tuple[list[float], list[float]]] = []
+    has_head_or_neck = False
+    has_tail = False
+    for p, pboxes in boxes_by_part:
+        nm = str(p.get("name") or "")
+        if _TORSO_NAME_RE.search(nm):
+            torso_boxes.extend(pboxes)
+        if _LEG_NAME_RE.search(nm):
+            leg_boxes.extend(pboxes)
+        if _HEAD_NECK_RE.search(nm):
+            has_head_or_neck = True
+        if _TAIL_NAME_RE.search(nm):
+            has_tail = True
+
+    torso_min_x = min((b[0][0] for b in torso_boxes), default=all_lo[0])
+    torso_max_x = max((b[1][0] for b in torso_boxes), default=all_hi[0])
+    torso_max_y = max((max(abs(b[0][1]), abs(b[1][1])) for b in torso_boxes), default=total_y * 0.3)
+    torso_min_z = min((b[0][2] for b in torso_boxes), default=all_lo[2])
+    torso_max_z = max((b[1][2] for b in torso_boxes), default=all_hi[2])
+
+    findings: list[dict[str, str]] = []
+
+    for p, pboxes in boxes_by_part:
+        nm = str(p.get("name") or "part")
+        prim = str(p.get("primitive") or "")
+        rot = _as_vec3(p.get("rot"), (0.0, 0.0, 0.0))
+        blo, bhi = pboxes[0]
+        span_x = bhi[0] - blo[0]
+        span_y = bhi[1] - blo[1]
+        span_z = bhi[2] - blo[2]
+
+        if prim == "lathe" and _PLANAR_NAME_RE.search(nm):
+            findings.append({
+                "code": "LATHE_PLANAR_PART",
+                "severity": "major",
+                "part": nm,
+                "issue": f"Part '{nm}' uses `lathe` (a 360-degree revolved cup/vase) for a flat planar feature.",
+                "fix_hint": f"Replace '{nm}' with thin `extrude_poly` (depth 0.015..0.04) or thin `beveled_box` so it forms a flat membrane/web/fin instead of a vertical cup.",
+            })
+
+        if _TAIL_NAME_RE.search(nm) and prim in ("loft", "capsule", "cone"):
+            _, _, _, _, lz0, lz1 = _part_local_extents(p)
+            dir_x, _dir_y, _dir_z = _rot_xyz(0.0, 0.0, 1.0, rot[0], rot[1], rot[2])
+            if (lz1 > max(0.05, abs(lz0) * 1.2) and dir_x > 0.45) or (
+                torso_boxes and blo[0] >= torso_min_x - 0.05 and bhi[0] > torso_min_x + 0.35 * max(0.1, torso_max_x - torso_min_x) and span_x >= 0.35
+            ):
+                findings.append({
+                    "code": "TAIL_SWEEPS_FORWARD",
+                    "severity": "major",
+                    "part": nm,
+                    "issue": (
+                        f"Tail part '{nm}' sweeps FORWARD along +X (x={blo[0]:.2f}..{bhi[0]:.2f}m, rot={rot}) "
+                        "inside the body instead of trailing behind -X."
+                    ),
+                    "fix_hint": (
+                        f"Set '{nm}' `rot` to `[0.0, -90.0, 0.0]` (local +Z -> world -X) anchored at the rear pelvis "
+                        f"(around x={torso_min_x:.2f}m) so the tail extends cleanly behind the torso into negative X."
+                    ),
+                })
+
+        if _WING_NAME_RE.search(nm) and prim in ("loft", "capsule", "cone", "lathe"):
+            max_lat_y = max(abs(blo[1]), abs(bhi[1]))
+            if span_z > 1.75 * max(span_y, 0.06) and max_lat_y <= torso_max_y + 0.25:
+                findings.append({
+                    "code": "WING_VERTICAL_STICKS",
+                    "severity": "major",
+                    "part": nm,
+                    "issue": (
+                        f"Wing part '{nm}' points vertically (span_z={span_z:.2f}m vs span_y={span_y:.2f}m, rot={rot}) "
+                        "instead of sweeping outward laterally along +Y."
+                    ),
+                    "fix_hint": (
+                        f"Set '{nm}' `rot` to `[-90.0, 0.0, -15.0]` (local +Z -> world +Y left, swept slightly back) "
+                        "with `mirror_y: true` on the left (+Y) part only, and use thin `extrude_poly` for wing membranes."
+                    ),
+                })
+
+        if _TORSO_NAME_RE.search(nm) and (has_head_or_neck or has_tail) and len(parts) >= 6:
+            asset_cat = str((bp.get("asset") or {}).get("category") or "").strip().lower()
+            is_upright_biped = (asset_cat == "biped") or (
+                not has_tail and total_z > 1.15 * total_x and span_z > span_x
+            )
+            if is_upright_biped:
+                # Upright humanoids/orcs/mechs naturally have shoulders wider (Y) than chest depth (X).
+                # Only flag a bloated sphere/ball torso that is wider AND deeper than it is tall.
+                if span_y > 1.35 * max(span_z, 0.12) and span_x > 1.10 * max(span_z, 0.12):
+                    findings.append({
+                        "code": "BLOATED_BLOB_TORSO",
+                        "severity": "major",
+                        "part": nm,
+                        "issue": (
+                            f"Upright torso '{nm}' is bloated like a ball (span_y={span_y:.2f}m, "
+                            f"span_x={span_x:.2f}m vs height span_z={span_z:.2f}m)."
+                        ),
+                        "fix_hint": (
+                            f"Slim `{nm}` chest depth (`rx`) and taper waist/pelvis stations so the "
+                            "upright torso reads as athletic shoulders tapering to a narrower waist."
+                        ),
+                    })
+            elif span_y > 1.15 * max(span_x, 0.12) and span_y > 0.42 * total_x:
+                findings.append({
+                    "code": "BLOATED_BLOB_TORSO",
+                    "severity": "major",
+                    "part": nm,
+                    "issue": (
+                        f"Body part '{nm}' is wider laterally (span_y={span_y:.2f}m) than its length "
+                        f"(span_x={span_x:.2f}m), creating a round egg/blob silhouette."
+                    ),
+                    "fix_hint": (
+                        f"Reduce `{nm}` lateral radius (`ry`) to <= 0.42 * torso length and taper chest, waist, "
+                        "and pelvis stations so the body has a sleek articulated silhouette."
+                    ),
+                })
+
+    if torso_boxes and leg_boxes and total_z >= 0.25:
+        leg_min_z = min(b[0][2] for b in leg_boxes)
+        leg_max_z = max(b[1][2] for b in leg_boxes)
+        leg_span_z = max(0.05, leg_max_z - leg_min_z)
+        exposed_below_torso = max(0.0, torso_min_z - leg_min_z)
+        clearance_ratio = exposed_below_torso / total_z
+        exposed_leg_frac = exposed_below_torso / leg_span_z
+        if clearance_ratio < 0.11 and exposed_leg_frac < 0.25 and (torso_max_z - torso_min_z) > 0.40 * total_z:
+            findings.append({
+                "code": "BURIED_LEGS",
+                "severity": "major",
+                "part": "legs",
+                "issue": (
+                    f"Legs are almost completely buried inside the torso (torso bottom Z={torso_min_z:.2f}m "
+                    f"vs leg bottom Z={leg_min_z:.2f}m, total height={total_z:.2f}m; only {exposed_below_torso:.2f}m visible below belly)."
+                ),
+                "fix_hint": (
+                    f"Raise torso/body parts so torso bottom Z >= {0.28 * total_z:.2f}m, and span articulated upper + lower legs "
+                    "cleanly from Z=0.0 up into the hip/shoulder sockets."
+                ),
+            })
+
+    if len(boxes_by_part) >= 3:
+        all_boxes_flat: list[tuple[int, str, list[float], list[float]]] = []
+        for idx, (p, pboxes) in enumerate(boxes_by_part):
+            nm = str(p.get("name") or f"part_{idx}")
+            for blo, bhi in pboxes:
+                all_boxes_flat.append((idx, nm, blo, bhi))
+        for idx, (p, pboxes) in enumerate(boxes_by_part):
+            if str(p.get("tier") or "primary").lower() != "primary":
+                continue
+            nm = str(p.get("name") or f"part_{idx}")
+            blo, bhi = pboxes[0]
+            best_d = math.inf
+            best_other = ""
+            best_vec = [0.0, 0.0, 0.0]
+            for oidx, onm, olo, ohi in all_boxes_flat:
+                if oidx == idx:
+                    continue
+                d, vec = _aabb_gap(blo, bhi, olo, ohi)
+                if d < best_d:
+                    best_d, best_other, best_vec = d, onm, vec
+            if math.isfinite(best_d) and best_d > 0.06:
+                findings.append({
+                    "code": "DETACHED_PRIMARY_PART",
+                    "severity": "major",
+                    "part": nm,
+                    "issue": f"Primary part '{nm}' floats {best_d:.3f}m away from nearest part '{best_other}'.",
+                    "fix_hint": (
+                        f"Translate '{nm}' by [{best_vec[0]:+.3f}, {best_vec[1]:+.3f}, {best_vec[2]:+.3f}]m "
+                        f"(plus >=0.02m overlap) so it connects solidly to '{best_other}'."
+                    ),
+                })
+
+    return findings
 
 
 def _fmt3(x: float, y: float, z: float) -> str:
@@ -788,6 +1110,10 @@ def synthesize_manifest(
     state_machine: str | None,
     *,
     brief: str = "",
+    custom_questions: list[dict[str, str]] | None = None,
+    design_spec_file: str | None = None,
+    stage_comparison_file: str | None = None,
+    stage5_gaps: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build a complete, gate-ready `manifest.yml` with tailored discriminative vision-judge checks."""
     label = name.strip() or slug.replace("_", " ").title()
@@ -915,13 +1241,37 @@ def synthesize_manifest(
             {
                 "id": "subject_identity",
                 "view": "three_quarter",
-                "q": f"Does the render clearly show a recognizable 3D {label}{brief_hint}?",
+                "q": f"Looking strictly at the 3D silhouette, is this unmistakably a recognizable {label}{brief_hint} rather than an unrelated creature, round egg/blob, or primitive block?",
+                "want": "yes",
+            },
+            {
+                "id": "side_profile_layout",
+                "view": "side_profile",
+                "q": f"In side profile, does the {label} show accurate front-to-back structural proportions (distinct front/head separated from the main body, and any rear/tail extending cleanly backward rather than truncated or folded inside)?",
+                "want": "yes",
+            },
+            {
+                "id": "appendage_orientation",
+                "view": "three_quarter",
+                "q": f"Are the {label}'s major appendages or structural modules (such as limbs, wings, arms, fins, turrets, or spars) clearly extended, properly oriented, and well-proportioned rather than stubby, buried inside the body, or pointing in the wrong direction?",
+                "want": "yes",
+            },
+            {
+                "id": "ground_and_clearance",
+                "view": "side_profile",
+                "q": f"Is the {label} grounded cleanly on the floor with realistic under-body leg/support clearance (not a fat belly scraping the ground with tiny stub feet)?",
                 "want": "yes",
             },
             {
                 "id": "sculpted_silhouette",
-                "view": "three_quarter",
-                "q": f"Does the {label} have sculpted multi-part 3D silhouette detail (primary massing + secondary features + tertiary trim) rather than a plain primitive block?",
+                "view": "front",
+                "q": f"Does the {label} show accurate sculpted primary focal geometry (head/snout/facade) plus contrasting PBR materials rather than mismatched cones or noisy blobs?",
+                "want": "yes",
+            },
+            {
+                "id": "coherent_body",
+                "view": "beauty",
+                "q": f"Does the {label} form one cohesive connected 3D asset with zero detached floating necks, heads, or stray pieces across all angles?",
                 "want": "yes",
             },
             {
@@ -930,19 +1280,31 @@ def synthesize_manifest(
                 "q": "Is the subject an unrelated flat rectangular plate with circular holes?",
                 "want": "no",
             },
-            {
-                "id": "material_contrast",
-                "view": "three_quarter",
-                "q": f"Does the {label} display contrasting PBR surface materials and colors rather than a single flat untextured surface?",
-                "want": "yes",
-            },
-            {
-                "id": "coherent_body",
-                "view": "beauty",
-                "q": f"Does the {label} form one cohesive connected 3D asset without stray floating pieces?",
-                "want": "yes",
-            },
         ]
+
+    if custom_questions:
+        existing_ids = {str(q.get("id") or "") for q in questions}
+        valid_views = {"three_quarter", "side_profile", "front", "back", "upper_closeup", "beauty", "opposite_three_quarter"}
+        inserted: list[dict[str, str]] = []
+        for idx_q, cq in enumerate(custom_questions[:8]):
+            if not isinstance(cq, dict):
+                continue
+            qtxt = str(cq.get("q") or "").strip()
+            if len(qtxt) < 16:
+                continue
+            qid = re.sub(r"[^a-z0-9_]+", "_", str(cq.get("id") or f"anatomy_check_{idx_q + 1}").lower()).strip("_") or f"anatomy_check_{idx_q + 1}"
+            if qid in existing_ids:
+                qid = f"{qid}_spec"
+            existing_ids.add(qid)
+            vw = str(cq.get("view") or "three_quarter").strip().lower()
+            if vw not in valid_views:
+                vw = "three_quarter"
+            wnt = str(cq.get("want") or "yes").strip().lower()
+            if wnt not in ("yes", "no"):
+                wnt = "yes"
+            inserted.append({"id": qid, "view": vw, "q": qtxt[:260], "want": wnt})
+        if inserted:
+            questions = questions[:1] + inserted + questions[1:]
 
     manifest: dict[str, Any] = {
         "id": f"{slug}/v1",
@@ -979,20 +1341,88 @@ def synthesize_manifest(
         manifest["state_machine"] = state_machine
     if brief.strip():
         manifest["brief"] = brief.strip()
+    if design_spec_file:
+        manifest["design_spec"] = design_spec_file
+    if stage_comparison_file:
+        manifest["stage_comparison"] = stage_comparison_file
+    if stage5_gaps:
+        manifest["stage5_gaps"] = [str(g).strip()[:240] for g in stage5_gaps if str(g).strip()][:8]
     return manifest
 
 
-SCAFFOLD_SYSTEM = """You are a senior 3D game-asset sculptor authoring a strict JSON Blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
+SCAFFOLD_SYSTEM = """You are a senior 3D game-asset technical director and sculptor authoring a strict JSON Blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
 STRICT OUTPUT FORMAT: Reply with ONLY one valid raw JSON object (`{"version":1,"asset":{...},"materials":{...},"parts":[...]}`) — NO markdown fences (no ```), NO prose, NO comments, NO extra symbols before `{` or after `}`. Double-quote all keys/strings, no trailing commas.
-Every asset you design must look like a polished, recognizable, paid production 3D asset on pass #1:
+SKELETON-FIRST STRUCTURAL DISCIPLINE (so ANY complex design reads cleanly on pass #1):
 - Coordinate system: right-handed Z-up meters, +X forward, +Y left, -Y right, Z=0 ground plane.
-- Build ALL 3 detail tiers: Primary massing -> Secondary anatomy/gear/architectural modules -> Tertiary trim/eyes/ears/claws/battlements/rivets/collars/windows.
-- Author 14 to 28 distinct, clearly named parts (use `mirror_y: true` for symmetric left/right pairs like legs, arms, ears, eyes, wings, corner towers).
-- Pair at least 3-5 contrasting PBR materials from the built-in presets with tasteful `tint` RGB [0..1] overrides.
-- Use `loft`, `lathe`, `capsule`, `sphere`, `cone`, `torus`, `extrude_poly`, and `beveled_box` — never build an organic creature out of raw unsmoothed boxes!
-- Enable `subdiv_levels: 1` and `smooth_passes: 2..4` on organic curved forms (torso, head, limbs, tail); set `crease_deg: 45` on hard-surface / architectural edges.
-- CRITICAL LOFT ORIENTATION LAW: `loft` sweeps along its LOCAL Z axis (`z` in `stations`). For vertical limbs/necks/towers keep `rot: [0, 0, 0]`; for HORIZONTAL torsos/bodies/muzzles running along +X, you MUST set `rot: [0.0, 90.0, 0.0]` AND give every station BOTH `rx > 0` AND `ry > 0` (never set `ry: 0` or omit `ry`).
-- OVERLAP & GROUNDING LAW: Every attached part (neck, head, haunch, legs, ears, tail, towers, roofs) MUST physically overlap its parent part by at least 0.02 m (zero floating gaps), and all feet / paws / base foundations must rest cleanly at `Z = 0.0`."""
+- Build an unmistakable PRIMARY STRUCTURAL SKELETON first (torso/chassis with ground clearance, articulated legs/supports down to Z=0, connected neck+head/front, trailing tail/rear, outward lateral wings/arms/fins) BEFORE adding spikes or trim.
+- EXACT EULER XYZ TABLE (`R = Rz * Ry * Rx`) for local `+Z` (`loft`, `cone`, `capsule(axis="z")`, `lathe`):
+  * UP (+Z): `rot: [0.0, 0.0, 0.0]` | DOWN (-Z): `rot: [0.0, 180.0, 0.0]`
+  * FORWARD (+X — torso, snout, prow, barrel): `rot: [0.0, 90.0, 0.0]` (angled up-forward neck: `[0.0, 55.0, 0.0]`)
+  * BACKWARD (-X — tail, exhaust, rudder, cape): `rot: [0.0, -90.0, 0.0]` — NEVER `[0, 90, 0]` on a tail (that drives the tail forward inside the torso!).
+  * OUTWARD LEFT (+Y — wings, arms, fins, booms, outriggers): `rot: [-90.0, 0.0, 0.0]` (swept slightly back: `[-90.0, 0.0, -20.0]`) — NEVER Z-only yaw `[0, 0, angle]` (that points a loft straight UP!).
+  * Every `loft` station MUST have BOTH `rx > 0` AND `ry > 0` (never 0).
+- PRIMITIVE-TO-FORM LAW:
+  * Use `extrude_poly` or thin `beveled_box` for flat/planar wing membranes, webs, fins, blades, sails, capes — NEVER `lathe` (`lathe` revolves 360 deg into a vertical cup/vase!).
+  * Use `lathe` strictly for radially symmetric turned forms (towers, domes, nozzles, wheels, goblets).
+  * Use upper + lower tapered `loft`/`beveled_box` jaws for creature snouts — NEVER a yellow/tan cone unless sculpting a bird beak.
+- GROUND CLEARANCE & ANTI-BLOB LAW:
+  * On any legged creature/walker/mech, raise the torso cleanly (`torso_bottom_z >= 0.25 * total_height`) so legs visibly span from `Z=0.0` up to hip/shoulder sockets — NEVER bury legs inside a giant round egg belly!
+  * Never make a torso/body wider in Y than it is long in X on an articulated creature.
+- SYMMETRY & ATTACHMENT LAW:
+  * Set `mirror_y: true` ONLY on left-side (`+Y`, `at[1] > 0`) parts — NEVER author both `foo_L` and `foo_R` with `mirror_y: true`!
+  * Author 14 to 28 distinct, clearly named parts across Primary -> Secondary -> Tertiary tiers with 3-5 contrasting PBR materials, `subdiv_levels: 1` + `smooth_passes: 2..4` on organic forms, and `crease_deg: 45` on hard surfaces.
+  * Every attached part MUST physically overlap its parent by >= 0.02 m (zero floating gaps), and all feet/paws/foundations must rest cleanly at `Z = 0.0`."""
+
+
+PLANNER_SYSTEM = """You are a Senior 3D Technical Director and Look-Dev Supervisor executing Stage 1 (Visual Understanding & Saved Design Spec) for AgentRig.
+Before a single 3D vertex is authored, deeply understand what the requested asset looks like and save concrete, measurable checkpoints so Stages 2-5 can build and verify against them.
+Output ONLY a raw valid JSON object (no markdown fences, no prose) with this exact structure:
+{
+  "skeleton_summary": "1-2 sentences explaining the unmistakable silhouette, posture, spine orientation, and iconic visual cues across 3/4, side, and front views.",
+  "visual_understanding": {
+    "silhouette_cues": ["3-5 unmistakable outline cues visible in 3/4, side, and front views"],
+    "posture_and_spine": "upright_biped | horizontal_quadruped | winged_creature | architectural | prop_vehicle + posture description",
+    "focal_landmarks": ["head/jaw/helmet/ears/weapon/tail/wing/facade details that define identity"]
+  },
+  "bounds_m": {"length_x": 1.0, "width_y": 0.8, "height_z": 1.8, "torso_bottom_z": 0.85},
+  "structural_parts": [
+    {
+      "part": "part_name",
+      "role": "primary",
+      "parent": "parent_part_or_ground",
+      "extends_along": "+X | -X | +Y | -Y | +Z | -Z",
+      "primitive": "loft | beveled_box | extrude_poly | capsule | sphere | cone | lathe",
+      "rot_deg": [0.0, 0.0, 0.0],
+      "mirror_y": false,
+      "world_span": "x=.. y=.. z=.."
+    }
+  ],
+  "skin_and_tone": {
+    "primary_skin": {"material": "skin_or_hide", "preset": "skin_warm|fur_coat|scales_chitin|carved_stone|forged_steel", "rgb": [0.42, 0.54, 0.34], "roughness": 0.68, "note": "primary skin/hide/surface tone"},
+    "secondary_surfaces": [
+      {"material": "armor_or_cloth", "preset": "forged_steel|stitched_leather|woven_cloth", "rgb": [0.28, 0.25, 0.22], "roughness": 0.45, "metallic": 0.65, "note": "contrasting armor/garment/trim"}
+    ],
+    "accents": [
+      {"material": "eyes_or_trim", "preset": "bone_horn|gilded_gold|emissive_accent|ceramic_gloss", "rgb": [0.92, 0.86, 0.72], "note": "tusks/eyes/buckles/highlights"}
+    ],
+    "contrast_notes": "1-sentence tonal & roughness contrast rule (e.g. matte olive-green skin vs dark weathered iron pauldrons and ivory tusks)."
+  },
+  "anti_patterns": ["3-5 specific failure modes to prevent for this subject"],
+  "saved_points": [
+    {"id": "cp_1", "category": "silhouette", "view": "three_quarter", "q": "Detailed falsifiable yes/no check verifying unmistakable subject identity & outline", "want": "yes"},
+    {"id": "cp_2", "category": "skeleton", "view": "side_profile", "q": "Detailed yes/no check verifying posture, spine/limb proportions, and ground clearance", "want": "yes"},
+    {"id": "cp_3", "category": "mesh", "view": "front", "q": "Detailed yes/no check verifying sculpted anatomical/armored volumes and focal head/gear landmarks", "want": "yes"},
+    {"id": "cp_4", "category": "skin_tone", "view": "three_quarter", "q": "Detailed yes/no check verifying accurate skin/hide base tone and contrasting secondary PBR materials", "want": "yes"}
+  ]
+}
+Hard coordinate rules (right-handed Z-up meters, +X forward, +Y left, -Y right, Z=0 ground):
+- For local +Z primitives (`loft`, `capsule`, `cone`, `lathe`), Euler XYZ `R=Rz*Ry*Rx` maps local +Z as:
+  UP `+Z`=[0,0,0], DOWN `-Z`=[0,180,0], FORWARD `+X`=[0,90,0], BACKWARD `-X`=[0,-90,0], OUTWARD LEFT `+Y`=[-90,0,0].
+- Upright bipeds (humanoid/orc/knight/mech): shoulders are wider along Y than chest depth X; legs stand vertically from Z=0.0 up to pelvis/hips (`torso_bottom_z >= 0.42*height_z`).
+- Horizontal quadrupeds/creatures/dragons: body spans along X (`length_x > width_y`), legs lift belly off ground (`torso_bottom_z >= 0.25*height_z`), tails point BACKWARD `-X` (`rot_deg: [0,-90,0]`).
+- Flat membranes/wings/fins/blades/capes MUST use `extrude_poly` or thin `beveled_box` — NEVER `lathe`.
+- Paired left/right parts MUST set `mirror_y: true` on the left (`+Y`) side ONLY (no separate `_R` entry).
+- Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views."""
 
 
 def _archetype_guidance(name: str, archetype: str) -> str:
@@ -1018,11 +1448,200 @@ def _archetype_guidance(name: str, archetype: str) -> str:
             "- Ensure every tower, wall, roof, and crenelation overlaps cleanly into the structure below (zero floating roofs or bricks)."
         )
     return (
-        f"Archetype: HERO CREATURE / PROP ({name}).\n"
-        "- Centered at X=0, Y=0, facing +X, base/feet resting cleanly at Z=0.0.\n"
-        "- Build rich 3-tier silhouette massing with 14-24 distinct named parts (`loft`, `lathe`, `beveled_box`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus`), `mirror_y: true` on symmetric elements, and 3-5 contrasting PBR materials.\n"
-        "- Every sub-part must physically overlap/attach to its parent body with zero floating parts."
+        f"Archetype: COMPLEX HERO CREATURE / VEHICLE / PROP ({name}).\n"
+        "- SKELETON FIRST: Centered at X=0, Y=0, facing +X, lowest feet/base resting cleanly at Z=0.0.\n"
+        "- Proportions & Ground Clearance: If the subject has legs/supports, lift the main torso/chassis cleanly off the ground (`torso_bottom_z >= 0.25 * height`) with articulated upper + lower legs down to `Z=0.0` (never stubby feet poking out of a ground-scraping egg).\n"
+        "- Directional Appendages: Front/neck/snout extends toward `+X` (`rot: [0, 90, 0]` or `[0, 55, 0]`, sculpted upper+lower jaws — no cone beak unless a bird). Any tail/exhaust/rudder extends BACKWARD toward `-X` (`rot: [0, -90, 0]`, NEVER `[0, 90, 0]`). Any wings/arms/fins/outriggers fan OUTWARD laterally along `+Y` (`rot: [-90, 0, -15]` with `mirror_y: true` on `+Y` left parts ONLY, and flat `extrude_poly` or thin `beveled_box` membranes — NEVER `lathe`).\n"
+        "- Build 14-26 distinct named parts across Primary -> Secondary -> Tertiary tiers with 3-5 contrasting PBR materials, every part overlapping its parent by >=0.02m (zero detached necks or floating parts)."
     )
+
+
+_DIR_TO_ROT: dict[str, list[float]] = {
+    "+z": [0.0, 0.0, 0.0],
+    "-z": [0.0, 180.0, 0.0],
+    "+x": [0.0, 90.0, 0.0],
+    "-x": [0.0, -90.0, 0.0],
+    "+y": [-90.0, 0.0, 0.0],
+    "-y": [90.0, 0.0, 0.0],
+}
+
+
+def _sanitize_skeleton_plan(raw_obj: Any) -> dict[str, Any] | None:
+    """Validate and enforce exact Euler orientation consistency on a Stage-1 skeleton plan."""
+    if not isinstance(raw_obj, dict):
+        return None
+    summary = str(raw_obj.get("skeleton_summary") or "").strip()
+    sparts_in = raw_obj.get("structural_parts")
+    if not summary and not isinstance(sparts_in, list):
+        return None
+    sparts_out: list[dict[str, Any]] = []
+    if isinstance(sparts_in, list):
+        for item in sparts_in[:18]:
+            if not isinstance(item, dict):
+                continue
+            pname = str(item.get("part") or "").strip()
+            if not pname:
+                continue
+            ext = str(item.get("extends_along") or "").strip().lower().replace(" ", "")
+            prim = str(item.get("primitive") or "loft").strip().lower()
+            if prim == "lathe" and _PLANAR_NAME_RE.search(pname):
+                prim = "extrude_poly"
+            rot = _as_vec3(item.get("rot_deg"), (0.0, 0.0, 0.0))
+            if ext in _DIR_TO_ROT and prim in ("loft", "capsule", "cone"):
+                dx, dy, dz = _rot_xyz(0.0, 0.0, 1.0, rot[0], rot[1], rot[2])
+                aligned = (
+                    (ext == "-x" and dx < -0.35)
+                    or (ext == "+x" and dx > 0.35)
+                    or (ext == "+y" and dy > 0.35)
+                    or (ext == "-y" and dy < -0.35)
+                    or (ext == "+z" and dz > 0.35)
+                    or (ext == "-z" and dz < -0.35)
+                )
+                if not aligned:
+                    rot = list(_DIR_TO_ROT[ext])
+            sparts_out.append({
+                "part": pname,
+                "role": str(item.get("role") or "primary").strip(),
+                "parent": str(item.get("parent") or "root").strip()[:48],
+                "extends_along": ext.upper() if ext else "+Z",
+                "primitive": prim,
+                "rot_deg": rot,
+                "mirror_y": bool(item.get("mirror_y", False)),
+                "world_span": str(item.get("world_span") or "").strip()[:80],
+            })
+    anti = [str(a).strip()[:160] for a in (raw_obj.get("anti_patterns") or []) if str(a).strip()][:5]
+    raw_saved = raw_obj.get("saved_points") or raw_obj.get("judge_questions") or []
+    saved_out: list[dict[str, str]] = []
+    seen_q: set[str] = set()
+    for idx_q, cq in enumerate(raw_saved[:8]):
+        if isinstance(cq, dict) and str(cq.get("q") or cq.get("question") or "").strip():
+            qtxt = str(cq.get("q") or cq.get("question") or "").strip()[:260]
+            if qtxt.lower() in seen_q:
+                continue
+            seen_q.add(qtxt.lower())
+            cat = str(cq.get("category") or "silhouette").strip().lower()
+            if cat not in ("silhouette", "skeleton", "mesh", "skin_tone"):
+                cat = "silhouette"
+            saved_out.append({
+                "id": str(cq.get("id") or f"saved_point_{idx_q + 1}").strip(),
+                "category": cat,
+                "view": str(cq.get("view") or "three_quarter").strip().lower(),
+                "q": qtxt,
+                "want": str(cq.get("want") or "yes").strip().lower(),
+            })
+    for idx_q, cq in enumerate((raw_obj.get("judge_questions") or [])[:4]):
+        if isinstance(cq, dict) and str(cq.get("q") or "").strip():
+            qtxt = str(cq.get("q") or "").strip()[:260]
+            if qtxt.lower() in seen_q:
+                continue
+            seen_q.add(qtxt.lower())
+            saved_out.append({
+                "id": str(cq.get("id") or f"judge_q_{idx_q + 1}").strip(),
+                "category": str(cq.get("category") or "silhouette").strip().lower(),
+                "view": str(cq.get("view") or "three_quarter").strip().lower(),
+                "q": qtxt,
+                "want": str(cq.get("want") or "yes").strip().lower(),
+            })
+    bounds = raw_obj.get("bounds_m") if isinstance(raw_obj.get("bounds_m"), dict) else {}
+    vu_in = raw_obj.get("visual_understanding") if isinstance(raw_obj.get("visual_understanding"), dict) else {}
+    vu_out = {
+        "silhouette_cues": [str(x).strip()[:160] for x in (vu_in.get("silhouette_cues") or []) if str(x).strip()][:6],
+        "posture_and_spine": str(vu_in.get("posture_and_spine") or "").strip()[:180],
+        "focal_landmarks": [str(x).strip()[:160] for x in (vu_in.get("focal_landmarks") or []) if str(x).strip()][:6],
+    }
+    st_in = raw_obj.get("skin_and_tone") if isinstance(raw_obj.get("skin_and_tone"), dict) else {}
+    skin_out = {
+        "primary_skin": st_in.get("primary_skin") if isinstance(st_in.get("primary_skin"), dict) else {},
+        "secondary_surfaces": [x for x in (st_in.get("secondary_surfaces") or []) if isinstance(x, dict)][:4],
+        "accents": [x for x in (st_in.get("accents") or []) if isinstance(x, dict)][:4],
+        "contrast_notes": str(st_in.get("contrast_notes") or "").strip()[:260],
+    }
+    return {
+        "skeleton_summary": summary[:360],
+        "visual_understanding": vu_out,
+        "bounds_m": bounds,
+        "structural_parts": sparts_out,
+        "skin_and_tone": skin_out,
+        "anti_patterns": anti,
+        "saved_points": saved_out,
+        "judge_questions": saved_out[:6],
+    }
+
+
+def plan_asset_skeleton(
+    name: str,
+    archetype: str,
+    model: Any,
+    *,
+    brief: str = "",
+) -> dict[str, Any] | None:
+    """Stage-1 Thinking Pass: design a clean structural skeleton, axis table, anti-patterns,
+    and subject-specific vision judge questions BEFORE authoring raw blueprint coordinates.
+    """
+    user_lines = [
+        f"Design the Stage-1 structural skeleton plan and 3-4 detailed visual verification questions for: **{name}** (archetype: {archetype}).",
+    ]
+    if brief.strip():
+        user_lines.append(f"Design brief: {brief.strip()}")
+    user_lines += [
+        "Focus on an unmistakable, anatomically/structurally sound skeleton silhouette FIRST (not an egg/blob).",
+        "Specify exact `extends_along` (`+X`, `-X`, `+Y`, `+Z`, `-Z`), verified `rot_deg`, proper primitives (`extrude_poly` for flat membranes/fins, never `lathe`), ground clearance (`torso_bottom_z`), and falsifiable yes/no `judge_questions` across `three_quarter`, `side_profile`, and `front` views that a vision model and decision director can use to verify and guide refinements.",
+        "Reply with ONLY the strict raw JSON plan.",
+    ]
+    msgs = [
+        {"role": "system", "content": PLANNER_SYSTEM},
+        {"role": "user", "content": "\n".join(user_lines)},
+    ]
+    is_local_cpu = bool(
+        getattr(model, "provider", None)
+        and not providers.judge_vision.is_remote_endpoint(model.provider.base_url)
+    )
+    plan_tokens = 2048 if is_local_cpu else 4096
+    try:
+        try:
+            reply = model.complete(msgs, max_tokens=plan_tokens, response_format={"type": "json_object"})
+        except TypeError:
+            reply = model.complete(msgs, max_tokens=plan_tokens)
+    except Exception as e:  # noqa: BLE001
+        print(f"[scaffold:{slugify_asset(name)}] stage-1 plan skipped ({type(e).__name__}: {str(e)[:160]})")
+        return None
+    raw = (reply or "").strip()
+    raw = re.sub(r"<\|?thought\|?>.*?<\|?/?thought\|?>", " ", raw, flags=re.S | re.I)
+    raw = re.sub(r"<think>.*?</think>", " ", raw, flags=re.S | re.I).strip()
+    m = re.search(r"\{.*\}", raw, flags=re.S)
+    if not m:
+        return None
+    try:
+        parsed = json.loads(m.group(0))
+    except Exception:  # noqa: BLE001
+        return None
+    return _sanitize_skeleton_plan(parsed)
+
+
+def format_skeleton_plan(plan: dict[str, Any] | None) -> str:
+    """Render a Stage-1 structural skeleton plan as concise, actionable prompt context."""
+    if not isinstance(plan, dict) or not (plan.get("skeleton_summary") or plan.get("structural_parts")):
+        return ""
+    lines = ["Stage-1 Structural Skeleton Plan (EXECUTE THIS SKELETON ACCURATELY):"]
+    if plan.get("skeleton_summary"):
+        lines.append(f"- Silhouette layout: {plan['skeleton_summary']}")
+    b = plan.get("bounds_m") or {}
+    if b:
+        b_txt = ", ".join(f"{k}={v}" for k, v in b.items())
+        lines.append(f"- Target bounds (meters): {b_txt}")
+    if plan.get("structural_parts"):
+        lines.append("- Mandatory Primary Structural Blocks:")
+        for sp in plan["structural_parts"][:16]:
+            mir_s = " mirror_y=true" if sp.get("mirror_y") else ""
+            lines.append(
+                f"  * {sp['part']} ({sp['role']}): primitive={sp['primitive']}, extends={sp['extends_along']}, "
+                f"rot={sp['rot_deg']}{mir_s}, span={sp.get('world_span', '')}"
+            )
+    if plan.get("anti_patterns"):
+        lines.append("- Critical Anti-Patterns to AVOID:")
+        for a in plan["anti_patterns"]:
+            lines.append(f"  * {a}")
+    return "\n".join(lines)
 
 
 def build_scaffold_prompt(
@@ -1033,37 +1652,48 @@ def build_scaffold_prompt(
     skill_lessons: str = "",
     previous_yaml: str = "",
     repair_error: str = "",
+    skeleton_plan: dict[str, Any] | None = None,
+    compact: bool = False,
 ) -> str:
-    """Build the LLM prompt for initial Blueprint YAML authoring or targeted self-repair."""
+    """Build the LLM prompt for initial Blueprint YAML authoring or targeted self-repair.
+
+    When ``compact=True`` (used for local CPU GGUF models), trims secondary context so prompt
+    prefill stays fast and well inside local context budgets without dropping core geometry rules.
+    """
     parts = [
         f"Create a production-grade `agentrig-kit` YAML Blueprint for: **{name}**",
     ]
     if brief.strip():
-        parts.append(f"Design brief: {brief.strip()}")
+        parts.append(f"Design brief: {brief.strip()[:600] if compact else brief.strip()}")
+    plan_txt = format_skeleton_plan(skeleton_plan)
     parts += [
         "",
         _archetype_guidance(name, archetype),
+    ]
+    if plan_txt:
+        parts += ["", plan_txt[:1400] if compact else plan_txt]
+    parts += [
         "",
-        "Compact `agentrig-kit` YAML Blueprint schema:",
+        "Compact `agentrig-kit` Blueprint schema:",
         rewrite.kit_schema_context(),
     ]
-    craft = rewrite.skill_craft_context(rig_family=archetype)
+    craft = rewrite.skill_craft_context(rig_family=archetype, compact=compact)
     if craft:
         parts += ["", "Distilled AgentRig SKILL.md mastery rules:", craft]
     if skill_lessons.strip():
-        parts += ["", "Additional field lessons:", skill_lessons.strip()[:1200]]
+        parts += ["", "Additional field lessons:", skill_lessons.strip()[: (450 if compact else 1200)]]
     if previous_yaml.strip() and repair_error.strip():
         parts += [
             "",
             "Previous blueprint draft failed verification with this exact error — fix it cleanly while keeping all silhouette richness:",
-            repair_error.strip(),
+            repair_error.strip()[: (1000 if compact else 2400)],
             "",
             "Previous blueprint YAML:",
-            previous_yaml.strip()[:6000],
+            previous_yaml.strip()[: (2400 if compact else 6000)],
         ]
     parts += [
         "",
-        "Output ONLY the complete valid YAML blueprint starting with `version: 1`.",
+        "Output ONLY the complete valid raw JSON blueprint object starting with `{` and ending with `}` (no markdown fences, no prose).",
     ]
     return "\n".join(parts)
 
@@ -1108,6 +1738,18 @@ def verify_scaffold_dir(
     mesh_out.parent.mkdir(parents=True, exist_ok=True)
     details: dict[str, Any] = {}
 
+    if bp_path.is_file():
+        try:
+            bp_doc = yaml.safe_load(bp_path.read_text(encoding="utf-8")) or {}
+        except Exception:  # noqa: BLE001
+            bp_doc = {}
+        audit_findings = audit_blueprint_structure(bp_doc)
+        if audit_findings:
+            details["blueprint_audit"] = audit_findings
+            if not allow_major_warnings:
+                msg = "; ".join(f"{f['issue']} Fix: {f['fix_hint']}" for f in audit_findings[:3])
+                return False, f"blueprint structural audit failed: {msg}", details
+
     kit_bin = find_kit_binary(repo_root)
     if kit_bin is not None:
         sculpt = subprocess.run(
@@ -1122,25 +1764,64 @@ def verify_scaffold_dir(
         except Exception:  # noqa: BLE001
             details["sculpt_raw"] = sculpt.stdout.strip()[:300]
 
-        critic = subprocess.run(
-            [str(kit_bin), "critic", "--in", str(mesh_out), "--json"],
-            capture_output=True, text=True,
-        )
-        if critic.returncode == 0 and critic.stdout.strip():
-            try:
-                cdata = json.loads(critic.stdout)
-                details["critic"] = cdata
-                # Early attempts reject critical+major (for self-repair); final attempt accepts valid GLB with 0 critical errors for improve-loop refinement
-                sev_set = ("critical",) if allow_major_warnings else ("critical", "major")
-                blocking = [
-                    f for f in (cdata.get("findings") or [])
-                    if isinstance(f, dict) and str(f.get("severity") or "").lower() in sev_set
-                ]
-                if blocking:
-                    msg = "; ".join(str(f.get("issue") or f.get("code")) for f in blocking[:4])
-                    return False, f"agentrig-kit critic found geometry error(s): {msg}", details
-            except Exception:  # noqa: BLE001
-                pass
+        def _run_critic() -> dict[str, Any] | None:
+            cr = subprocess.run(
+                [str(kit_bin), "critic", "--in", str(mesh_out), "--json"],
+                capture_output=True, text=True,
+            )
+            if cr.returncode == 0 and cr.stdout.strip():
+                try:
+                    return json.loads(cr.stdout)
+                except Exception:  # noqa: BLE001
+                    return None
+            return None
+
+        cdata = _run_critic()
+        # If exact vertex-level GLB min_z differs from ground_z (e.g. due to subdiv/smooth shrinkage or
+        # complex loft rotations), deterministically re-snap `at[2]` in blueprint.yml and re-sculpt once.
+        if isinstance(cdata, dict) and bp_path.is_file():
+            bmin = cdata.get("bounds_zup_min")
+            target_gz = _as_float(cdata.get("ground_z"), 0.0)
+            if isinstance(bmin, list) and len(bmin) >= 3:
+                actual_min_z = _as_float(bmin[2], target_gz)
+                dz_err = target_gz - actual_min_z
+                if math.isfinite(dz_err) and abs(dz_err) > 0.015:
+                    try:
+                        bp_fix = yaml.safe_load(bp_path.read_text(encoding="utf-8")) or {}
+                        parts_fix = bp_fix.get("parts") if isinstance(bp_fix, dict) else None
+                        if isinstance(parts_fix, list) and parts_fix:
+                            sc_g = max(0.05, _as_float((bp_fix.get("asset") or {}).get("scale"), 1.0))
+                            shift_z = dz_err / sc_g
+                            for p_fix in parts_fix:
+                                if isinstance(p_fix, dict) and isinstance(p_fix.get("at"), list) and len(p_fix["at"]) >= 3:
+                                    p_fix["at"][2] = round(_as_float(p_fix["at"][2], 0.0) + shift_z, 5)
+                            bp_path.write_text(
+                                yaml.safe_dump(bp_fix, sort_keys=False, allow_unicode=True),
+                                encoding="utf-8",
+                            )
+                            resculpt = subprocess.run(
+                                [str(kit_bin), "sculpt", "--in", str(bp_path), "--out", str(mesh_out), "--json"],
+                                capture_output=True, text=True,
+                            )
+                            if resculpt.returncode == 0:
+                                details["auto_regrounded_dz"] = round(dz_err, 4)
+                                cdata2 = _run_critic()
+                                if isinstance(cdata2, dict):
+                                    cdata = cdata2
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        if isinstance(cdata, dict):
+            details["critic"] = cdata
+            # Early attempts reject critical+major (for self-repair); final attempt accepts valid GLB with 0 critical errors for improve-loop refinement
+            sev_set = ("critical",) if allow_major_warnings else ("critical", "major")
+            blocking = [
+                f for f in (cdata.get("findings") or [])
+                if isinstance(f, dict) and str(f.get("severity") or "").lower() in sev_set
+            ]
+            if blocking:
+                msg = "; ".join(str(f.get("issue") or f.get("code")) for f in blocking[:4])
+                return False, f"agentrig-kit critic found geometry error(s): {msg}", details
 
     if verify_gate and find_bonedry_binary(repo_root) is not None:
         with tempfile.TemporaryDirectory(prefix="agentrig_scaffold_gate_") as tmp:
@@ -1181,6 +1862,10 @@ def write_scaffold_files(
     archetype: str,
     blueprint: dict[str, Any],
     brief: str = "",
+    custom_questions: list[dict[str, str]] | None = None,
+    design_spec_file: str | None = None,
+    stage_comparison_file: str | None = None,
+    stage5_gaps: list[str] | None = None,
 ) -> dict[str, Path]:
     """Write `blueprint.yml`, `<slug>_pack.bd`, `manifest.yml`, and `improve.yml` into `out_dir`."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1194,7 +1879,14 @@ def write_scaffold_files(
     bd_path = out_dir / f"{slug}_pack.bd"
     bd_path.write_text(bd_text, encoding="utf-8")
 
-    manifest = synthesize_manifest(name, slug, archetype, clips, sm_name, brief=brief)
+    manifest = synthesize_manifest(
+        name, slug, archetype, clips, sm_name,
+        brief=brief,
+        custom_questions=custom_questions,
+        design_spec_file=design_spec_file,
+        stage_comparison_file=stage_comparison_file,
+        stage5_gaps=stage5_gaps,
+    )
     man_path = out_dir / "manifest.yml"
     man_path.write_text(
         yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True),
@@ -1212,6 +1904,921 @@ def write_scaffold_files(
     }
 
 
+
+
+# ---------------------------------------------------------------------------
+# 5-Stage Studio Asset Creation Engine
+# Stage 1: Visual Understanding & Saved Design Spec (design_spec.yml + SKILL distillation)
+# Stage 2: Bare Skeleton Build & Full End-to-End Review (audit + critic + render + vision)
+# Stage 3: Mesh Covering Pass Locked to Approved Skeleton Anchors
+# Stage 4: Dedicated Skin, Tone & PBR Material Polish Pass (with Geometry Preservation Guard)
+# Stage 5: Final Comparison vs. Stage-1 Saved Points + Targeted Auto-Repair + Improve Handoff
+# ---------------------------------------------------------------------------
+
+SKELETON_SYSTEM = """You are a Senior 3D Rigging & Structural Blocking Artist executing Stage 2 (Bare Skeleton Structure) for AgentRig.
+Build ONLY a clean, lightweight bare structural skeleton in strict raw JSON (`agentrig-kit` Blueprint schema, no markdown fences, no prose).
+Hard rules:
+1. Build 10-16 core primary structural blocks (pelvis, spine/ribcage frame, neck/skull block, articulated thighs/shins/feet, shoulders/upper arms/forearms/hands, tail/wing spars as applicable) matching EVERY Stage-1 landmark and exact Euler `rot_deg`.
+2. Use simple neutral bone/joint materials (`bone_frame` preset `bone_horn`, `joint_marker` preset `carved_stone`) — DO NOT waste tokens on decorative armor, trims, or skin textures yet.
+3. Ground feet/base cleanly at Z=0.0, keep legged torsos lifted cleanly above ground clearance, overlap every connected segment by >=0.02m (zero floating parts!), and set `mirror_y: true` ONLY on left (`+Y`) paired parts."""
+
+MESH_COVER_SYSTEM = """You are a Lead 3D Character & Prop Sculptor executing Stage 3 (Mesh Covering Pass) for AgentRig.
+You are given the APPROVED Stage-2 skeleton blueprint and its exact world anchors. Wrap rich, cohesive sculpted anatomical/armored mesh volumes directly around that approved skeleton.
+Output ONLY a complete valid raw JSON blueprint object (no markdown fences, no prose).
+Hard rules:
+1. LOCK TO THE APPROVED SKELETON: Keep the exact stance height, ground contact at Z=0.0, torso clearance, limb placement, and directional Euler axes (`rot_deg`) proven in Stage 2.
+2. Cover every skeleton segment with contoured multi-station `loft` muscles/torso/limbs, sculpted head/jaw/helmet/ears, thin `extrude_poly` membranes/fins/blades/cloaks (NEVER `lathe` for flat parts), and secondary armor/gear/props (14-24 distinct named parts).
+3. Keep every part overlapped >=0.02m into its parent so zero floating parts exist, and set `mirror_y: true` ONLY on left (`+Y`) paired parts."""
+
+SKIN_TONE_SYSTEM = """You are a Lead 3D Look-Dev & Surface Artist executing Stage 4 (Skin, Tone & PBR Material Polish) for AgentRig.
+You are given the verified Stage-3 sculpted mesh blueprint and the Stage-1 Skin & Tone palette plan.
+Output ONLY the complete updated raw JSON blueprint object (no markdown fences, no prose) focused exclusively on elevating skin tone, material contrast, surface finish, and smooth/subdiv polish.
+Hard rules:
+1. PRESERVE GEOMETRY: Keep EVERY part name, primitive type, coordinates (`at`), rotations (`rot`), and proportions intact — do NOT drop parts or shift limbs!
+2. Upgrade `materials` to 4-6 distinct, richly contrasting PBR materials matching the Stage-1 skin & tone plan (accurate RGB `tint`, realistic `roughness`/`metallic`/`wear` separation between organic skin/fur/scales, matte leather/cloth, burnished metal, bone/tusks, and subtle emissive/glossy eye focal accents).
+3. Assign the right `material` to each part and tune `subdiv_levels` (1-2) / `smooth_passes` (1-3) on organic skin/muscle parts vs crisp `crease_deg` (35-50) on hard-surface armor/weapons."""
+
+
+def build_design_spec(
+    name: str,
+    slug: str,
+    archetype: str,
+    skeleton_plan: dict[str, Any] | None,
+    *,
+    brief: str = "",
+) -> dict[str, Any]:
+    """Assemble the canonical per-recipe `design_spec.yml` document from Stage-1 understanding."""
+    plan = skeleton_plan if isinstance(skeleton_plan, dict) else {}
+    saved_points = list(plan.get("saved_points") or plan.get("judge_questions") or [])
+    if not saved_points:
+        man_fb = synthesize_manifest(name, slug, archetype, ["idle"], None, brief=brief)
+        for idx, mq in enumerate((man_fb.get("judge_questions") or [])[:5]):
+            cat = "silhouette" if idx == 0 else ("skeleton" if idx in (1, 2) else ("skin_tone" if "material" in str(mq.get("id", "")) else "mesh"))
+            saved_points.append({
+                "id": str(mq.get("id") or f"cp_{idx + 1}"),
+                "category": cat,
+                "view": str(mq.get("view") or "three_quarter"),
+                "q": str(mq.get("q") or ""),
+                "want": str(mq.get("want") or "yes"),
+            })
+    return {
+        "version": 1,
+        "subject": {
+            "name": name,
+            "slug": slug,
+            "archetype": archetype,
+            "brief": brief.strip(),
+            "space": "Z-up meters, +X forward, +Y left, -Y right, Z=0.0 ground",
+        },
+        "visual_understanding": {
+            "summary": str(plan.get("skeleton_summary") or f"Recognizable 3D {name} ({archetype}) with grounded posture and layered silhouette."),
+            **(plan.get("visual_understanding") if isinstance(plan.get("visual_understanding"), dict) else {}),
+        },
+        "bounds_target": dict(plan.get("bounds_m") or {}),
+        "skeleton_landmarks": list(plan.get("structural_parts") or []),
+        "skin_and_tone": dict(plan.get("skin_and_tone") or {}),
+        "anti_patterns": list(plan.get("anti_patterns") or []),
+        "saved_points": saved_points,
+    }
+
+
+def save_design_spec(out_dir: Path, design_spec: dict[str, Any]) -> Path:
+    """Persist Stage-1 visual understanding & saved checkpoints to `design_spec.yml`."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    p = out_dir / "design_spec.yml"
+    p.write_text(yaml.safe_dump(design_spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return p
+
+
+def render_glb_turnaround(
+    glb_path: Path,
+    render_dir: Path,
+    *,
+    archetype: str = "prop_creature",
+    repo_root: Path = ROOT,
+) -> list[Path]:
+    """Render turnaround views of any GLB using `verify/web/render_shots.mjs` (three.js + Chromium)."""
+    node = shutil.which("node")
+    render_js = repo_root / "verify" / "web" / "render_shots.mjs"
+    if not node or not render_js.is_file() or not glb_path.is_file():
+        return []
+    render_dir.mkdir(parents=True, exist_ok=True)
+    mode = "castle" if archetype == "architecture" else "character"
+    try:
+        proc = subprocess.run(
+            [node, str(render_js), "--file", str(glb_path), "--out", str(render_dir), "--mode", mode],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except Exception:  # noqa: BLE001
+        return []
+    if proc.returncode != 0:
+        return []
+    sheet = render_dir / ("castle.contact.png" if mode == "castle" else "beauty.contact.png")
+    shots = sorted((render_dir / "shots").glob("*.png")) if (render_dir / "shots").is_dir() else []
+    out: list[Path] = []
+    if sheet.is_file():
+        out.append(sheet)
+    out.extend(s for s in shots if s.is_file())
+    return out
+
+
+def pick_scaffold_vision_judge(
+    name: str,
+    archetype: str,
+    sample_image: Path | None,
+    *,
+    providers_path: Path | None = None,
+    timeout: int = 90,
+) -> Any | None:
+    """Resolve the best available vision judge (cloud NIM VL -> auto_nvidia -> local Gemma VLM)."""
+    if sample_image is None or not sample_image.is_file():
+        return None
+    canary_manifest = {
+        "id": f"{slugify_asset(name)}/v1",
+        "kind": name,
+        "judge_canary": {
+            "q": "Does this render show a 3D model on a studio background?",
+            "want": "yes",
+        },
+        "judge_questions": [],
+    }
+    try:
+        prov_obj, _probes = providers.choose_judge(
+            canary_manifest,
+            sample_image,
+            timeout=timeout,
+            providers_path=providers_path,
+        )
+        return prov_obj
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def summarize_skeleton_anchors(skel_bp: dict[str, Any]) -> str:
+    """Produce a concise world-space anchor table of the approved Stage-2 skeleton for Stage 3."""
+    lo, hi = estimate_blueprint_bounds(skel_bp)
+    scale_g = max(0.05, _as_float((skel_bp.get("asset") or {}).get("scale"), 1.0))
+    lines = [
+        f"Approved Stage-2 Skeleton Envelope: X=[{lo[0]:.2f}, {hi[0]:.2f}]m (L={hi[0]-lo[0]:.2f}m), "
+        f"Y=[{lo[1]:.2f}, {hi[1]:.2f}]m (W={hi[1]-lo[1]:.2f}m), Z=[{lo[2]:.2f}, {hi[2]:.2f}]m (H={hi[2]-lo[2]:.2f}m).",
+        "Locked Skeleton Part Anchors (cover these volumes without drifting joints):",
+    ]
+    for p in (skel_bp.get("parts") or [])[:20]:
+        if not isinstance(p, dict):
+            continue
+        pboxes = part_world_boxes(p, scale_g)
+        blo, bhi = pboxes[0]
+        mir = " mirror_y=true" if p.get("mirror_y") else ""
+        lines.append(
+            f"  * {p.get('name')}: prim={p.get('primitive')}, at={p.get('at')}, rot={p.get('rot')}{mir}, "
+            f"box=X[{blo[0]:.2f}..{bhi[0]:.2f}] Y[{blo[1]:.2f}..{bhi[1]:.2f}] Z[{blo[2]:.2f}..{bhi[2]:.2f}]"
+        )
+    return "\n".join(lines)
+
+
+def check_skeleton_anchor_lock(skel_bp: dict[str, Any], mesh_bp: dict[str, Any]) -> list[str]:
+    """Verify Stage-3 mesh covering stayed anchored to the approved Stage-2 skeleton envelope."""
+    issues: list[str] = []
+    slo, shi = estimate_blueprint_bounds(skel_bp)
+    mlo, mhi = estimate_blueprint_bounds(mesh_bp)
+    s_dx, s_dy, s_dz = max(0.1, shi[0] - slo[0]), max(0.1, shi[1] - slo[1]), max(0.1, shi[2] - slo[2])
+    m_dx, m_dy, m_dz = max(0.05, mhi[0] - mlo[0]), max(0.05, mhi[1] - mlo[1]), max(0.05, mhi[2] - mlo[2])
+    if m_dz < 0.65 * s_dz or m_dz > 1.75 * s_dz:
+        issues.append(
+            f"Stage-3 height ({m_dz:.2f}m) drifted far from approved Stage-2 skeleton height ({s_dz:.2f}m)."
+        )
+    if m_dx < 0.55 * s_dx:
+        issues.append(f"Stage-3 length ({m_dx:.2f}m) collapsed compared to Stage-2 skeleton ({s_dx:.2f}m).")
+    if m_dy < 0.55 * s_dy:
+        issues.append(f"Stage-3 width ({m_dy:.2f}m) collapsed compared to Stage-2 skeleton ({s_dy:.2f}m).")
+    if len(mesh_bp.get("parts") or []) < max(4, int(0.75 * len(skel_bp.get("parts") or []))):
+        issues.append(
+            f"Stage-3 dropped too many structural parts ({len(mesh_bp.get('parts') or [])} vs Stage-2 {len(skel_bp.get('parts') or [])})."
+        )
+    return issues
+
+
+def apply_skin_tone_with_geometry_guard(
+    stage3_bp: dict[str, Any],
+    stage4_bp: dict[str, Any],
+    *,
+    name: str,
+    archetype: str,
+) -> tuple[dict[str, Any], bool, str]:
+    """Apply Stage-4 skin/tone/material upgrades while guaranteeing Stage-3 geometry cannot regress."""
+    s3_parts = [p for p in (stage3_bp.get("parts") or []) if isinstance(p, dict)]
+    s4_parts = [p for p in (stage4_bp.get("parts") or []) if isinstance(p, dict)]
+    s3_by_name = {str(p.get("name")): p for p in s3_parts}
+    s4_by_name = {str(p.get("name")): p for p in s4_parts}
+
+    geo_ok = len(s4_parts) >= len(s3_parts) and len(audit_blueprint_structure(stage4_bp)) == 0
+    if geo_ok:
+        for pname, p3 in s3_by_name.items():
+            p4 = s4_by_name.get(pname)
+            if p4 is None:
+                geo_ok = False
+                break
+            at3 = _as_vec3(p3.get("at"), (0.0, 0.0, 0.0))
+            at4 = _as_vec3(p4.get("at"), (0.0, 0.0, 0.0))
+            if math.sqrt(sum((at3[i] - at4[i]) ** 2 for i in range(3))) > 0.08:
+                geo_ok = False
+                break
+
+    if geo_ok and len(stage4_bp.get("materials") or {}) >= 2:
+        return stage4_bp, False, "stage-4 full geometry+materials accepted"
+
+    merged = json.loads(json.dumps(stage3_bp))
+    new_mats = dict(merged.get("materials") or {})
+    if isinstance(stage4_bp.get("materials"), dict) and stage4_bp["materials"]:
+        new_mats.update(stage4_bp["materials"])
+    merged["materials"] = new_mats
+    for p in merged.get("parts") or []:
+        if not isinstance(p, dict):
+            continue
+        p4 = s4_by_name.get(str(p.get("name")))
+        if p4 is None:
+            continue
+        mref = str(p4.get("material") or "")
+        if mref and mref in new_mats:
+            p["material"] = mref
+        if p4.get("subdiv_levels") is not None:
+            p["subdiv_levels"] = int(max(0, min(2, round(_as_float(p4["subdiv_levels"], 0)))))
+        if p4.get("smooth_passes") is not None:
+            p["smooth_passes"] = int(max(0, min(6, round(_as_float(p4["smooth_passes"], 0)))))
+        if p4.get("crease_deg") is not None:
+            p["crease_deg"] = round(max(10.0, min(175.0, _as_float(p4["crease_deg"], 45.0))), 1)
+    return normalize_blueprint_dict(merged, name=name, archetype=archetype), True, "grafted stage-4 skin/tone onto locked stage-3 geometry"
+
+
+def _invoke_model_json(
+    model: Any,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    is_local_cpu: bool = False,
+) -> str:
+    eff_tokens = 3072 if is_local_cpu else 12288
+    msgs = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    try:
+        return model.complete(msgs, max_tokens=eff_tokens, response_format={"type": "json_object"})
+    except TypeError:
+        return model.complete(msgs, max_tokens=min(eff_tokens, 8192))
+
+
+def build_skeleton_prompt(
+    name: str,
+    archetype: str,
+    design_spec: dict[str, Any],
+    *,
+    previous_yaml: str = "",
+    repair_error: str = "",
+    compact: bool = False,
+) -> str:
+    """Build Stage-2 bare skeleton authoring prompt anchored to Stage-1 design_spec."""
+    plan_txt = format_skeleton_plan({
+        "skeleton_summary": (design_spec.get("visual_understanding") or {}).get("summary", ""),
+        "bounds_m": design_spec.get("bounds_target") or {},
+        "structural_parts": design_spec.get("skeleton_landmarks") or [],
+        "anti_patterns": design_spec.get("anti_patterns") or [],
+    })
+    parts = [
+        f"STAGE 2 — BARE SKELETON STRUCTURE for: **{name}** (archetype: {archetype}).",
+        "Build ONLY the clean neutral bare structural skeleton (10-16 core primary bone/frame blocks, neutral bone/stone materials) so it can pass end-to-end structural + visual silhouette review BEFORE adding mesh muscles or skin.",
+        "",
+        _archetype_guidance(name, archetype),
+    ]
+    if plan_txt:
+        parts += ["", plan_txt[:1500] if compact else plan_txt]
+    parts += [
+        "",
+        "Compact `agentrig-kit` Blueprint schema:",
+        rewrite.kit_schema_context(),
+    ]
+    if previous_yaml.strip() and repair_error.strip():
+        parts += [
+            "",
+            "Previous Stage-2 skeleton failed end-to-end review — fix EVERY issue below cleanly:",
+            repair_error.strip()[: (1000 if compact else 2200)],
+            "",
+            "Previous skeleton YAML:",
+            previous_yaml.strip()[: (2200 if compact else 5000)],
+        ]
+    parts += [
+        "",
+        "Output ONLY the complete valid raw JSON skeleton blueprint starting with `{` and ending with `}`.",
+    ]
+    if compact:
+        parts += ["", rewrite.LOCAL_CPU_COMPACT_NOTE]
+    return "\n".join(parts)
+
+
+def build_mesh_cover_prompt(
+    name: str,
+    archetype: str,
+    design_spec: dict[str, Any],
+    approved_skeleton: dict[str, Any],
+    *,
+    skill_lessons: str = "",
+    previous_yaml: str = "",
+    repair_error: str = "",
+    compact: bool = False,
+) -> str:
+    """Build Stage-3 mesh covering prompt locked to the approved Stage-2 skeleton."""
+    skel_anchors = summarize_skeleton_anchors(approved_skeleton)
+    skel_json = json.dumps(approved_skeleton, separators=(",", ":") if compact else None)
+    vu = design_spec.get("visual_understanding") or {}
+    cues = "; ".join(vu.get("silhouette_cues") or [])
+    landmarks = "; ".join(vu.get("focal_landmarks") or [])
+    parts = [
+        f"STAGE 3 — MESH COVERING PASS for: **{name}** (archetype: {archetype}).",
+        "Wrap sculpted organic muscle / armor / chassis mesh volumes directly over the APPROVED Stage-2 skeleton below.",
+        f"Visual silhouette cues: {cues}" if cues else "",
+        f"Key focal landmarks to sculpt: {landmarks}" if landmarks else "",
+        "",
+        skel_anchors,
+        "",
+        "Approved Stage-2 Skeleton Blueprint (preserve its joint anchors, height, clearance, and Euler directions):",
+        skel_json[: (2400 if compact else 5500)],
+        "",
+        "Compact `agentrig-kit` Blueprint schema:",
+        rewrite.kit_schema_context(),
+    ]
+    craft = rewrite.skill_craft_context(rig_family=archetype, compact=compact)
+    if craft:
+        parts += ["", craft]
+    if skill_lessons.strip():
+        parts += ["", "Additional field lessons:", skill_lessons.strip()[: (450 if compact else 1000)]]
+    if previous_yaml.strip() and repair_error.strip():
+        parts += [
+            "",
+            "Previous Stage-3 mesh failed review — fix EVERY issue below cleanly:",
+            repair_error.strip()[: (1000 if compact else 2200)],
+            "",
+            "Previous mesh YAML:",
+            previous_yaml.strip()[: (2400 if compact else 5500)],
+        ]
+    parts += [
+        "",
+        "Output ONLY the complete valid raw JSON sculpted mesh blueprint starting with `{` and ending with `}`.",
+    ]
+    if compact:
+        parts += ["", rewrite.LOCAL_CPU_COMPACT_NOTE]
+    return "\n".join(p for p in parts if p is not None)
+
+
+def build_skin_tone_prompt(
+    name: str,
+    archetype: str,
+    design_spec: dict[str, Any],
+    stage3_bp: dict[str, Any],
+    *,
+    repair_error: str = "",
+    compact: bool = False,
+) -> str:
+    """Build Stage-4 dedicated Skin, Tone & PBR Material Polish prompt."""
+    skin_plan = json.dumps(design_spec.get("skin_and_tone") or {}, separators=(",", ":") if compact else None, indent=None if compact else 2)
+    bp_json = json.dumps(stage3_bp, separators=(",", ":") if compact else None, indent=None if compact else 2)
+    parts = [
+        f"STAGE 4 — SKIN, TONE & PBR MATERIAL POLISH for: **{name}** (archetype: {archetype}).",
+        "Keep EVERY part's coordinates (`at`), rotations (`rot`), primitives, and proportions intact from Stage 3.",
+        "Focus exclusively on upgrading `materials` (accurate primary skin/hide RGB tone, contrasting secondary armor/cloth/wood/stone materials, realistic roughness/metallic/wear separation, focal eye/tusk/trim accents) and assigning the ideal `material`, `subdiv_levels`, `smooth_passes`, and `crease_deg` to each part.",
+        "",
+        "Stage-1 Target Skin & Tone Palette:",
+        skin_plan,
+        "",
+        "Verified Stage-3 Mesh Blueprint (preserve all part names and geometry):",
+        bp_json[: (3200 if compact else 7500)],
+    ]
+    if repair_error.strip():
+        parts += ["", "Specific skin/tone/material misses to fix:", repair_error.strip()[:1200]]
+    parts += [
+        "",
+        "Output ONLY the complete updated raw JSON blueprint starting with `{` and ending with `}`.",
+    ]
+    return "\n".join(parts)
+
+
+def review_skeleton_end_to_end(
+    skel_bp: dict[str, Any],
+    out_dir: Path,
+    design_spec: dict[str, Any],
+    *,
+    name: str,
+    archetype: str,
+    repo_root: Path = ROOT,
+    providers_path: Path | None = None,
+    judge_provider: Any | None = None,
+    allow_major_warnings: bool = False,
+) -> tuple[bool, str, dict[str, Any], Any | None]:
+    """Stage-2 End-to-End Skeleton Review Gate:
+    1) Sculpt + exact auto-reground  2) Structural audit  3) agentrig-kit critic
+    4) Turnaround render + Vision Judge skeleton verification against Stage-1 saved landmarks.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    skel_bp_path = out_dir / "skeleton_blueprint.yml"
+    skel_bp_path.write_text(yaml.safe_dump(skel_bp, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    skel_glb = out_dir / "build" / "skeleton.glb"
+    skel_glb.parent.mkdir(parents=True, exist_ok=True)
+    details: dict[str, Any] = {}
+
+    audit_findings = audit_blueprint_structure(skel_bp)
+    if audit_findings:
+        details["skeleton_audit"] = audit_findings
+        if not allow_major_warnings:
+            msg = "; ".join(f"{f['issue']} Fix: {f['fix_hint']}" for f in audit_findings[:3])
+            return False, f"stage-2 skeleton audit failed: {msg}", details, judge_provider
+
+    kit_bin = find_kit_binary(repo_root)
+    if kit_bin is not None:
+        sculpt = subprocess.run(
+            [str(kit_bin), "sculpt", "--in", str(skel_bp_path), "--out", str(skel_glb), "--json"],
+            capture_output=True, text=True,
+        )
+        if sculpt.returncode != 0:
+            err = (sculpt.stderr or sculpt.stdout or f"exit {sculpt.returncode}").strip()
+            return False, f"stage-2 skeleton sculpt failed: {err[:400]}", details, judge_provider
+
+        def _critic_skel() -> dict[str, Any] | None:
+            cr = subprocess.run(
+                [str(kit_bin), "critic", "--in", str(skel_glb), "--json"],
+                capture_output=True, text=True,
+            )
+            if cr.returncode == 0 and cr.stdout.strip():
+                try:
+                    return json.loads(cr.stdout)
+                except Exception:  # noqa: BLE001
+                    return None
+            return None
+
+        cdata = _critic_skel()
+        if isinstance(cdata, dict):
+            bmin = cdata.get("bounds_zup_min")
+            gz = _as_float(cdata.get("ground_z"), 0.0)
+            if isinstance(bmin, list) and len(bmin) >= 3:
+                dz_err = gz - _as_float(bmin[2], gz)
+                if math.isfinite(dz_err) and abs(dz_err) > 0.015:
+                    sc_g = max(0.05, _as_float((skel_bp.get("asset") or {}).get("scale"), 1.0))
+                    shift_z = dz_err / sc_g
+                    for p in skel_bp.get("parts") or []:
+                        if isinstance(p, dict) and isinstance(p.get("at"), list) and len(p["at"]) >= 3:
+                            p["at"][2] = round(_as_float(p["at"][2], 0.0) + shift_z, 5)
+                    skel_bp_path.write_text(yaml.safe_dump(skel_bp, sort_keys=False, allow_unicode=True), encoding="utf-8")
+                    subprocess.run([str(kit_bin), "sculpt", "--in", str(skel_bp_path), "--out", str(skel_glb), "--json"], capture_output=True, text=True)
+                    cdata = _critic_skel() or cdata
+            details["skeleton_critic"] = cdata
+            sev_set = ("critical",) if allow_major_warnings else ("critical", "major")
+            blocking = [
+                f for f in (cdata.get("findings") or [])
+                if isinstance(f, dict) and str(f.get("severity") or "").lower() in sev_set
+            ]
+            if blocking:
+                msg = "; ".join(str(f.get("issue") or f.get("code")) for f in blocking[:4])
+                return False, f"stage-2 skeleton critic failed: {msg}", details, judge_provider
+
+    skel_imgs = render_glb_turnaround(skel_glb, out_dir / "skeleton_renders", archetype=archetype, repo_root=repo_root)
+    details["skeleton_renders"] = [str(p) for p in skel_imgs]
+    if skel_imgs:
+        if judge_provider is None:
+            judge_provider = pick_scaffold_vision_judge(name, archetype, skel_imgs[0], providers_path=providers_path)
+        if judge_provider is not None:
+            skel_qs = [
+                {"id": sp["id"], "view": sp.get("view", "three_quarter"), "q": sp["q"], "want": sp.get("want", "yes")}
+                for sp in (design_spec.get("saved_points") or [])
+                if isinstance(sp, dict) and sp.get("category") in ("skeleton", "silhouette")
+            ][:3]
+            if not skel_qs:
+                skel_qs = [{
+                    "id": "skeleton_read",
+                    "view": "three_quarter",
+                    "q": f"Does this bare 3D structural skeleton show the correct overall posture, limb proportions, and ground stance for a {name}?",
+                    "want": "yes",
+                }]
+            skel_manifest = {
+                "id": f"{slugify_asset(name)}/skeleton",
+                "kind": f"bare structural skeleton of {name}",
+                "judge_questions": skel_qs,
+            }
+            try:
+                jrep = providers.judge_with(judge_provider, skel_manifest, skel_imgs)
+                details["skeleton_vision_judge"] = jrep
+                checks = jrep.get("checks") or []
+                failed_checks = [c for c in checks if isinstance(c, dict) and not c.get("ok")]
+                if jrep.get("status") != "INCONCLUSIVE" and failed_checks and not allow_major_warnings:
+                    fmsg = "; ".join(f"{c.get('id')}: {c.get('question')} (got {c.get('got')})" for c in failed_checks[:3])
+                    return False, f"stage-2 skeleton vision review failed: {fmsg}", details, judge_provider
+            except Exception as e:  # noqa: BLE001
+                details["skeleton_vision_note"] = f"advisory skip ({type(e).__name__}: {str(e)[:120]})"
+
+    return True, "ok", details, judge_provider
+
+
+def compare_final_against_spec(
+    out_dir: Path,
+    design_spec: dict[str, Any],
+    *,
+    name: str,
+    archetype: str,
+    repo_root: Path = ROOT,
+    providers_path: Path | None = None,
+    judge_provider: Any | None = None,
+) -> tuple[dict[str, Any], Any | None]:
+    """Stage-5 Final Comparison Gate: render final GLB and compare against every Stage-1 saved_point."""
+    glb_path = out_dir / "build" / "mesh.glb"
+    imgs = render_glb_turnaround(glb_path, out_dir / "stage5_renders", archetype=archetype, repo_root=repo_root)
+    saved_points = [sp for sp in (design_spec.get("saved_points") or []) if isinstance(sp, dict) and sp.get("q")]
+    report: dict[str, Any] = {
+        "status": "advisory_no_judge",
+        "passed": 0,
+        "total": len(saved_points),
+        "pass_rate": 0.0,
+        "perceived_subject": "",
+        "silhouette_match": None,
+        "aesthetic_score": None,
+        "renders": [str(p) for p in imgs],
+        "checkpoints": [],
+        "missed_points": [],
+        "guidance": [],
+        "handoff_directives": [],
+    }
+    if not imgs:
+        report["note"] = "no turnaround renders available in this environment (advisory skip)"
+        return report, judge_provider
+    if judge_provider is None:
+        judge_provider = pick_scaffold_vision_judge(name, archetype, imgs[0], providers_path=providers_path)
+    if judge_provider is None:
+        report["note"] = "no vision judge reachable for Stage-5 comparison (advisory skip)"
+        return report, None
+
+    comp_manifest = {
+        "id": f"{slugify_asset(name)}/v1",
+        "kind": name,
+        "brief": str((design_spec.get("subject") or {}).get("brief") or ""),
+        "judge_questions": [
+            {"id": sp["id"], "view": sp.get("view", "three_quarter"), "q": sp["q"], "want": sp.get("want", "yes")}
+            for sp in saved_points
+        ],
+    }
+    sp_by_id = {str(sp["id"]): sp for sp in saved_points}
+    try:
+        jrep = providers.judge_with(judge_provider, comp_manifest, imgs)
+    except Exception as e:  # noqa: BLE001
+        report["note"] = f"Stage-5 judge error: {e}"
+        return report, judge_provider
+
+    checks = jrep.get("checks") or []
+    passed = 0
+    missed: list[dict[str, Any]] = []
+    cp_rows: list[dict[str, Any]] = []
+    for c in checks:
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get("id") or "")
+        cat = str((sp_by_id.get(cid) or {}).get("category") or "silhouette")
+        row = {
+            "id": cid,
+            "category": cat,
+            "view": str(c.get("view") or (sp_by_id.get(cid) or {}).get("view") or "three_quarter"),
+            "question": str(c.get("question") or (sp_by_id.get(cid) or {}).get("q") or ""),
+            "want": str(c.get("want") or "yes"),
+            "got": str(c.get("got") or ""),
+            "ok": bool(c.get("ok")),
+            "why": str(c.get("why") or ""),
+        }
+        cp_rows.append(row)
+        if row["ok"]:
+            passed += 1
+        else:
+            missed.append(row)
+
+    try:
+        crit = providers.critique_with(judge_provider, comp_manifest, imgs, timeout=90)
+        report["perceived_subject"] = str(crit.get("perceived_subject") or "")
+        report["silhouette_match"] = crit.get("silhouette_match")
+        report["aesthetic_score"] = crit.get("aesthetic_score")
+        report["guidance"] = [str(g).strip() for g in (crit.get("guidance") or []) if str(g).strip()][:5]
+    except Exception:  # noqa: BLE001
+        pass
+
+    total = len(cp_rows) or len(saved_points)
+    report["passed"] = passed
+    report["total"] = total
+    report["pass_rate"] = round(passed / total, 3) if total else 1.0
+    report["checkpoints"] = cp_rows
+    report["missed_points"] = missed
+    report["status"] = "pass" if (jrep.get("status") != "INCONCLUSIVE" and not missed and total > 0) else (
+        "advisory_no_judge" if jrep.get("status") == "INCONCLUSIVE" else "partial"
+    )
+    handoff: list[str] = []
+    for m in missed:
+        handoff.append(f"[Stage-5 missed {m['category']} checkpoint '{m['id']}'] {m['question']} (got '{m['got']}')")
+    for g in report["guidance"][:3]:
+        if g not in handoff:
+            handoff.append(f"[Stage-5 vision guidance] {g}")
+    report["handoff_directives"] = handoff[:8]
+    return report, judge_provider
+
+
+def _run_five_stage_scaffold(
+    name: str,
+    slug: str,
+    archetype: str,
+    out_dir: Path,
+    *,
+    brief: str,
+    ordered_attempts: list[Any],
+    remote_ms: list[Any],
+    skill_lessons: str,
+    skill_state_path: Path | None,
+    providers_path: Path | None,
+    repo_root: Path,
+    verify_gate: bool,
+    max_repairs: int,
+    sync_skill_doc: bool = False,
+) -> dict[str, Any]:
+    """Execute the full 5-Stage Studio Asset Creation Pipeline end-to-end."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stage_log: dict[str, Any] = {}
+    judge_provider: Any | None = None
+
+    # STAGE 1: Visual Understanding & Saved Design Spec
+    skeleton_plan: dict[str, Any] | None = None
+    plan_candidates = remote_ms[:2] if remote_ms else ordered_attempts[:1]
+    for plan_model in plan_candidates:
+        mname = getattr(plan_model, "model", None) or getattr(plan_model, "id", "model")
+        print(f"[scaffold:{slug}] stage-1 visual understanding & design spec via {mname}...")
+        skeleton_plan = plan_asset_skeleton(name, archetype, plan_model, brief=brief)
+        if skeleton_plan:
+            break
+    design_spec = build_design_spec(name, slug, archetype, skeleton_plan, brief=brief)
+    spec_path = save_design_spec(out_dir, design_spec)
+    print(
+        f"[scaffold:{slug}] stage-1 design_spec.yml saved: "
+        f"{len(design_spec.get('skeleton_landmarks') or [])} landmark(s), "
+        f"{len(design_spec.get('saved_points') or [])} saved visual checkpoint(s)"
+    )
+    stage_log["stage1_design_spec"] = {
+        "file": str(spec_path),
+        "landmarks": len(design_spec.get("skeleton_landmarks") or []),
+        "saved_points": len(design_spec.get("saved_points") or []),
+    }
+
+    # STAGE 2: Bare Skeleton Build & Full End-to-End Review Gate
+    skel_tries = max(2, min(4, 1 + int(max_repairs)))
+    approved_skeleton: dict[str, Any] | None = None
+    skel_last_err = ""
+    skel_last_yaml = ""
+    skel_attempts: list[dict[str, Any]] = []
+    for attempt in range(skel_tries):
+        model = ordered_attempts[attempt % len(ordered_attempts)]
+        mname = getattr(model, "model", None) or getattr(model, "id", "model")
+        is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
+        print(f"[scaffold:{slug}] stage-2 skeleton attempt {attempt + 1}/{skel_tries} via {mname}{' [local-compact]' if is_local else ''}")
+        sprompt = build_skeleton_prompt(
+            name, archetype, design_spec,
+            previous_yaml=skel_last_yaml, repair_error=skel_last_err, compact=is_local,
+        )
+        try:
+            sreply = _invoke_model_json(model, SKELETON_SYSTEM, sprompt, is_local_cpu=is_local)
+        except Exception as e:  # noqa: BLE001
+            skel_last_err = f"model unreachable: {e}"
+            skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": skel_last_err})
+            print(f"[scaffold:{slug}] stage-2 {skel_last_err}")
+            continue
+        sbp, sstatus = parse_blueprint_yaml(sreply, name=f"{name} skeleton", archetype=archetype)
+        if sbp is None:
+            skel_last_err = sstatus
+            skel_last_yaml = rewrite.parse_blueprint(sreply)
+            skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": skel_last_err})
+            print(f"[scaffold:{slug}] stage-2 parse rejected: {skel_last_err}")
+            continue
+        ok, vmsg, sdet, judge_provider = review_skeleton_end_to_end(
+            sbp, out_dir, design_spec,
+            name=name, archetype=archetype, repo_root=repo_root,
+            providers_path=providers_path, judge_provider=judge_provider,
+            allow_major_warnings=(attempt == skel_tries - 1),
+        )
+        skel_last_yaml = (out_dir / "skeleton_blueprint.yml").read_text(encoding="utf-8") if (out_dir / "skeleton_blueprint.yml").is_file() else ""
+        if ok:
+            approved_skeleton = yaml.safe_load(skel_last_yaml) if skel_last_yaml else sbp
+            skel_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok", "details": sdet})
+            print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED on attempt {attempt + 1}: {len(approved_skeleton.get('parts') or [])} structural block(s)")
+            break
+        skel_last_err = vmsg
+        skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": skel_last_err})
+        print(f"[scaffold:{slug}] stage-2 review failed: {skel_last_err}")
+
+    if approved_skeleton is None:
+        raise RuntimeError(f"stage-2 skeleton failed for '{name}' after {skel_tries} attempt(s): {skel_last_err}")
+    stage_log["stage2_skeleton"] = {"status": "approved", "parts": len(approved_skeleton.get("parts") or []), "attempts": skel_attempts}
+
+    # STAGE 3: Mesh Covering Pass (Locked to Approved Skeleton)
+    mesh_tries = max(2, 1 + int(max_repairs))
+    stage3_bp: dict[str, Any] | None = None
+    mesh_last_err = ""
+    mesh_last_yaml = ""
+    mesh_attempts: list[dict[str, Any]] = []
+    custom_qs = list(design_spec.get("saved_points") or [])
+    for attempt in range(mesh_tries):
+        model = ordered_attempts[attempt % len(ordered_attempts)]
+        mname = getattr(model, "model", None) or getattr(model, "id", "model")
+        is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
+        print(f"[scaffold:{slug}] stage-3 mesh cover attempt {attempt + 1}/{mesh_tries} via {mname}{' [local-compact]' if is_local else ''}")
+        mprompt = build_mesh_cover_prompt(
+            name, archetype, design_spec, approved_skeleton,
+            skill_lessons=skill_lessons, previous_yaml=mesh_last_yaml, repair_error=mesh_last_err, compact=is_local,
+        )
+        try:
+            mreply = _invoke_model_json(model, MESH_COVER_SYSTEM, mprompt, is_local_cpu=is_local)
+        except Exception as e:  # noqa: BLE001
+            mesh_last_err = f"model unreachable: {e}"
+            mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": mesh_last_err})
+            print(f"[scaffold:{slug}] stage-3 {mesh_last_err}")
+            continue
+        mbp, mstatus = parse_blueprint_yaml(mreply, name=name, archetype=archetype)
+        if mbp is None:
+            mesh_last_err = mstatus
+            mesh_last_yaml = rewrite.parse_blueprint(mreply)
+            mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": mesh_last_err})
+            print(f"[scaffold:{slug}] stage-3 parse rejected: {mesh_last_err}")
+            continue
+        lock_issues = check_skeleton_anchor_lock(approved_skeleton, mbp)
+        if lock_issues and attempt < mesh_tries - 1:
+            mesh_last_err = "stage-3 skeleton anchor lock failed: " + "; ".join(lock_issues)
+            mesh_last_yaml = yaml.safe_dump(mbp, sort_keys=False, allow_unicode=True)
+            mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": mesh_last_err})
+            print(f"[scaffold:{slug}] {mesh_last_err}")
+            continue
+        written = write_scaffold_files(
+            out_dir, name=name, slug=slug, archetype=archetype, blueprint=mbp,
+            brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+        )
+        ok, vmsg, _vdet = verify_scaffold_dir(
+            out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=(attempt == mesh_tries - 1),
+        )
+        mesh_last_yaml = written["blueprint"].read_text(encoding="utf-8")
+        if ok:
+            stage3_bp = yaml.safe_load(mesh_last_yaml) or mbp
+            mesh_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok"})
+            print(f"[scaffold:{slug}] stage-3 MESH COVER PASSED on attempt {attempt + 1}: {len(stage3_bp.get('parts') or [])} part(s)")
+            break
+        mesh_last_err = vmsg
+        mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": mesh_last_err})
+        print(f"[scaffold:{slug}] stage-3 verify failed: {mesh_last_err}")
+
+    if stage3_bp is None:
+        raise RuntimeError(f"stage-3 mesh cover failed for '{name}' after {mesh_tries} attempt(s): {mesh_last_err}")
+    stage_log["stage3_mesh_cover"] = {"status": "ok", "parts": len(stage3_bp.get("parts") or []), "attempts": mesh_attempts}
+
+    # STAGE 4: Dedicated Skin, Tone & PBR Material Polish Pass
+    stage4_bp = stage3_bp
+    stage4_note = "kept stage-3 materials (stage-4 skipped)"
+    for s4_idx in range(min(2, len(ordered_attempts))):
+        model = ordered_attempts[s4_idx]
+        mname = getattr(model, "model", None) or getattr(model, "id", "model")
+        is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
+        print(f"[scaffold:{slug}] stage-4 skin & tone polish via {mname}...")
+        tprompt = build_skin_tone_prompt(name, archetype, design_spec, stage3_bp, compact=is_local)
+        try:
+            treply = _invoke_model_json(model, SKIN_TONE_SYSTEM, tprompt, is_local_cpu=is_local)
+        except Exception as e:  # noqa: BLE001
+            stage4_note = f"stage-4 unreachable ({e})"
+            continue
+        tbp, tstatus = parse_blueprint_yaml(treply, name=name, archetype=archetype)
+        if tbp is None:
+            stage4_note = f"stage-4 parse rejected ({tstatus})"
+            continue
+        guarded_bp, _grafted, gnote = apply_skin_tone_with_geometry_guard(stage3_bp, tbp, name=name, archetype=archetype)
+        write_scaffold_files(
+            out_dir, name=name, slug=slug, archetype=archetype, blueprint=guarded_bp,
+            brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+        )
+        ok4, vmsg4, _ = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
+        if ok4:
+            stage4_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or guarded_bp
+            stage4_note = f"{gnote} ({len(stage4_bp.get('materials') or {})} materials)"
+            print(f"[scaffold:{slug}] stage-4 SKIN & TONE COMPLETE: {stage4_note}")
+            break
+        write_scaffold_files(
+            out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage3_bp,
+            brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+        )
+        verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
+        stage4_note = f"restored stage-3 after stage-4 verify error: {vmsg4[:140]}"
+    stage_log["stage4_skin_tone"] = {"note": stage4_note, "materials": len(stage4_bp.get("materials") or {})}
+
+    # STAGE 5: Final Comparison vs. Stage-1 Saved Points + Auto-Repair + Handoff
+    final_bp = stage4_bp
+    comp_report, judge_provider = compare_final_against_spec(
+        out_dir, design_spec, name=name, archetype=archetype,
+        repo_root=repo_root, providers_path=providers_path, judge_provider=judge_provider,
+    )
+    repairs_run: list[dict[str, Any]] = []
+    if comp_report.get("status") == "partial" and comp_report.get("missed_points"):
+        missed_pts = comp_report["missed_points"]
+        print(
+            f"[scaffold:{slug}] stage-5 comparison: {comp_report['passed']}/{comp_report['total']} saved points passed "
+            f"(perceived={comp_report.get('perceived_subject') or '?'}) -> running targeted auto-repair..."
+        )
+        only_skin = all(m.get("category") == "skin_tone" for m in missed_pts)
+        miss_txt = "; ".join(f"[{m['category']}] {m['question']} (got {m['got']})" for m in missed_pts[:4])
+        if comp_report.get("guidance"):
+            miss_txt += " | Vision guidance: " + "; ".join(comp_report["guidance"][:3])
+        rep_model = ordered_attempts[0]
+        mname = getattr(rep_model, "model", None) or getattr(rep_model, "id", "model")
+        is_local = bool(getattr(rep_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(rep_model.provider.base_url))
+        try:
+            if only_skin:
+                rprompt = build_skin_tone_prompt(name, archetype, design_spec, final_bp, repair_error=miss_txt, compact=is_local)
+                rreply = _invoke_model_json(rep_model, SKIN_TONE_SYSTEM, rprompt, is_local_cpu=is_local)
+            else:
+                rprompt = build_mesh_cover_prompt(
+                    name, archetype, design_spec, approved_skeleton,
+                    skill_lessons=skill_lessons,
+                    previous_yaml=yaml.safe_dump(final_bp, sort_keys=False, allow_unicode=True),
+                    repair_error=miss_txt, compact=is_local,
+                )
+                rreply = _invoke_model_json(rep_model, MESH_COVER_SYSTEM, rprompt, is_local_cpu=is_local)
+            rbp, _rstatus = parse_blueprint_yaml(rreply, name=name, archetype=archetype)
+            if rbp is not None:
+                cand_bp = apply_skin_tone_with_geometry_guard(final_bp, rbp, name=name, archetype=archetype)[0] if only_skin else rbp
+                write_scaffold_files(
+                    out_dir, name=name, slug=slug, archetype=archetype, blueprint=cand_bp,
+                    brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                )
+                ok_r, _vmsg_r, _ = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
+                if ok_r:
+                    comp2, judge_provider = compare_final_against_spec(
+                        out_dir, design_spec, name=name, archetype=archetype,
+                        repo_root=repo_root, providers_path=providers_path, judge_provider=judge_provider,
+                    )
+                    if comp2.get("passed", 0) >= comp_report.get("passed", 0):
+                        final_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or cand_bp
+                        comp_report = comp2
+                        repairs_run.append({"mode": "skin_tone" if only_skin else "mesh_cover", "model": mname, "accepted": True, "score": f"{comp2['passed']}/{comp2['total']}"})
+                    else:
+                        write_scaffold_files(
+                            out_dir, name=name, slug=slug, archetype=archetype, blueprint=final_bp,
+                            brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                        )
+                        verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
+                        repairs_run.append({"mode": "skin_tone" if only_skin else "mesh_cover", "model": mname, "accepted": False, "score": f"{comp2['passed']}/{comp2['total']}"})
+        except Exception as e:  # noqa: BLE001
+            repairs_run.append({"error": str(e)[:160]})
+
+    comp_report["repairs_run"] = repairs_run
+    comp_path = out_dir / "stage_comparison.json"
+    comp_path.write_text(json.dumps(comp_report, indent=2), encoding="utf-8")
+
+    write_scaffold_files(
+        out_dir, name=name, slug=slug, archetype=archetype, blueprint=final_bp,
+        brief=brief, custom_questions=custom_qs,
+        design_spec_file="design_spec.yml",
+        stage_comparison_file="stage_comparison.json",
+        stage5_gaps=list(comp_report.get("handoff_directives") or []),
+    )
+    ok_final, vmsg_final, final_details = verify_scaffold_dir(
+        out_dir, repo_root=repo_root, verify_gate=verify_gate, allow_major_warnings=True,
+    )
+    if not ok_final:
+        raise RuntimeError(f"final gate failed for '{name}': {vmsg_final}")
+
+    if skill_state_path is not None:
+        try:
+            st_obj = skill_state.load(Path(skill_state_path))
+            skill_state.record_design_spec_knowledge(st_obj, design_spec, comp_report)
+            skill_state.save(Path(skill_state_path), st_obj)
+            if sync_skill_doc:
+                skill_state.sync_skill_doc(st_obj, repo_root=repo_root)
+        except Exception:  # noqa: BLE001
+            pass
+
+    print(
+        f"[scaffold:{slug}] 5-STAGE PASS: {len(final_bp.get('parts') or [])} parts, "
+        f"{len(final_bp.get('materials') or {})} materials, "
+        f"stage-5 saved_points={comp_report['passed']}/{comp_report['total']} ({comp_report['status']}) -> {out_dir}"
+    )
+    stage_log["stage5_comparison"] = comp_report
+    return {
+        "status": "ok",
+        "pipeline": "five_stage",
+        "recipe": f"{slug}/v1",
+        "name": name,
+        "slug": slug,
+        "archetype": archetype,
+        "out_dir": str(out_dir),
+        "parts": len(final_bp.get("parts") or []),
+        "materials": len(final_bp.get("materials") or {}),
+        "stages": stage_log,
+        "details": final_details,
+    }
+
+
 def scaffold_new_recipe(
     name: str,
     out_dir: Path,
@@ -1223,6 +2830,9 @@ def scaffold_new_recipe(
     verify_gate: bool = True,
     max_repairs: int = 3,
     repo_root: Path = ROOT,
+    enable_planning: bool | None = None,
+    staged_pipeline: bool | None = None,
+    sync_skill_doc: bool = False,
 ) -> dict[str, Any]:
     """End-to-end LLM Blueprint authoring + normalization + gate verification with self-repair retries."""
     slug = slugify_asset(name)
@@ -1261,6 +2871,39 @@ def scaffold_new_recipe(
     else:
         ordered_attempts = models
 
+    has_real_provider = any(getattr(m, "provider", None) is not None for m in models)
+    use_staged = has_real_provider if staged_pipeline is None else bool(staged_pipeline)
+    if use_staged and ordered_attempts:
+        return _run_five_stage_scaffold(
+            name, slug, archetype, out_dir,
+            brief=brief,
+            ordered_attempts=ordered_attempts,
+            remote_ms=remote_ms,
+            skill_lessons=skill_lessons,
+            skill_state_path=skill_state_path,
+            providers_path=providers_path,
+            repo_root=repo_root,
+            verify_gate=verify_gate,
+            max_repairs=max_repairs,
+            sync_skill_doc=sync_skill_doc,
+        )
+
+    skeleton_plan: dict[str, Any] | None = None
+    do_plan = bool(remote_ms) if enable_planning is None else bool(enable_planning)
+    if do_plan and ordered_attempts:
+        plan_candidates = (remote_ms[:2] if remote_ms else ordered_attempts[:1])
+        for plan_model in plan_candidates:
+            print(f"[scaffold:{slug}] stage-1 skeleton planning via {(getattr(plan_model, 'model', None) or getattr(plan_model, 'id', 'model'))}...")
+            skeleton_plan = plan_asset_skeleton(name, archetype, plan_model, brief=brief)
+            if skeleton_plan:
+                print(
+                    f"[scaffold:{slug}] stage-1 plan ready: "
+                    f"{len(skeleton_plan.get('structural_parts') or [])} skeleton block(s), "
+                    f"{len(skeleton_plan.get('judge_questions') or [])} tailored judge question(s)"
+                )
+                break
+    custom_qs = list((skeleton_plan or {}).get("judge_questions") or [])
+
     for attempt in range(total_tries):
         model = ordered_attempts[attempt % len(ordered_attempts)]
         is_local_cpu = bool(
@@ -1274,10 +2917,12 @@ def scaffold_new_recipe(
             skill_lessons=skill_lessons,
             previous_yaml=last_yaml,
             repair_error=last_error,
+            skeleton_plan=skeleton_plan,
+            compact=is_local_cpu,
         )
         if is_local_cpu:
             prompt = prompt + "\n\n" + rewrite.LOCAL_CPU_COMPACT_NOTE
-        eff_tokens = 2048 if is_local_cpu else 12288
+        eff_tokens = 3072 if is_local_cpu else 12288
         print(f"[scaffold:{slug}] attempt {attempt + 1}/{total_tries} via {(getattr(model, 'model', None) or getattr(model, 'id', 'model'))} (archetype={archetype}{' [local-compact]' if is_local_cpu else ''})")
         try:
             _scaf_msgs = [
@@ -1309,6 +2954,7 @@ def scaffold_new_recipe(
             archetype=archetype,
             blueprint=bp,
             brief=brief,
+            custom_questions=custom_qs,
         )
         last_yaml = written["blueprint"].read_text(encoding="utf-8")
 
@@ -1331,6 +2977,8 @@ def scaffold_new_recipe(
                 "details": details,
             }
 
+        if written["blueprint"].is_file():
+            last_yaml = written["blueprint"].read_text(encoding="utf-8")
         last_error = vmsg
         attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
         print(f"[scaffold:{slug}] verify failed: {last_error}")
@@ -1348,6 +2996,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--max-repairs", type=int, default=3, help="Max self-repair retries on sculpt/gate errors")
     ap.add_argument("--no-gate", action="store_true", help="Skip full BoneDry run_pipeline gate check")
     ap.add_argument("--report", help="Optional JSON report output path")
+    ap.add_argument("--sync-skill-doc", action="store_true", help="Distill Stage-1/Stage-5 knowledge into SKILL.md")
     args = ap.parse_args(argv)
 
     slug = slugify_asset(args.name)
@@ -1360,6 +3009,7 @@ def main(argv: list[str]) -> int:
         skill_state_path=Path(args.skill_state) if args.skill_state else None,
         verify_gate=not args.no_gate,
         max_repairs=args.max_repairs,
+        sync_skill_doc=args.sync_skill_doc,
     )
     if args.report:
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)

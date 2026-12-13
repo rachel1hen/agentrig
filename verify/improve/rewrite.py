@@ -50,15 +50,22 @@ def registry_constraints(path: Path | None = None) -> str:
     return "\n".join(lines)
 
 
-MICRO_CRAFT_CARD = """Compact craft & syntax card (1B-1T safe):
+MICRO_CRAFT_CARD = """Compact craft & 5-stage workflow card (1B-1T safe):
+- 5-Stage Creation Order: (1) Understand appearance & save `design_spec.yml` checkpoints -> (2) Build & review bare `skeleton_blueprint.yml` end-to-end (audit + critic + turnaround render + vision) -> (3) Wrap sculpted mesh volumes locked to approved skeleton anchors -> (4) Polish skin, tone, and PBR material contrast without shifting geometry -> (5) Compare final renders against every Stage-1 saved point and repair misses.
 - Syntax: pipe `|` only, leading zeros (`0.5`), lowercase `true`/`false`, `//` comments.
-- Space: Z-up meters, `+X` forward, `+Y` left, `Z = 0` ground, positive `+Z_local` limb sockets.
-- Craft: 3 detail layers (Primary silhouette -> Secondary attachments/joints -> Tertiary trims/bevels) + contrasting PBR materials."""
+- Space: Z-up meters, `+X` forward, `+Y` left, `-Y` right, `Z = 0` ground, positive `+Z_local` limb sockets.
+- Euler XYZ (`R=Rz*Ry*Rx`) for local `+Z` (`loft`/`cone`/`capsule`/`lathe`): UP `+Z`=[0,0,0], DOWN `-Z`=[0,180,0], FORWARD `+X`=[0,90,0], BACKWARD `-X`=[0,-90,0] (tails/exhausts!), OUTWARD LEFT `+Y`=[-90,0,0] (wings/arms/fins!).
+- Skeleton & silhouette: lift legged torsos off ground (`torso_bottom_z >= 0.25*H`), upright biped shoulders are wider along Y than chest depth X while horizontal creatures are longer along X than Y, use `extrude_poly`/`beveled_box` for flat membranes/fins (NEVER `lathe`), and set `mirror_y: true` ONLY on left (`+Y`) parts."""
 
 
 def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None = None,
-                        extra_lessons: str = "", rig_family: str = "") -> str:
-    """Compact generic craft rules (SKILL.md) + evolved cross-asset archetypes/part rules (skills/state.yml)."""
+                        extra_lessons: str = "", rig_family: str = "",
+                        compact: bool = False) -> str:
+    """Compact generic craft rules (SKILL.md) + evolved cross-asset archetypes/part rules (skills/state.yml).
+
+    When ``compact=True`` (used for local CPU GGUF models), trims verbose prose so prompts stay
+    fast on CPU prefill while keeping MICRO_CRAFT_CARD, the Euler axis table, and recent lessons.
+    """
     import yaml
     import skill_state as sk
 
@@ -67,15 +74,18 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
     if sdoc.exists():
         txt = sdoc.read_text(encoding="utf-8", errors="replace")
         marker = "## Authoring Paid-Asset Quality 3D Models"
-        end_marker = "## Recipe Contract"
         if marker in txt:
             section = txt.split(marker, 1)[1]
-            if end_marker in section:
-                section = section.split(end_marker, 1)[0]
-            chunks.append("3D craft & modeling contract (from SKILL.md):\n" + section.strip()[:2400])
-        evolved = sk.extract_evolved_section(txt)
-        if evolved:
-            chunks.append("Evolved cross-asset field knowledge (from SKILL.md):\n" + evolved[:2000])
+            for end_marker in ("## Rust Companion", "## Recipe Contract"):
+                if end_marker in section:
+                    section = section.split(end_marker, 1)[0]
+                    break
+            sec_limit = 2200 if compact else 7500
+            chunks.append("3D craft & modeling contract (from SKILL.md):\n" + section.strip()[:sec_limit])
+        if not compact:
+            evolved = sk.extract_evolved_section(txt)
+            if evolved:
+                chunks.append("Evolved cross-asset field knowledge (from SKILL.md):\n" + evolved[:2000])
 
     state_file = skill_state
     if state_file is None and os.environ.get("AGENTRIG_SKILL_STATE"):
@@ -93,7 +103,7 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
         except Exception:  # noqa: BLE001
             st = {}
             lessons = []
-    if st:
+    if st and not compact:
         structured = sk.format_prompt_knowledge(st, rig_family=rig_family)
         if structured:
             chunks.append(structured)
@@ -103,8 +113,9 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
             if s and s not in lessons:
                 lessons.append(s)
     if lessons:
+        max_l = 6 if compact else 12
         chunks.append("Proven craft lessons learned across prior assets:\n"
-                      + "\n".join(f"- {l}" for l in lessons[-12:]))
+                      + "\n".join(f"- {l}" for l in lessons[-max_l:]))
     return "\n\n".join(chunks)
 
 
@@ -348,7 +359,7 @@ def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
     if part_directive:
         parts += ["", part_directive]
     if notes:
-        parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
+        parts += ["", "Technical Director / Decision Model Structural Guidance (apply EVERY directive below):"] + [f"- {n}" for n in notes]
     if repair_error:
         parts += ["", "Previous mesh.py failed with this error — fix it cleanly:", repair_error]
     craft = skill_craft_context(extra_lessons=skill_lessons, rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]))
@@ -397,10 +408,17 @@ STRICT OUTPUT FORMAT:
 Rules:
 - Keep `version: 1`, `asset`, `materials`, and `parts` valid according to the `agentrig-kit` schema.
 - Build rich multi-part silhouettes using `loft` (with `flute_count`/`flute_amp` and `squareness`), `lathe`, `beveled_box`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus`, `mirror_y: true`, and `attach_to` anchors.
-- LOFT ORIENTATION: `loft` sweeps along local Z. For horizontal bodies/torsos/muzzles along +X, set `rot: [0.0, 90.0, 0.0]` and give EVERY station both `rx > 0` and `ry > 0` (never 0).
+- SKELETON-FIRST SILHOUETTE: Fix broken anatomy/proportions BEFORE adding trim. Lift legged torsos clearly off the ground (`torso_bottom_z >= 0.25 * total_height`) with articulated legs spanning down to `Z=0.0` — NEVER bury legs inside a giant round egg belly.
+- EXACT EULER XYZ TABLE (`R = Rz * Ry * Rx`, local `+Z` of `loft`/`cone`/`capsule`/`lathe`):
+  * UP `+Z`: `[0.0, 0.0, 0.0]` | DOWN `-Z`: `[0.0, 180.0, 0.0]`
+  * FORWARD `+X` (torso/prow/snout): `[0.0, 90.0, 0.0]` | UP-FORWARD neck: `[0.0, 55.0, 0.0]`
+  * BACKWARD `-X` (tail/exhaust/rudder): `[0.0, -90.0, 0.0]` — NEVER `[0, 90, 0]` on a tail (that shoots it forward into the torso!).
+  * OUTWARD LEFT `+Y` (wings/arms/fins/booms): `[-90.0, 0.0, 0.0]` (swept back: `[-90.0, 0.0, -20.0]`) — NEVER Z-only yaw `[0, 0, angle]`!
+  * Every `loft` station MUST have BOTH `rx > 0` AND `ry > 0` (never 0).
+- PRIMITIVE-TO-FORM & SYMMETRY: Use `extrude_poly` or thin `beveled_box` for flat wing membranes, fins, blades, sails, capes (NEVER `lathe` — `lathe` is a 360-deg revolved cup!). Use upper+lower jaw `loft`s for non-bird snouts (never a yellow cone beak). Put `mirror_y: true` ONLY on left (`+Y`) parts — NEVER author both `_L` and `_R` with `mirror_y: true`.
 - Layer Primary -> Secondary -> Detail parts with contrasting PBR material presets (`fur_coat`, `scales_chitin`, `foliage_leaf`, `bone_horn`, `brick_masonry`, `roof_slate`, `forged_steel`, `gilded_gold`, `stitched_leather`, `woven_cloth`, `emissive_accent`, etc.) and `crease_deg`.
 - Every part must physically overlap its parent by >= 0.02 m (zero floating gaps), and the lowest foot/paw/base must rest flush on `asset.ground_z` (0.0).
-- Use `subdiv_levels: 1..2` and `smooth_passes: 2..6` on organic curved parts, and fix EVERY reported `[kit_critic]`, `[score_hint]`, and `[visual]` defect decisively."""
+- Use `subdiv_levels: 1..2` and `smooth_passes: 2..6` on organic curved parts, and fix EVERY reported `[blueprint_audit]`, `[kit_critic]`, `[score_hint]`, `[visual]`, and Technical Director directive decisively."""
 
 
 def kit_schema_context() -> str:
@@ -497,16 +515,22 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
                            notes: list[str] | None = None,
                            repair_error: str | None = None,
                            skill_lessons: str = "",
-                           part_directive: str = "") -> str:
+                           part_directive: str = "",
+                           compact: bool = False) -> str:
     import json as _json
     bp_display = blueprint_text
     try:
         import yaml as _yaml
         _bp_obj = _yaml.safe_load(blueprint_text)
         if isinstance(_bp_obj, dict):
-            bp_display = _json.dumps(_bp_obj, indent=2)
+            bp_display = (
+                _json.dumps(_bp_obj, separators=(",", ":"))
+                if compact
+                else _json.dumps(_bp_obj, indent=2)
+            )
     except Exception:  # noqa: BLE001
         pass
+    pack_snippet = pack_text[:1800] if compact else pack_text
     parts = [
         f"Recipe: {manifest.get('id')} (`agentrig-kit` strict JSON blueprint).",
         "Compact blueprint schema reference:",
@@ -517,7 +541,7 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
         "",
         "Companion BoneDry .bd script (read-only context for bone & socket coordinates):",
         "```",
-        pack_text,
+        pack_snippet,
         "```",
         "",
         "Visual judge & geometric critic feedback:",
@@ -526,10 +550,14 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
     if part_directive:
         parts += ["", part_directive]
     if notes:
-        parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
+        parts += ["", "Decision model observations:"] + [f"- {n}" for n in (notes[:4] if compact else notes)]
     if repair_error:
-        parts += ["", "Previous blueprint failed with this error — fix it cleanly:", repair_error]
-    craft = skill_craft_context(extra_lessons=skill_lessons, rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]))
+        parts += ["", "Previous blueprint failed with this error — fix it cleanly:", repair_error[:1200] if compact else repair_error]
+    craft = skill_craft_context(
+        extra_lessons=skill_lessons,
+        rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]),
+        compact=compact,
+    )
     if craft:
         parts += ["", craft]
     return "\n".join(parts)
@@ -560,10 +588,11 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
         blueprint_text, pack_text, manifest, failures,
         defects=defects, notes=notes, repair_error=repair_error,
         skill_lessons=skill_lessons, part_directive=part_directive,
+        compact=is_local_cpu,
     )
     if is_local_cpu:
         user_prompt = user_prompt + "\n\n" + LOCAL_CPU_COMPACT_NOTE
-    eff_tokens = 2048 if is_local_cpu else 12288
+    eff_tokens = 3072 if is_local_cpu else 12288
     msgs = [
         {"role": "system", "content": BLUEPRINT_SYSTEM},
         {"role": "user", "content": user_prompt},

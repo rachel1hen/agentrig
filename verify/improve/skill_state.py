@@ -498,6 +498,84 @@ def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "") -> s
     return "\n\n".join(chunks)
 
 
+def record_design_spec_knowledge(
+    state: dict[str, Any],
+    design_spec: dict[str, Any],
+    comparison_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Distill reusable visual understanding, skeleton landmarks, skin/tone rules,
+    anti-patterns, and Stage-5 comparison outcomes from a 5-stage asset creation run
+    into cross-asset skill state (`skeleton_archetypes`, `part_rules`, `lessons`).
+    """
+    if not isinstance(design_spec, dict):
+        return state
+    subj = design_spec.get("subject") if isinstance(design_spec.get("subject"), dict) else {}
+    archetype = str(subj.get("archetype") or "prop_creature").strip().lower()
+    name = str(subj.get("name") or "asset").strip()
+    fam = archetype if archetype in ("biped", "quadruped", "architecture") else "creature"
+
+    # 1. Skeleton archetype landmark distillation
+    landmarks = design_spec.get("skeleton_landmarks") or []
+    part_names = [
+        str(lm.get("part") or "").strip()
+        for lm in landmarks
+        if isinstance(lm, dict) and str(lm.get("part") or "").strip()
+    ]
+    bounds = design_spec.get("bounds_target") if isinstance(design_spec.get("bounds_target"), dict) else {}
+    sk_map = state.setdefault("skeleton_archetypes", {})
+    arch_entry = sk_map.setdefault(
+        fam,
+        {"family": fam, "rig_type": fam, "recipes": [], "core_parts": [], "best_score": 0.0},
+    )
+    tag = f"{name.lower().replace(' ', '_')}/v1"
+    if tag not in arch_entry["recipes"]:
+        arch_entry["recipes"].append(tag)
+        arch_entry["recipes"] = arch_entry["recipes"][-12:]
+    for pn in part_names[:18]:
+        if pn not in arch_entry["core_parts"]:
+            arch_entry["core_parts"].append(pn)
+    arch_entry["core_parts"] = arch_entry["core_parts"][:24]
+
+    # 2. Distill anti-patterns, proportion bounds, and skin/tone contrast into part_rules & lessons
+    new_lessons: list[str] = []
+    if bounds.get("torso_bottom_z") is not None and bounds.get("height_z"):
+        new_lessons.append(
+            f"[{fam}] 5-stage skeleton clearance: keep torso_bottom_z~{bounds['torso_bottom_z']}m "
+            f"for height_z~{bounds['height_z']}m so legs stay articulated and unburied."
+        )
+    for ap in (design_spec.get("anti_patterns") or [])[:4]:
+        ap_s = str(ap).strip()
+        if ap_s:
+            new_lessons.append(f"[{fam}] Avoid: {ap_s[:160]}")
+            zone = _classify_zone(fam, ap_s)
+            pr = state.setdefault("part_rules", {})
+            pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [ap_s[:180]], cap=12)
+
+    skin_tone = design_spec.get("skin_and_tone") if isinstance(design_spec.get("skin_and_tone"), dict) else {}
+    contrast_notes = str(skin_tone.get("contrast_notes") or "").strip()
+    if contrast_notes:
+        pr = state.setdefault("part_rules", {})
+        pr["materials"] = _dedupe_rules(list(pr.get("materials") or []) + [contrast_notes[:180]], cap=12)
+        new_lessons.append(f"[{fam}] Skin & tone finish: {contrast_notes[:160]}")
+
+    # 3. Record Stage-5 comparison results (what passed & what needed repair)
+    if isinstance(comparison_report, dict):
+        passed_n = int(comparison_report.get("passed") or 0)
+        total_n = int(comparison_report.get("total") or 0)
+        if total_n > 0:
+            pct = round(100.0 * passed_n / total_n, 1)
+            arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), pct)
+        for missed in (comparison_report.get("missed_points") or [])[:3]:
+            if isinstance(missed, dict):
+                q = str(missed.get("question") or missed.get("id") or "").strip()
+                cat = str(missed.get("category") or "visual").strip()
+                if q:
+                    new_lessons.append(f"[{fam}] Stage-5 {cat} watch-out: {q[:140]}")
+
+    state["lessons"] = _dedupe_rules(list(state.get("lessons") or []) + new_lessons, cap=60)
+    return state
+
+
 def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
     """Update the auto-evolved block in `docs/agentrig/SKILL.md` and mirror to `.claude/skills/agentrig/SKILL.md`."""
     doc_path = repo_root / SKILL_DOC_REL
@@ -598,11 +676,24 @@ def evolve_from_improve_dir(
             bump_run=False,
         )
         merged_count += 1
-    if merged_count > 0:
-        state["run"] = int(state.get("run", 0)) + 1
-        state["stage"] = "promote"
+    spec_count = 0
+    recipes_root = repo_root / "recipes"
+    if recipes_root.is_dir():
+        for spec_file in sorted(recipes_root.glob("*/*/design_spec.yml")):
+            try:
+                dspec = yaml.safe_load(spec_file.read_text(encoding="utf-8")) or {}
+                comp_file = spec_file.parent / "stage_comparison.json"
+                comp_obj = json.loads(comp_file.read_text(encoding="utf-8")) if comp_file.is_file() else None
+                record_design_spec_knowledge(state, dspec, comp_obj)
+                spec_count += 1
+            except Exception:  # noqa: BLE001
+                continue
+    if merged_count > 0 or spec_count > 0:
+        if merged_count > 0:
+            state["run"] = int(state.get("run", 0)) + 1
+            state["stage"] = "promote"
         save(state_path, state)
-    doc_changed = sync_skill_doc(state, repo_root=repo_root) if (sync_doc and (merged_count > 0 or not (repo_root / CLAUDE_SKILL_REL).exists())) else False
+    doc_changed = sync_skill_doc(state, repo_root=repo_root) if (sync_doc and (merged_count > 0 or spec_count > 0 or not (repo_root / CLAUDE_SKILL_REL).exists())) else False
     return {"reports_merged": merged_count, "doc_changed": doc_changed, "run": state.get("run", 0)}
 
 

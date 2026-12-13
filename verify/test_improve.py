@@ -3281,13 +3281,492 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
             model=m_gemma,
         )
         assert bp_out is not None and bp_why == "ok", (bp_out, bp_why)
-        assert captured_local_req["kw"].get("max_tokens") == 2048, captured_local_req["kw"]
+        assert captured_local_req["kw"].get("max_tokens") == 3072, captured_local_req["kw"]
         assert "LOCAL CPU COMPACT MODE" in captured_local_req["messages"][1]["content"]
     finally:
         prov_mod.TextModel.complete = orig_comp
     assert "AGENTRIG_TEXT_ONLY" in (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
 
     print("OK  Gemma local + Nemotron VL + Step 5 routing, loft ry preservation, auto-grounding, and fallback rotation")
+
+
+
+
+def test_skeleton_first_thinking_structural_audit_and_detailed_decider_guidance(tmp: Path) -> None:
+    """Verify upgraded SKILL.md laws, Stage-1 skeleton planning, universal structural audit,
+    double-mirror normalization, subject-specific multi-view judge questions, and detailed decider guidance.
+    """
+    import blueprint_scaffold as bsc
+    import decide as dec_mod
+    import judge_vision as jv_mod
+    import rewrite as rw_mod
+    import run_improve as ri_mod
+
+    # 1. SKILL.md & rewrite.skill_craft_context include exact Euler XYZ direction laws & anti-blob rules
+    craft = rw_mod.skill_craft_context()
+    assert "Skeleton-First Structural Blocking" in craft, "missing Law 6 in skill_craft_context"
+    assert "[0.0, -90.0, 0.0]" in craft and "[-90.0, 0.0, 0.0]" in craft, "missing Euler direction table"
+    assert (ROOT / "docs/agentrig/SKILL.md").read_text(encoding="utf-8") == (ROOT / ".claude/skills/agentrig/SKILL.md").read_text(encoding="utf-8")
+
+    # 2. Double-mirror sanitizer drops redundant _R when _L has mirror_y=true and fixes midline mirror_y
+    raw_mir = {
+        "asset": {"name": "griffin", "ground_z": 0.0},
+        "materials": {"body": {"preset": "fur_coat"}},
+        "parts": [
+            {"name": "torso", "primitive": "sphere", "material": "body", "at": [0.0, 0.0, 0.8], "r": 0.25, "mirror_y": True},
+            {"name": "wing_spar_L", "primitive": "capsule", "material": "body", "at": [0.1, 0.3, 0.9], "rot": [-90, 0, 0], "mirror_y": True, "r": 0.04, "len": 0.8},
+            {"name": "wing_spar_R", "primitive": "capsule", "material": "body", "at": [0.1, -0.3, 0.9], "rot": [90, 0, 0], "mirror_y": True, "r": 0.04, "len": 0.8},
+            {"name": "claw_R", "primitive": "cone", "material": "body", "at": [0.2, -0.18, 0.05], "mirror_y": True, "r_bottom": 0.03, "h": 0.1},
+        ],
+    }
+    norm_mir = bsc.normalize_blueprint_dict(raw_mir, name="griffin", archetype="prop_creature")
+    names = [p["name"] for p in norm_mir["parts"]]
+    assert "wing_spar_L" in names and "wing_spar_R" not in names, f"double-mirror _R not dropped: {names}"
+    torso_p = next(p for p in norm_mir["parts"] if p["name"] == "torso")
+    assert torso_p["mirror_y"] is False, "midline part should not stay mirror_y=True"
+    claw_p = next(p for p in norm_mir["parts"] if p["name"] == "claw_R")
+    assert claw_p["at"][1] > 0.0, f"negative-Y mirrored part should flip to +Y: {claw_p}"
+
+    # 3. Universal audit catches every 'chicken-blob' failure mode (forward tail, lathe wing, vertical wing, buried legs, bloated egg, detached neck)
+    broken_bp = {
+        "version": 1,
+        "asset": {"name": "broken_beast", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "scales_chitin"}},
+        "parts": [
+            {"name": "spine_guard", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.0, 0.0, 0.52], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.45, "rx": 0.45, "ry": 0.65}, {"z": 0.45, "rx": 0.45, "ry": 0.65}]},
+            {"name": "neck_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [1.0, 0.0, 0.9], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.12}, {"z": 0.4, "rx": 0.10, "ry": 0.10}]},
+            {"name": "tail_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [-0.45, 0.0, 0.5], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.12}, {"z": 1.4, "rx": 0.04, "ry": 0.04}]},
+            {"name": "wing_membrane_L", "tier": "secondary", "primitive": "lathe", "material": "m", "at": [0.0, 0.65, 0.7], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "profile": [[0.02, 0.0], [0.25, 0.5]]},
+            {"name": "wing_finger_1_L", "tier": "secondary", "primitive": "loft", "material": "m", "at": [0.1, 0.6, 0.7], "rot": [0.0, 0.0, -25.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.03, "ry": 0.03}, {"z": 0.65, "rx": 0.02, "ry": 0.02}]},
+            {"name": "hind_leg_L", "tier": "primary", "primitive": "loft", "material": "m", "at": [-0.3, 0.2, 0.0], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.08}, {"z": 0.55, "rx": 0.10, "ry": 0.10}]},
+        ],
+    }
+    codes = {f["code"] for f in bsc.audit_blueprint_structure(broken_bp)}
+    for expected in ("LATHE_PLANAR_PART", "TAIL_SWEEPS_FORWARD", "WING_VERTICAL_STICKS", "BURIED_LEGS", "BLOATED_BLOB_TORSO", "DETACHED_PRIMARY_PART"):
+        assert expected in codes, f"audit missed {expected}; got {codes}"
+
+    # 4. Clean skeleton-first articulated blueprint passes audit with 0 findings
+    clean_bp = {
+        "version": 1,
+        "asset": {"name": "clean_griffin", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "scales_chitin"}},
+        "parts": [
+            {"name": "torso_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.0, 0.0, 0.85], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.55, "rx": 0.22, "ry": 0.24}, {"z": 0.0, "rx": 0.26, "ry": 0.28}, {"z": 0.55, "rx": 0.24, "ry": 0.26}]},
+            {"name": "neck_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.48, 0.0, 0.95], "rot": [0.0, 55.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.14, "ry": 0.14}, {"z": 0.55, "rx": 0.11, "ry": 0.11}]},
+            {"name": "head_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.90, 0.0, 1.24], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.10, "rx": 0.12, "ry": 0.13}, {"z": 0.28, "rx": 0.08, "ry": 0.09}]},
+            {"name": "tail_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [-0.50, 0.0, 0.82], "rot": [0.0, -90.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.14, "ry": 0.14}, {"z": 1.30, "rx": 0.04, "ry": 0.04}]},
+            {"name": "wing_spar_L", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.15, 0.22, 0.98], "rot": [-90.0, 0.0, -15.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.05, "ry": 0.05}, {"z": 1.40, "rx": 0.03, "ry": 0.03}]},
+            {"name": "wing_membrane_L", "tier": "secondary", "primitive": "extrude_poly", "material": "m", "at": [0.10, 0.22, 0.96], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "points": [[0.15, 0.0], [-0.45, 1.35], [-0.55, 0.10]], "depth": 0.025, "bevel": 0.005},
+            {"name": "front_leg_L", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.32, 0.20, 0.0], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.07, "ry": 0.08}, {"z": 0.72, "rx": 0.10, "ry": 0.10}]},
+            {"name": "hind_leg_L", "tier": "primary", "primitive": "loft", "material": "m", "at": [-0.36, 0.22, 0.0], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.09}, {"z": 0.74, "rx": 0.12, "ry": 0.12}]},
+        ],
+    }
+    clean_findings = bsc.audit_blueprint_structure(clean_bp)
+    assert clean_findings == [], f"clean articulated skeleton should pass audit cleanly, got: {clean_findings}"
+
+    # 5. Stage-1 skeleton planner enforces Euler consistency & feeds tailored multi-view questions into manifest.yml
+    class _PlanModel:
+        id = "planner_mock"
+        def complete(self, messages: list[dict], max_tokens: int = 2048, response_format=None) -> str:
+            return json.dumps({
+                "skeleton_summary": "Four-legged winged gryphon with raised torso, trailing rear tail, and wide swept wings.",
+                "bounds_m": {"length_x": 2.6, "width_y": 3.0, "height_z": 1.5, "torso_bottom_z": 0.55},
+                "structural_parts": [
+                    {"part": "tail_loft", "role": "trailing", "extends_along": "-X", "primitive": "loft", "rot_deg": [0, 90, 0], "mirror_y": False, "world_span": "x:-0.5..-1.9"},
+                    {"part": "wing_membrane_L", "role": "planar", "extends_along": "+Y", "primitive": "lathe", "rot_deg": [0, 0, 0], "mirror_y": True, "world_span": "y:0.25..1.5"},
+                ],
+                "anti_patterns": ["Never bury legs inside a low egg torso"],
+                "judge_questions": [
+                    {"id": "wide_wings", "view": "three_quarter", "q": "Do wide swept wings extend outward from both flanks beyond the torso width?", "want": "yes"},
+                    {"id": "trailing_tail", "view": "side_profile", "q": "Does a visible tapered tail extend cleanly backward behind the hindquarters?", "want": "yes"},
+                ],
+            })
+
+    plan = bsc.plan_asset_skeleton("Gryphon", "prop_creature", _PlanModel())
+    assert plan is not None
+    # Planner auto-corrects contradictory tail rot [0,90,0] -> [0,-90,0] and lathe wing_membrane -> extrude_poly!
+    tail_sp = next(sp for sp in plan["structural_parts"] if sp["part"] == "tail_loft")
+    assert tail_sp["rot_deg"] == [0.0, -90.0, 0.0], tail_sp
+    wing_sp = next(sp for sp in plan["structural_parts"] if sp["part"] == "wing_membrane_L")
+    assert wing_sp["primitive"] == "extrude_poly", wing_sp
+
+    man = bsc.synthesize_manifest("Gryphon", "gryphon", "prop_creature", ["idle"], None, custom_questions=plan["judge_questions"])
+    qids = [q["id"] for q in man["judge_questions"]]
+    qviews = {q["view"] for q in man["judge_questions"]}
+    assert "wide_wings" in qids and "trailing_tail" in qids and "side_profile_layout" in qids, qids
+    assert {"three_quarter", "side_profile", "front", "beauty"}.issubset(qviews), qviews
+
+    # 6. Detailed diagnostics reach decide.triage AND penalize broken silhouettes in quality_score
+    captured_triage: list[str] = []
+    class _DeciderMock:
+        model = "decider_mock"
+        def complete(self, messages: list[dict], max_tokens: int = 1600) -> str:
+            captured_triage.append(messages[-1]["content"])
+            return json.dumps({
+                "keep": ["base"],
+                "changes": ["Flip tail_loft rot to [0,-90,0]", "Raise torso Z to 0.65m"],
+                "continue": True,
+                "rationale": "Silhouette looks like a chicken due to forward tail and buried legs.",
+            })
+
+    tri = dec_mod.triage([{
+        "name": "base", "score": 3, "total": 7, "quality_score": 61.0,
+        "perceived_subject": "plump brown chicken with yellow beak",
+        "silhouette_match": 32,
+        "failures": [{"id": "trailing_tail", "q": "Does a visible tapered tail extend cleanly backward?", "got": "no"}],
+        "visual_defects": [{"source": "blueprint_audit", "severity": "major", "part": "tail_loft", "issue": "Tail sweeps forward", "fix_hint": "Use rot [0,-90,0]"}],
+        "vision_guidance": ["Replace cone beak with upper+lower jaw lofts"],
+    }], _DeciderMock(), round_no=1, max_rounds=4)
+    assert tri["continue"] is True and len(tri["changes"]) >= 2
+    assert "plump brown chicken" in captured_triage[0] and "silhouette_match=32/100" in captured_triage[0]
+    assert "blueprint_audit" in captured_triage[0] and "vision_guidance" in captured_triage[0]
+    assert "strict, skeptical" in jv_mod._format_instruction("yes").lower()
+
+    q_clean = ri_mod.quality_score({"status": "PASS", "glb": {"meshes": 20}}, 5, 5, craftsmanship_score=90, defects=[], silhouette_match=90)
+    q_chicken = ri_mod.quality_score(
+        {"status": "PASS", "glb": {"meshes": 20}}, 5, 5, craftsmanship_score=90,
+        defects=[{"source": "blueprint_audit", "severity": "major", "part": "tail_loft", "issue": "forward"}],
+        silhouette_match=35,
+    )
+    assert q_clean - q_chicken >= 15.0, f"expected steep structural+silhouette penalty: clean={q_clean}, chicken={q_chicken}"
+    print("OK  skeleton-first thinking, universal structural audit, and detailed decider guidance")
+
+
+
+
+def test_local_ctx_window_compact_prompt_and_exact_loft_reground(tmp: Path) -> None:
+    """Verify Run #121 fixes: enlarged llama-server context window (16K vision / 24K text-only),
+    compact local-CPU prompt budgeting, exact per-station loft bounds, and Stage-1 planner budget."""
+    import blueprint_scaffold as bs
+    import providers as prov
+    import rewrite
+
+    # 1. start_llamacpp.sh defaults to 24576 for AGENTRIG_TEXT_ONLY=1 and 16384 otherwise
+    sh_txt = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
+    assert "-c 8192" not in sh_txt, "hardcoded -c 8192 should be replaced with dynamic CTX_SIZE"
+    assert "DEFAULT_CTX=24576" in sh_txt and "DEFAULT_CTX=16384" in sh_txt, sh_txt
+    assert 'AGENTRIG_LLAMACPP_CTX' in sh_txt and '-c "$CTX_SIZE"' in sh_txt
+
+    # 2. Compact prompt mode keeps local CPU scaffold & blueprint prompts well under ~4K tokens
+    big_prev = "parts:\n" + ("  - name: plate_x\n    primitive: beveled_box\n    at: [0.0, 0.0, 0.5]\n" * 160)
+    big_lessons = "- lesson line\n" * 200
+    full_prompt = bs.build_scaffold_prompt(
+        "Orc", "biped",
+        brief="Armored warlord orc with axe",
+        skill_lessons=big_lessons,
+        previous_yaml=big_prev,
+        repair_error="err " * 400,
+        compact=False,
+    )
+    compact_prompt = bs.build_scaffold_prompt(
+        "Orc", "biped",
+        brief="Armored warlord orc with axe",
+        skill_lessons=big_lessons,
+        previous_yaml=big_prev,
+        repair_error="err " * 400,
+        compact=True,
+    )
+    assert len(compact_prompt) < len(full_prompt) * 0.65, (len(compact_prompt), len(full_prompt))
+    assert len(compact_prompt) < 12000, f"compact scaffold prompt still too large: {len(compact_prompt)} chars"
+    assert "Euler XYZ" in compact_prompt, "compact prompt must retain MICRO_CRAFT_CARD Euler table"
+
+    # 3. Tight per-station loft bounds: a rotated loft with large ox offset must NOT over-shift Z
+    bp_offset_loft = {
+        "asset": {"name": "orc_test", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"iron": {"preset": "steel"}},
+        "parts": [
+            {
+                "name": "boots",
+                "primitive": "beveled_box",
+                "size": [0.22, 0.14, 0.10],
+                "at": [0.0, 0.15, 0.05],
+                "mirror_y": True,
+                "material": "iron",
+            },
+            {
+                # Under rot=[0,90,0], local +X maps to world -Z; station ox=-0.8 should map to world +Z (+0.8),
+                # NOT create a phantom local +X=+0.8 corner at world -Z=-0.8!
+                "name": "curved_axe_handle",
+                "primitive": "loft",
+                "at": [0.2, 0.3, 1.2],
+                "rot": [0.0, 90.0, 0.0],
+                "stations": [
+                    {"z": 0.0, "rx": 0.03, "ry": 0.03, "ox": -0.8, "oy": 0.0},
+                    {"z": 0.5, "rx": 0.03, "ry": 0.03, "ox": -0.8, "oy": 0.0},
+                ],
+                "material": "iron",
+            },
+        ],
+    }
+    norm = bs.normalize_blueprint_dict(bp_offset_loft, name="Orc", archetype="biped")
+    lo, _hi = bs.estimate_blueprint_bounds(norm)
+    assert abs(lo[2] - 0.0) < 0.02, f"expected exact ground_z=0.0, got {lo[2]}"
+    boot = [p for p in norm["parts"] if p["name"] == "boots"][0]
+    assert abs(boot["at"][2] - 0.05) < 0.02, f"boots should NOT have been shifted upward: {boot['at']}"
+
+    # 4. Stage-1 planner gives remote cloud models >= 4096 max_tokens
+    seen_tokens: list[int] = []
+    class _FakeRemoteModel:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="nemotron")
+        model = "nvidia/nemotron-3-ultra-550b-a55b"
+        def complete(self, msgs, **kw):
+            seen_tokens.append(int(kw.get("max_tokens", 0)))
+            return json.dumps({
+                "skeleton_summary": "Hulking orc warrior standing on Z=0",
+                "bounds_m": {"length_x": 0.8, "width_y": 1.1, "height_z": 1.95, "torso_bottom_z": 0.9},
+                "structural_parts": [
+                    {"part": "torso", "role": "primary", "extends_along": "+Z", "primitive": "loft", "rot_deg": [0, 0, 0], "mirror_y": False, "world_span": "z=0.9..1.6"},
+                ],
+                "anti_patterns": ["Do not bury legs"],
+                "judge_questions": [{"id": "orc_sil", "view": "three_quarter", "q": "Does the silhouette read as a muscular orc warrior?", "want": "yes"}],
+            })
+
+    plan = bs.plan_asset_skeleton("Orc", "biped", _FakeRemoteModel())
+    assert plan is not None and len(plan["structural_parts"]) == 1
+    assert seen_tokens and seen_tokens[0] >= 4096, seen_tokens
+
+    # 5. Broad-shouldered upright biped torso (span_y > span_x) must NOT trigger BLOATED_BLOB_TORSO
+    orc_biped_bp = {
+        "asset": {"name": "orc", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"skin": {"preset": "leather"}},
+        "parts": [
+            {"name": "torso_ribcage", "primitive": "loft", "at": [0.0, 0.0, 0.95], "rot": [0, 0, 0], "material": "skin",
+             "stations": [{"z": 0.0, "rx": 0.22, "ry": 0.26}, {"z": 0.65, "rx": 0.28, "ry": 0.42}]},
+            {"name": "pelvis", "primitive": "beveled_box", "size": [0.34, 0.44, 0.20], "at": [0.0, 0.0, 0.88], "material": "skin"},
+            {"name": "head", "primitive": "sphere", "r": 0.16, "at": [0.04, 0.0, 1.72], "material": "skin"},
+            {"name": "thigh_L", "primitive": "capsule", "r": 0.11, "len": 0.36, "at": [0.0, 0.16, 0.62], "mirror_y": True, "material": "skin"},
+            {"name": "shin_L", "primitive": "capsule", "r": 0.09, "len": 0.36, "at": [0.0, 0.16, 0.24], "mirror_y": True, "material": "skin"},
+            {"name": "upper_arm_L", "primitive": "capsule", "r": 0.10, "len": 0.32, "at": [0.0, 0.46, 1.38], "mirror_y": True, "material": "skin"},
+        ],
+    }
+    orc_findings = bs.audit_blueprint_structure(orc_biped_bp)
+    orc_codes = {f["code"] for f in orc_findings}
+    assert "BLOATED_BLOB_TORSO" not in orc_codes, f"biped Orc torso falsely flagged: {orc_findings}"
+
+
+
+
+
+def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
+    """Verify full 5-stage studio workflow:
+    Stage 1 Design Spec & saved_points -> Stage 2 Bare Skeleton + full end-to-end review gate ->
+    Stage 3 Mesh Cover locked to approved skeleton -> Stage 4 Skin & Tone with geometry guard ->
+    Stage 5 Final Comparison vs saved_points + targeted auto-repair + SKILL.md learning."""
+    import yaml
+    import blueprint_scaffold as bs
+    import providers as prov
+    import skill_state as sk
+
+    # 1. SKILL.md & .claude/skills/agentrig/SKILL.md encode the 5-stage workflow identically
+    sk_doc = (ROOT / "docs/agentrig/SKILL.md").read_text(encoding="utf-8")
+    cl_doc = (ROOT / ".claude/skills/agentrig/SKILL.md").read_text(encoding="utf-8")
+    assert "5-Stage Studio Asset Creation" in sk_doc
+    assert "design_spec.yml" in sk_doc and "skeleton_blueprint.yml" in sk_doc and "stage_comparison.json" in sk_doc
+    assert sk_doc == cl_doc, "Claude Code SKILL.md mirror must stay byte-identical to docs/agentrig/SKILL.md"
+
+    # 2. Build deterministic Stage 1..5 payloads for an Orc Warrior
+    stage1_plan_json = json.dumps({
+        "skeleton_summary": "Muscular upright Orc warlord standing on Z=0 with broad shoulders, heavy jaw tusks, and battleaxe.",
+        "visual_understanding": {
+            "silhouette_cues": ["Broad shoulders wider than waist", "Upright legs with heavy boots", "Pronounced jaw with lower tusks"],
+            "posture_and_spine": "upright_biped heroic battle stance",
+            "focal_landmarks": ["Tusks", "Spiked iron pauldrons", "Two-handed battleaxe"],
+        },
+        "bounds_m": {"length_x": 0.65, "width_y": 1.05, "height_z": 1.92, "torso_bottom_z": 0.90},
+        "structural_parts": [
+            {"part": "torso_ribcage", "role": "primary", "parent": "pelvis", "extends_along": "+Z", "primitive": "loft", "rot_deg": [0, 0, 0], "mirror_y": False, "world_span": "z=0.90..1.58"},
+            {"part": "thigh_L", "role": "primary", "parent": "pelvis", "extends_along": "+Z", "primitive": "capsule", "rot_deg": [0, 0, 0], "mirror_y": True, "world_span": "z=0.45..0.90"},
+        ],
+        "skin_and_tone": {
+            "primary_skin": {"material": "orc_skin", "preset": "skin_warm", "rgb": [0.36, 0.49, 0.28], "roughness": 0.72, "note": "weathered olive-green orc skin"},
+            "secondary_surfaces": [{"material": "iron_armor", "preset": "forged_steel", "rgb": [0.24, 0.25, 0.27], "roughness": 0.42, "metallic": 0.78, "note": "dark hammered iron"}],
+            "accents": [{"material": "ivory_tusk", "preset": "bone_horn", "rgb": [0.92, 0.87, 0.74], "note": "ivory tusks"}],
+            "contrast_notes": "Matte olive-green skin contrasted against dark hammered iron pauldrons and bright ivory tusks.",
+        },
+        "anti_patterns": ["Do not collapse legs into torso", "Do not render smooth pale human skin"],
+        "saved_points": [
+            {"id": "orc_sil", "category": "silhouette", "view": "three_quarter", "q": "Does the 3D silhouette unmistakably read as a muscular Orc warrior?", "want": "yes"},
+            {"id": "orc_skel", "category": "skeleton", "view": "side_profile", "q": "Are upright legs, pelvis, torso, arms, and head proportioned and grounded at Z=0?", "want": "yes"},
+            {"id": "orc_mesh", "category": "mesh", "view": "front", "q": "Does the covered mesh show sculpted armor pauldrons and head jaw structure?", "want": "yes"},
+            {"id": "orc_skin", "category": "skin_tone", "view": "three_quarter", "q": "Does the Orc show olive-green skin contrasted with dark iron armor and ivory tusks?", "want": "yes"},
+        ],
+    })
+
+    skeleton_bp = {
+        "version": 1,
+        "asset": {"name": "orc_skeleton", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"bone_frame": {"preset": "bone_horn"}},
+        "parts": [
+            {"name": "pelvis", "primitive": "beveled_box", "size": [0.30, 0.42, 0.18], "at": [0.0, 0.0, 0.88], "material": "bone_frame"},
+            {"name": "torso_ribcage", "primitive": "loft", "at": [0.0, 0.0, 0.94], "rot": [0, 0, 0], "material": "bone_frame",
+             "stations": [{"z": 0.0, "rx": 0.20, "ry": 0.24}, {"z": 0.64, "rx": 0.26, "ry": 0.40}]},
+            {"name": "head", "primitive": "sphere", "r": 0.15, "at": [0.04, 0.0, 1.72], "material": "bone_frame"},
+            {"name": "thigh_L", "primitive": "capsule", "r": 0.10, "len": 0.36, "at": [0.0, 0.16, 0.62], "mirror_y": True, "material": "bone_frame"},
+            {"name": "shin_L", "primitive": "capsule", "r": 0.08, "len": 0.36, "at": [0.0, 0.16, 0.24], "mirror_y": True, "material": "bone_frame"},
+            {"name": "upper_arm_L", "primitive": "capsule", "r": 0.09, "len": 0.34, "at": [0.0, 0.44, 1.38], "mirror_y": True, "material": "bone_frame"},
+        ],
+    }
+
+    mesh_bp = json.loads(json.dumps(skeleton_bp))
+    mesh_bp["asset"]["name"] = "orc"
+    mesh_bp["materials"] = {"skin_base": {"preset": "skin_warm", "tint": [0.4, 0.5, 0.3]}, "armor_base": {"preset": "forged_steel"}}
+    mesh_bp["parts"].append({"name": "pauldron_L", "primitive": "sphere", "r": 0.16, "at": [0.0, 0.46, 1.54], "mirror_y": True, "material": "armor_base"})
+    for p in mesh_bp["parts"]:
+        if p["name"] != "pauldron_L":
+            p["material"] = "skin_base"
+
+    # Stage 4 intentionally drifts a part AND drops one to test Geometry Preservation Guard!
+    stage4_drifted = json.loads(json.dumps(mesh_bp))
+    stage4_drifted["materials"] = {
+        "orc_skin": {"preset": "skin_warm", "tint": [0.36, 0.49, 0.28], "roughness": 0.72},
+        "iron_armor": {"preset": "forged_steel", "tint": [0.24, 0.25, 0.27], "metallic": 0.78},
+        "ivory_tusk": {"preset": "bone_horn", "tint": [0.92, 0.87, 0.74]},
+    }
+    stage4_drifted["parts"][0]["at"] = [0.0, 0.0, 1.80]  # huge drift!
+    for p in stage4_drifted["parts"]:
+        p["material"] = "iron_armor" if "pauldron" in p["name"] else "orc_skin"
+        p["subdiv_levels"] = 1
+    stage4_drifted["parts"].pop()  # dropped a part!
+
+    # Test Geometry Preservation Guard directly
+    guarded, grafted, _gnote = bs.apply_skin_tone_with_geometry_guard(
+        bs.normalize_blueprint_dict(mesh_bp, name="Orc", archetype="biped"),
+        bs.normalize_blueprint_dict(stage4_drifted, name="Orc", archetype="biped"),
+        name="Orc", archetype="biped",
+    )
+    assert grafted is True, "guard must detect dropped/drifted geometry and graft materials only"
+    assert len(guarded["parts"]) == len(mesh_bp["parts"]), "guard must preserve all Stage-3 parts"
+    assert "orc_skin" in guarded["materials"] and "iron_armor" in guarded["materials"]
+    assert guarded["parts"][0]["at"][2] < 1.1, "guard must preserve Stage-3 pelvis Z coordinate"
+
+    # Test Skeleton Anchor Lock catches collapsed mesh
+    tiny_mesh = json.loads(json.dumps(mesh_bp))
+    tiny_mesh["asset"]["scale"] = 0.25
+    lock_errs = bs.check_skeleton_anchor_lock(
+        bs.normalize_blueprint_dict(skeleton_bp, name="Orc", archetype="biped"),
+        bs.normalize_blueprint_dict(tiny_mesh, name="Orc", archetype="biped"),
+    )
+    assert lock_errs, "anchor lock must reject a collapsed 0.25x mesh"
+
+    # 3. End-to-end 5-Stage orchestration with mocked render + vision judge:
+    #    - Stage 2 fails vision review on attempt 1, passes on attempt 2
+    #    - Stage 5 misses orc_skin (3/4), triggers targeted Stage 4 auto-repair, then passes 4/4!
+    stage_calls: list[str] = []
+    class _StageModel:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="nemotron")
+        model = "nvidia/nemotron-test"
+        def complete(self, msgs, **kw):
+            sys_m = msgs[0]["content"]
+            if "executing Stage 1" in sys_m:
+                stage_calls.append("stage1")
+                return stage1_plan_json
+            if "executing Stage 2" in sys_m:
+                stage_calls.append("stage2")
+                return json.dumps(skeleton_bp)
+            if "executing Stage 3" in sys_m:
+                stage_calls.append("stage3")
+                return json.dumps(mesh_bp)
+            if "executing Stage 4" in sys_m:
+                stage_calls.append("stage4")
+                return json.dumps(stage4_drifted)
+            return json.dumps(mesh_bp)
+
+    fake_png = tmp / "fake_turnaround.png"
+    fake_png.write_bytes(bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + bytes(64))
+    judge_calls = {"skel": 0, "final": 0}
+    fake_judge = prov.Provider(id="fake_vl", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="fake-vl")
+
+    orig_render = bs.render_glb_turnaround
+    orig_pick = bs.pick_scaffold_vision_judge
+    orig_jwith = prov.judge_with
+    orig_cwith = prov.critique_with
+    orig_kit = bs.find_kit_binary
+    try:
+        bs.find_kit_binary = lambda *_a, **_kw: None
+        bs.render_glb_turnaround = lambda *_a, **_kw: [fake_png]
+        bs.pick_scaffold_vision_judge = lambda *_a, **_kw: fake_judge
+
+        def fake_jwith(provider, manifest, imgs):
+            qs = manifest.get("judge_questions") or []
+            if str(manifest.get("id", "")).endswith("/skeleton"):
+                judge_calls["skel"] += 1
+                ok_val = judge_calls["skel"] >= 2
+                return {"status": "PASS" if ok_val else "FAIL", "checks": [
+                    {"id": q["id"], "view": q.get("view", "three_quarter"), "question": q["q"], "want": "yes", "got": "yes" if ok_val else "no", "ok": ok_val, "why": ""}
+                    for q in qs
+                ]}
+            judge_calls["final"] += 1
+            checks = []
+            for q in qs:
+                ok_q = True if judge_calls["final"] >= 2 else (q["id"] != "orc_skin")
+                checks.append({"id": q["id"], "view": q.get("view", "three_quarter"), "question": q["q"], "want": "yes", "got": "yes" if ok_q else "no", "ok": ok_q, "why": ""})
+            return {"status": "PASS" if all(c["ok"] for c in checks) else "FAIL", "checks": checks}
+
+        prov.judge_with = fake_jwith
+        prov.critique_with = lambda *_a, **_kw: {
+            "perceived_subject": "muscular Orc warrior",
+            "silhouette_match": 9,
+            "aesthetic_score": 8.5,
+            "guidance": ["Deepen olive-green skin contrast against dark iron pauldrons"],
+        }
+
+        out_dir = tmp / "orc_5stage" / "v1"
+        state_file = tmp / "five_stage_state.yml"
+        fake_repo = tmp / "fake_skill_root"
+        (fake_repo / "docs" / "agentrig").mkdir(parents=True)
+        (fake_repo / "docs" / "agentrig" / "SKILL.md").write_text("# Skill\n", encoding="utf-8")
+        (fake_repo / ".claude" / "skills" / "agentrig").mkdir(parents=True)
+
+        res = bs.scaffold_new_recipe(
+            "Orc",
+            out_dir,
+            brief="Muscular olive-green Orc warlord with iron pauldrons",
+            models=[_StageModel()],
+            skill_state_path=state_file,
+            verify_gate=False,
+            max_repairs=2,
+            repo_root=fake_repo,
+            staged_pipeline=True,
+            sync_skill_doc=True,
+        )
+        assert res["pipeline"] == "five_stage" and res["status"] == "ok", res
+        assert stage_calls == ["stage1", "stage2", "stage2", "stage3", "stage4", "stage4"], stage_calls
+        assert judge_calls == {"skel": 2, "final": 2}, judge_calls
+        assert (out_dir / "design_spec.yml").is_file()
+        assert (out_dir / "skeleton_blueprint.yml").is_file()
+        assert (out_dir / "stage_comparison.json").is_file()
+        comp = json.loads((out_dir / "stage_comparison.json").read_text(encoding="utf-8"))
+        assert comp["status"] == "pass" and comp["passed"] == 4 and comp["total"] == 4, comp
+        assert comp["repairs_run"] and comp["repairs_run"][0]["mode"] == "skin_tone" and comp["repairs_run"][0]["accepted"] is True
+        man = yaml.safe_load((out_dir / "manifest.yml").read_text(encoding="utf-8"))
+        assert man.get("design_spec") == "design_spec.yml"
+        assert man.get("stage_comparison") == "stage_comparison.json"
+        # Verify skill distillation persisted into state + synced SKILL.md
+        st_loaded = sk.load(state_file)
+        assert "biped" in (st_loaded.get("skeleton_archetypes") or {})
+        assert any("olive-green" in l.lower() or "5-stage" in l.lower() for l in (st_loaded.get("lessons") or [])), st_loaded.get("lessons")
+        assert sk.EVOLVED_START in (fake_repo / "docs" / "agentrig" / "SKILL.md").read_text(encoding="utf-8")
+    finally:
+        bs.render_glb_turnaround = orig_render
+        bs.pick_scaffold_vision_judge = orig_pick
+        prov.judge_with = orig_jwith
+        prov.critique_with = orig_cwith
+        bs.find_kit_binary = orig_kit
+    print("OK  5-stage studio asset creation (spec -> skeleton review -> mesh cover -> skin/tone guard -> compare/repair + skill learning)")
 
 
 def main() -> int:
@@ -3373,6 +3852,12 @@ def main() -> int:
              test_flow_a_auto_scaffold_and_skill_evolution, (tmp,)),
             ("Gemma local + Nemotron VL + Step 5 routing, loft ry preservation, and fallback rotation",
              test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding, (tmp,)),
+            ("Skeleton-first thinking, universal structural audit, and detailed decider guidance",
+             test_skeleton_first_thinking_structural_audit_and_detailed_decider_guidance, (tmp,)),
+            ("Local 16K/24K ctx window, compact CPU prompts, exact loft grounding, and planner budget",
+             test_local_ctx_window_compact_prompt_and_exact_loft_reground, (tmp,)),
+            ("5-stage studio asset creation (spec -> skeleton review -> mesh -> skin/tone -> compare/repair)",
+             test_five_stage_asset_creation_and_skill_learning, (tmp,)),
         ]:
             try:
                 fn(*args)
