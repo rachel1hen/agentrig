@@ -4301,6 +4301,206 @@ def test_cpp_3d_styles_joint_ik_wire_bone_drift_and_run137_139_fixes(tmp: Path) 
     print("  ok: cpp-3d-styles joint/IK/wire compiler, bone-drift audit, look-dev styles & Run #137/#139 fixes verified")
 
 
+
+def test_global_stream_timeout_partial_bytes_rescue_all_workflows() -> None:
+    """Verify curl exit 28 partial SSE bytes (e.g. Step-5 1.1MB stream timeout) are captured in
+    _curl_stream_chat and rescued via a fast formatter across EVERY workflow:
+    blueprint scaffold, BoneDry rewrite, mesh.py rewrite, castle author, and decider.
+    """
+    import subprocess as sp
+    import judge_vision as jv
+    import providers as prov
+    import rewrite as rw
+    import castle as castle_mod
+    import decide as decide_mod
+
+    # 1. Simulate _curl_stream_chat hitting curl exit 28 after streaming reasoning + partial content
+    sse_lines = [
+        'data: ' + json.dumps({"choices": [{"delta": {"reasoning_content": "Planning full dog quadruped skeleton and paw grounding... " * 20}}]}),
+        'data: ' + json.dumps({"choices": [{"delta": {"content": '{"name": "Dog", "parts": [{"name": "torso"'}}]}),
+    ]
+    sse_blob = "\n".join(sse_lines) + "\n"
+
+    class _FakeProc:
+        returncode = 28
+        def communicate(self):
+            return sse_blob, "curl: (28) Operation timed out after 300001 milliseconds with 1113445 bytes received"
+        def poll(self):
+            return 28
+
+    orig_popen = sp.Popen
+    sp.Popen = lambda *a, **kw: _FakeProc()  # type: ignore[assignment]
+    try:
+        try:
+            jv._curl_stream_chat({"model": "stepfun-ai/step-5-preview", "messages": []}, "k", idle_timeout=30, max_time=60)
+            raise AssertionError("expected JudgeError on curl exit 28")
+        except jv.JudgeError as je:
+            pc = getattr(je, "partial_content", "")
+            pb = getattr(je, "partial_bytes", 0)
+            assert pb == len(sse_blob), f"expected partial_bytes={len(sse_blob)}, got {pb}"
+            assert "Planning full dog quadruped" in pc and '"name": "Dog"' in pc, f"partial_content missing SSE data: {pc!r}"
+            assert "captured" in str(je), f"error should mention captured chars: {je}"
+    finally:
+        sp.Popen = orig_popen
+
+    # 2. Tail-biased truncation preserves drafted JSON near the end of a 40KB reasoning dump
+    huge_partial = ("early brainstorming prose " * 1400) + '\n{"name":"TailDog","parts":[{"name":"body","primitive":"box","pos":[0,0.5,0],"scale":[0.3,0.3,0.5]}]}'
+    seen_snippets: list[str] = []
+
+    class _TailFmt:
+        model = "qwen/qwen3-next-80b-a3b-instruct"
+        id = "nvidia:qwen/qwen3-next-80b-a3b-instruct"
+        provider = None
+        def complete(self, messages, max_tokens=2048, **_kw):
+            seen_snippets.append(messages[-1]["content"])
+            return '{"name":"TailDog","parts":[{"name":"body","primitive":"box","pos":[0,0.5,0],"scale":[0.3,0.3,0.5]}]}'
+
+    rescued_json, src = prov.rescue_and_format_json(
+        huge_partial,
+        schema_hint='{"name": "TailDog", "parts": [...]}',
+        models=[_TailFmt()],
+        context_label="tail_test",
+        max_chars=4000,
+    )
+    assert rescued_json and '"TailDog"' in rescued_json, f"tail rescue failed: {src}"
+    assert seen_snippets and '"TailDog"' in seen_snippets[0], "30/68 head/tail slice must preserve tail JSON!"
+
+    # 3. rewrite.propose() (BoneDry .bd) rescues ProviderError(partial_text=...)
+    class _TimeoutStep5:
+        model = "stepfun-ai/step-5-preview"
+        id = "nvidia:stepfun-ai/step-5-preview"
+        provider = None
+        def complete(self, messages, **_kw):
+            raise prov.ProviderError(
+                "stepfun-ai/step-5-preview unreachable: curl exited 28: timed out with 1113445 bytes received",
+                partial_text="Thinking... skeleton hero\nbone root (0,0,0) -> (0,0.5,0)\nbone spine parent root -> (0,1.0,0)\nmesh body\n# truncated mid-stream",
+            )
+
+    class _FastBdFormatter:
+        model = "mistralai/mistral-small-4-119b-2603"
+        id = "nvidia:mistralai/mistral-small-4-119b-2603"
+        provider = None
+        def complete(self, messages, **_kw):
+            return (
+                "```bonedry\n"
+                "hero = assembly(\"Hero\")\n"
+                "root = part_box(0.4, 0.4, 0.5)\n"
+                "spine = part_box(0.35, 0.35, 0.6)\n"
+                "chest = part_box(0.5, 0.35, 0.5)\n"
+                "head = part_sphere(0.22)\n"
+                "tower_nw = part_cylinder(0.8, 5.0)\n"
+                "tower_ne = part_cylinder(0.8, 5.0)\n"
+                "tower_sw = part_cylinder(0.8, 5.0)\n"
+                "tower_se = part_cylinder(0.8, 5.0)\n"
+                "keep = assembly(\"Keep\")\n"
+                "pack_clips(keep, \"out.glb\")\n"
+                "```"
+            )
+
+    orig_bd = "skeleton hero\n  bone root 0 0 0 -> 0 0.5 0\nexport glb out.glb\n"
+    manifest = {"name": "Hero", "id": "hero/v1", "archetype": "humanoid"}
+    failures = [{"id": "spine", "question": "Does hero have a spine?", "got": "no", "want": "yes"}]
+    bd_text, bd_reason = rw.propose(
+        orig_bd,
+        manifest,
+        failures,
+        _TimeoutStep5(),
+        rescue_models=[_TimeoutStep5(), _FastBdFormatter()],
+    )
+    assert bd_text is not None and "spine = part_box" in bd_text, f"rewrite.propose failed rescue: {bd_reason}"
+    assert "rescued" in bd_reason, f"expected rescued note in reason: {bd_reason}"
+
+    # 4. rewrite.propose_mesh() (Python mesh.py) rescues ProviderError(partial_text=...)
+    class _FastPyFormatter:
+        model = "qwen/qwen3-next-80b-a3b-instruct"
+        id = "nvidia:qwen/qwen3-next-80b-a3b-instruct"
+        provider = None
+        def complete(self, messages, **_kw):
+            return (
+                "```python\n"
+                "from pathlib import Path\n"
+                "from verify.meshkit import write_glb\n"
+                "\n"
+                "def build_parts():\n"
+                "    parts = []\n"
+                "    for idx in range(4):\n"
+                "        parts.append({'name': f'part_{idx}', 'z': idx * 0.2})\n"
+                "    return parts\n"
+                "\n"
+                "def main():\n"
+                "    asm = build_parts()\n"
+                "    out = Path('out.glb')\n"
+                "    if asm:\n"
+                "        write_glb(asm, str(out))\n"
+                "    else:\n"
+                "        write_glb([], str(out))\n"
+                "\n"
+                "if __name__ == '__main__':\n"
+                "    # run mesh generator\n"
+                "    main()\n"
+                "```"
+            )
+
+    orig_py = "from verify.meshkit import write_glb\ndef main():\n    write_glb([], 'old.glb')\n"
+    py_text, py_reason = rw.propose_mesh(
+        orig_py,
+        orig_bd,
+        manifest,
+        failures,
+        _TimeoutStep5(),
+        rescue_models=[_TimeoutStep5(), _FastPyFormatter()],
+    )
+    assert py_text is not None and "out.glb" in py_text, f"rewrite.propose_mesh failed rescue: {py_reason}"
+
+    # 5. castle.author() rescues ProviderError(partial_text=...)
+    castle_text, castle_reason = castle_mod.author(
+        _TimeoutStep5(),
+        target="castle",
+        custom_brief="medieval stone castle",
+        rescue_models=[_TimeoutStep5(), _FastBdFormatter()],
+    )
+    assert castle_text is not None and "spine = part_box" in castle_text, f"castle.author failed rescue: {castle_reason}"
+
+    # 6. decide.explain(), arbitrate_promotion(), triage() rescue via _ACTIVE_TEXT_MODELS automatically
+    class _FastDecideFormatter:
+        model = "qwen/qwen3-next-80b-a3b-instruct"
+        id = "nvidia:qwen/qwen3-next-80b-a3b-instruct"
+        provider = None
+        def complete(self, messages, **_kw):
+            user_txt = messages[-1]["content"].lower()
+            if "arbitrat" in user_txt or "promote" in user_txt:
+                return '{"decision": "promote", "confidence": "high", "rationale": "Rescued clear improvement"}'
+            if "triage" in user_txt or "strategy" in user_txt or "json" in user_txt:
+                return '{"keep": ["v1"], "changes": ["Lengthen legs cleanly"], "continue": true, "rationale": "Rescued triage"}'
+            return "Candidate improves silhouette and leg grounding cleanly."
+
+    prev_active = list(prov._ACTIVE_TEXT_MODELS)
+    prov._ACTIVE_TEXT_MODELS[:] = [_TimeoutStep5(), _FastDecideFormatter()]
+    try:
+        expl = decide_mod.explain(
+            [{"label": "cand", "score": 82, "delta": 12, "failures": []}],
+            _TimeoutStep5(),
+        )
+        assert "Candidate improves" in expl, f"decide.explain failed rescue: {expl!r}"
+        verdict = decide_mod.arbitrate_promotion(
+            {"label": "base", "score": 55, "failures": [{"id": "stubby_legs"}]},
+            {"label": "cand", "score": 82, "failures": []},
+            [{"view": "iso", "winner": "candidate", "reason": "better legs"}],
+            _TimeoutStep5(),
+        )
+        assert verdict.get("decision") == "promote", f"decide.arbitrate_promotion failed rescue: {verdict}"
+        tri = decide_mod.triage(
+            [{"label": "v1", "score": 60, "failures": [{"id": "stubby_legs"}]}],
+            _TimeoutStep5(),
+            round_no=1,
+            max_rounds=3,
+        )
+        assert isinstance(tri, dict) and tri.get("continue") is True and tri.get("keep") == ["v1"], f"decide.triage failed rescue: {tri}"
+    finally:
+        prov._ACTIVE_TEXT_MODELS[:] = prev_active
+
+    print("  Global stream-timeout 1.1MB partial-bytes rescue across all workflows OK")
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -4398,6 +4598,8 @@ def main() -> int:
              test_dog_floating_face_and_stubby_mouse_leg_audits_and_stage4_unpack, (tmp,)),
             ("cpp-3d-styles joint/IK/wire compiler, bone-drift audit, look-dev styles & Run #137/#139 fixes",
              test_cpp_3d_styles_joint_ik_wire_bone_drift_and_run137_139_fixes, (tmp,)),
+            ("Global curl-28 partial-bytes stream rescue across all workflows",
+             test_global_stream_timeout_partial_bytes_rescue_all_workflows, ()),
         ]:
             try:
                 fn(*args)

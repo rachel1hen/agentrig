@@ -298,15 +298,15 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **21** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **22** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
 | `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v2`, `biped/v4`, `biped/v5` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters.; Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `prop_creature` | skinned | 1 | 92.6/100 | 0/24 | `dragon/v1`, `dragon/v2` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `quadruped` | rigid | 5 | 86.0/100 | 0/24 | `cat/v1`, `dog/v1`, `quadruped/v2` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters.; Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `prop_creature` | skinned | 1 | 92.6/100 | 0/29 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `quadruped` | rigid | 5 | 86.0/100 | 0/31 | `cat/v1`, `cat/v2`, `dog/v1` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters.; Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
@@ -340,21 +340,21 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 - **Rigging, Grounding & Silhouette Hygiene:**
   - (knight-type part) Proactively include: tighter joint gaps and secondary armor overlap
 - **General Multi-Part Geometry:**
-  - Mesh 'tail_tip' has 96/1728 (5.6%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
-  - Mesh 'chest_fluff' has 464/8960 (5.2%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
-  - Floating/disconnected part 'tail_tip' is 0.223m away from nearest body part 'haunch_loft'. -> Translate 'tail_tip' by [+0.223, +0.000, +0.000]m (or bridge it with a connector) to attach to 'haunch_loft'
-  - Proactively include: Floating/disconnected part 'tail_spade' is 0.254m away from nearest body part 'torso_loft'. -> Translate 'tail_spade' by [-0.254, +0.000, +0
-  - Floating/disconnected part 'tail_spade' is 0.254m away from nearest body part 'torso_loft'. -> Translate 'tail_spade' by [-0.254, +0.000, +0.000]m (or bridge it with a connector) to attach to 'torso_loft'
+  - (helmet_crest-type part) Proactively include: stronger base attachment
+  - Mesh 'front_toe_pad_R' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
+  - Mesh 'back_paw_L' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
+  - Mesh 'back_paw_R' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
+  - Mesh 'back_toe_pad_L' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
 
 ### Latest Distilled Field Lessons
-- [biped/v6 helmet_visor] missing for 100/100: recessed eye slit depth; visor reads as flat slab lacking eye slit depth -> carve recessed slit geometry into visor
-- [biped/v6 cuirass_keel] missing for 100/100: sharper raised ridge; center keel ridge is too soft to read from distance -> sharpen keel edge and increase ridge height
-- [biped/v6 helmet_visor] visor reads as flat slab lacking eye slit depth -> carve recessed slit geometry into visor
-- [biped/v6 tabard_back] back tabard hangs flat without fold or hem detail -> add bottom hem edge and subtle drape folds
-- [biped/v6 cuirass_keel] center keel ridge is too soft to read from distance -> sharpen keel edge and increase ridge height
-- [biped/v6 helmet_plume] plume is a simple red block rather than feathery tuft -> replace block with layered feather cards or tapered cone
 - [cat/v1] promoted llm_r1_minimax-m3.1-flash_0 (quality 60.41): mesh rewrite by minimaxai/minimax-m3.1-flash
 - [dragon/v2] promoted llm_r1_nemotron-3.5-lightning-3_0 (quality 43.23): mesh rewrite by nvidia/nemotron-3.5-lightning-30b-a3b
 - [quadruped/v3] promoted idle_breathe-0.3 (quality 86.05): idle_breathe=0.3
 - engine rejected the script: eval failed rc=1: error: unexpected character '?' in DSL
+- [biped/v7 helmet_plume] missing for 100/100: feathery tuft shape instead of block; plume is a simple red block rather than feathery tuft -> replace block with layered feather cards or tapered cone
+- [biped/v7 helmet_visor] missing for 100/100: recessed eye slit depth; visor reads as flat slab lacking eye slit depth -> carve recessed slit geometry into visor
+- [biped/v7 cuirass_keel] missing for 100/100: sharper raised ridge; center keel ridge is too soft to read from distance -> sharpen keel edge and increase ridge height
+- [cat/v2 back_claw] missing for 100/100: Floating/disconnected part 'back_claw_L' is 0.082m away from nearest body part 'belly_fluff'. -> Translate 'back_claw_L' by [+0.064, -0.051,; Floating/disconnected part 'back_claw_
+- [cat/v2 back_leg_lower] missing for 100/100: Mesh 'back_leg_lower_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_lower_R' has 112 degenerate triangles. -> Check bevel
+- [cat/v2 back_leg_upper] missing for 100/100: Mesh 'back_leg_upper_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_upper_R' has 112 degenerate triangles. -> Check bevel
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

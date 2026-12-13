@@ -1449,7 +1449,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                     script, why = rw.propose_mesh(
                         mesh_text, base_text, manifest, failures, model,
                         defects=defects, notes=notes, skill_lessons=skill_lessons,
-                        part_directive=part_directive,
+                        part_directive=part_directive, rescue_models=models,
                     )
                 if script is not None:
                     return i, model.model, "mesh", script, why
@@ -1457,7 +1457,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                 script, why = rw.propose(
                     base_text, manifest, failures, model,
                     defects=defects, notes=notes, skill_lessons=skill_lessons,
-                    part_directive=part_directive,
+                    part_directive=part_directive, rescue_models=models,
                 )
                 if script is not None:
                     return i, model.model, "bd", script, why
@@ -1553,6 +1553,7 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                     offending_mesh, pack_text, manifest, failures, model,
                     defects=defects, notes=notes, repair_error=rejected.detail,
                     skill_lessons=skill_lessons, part_directive=part_directive,
+                    rescue_models=models,
                 )
             if code is None:
                 continue
@@ -1578,7 +1579,8 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
         model = models[i % len(models)]
         script, why = rw.propose(offending, manifest, failures, model,
                                  defects=defects, notes=notes, repair_error=rejected.detail,
-                                 skill_lessons=skill_lessons, part_directive=part_directive)
+                                 skill_lessons=skill_lessons, part_directive=part_directive,
+                                 rescue_models=models)
         if script is None:
             continue
         changes = [f"repair of {rejected.name} by {model.model}"]
@@ -1762,7 +1764,7 @@ def run_castle(workdir: Path, *, providers_path: Path | None = None,
     why = "no model produced a script"
     author_model = models[0]
     for m in models:
-        script, why = castle.author(m, lessons=lessons, target=target, custom_brief=custom_brief)
+        script, why = castle.author(m, lessons=lessons, target=target, custom_brief=custom_brief, rescue_models=models)
         if script is not None:
             author_model = m
             break
@@ -1785,6 +1787,7 @@ def run_castle(workdir: Path, *, providers_path: Path | None = None,
                 rmodel, lessons=lessons, repair_error=err,
                 previous_script=current_script,
                 target=target, custom_brief=custom_brief,
+                rescue_models=models,
             )
             if repaired is None:
                 print(f"[{kind}] repair {attempt_idx} declined by {rmodel.model}: {why_r}", flush=True)

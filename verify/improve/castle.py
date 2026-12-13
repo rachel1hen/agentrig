@@ -314,7 +314,8 @@ def resolve_benchmark(target: str = "castle", custom_brief: str = "") -> dict:
 
 def author(model, *, lessons: str = "", repair_error: str | None = None,
            previous_script: str | None = None,
-           target: str = "castle", custom_brief: str = "") -> tuple[str | None, str]:
+           target: str = "castle", custom_brief: str = "",
+           rescue_models: list | None = None) -> tuple[str | None, str]:
     spec = resolve_benchmark(target, custom_brief)
     system = (
         "You author generic BoneDry `.bd` game & animation asset scripts for AgentRig. "
@@ -342,17 +343,61 @@ def author(model, *, lessons: str = "", repair_error: str | None = None,
         else:
             prompt += ["Fix exactly that and re-emit the whole script.", ""]
     prompt.append(f"Write the {spec['kind']} script now.")
+    import providers as _prov
+
+    req_toks = tuple(spec.get("required_tokens") or ("pack_clips(",))
+    fmt_pool = list(rescue_models or [model])
+    bd_hint = f"Complete valid BoneDry `.bd` script for {spec['kind']}. Must include tokens: {list(req_toks)}."
+
+    def _validate_castle(raw_out: str) -> str | bool:
+        sc = _parse(raw_out)
+        if len(sc.splitlines()) < 8:
+            return False
+        if any(tok not in sc for tok in req_toks):
+            return False
+        return sc
+
+    reply = ""
+    script = ""
     try:
         reply = model.complete([{"role": "system", "content": system},
                                 {"role": "user", "content": "\n".join(prompt)}])
     except Exception as e:  # noqa: BLE001 — a failed authoring attempt must not kill the run
-        return None, f"model unreachable: {e}"
-    script = _parse(reply)
+        partial = (getattr(e, "partial_text", "") or "").strip()
+        if len(partial) >= 60:
+            rescued, _rsrc = _prov.rescue_and_format_output(
+                partial, output_kind="bonedry", schema_hint=bd_hint,
+                models=fmt_pool, exclude_model=model,
+                context_label=f"castle:{spec['kind']}:timeout_rescue",
+                validate_fn=_validate_castle,
+            )
+            if rescued:
+                script = rescued
+                reply = rescued
+        if not reply:
+            return None, f"model unreachable: {e}"
+    if not script:
+        script = _parse(reply)
+    bad = ""
     if len(script.splitlines()) < 8:
-        return None, f"reply too short to be a {spec['kind']} script ({len(script.splitlines())} lines)"
-    for token in spec.get("required_tokens") or ("pack_clips(",):
-        if token not in script:
-            return None, f"reply lacks {token}"
+        bad = f"reply too short to be a {spec['kind']} script ({len(script.splitlines())} lines)"
+    else:
+        for token in req_toks:
+            if token not in script:
+                bad = f"reply lacks {token}"
+                break
+    if bad and len((reply or "").strip()) >= 60:
+        rescued, _rsrc = _prov.rescue_and_format_output(
+            reply, output_kind="bonedry", schema_hint=bd_hint,
+            models=fmt_pool, exclude_model=model,
+            context_label=f"castle:{spec['kind']}:format_rescue",
+            validate_fn=_validate_castle,
+        )
+        if rescued:
+            script = _parse(rescued)
+            bad = ""
+    if bad:
+        return None, bad
     return script, "ok"
 
 

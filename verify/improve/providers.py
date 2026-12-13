@@ -536,6 +536,7 @@ def _is_capacity(message: str) -> bool:
 
 _HEALTH: dict[tuple[str, str], str] = {}
 _HEALTH_LOCK = threading.Lock()
+_ACTIVE_TEXT_MODELS: list[Any] = []
 _CLOUD_TIMEOUTS: int = 0
 _CLOUD_TIMEOUT_THRESHOLD: int = 2
 _HEALTH_LATENCY: dict[tuple[str, str], float] = {}
@@ -693,6 +694,9 @@ def text_models(role: str = "text", providers_path: Path | None = None,
             models = [fb_model] + [m for m in models if m.model != fb_model.model]
         else:
             models.append(fb_model)
+    if models:
+        with _HEALTH_LOCK:
+            _ACTIVE_TEXT_MODELS[:] = list(models)
     return models
 
 
@@ -867,31 +871,52 @@ def try_deterministic_json_close(raw: str) -> str | None:
 
 
 def pick_formatter_models(models: list[Any], *, exclude_model: Any = None) -> list[Any]:
-    """Order available text models by speed/reliability for fast JSON rescue & completion."""
+    """Order available text models by speed/reliability for fast output rescue & completion."""
+    pool = list(models or [])
+    with _HEALTH_LOCK:
+        for gm in _ACTIVE_TEXT_MODELS:
+            if gm not in pool:
+                pool.append(gm)
+    models = pool
     if not models:
         return []
     ex_id = (getattr(exclude_model, "model", None) or getattr(exclude_model, "id", None) or "") if exclude_model is not None else ""
-    fast_rank = ("lightning", "minimax", "bolt", "flash", "gemma-3-12b", "nemotron-3-ultra", "gemma-3-4b")
+    fast_rank = (
+        "lightning", "minimax", "qwen3-next", "mistral-small", "llama-3.3",
+        "bolt", "flash", "gemma-3-12b", "nemotron-3-ultra", "gemma-3-4b",
+    )
 
-    def _score(m: Any) -> tuple[int, int, int]:
+    def _score(m: Any) -> tuple[int, int, int, int]:
         mid = str(getattr(m, "model", None) or getattr(m, "id", "") or "").lower()
         is_excluded = 1 if (ex_id and mid == ex_id.lower()) else 0
         prov = getattr(m, "provider", None)
         is_local = 1 if (prov is not None and not judge_vision.is_remote_endpoint(prov.base_url)) else 0
+        is_bad = 0
+        if prov is not None:
+            with _HEALTH_LOCK:
+                if _HEALTH.get((prov.base_url.rstrip("/"), getattr(m, "model", ""))) == "bad":
+                    is_bad = 1
         rank = len(fast_rank)
         for idx, pat in enumerate(fast_rank):
             if pat in mid:
                 rank = idx
                 break
-        return (is_excluded, is_local, rank)
+        return (is_excluded, is_bad, is_local, rank)
 
-    seen: set[int] = set()
-    uniq: list[Any] = []
-    for m in models:
-        if id(m) not in seen:
-            seen.add(id(m))
-            uniq.append(m)
-    return sorted(uniq, key=_score)
+    ordered = sorted(models, key=_score)
+    non_excluded: list[Any] = []
+    excluded_list: list[Any] = []
+    seen_ids: set[str] = set()
+    for m in ordered:
+        mid = str(getattr(m, "model", None) or getattr(m, "id", "") or id(m)).lower()
+        if mid in seen_ids:
+            continue
+        seen_ids.add(mid)
+        if ex_id and mid == ex_id.lower():
+            excluded_list.append(m)
+        else:
+            non_excluded.append(m)
+    return non_excluded if non_excluded else excluded_list
 
 
 def rescue_and_format_json(
@@ -913,8 +938,8 @@ def rescue_and_format_json(
     if len(snippet) < 20:
         return None, "partial/raw text too short to rescue"
     if len(snippet) > max_chars:
-        head = snippet[: int(max_chars * 0.7)]
-        tail = snippet[-int(max_chars * 0.28) :]
+        head = snippet[: int(max_chars * 0.30)]
+        tail = snippet[-int(max_chars * 0.68) :]
         snippet = head + "\n... [middle truncated for length] ...\n" + tail
 
     formatters = pick_formatter_models(models, exclude_model=exclude_model)
@@ -972,4 +997,121 @@ def rescue_and_format_json(
         if validate_fn is None or validate_fn(det):
             print(f"[rescue:{context_label}] SUCCESS via deterministic JSON closer ({len(det)} chars)")
             return det, "deterministic_json_closer"
+    return None, last_err
+
+
+BONEDRY_FORMAT_RESCUE_SYSTEM = """You are a strict BoneDry `.bd` Code Formatter & Completion Specialist for AgentRig.
+You are given raw, malformed, reasoning-wrapped, or mid-stream timed-out output from another LLM that was writing a BoneDry `.bd` 3D rig/mesh script.
+Your ONLY job is to:
+1. Preserve EVERY valid bone, joint, clip, mesh/part, and design decision already drafted in the partial output.
+2. Repair any syntax errors, unfinished blocks, or missing closing brackets/calls and complete the `.bd` script cleanly.
+3. Return ONLY the complete, valid BoneDry `.bd` script (no markdown fences, no prose, no explanations)."""
+
+PYTHON_FORMAT_RESCUE_SYSTEM = """You are a strict Python `mesh.py` Code Formatter & Completion Specialist for AgentRig.
+You are given raw, malformed, reasoning-wrapped, or mid-stream timed-out output from another LLM that was editing a Python `verify/meshkit` sculpting script.
+Your ONLY job is to:
+1. Preserve EVERY valid sculpted part, geometry edit, material, and coordinate already drafted in the partial output.
+2. Repair any truncated lines, unclosed brackets/strings, or syntax errors and complete the Python script cleanly (keeping `def main` and `write_glb`).
+3. Return ONLY the complete, syntactically valid Python script (no markdown fences, no prose outside Python)."""
+
+TEXT_FORMAT_RESCUE_SYSTEM = """You are a concise Technical Formatter & Completion Specialist.
+You are given raw, reasoning-wrapped, or mid-stream timed-out partial text from another LLM.
+Extract, repair, and cleanly finish the exact requested response without preamble or filler."""
+
+
+def rescue_and_format_output(
+    raw_text: str,
+    *,
+    output_kind: str = "json",
+    schema_hint: str = "",
+    models: list[Any] | None = None,
+    exclude_model: Any = None,
+    context_label: str = "output",
+    max_chars: int = 24000,
+    validate_fn: Any = None,
+) -> tuple[str | None, str]:
+    """Universal partial/malformed LLM output rescue across ALL AgentRig workflows.
+
+    Supports `output_kind`:
+      - `"json"`: delegates to `rescue_and_format_json` (JSON Blueprints, specs, decider JSON)
+      - `"bonedry"`: repairs & completes BoneDry `.bd` scripts (improve loop & castle author)
+      - `"python"`: repairs & completes Python `mesh.py` scripts (improve loop)
+      - `"text"`: distills & completes plain-text summaries/verdicts (decider)
+    """
+    kind = str(output_kind or "json").strip().lower()
+    if kind == "json":
+        return rescue_and_format_json(
+            raw_text,
+            schema_hint=schema_hint,
+            models=list(models or []),
+            exclude_model=exclude_model,
+            context_label=context_label,
+            max_chars=max_chars,
+            validate_fn=validate_fn,
+        )
+
+    snippet = (raw_text or "").strip()
+    if len(snippet) < 20:
+        return None, "partial/raw text too short to rescue"
+    if len(snippet) > max_chars:
+        head = snippet[: int(max_chars * 0.30)]
+        tail = snippet[-int(max_chars * 0.68) :]
+        snippet = head + "\n... [middle truncated for length] ...\n" + tail
+
+    formatters = pick_formatter_models(list(models or []), exclude_model=exclude_model)
+    if not formatters:
+        return None, "no formatter models available"
+
+    sys_map = {
+        "bonedry": BONEDRY_FORMAT_RESCUE_SYSTEM,
+        "python": PYTHON_FORMAT_RESCUE_SYSTEM,
+        "text": TEXT_FORMAT_RESCUE_SYSTEM,
+    }
+    sys_prompt = sys_map.get(kind, TEXT_FORMAT_RESCUE_SYSTEM)
+    user_prompt = (
+        f"Context: {context_label}\n"
+        + (f"Target output requirements:\n{schema_hint}\n\n" if schema_hint else "")
+        + f"Raw / partial / timed-out LLM output ({len(raw_text)} chars received) to format and complete into ONE valid {kind} output:\n"
+        + "<<<RAW_OUTPUT_START>>>\n"
+        + f"{snippet}\n"
+        + "<<<RAW_OUTPUT_END>>>\n\n"
+        + f"Return ONLY the repaired, completed {kind} output."
+    )
+    msgs = [
+        {"role": "system", "content": sys_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+    last_err = "no formatter succeeded"
+    for fmt_model in formatters[:2]:
+        mname = str(getattr(fmt_model, "model", None) or getattr(fmt_model, "id", "formatter"))
+        prov = getattr(fmt_model, "provider", None)
+        is_local = bool(prov is not None and not judge_vision.is_remote_endpoint(prov.base_url))
+        eff_tokens = 3072 if is_local else 8192
+        print(f"[rescue:{context_label}] formatting & completing {len(snippet)} chars ({kind}) via {mname}...", flush=True)
+        try:
+            try:
+                reply = fmt_model.complete(msgs, max_tokens=eff_tokens, temperature=0.1)
+            except TypeError:
+                reply = fmt_model.complete(msgs, max_tokens=min(eff_tokens, 8192))
+        except Exception as e:  # noqa: BLE001
+            last_err = f"formatter {mname} failed: {e}"
+            continue
+        cleaned = (reply or "").strip()
+        if not cleaned:
+            last_err = f"formatter {mname} returned empty output"
+            continue
+        if validate_fn is not None:
+            try:
+                ok_val = validate_fn(cleaned)
+                if not ok_val:
+                    last_err = f"formatter {mname} output failed validation"
+                    continue
+                if isinstance(ok_val, str):
+                    cleaned = ok_val
+            except Exception as ve:  # noqa: BLE001
+                last_err = f"formatter {mname} validation error: {ve}"
+                continue
+        print(f"[rescue:{context_label}] SUCCESS via {mname}: recovered valid {kind} ({len(cleaned)} chars)", flush=True)
+        return cleaned, f"rescued_via:{mname}"
     return None, last_err

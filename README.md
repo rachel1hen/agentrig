@@ -48,13 +48,12 @@ Every image and animated `.glb` below was generated, verified, and rendered in h
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
 | `biped/v5` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `biped/v6` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `cat/v1` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `dog/v1` | `base` | shipped (`base`) | 6/11 | 65.2 | n/a |
+| `biped/v6 -> biped/v7` | `cape_width-0.58` | **promoted** | 6/7 | 86.0 | n/a |
+| `cat/v1 -> cat/v2` | `llm_r1_minimax-m3.1-flash_0` | **promoted** | 4/7 | 60.4 | n/a |
 | `dragon/v1` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `dragon/v2` | `base` | shipped (`base`) | n/a | n/a | n/a |
+| `dragon/v2 -> dragon/v3` | `llm_r1_nemotron-3.5-lightning-3_0` | **promoted** | 2/5 | 43.2 | n/a |
 | `quadruped/v2` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `quadruped/v3` | `base` | shipped (`base`) | n/a | n/a | n/a |
+| `quadruped/v3 -> quadruped/v4` | `idle_breathe-0.3` | **promoted** | 6/7 | 86.0 | n/a |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`docs/assets/models/`](docs/assets/models/) and are updated automatically whenever `improve-promote` promotes a stronger variant.

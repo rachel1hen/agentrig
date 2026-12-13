@@ -281,14 +281,34 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
             notes: list[str] | None = None,
             repair_error: str | None = None,
             skill_lessons: str = "",
-            part_directive: str = "") -> tuple[str | None, str]:
+            part_directive: str = "",
+            rescue_models: list[TextModel] | None = None) -> tuple[str | None, str]:
     """One rewrite. Returns (script_or_None, why).
 
     The caller owns retries: it knows the engine's error, which is the only
     feedback a repair pass can act on, and it must not spend a second model call
     on a variant the engine would have rejected anyway.
     """
+    import providers as _prov
+
     required = required_tokens(manifest, pack_text)
+    fmt_pool = list(rescue_models or [model])
+    bd_hint = (
+        f"Complete valid BoneDry `.bd` script for recipe `{manifest.get('id')}`. "
+        f"Must include required operators: {required}. Keep at least 10 lines of valid `.bd` syntax."
+    )
+
+    def _validate_bd(raw_out: str) -> str | bool:
+        sc = parse_script(raw_out)
+        if len(sc.splitlines()) < 5:
+            return False
+        if any(t not in sc for t in required):
+            return False
+        return sc
+
+    reply = ""
+    script = ""
+    rescue_note = ""
     try:
         reply = model.complete([
             {"role": "system", "content": DEFAULT_SYSTEM},
@@ -298,16 +318,45 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
                 part_directive=part_directive)},
         ], max_tokens=8192)
     except ProviderError as e:
-        return None, f"model unreachable: {e}"
-    script = parse_script(reply)
+        partial = (getattr(e, "partial_text", "") or "").strip()
+        if len(partial) >= 60:
+            rescued, _rsrc = _prov.rescue_and_format_output(
+                partial, output_kind="bonedry", schema_hint=bd_hint,
+                models=fmt_pool, exclude_model=model,
+                context_label=f"improve_bd:{manifest.get('id')}:timeout_rescue",
+                validate_fn=_validate_bd,
+            )
+            if rescued:
+                script = rescued
+                reply = rescued
+                rescue_note = f" ({_rsrc})"
+        if not reply:
+            return None, f"model unreachable: {e}"
+
+    if not script:
+        script = parse_script(reply)
+    invalid_reason = ""
     if len(script.splitlines()) < 5:
-        return None, f"reply too short to be a pack script ({len(script.splitlines())} lines)"
-    missing = [t for t in required if t not in script]
-    if missing:
-        return None, f"reply dropped required operators {missing}"
+        invalid_reason = f"reply too short to be a pack script ({len(script.splitlines())} lines)"
+    else:
+        missing = [t for t in required if t not in script]
+        if missing:
+            invalid_reason = f"reply dropped required operators {missing}"
+    if invalid_reason and len((reply or "").strip()) >= 60:
+        rescued, _rsrc = _prov.rescue_and_format_output(
+            reply, output_kind="bonedry", schema_hint=bd_hint,
+            models=fmt_pool, exclude_model=model,
+            context_label=f"improve_bd:{manifest.get('id')}:format_rescue",
+            validate_fn=_validate_bd,
+        )
+        if rescued:
+            script = parse_script(rescued)
+            invalid_reason = ""
+    if invalid_reason:
+        return None, invalid_reason
     if script.strip() == pack_text.strip():
         return None, "reply is identical to the current script"
-    return script, "ok"
+    return script, f"ok{rescue_note}"
 
 
 MESH_SYSTEM = """You edit Python `mesh.py` sculpting scripts built with `verify/meshkit`.
@@ -374,8 +423,31 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
                  notes: list[str] | None = None,
                  repair_error: str | None = None,
                  skill_lessons: str = "",
-                 part_directive: str = "") -> tuple[str | None, str]:
+                 part_directive: str = "",
+                 rescue_models: list[TextModel] | None = None) -> tuple[str | None, str]:
     """Propose one Python mesh.py improvement; validates syntax and required entry points."""
+    import providers as _prov
+
+    fmt_pool = list(rescue_models or [model])
+    py_hint = (
+        f"Complete syntactically valid Python mesh.py script for `{manifest.get('id')}`. "
+        "Must contain `def main` and `write_glb` and parse cleanly with Python `ast.parse`."
+    )
+
+    def _validate_py(raw_out: str) -> str | bool:
+        c = parse_python(raw_out)
+        if len(c.splitlines()) < 20:
+            return False
+        if any(tok not in c for tok in ("write_glb", "def main")):
+            return False
+        try:
+            ast.parse(c)
+        except SyntaxError:
+            return False
+        return c
+
+    reply = ""
+    code = ""
     try:
         reply = model.complete([
             {"role": "system", "content": MESH_SYSTEM},
@@ -385,17 +457,47 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
                 skill_lessons=skill_lessons, part_directive=part_directive)},
         ], max_tokens=8192)
     except ProviderError as e:
-        return None, f"model unreachable: {e}"
-    code = parse_python(reply)
+        partial = (getattr(e, "partial_text", "") or "").strip()
+        if len(partial) >= 80:
+            rescued, _rsrc = _prov.rescue_and_format_output(
+                partial, output_kind="python", schema_hint=py_hint,
+                models=fmt_pool, exclude_model=model,
+                context_label=f"improve_mesh:{manifest.get('id')}:timeout_rescue",
+                validate_fn=_validate_py,
+            )
+            if rescued:
+                code = rescued
+                reply = rescued
+        if not reply:
+            return None, f"model unreachable: {e}"
+
+    if not code:
+        code = parse_python(reply)
+    invalid_reason = ""
     if len(code.splitlines()) < 20:
-        return None, f"reply too short to be mesh.py ({len(code.splitlines())} lines)"
-    for tok in ("write_glb", "def main"):
-        if tok not in code:
-            return None, f"reply dropped required symbol {tok!r}"
-    try:
-        ast.parse(code)
-    except SyntaxError as e:
-        return None, f"python syntax error: {e.msg} (line {e.lineno})"
+        invalid_reason = f"reply too short to be mesh.py ({len(code.splitlines())} lines)"
+    else:
+        for tok in ("write_glb", "def main"):
+            if tok not in code:
+                invalid_reason = f"reply dropped required symbol {tok!r}"
+                break
+        if not invalid_reason:
+            try:
+                ast.parse(code)
+            except SyntaxError as e:
+                invalid_reason = f"python syntax error: {e.msg} (line {e.lineno})"
+    if invalid_reason and len((reply or "").strip()) >= 80:
+        rescued, _rsrc = _prov.rescue_and_format_output(
+            reply, output_kind="python", schema_hint=py_hint,
+            models=fmt_pool, exclude_model=model,
+            context_label=f"improve_mesh:{manifest.get('id')}:format_rescue",
+            validate_fn=_validate_py,
+        )
+        if rescued:
+            code = parse_python(rescued)
+            invalid_reason = ""
+    if invalid_reason:
+        return None, invalid_reason
     if code.strip() == mesh_text.strip():
         return None, "reply is identical to current mesh.py"
     return code, "ok"

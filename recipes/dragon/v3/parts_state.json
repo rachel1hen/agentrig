@@ -1,0 +1,200 @@
+{
+  "lock_threshold": 99.0,
+  "locked_count": 0,
+  "parts": {
+    "claw_front_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "claw_front_R": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "ear_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "ear_R": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "eye_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "haunch_loft": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "head_loft": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "hind_leg_upper_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "horn_brow_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "horn_main_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "neck_loft": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "nostril_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "snout_loft": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "spike_back_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "spike_back_R": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "spine_guard_loft": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "tail_loft": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "tail_spade": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 1,
+      "missing": "Floating/disconnected part 'tail_spade' is 0.254m away from nearest body part 'torso_loft'. -> Translate 'tail_spade' by [-0.254, +0.000, +0",
+      "score": null
+    },
+    "toes_front_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "toes_front_R": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "torso_loft": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "wing_arm_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "wing_membrane_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "wing_membrane_R": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    }
+  },
+  "total_parts": 24,
+  "version": 1
+}

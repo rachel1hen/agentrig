@@ -124,9 +124,19 @@ will decide whether to promote it. Ranking, best first:
 Write two concise sentences: which variant won and the biggest measurable reason
 (judge checks, structural detail/quality score, or dual-VLM A/B tie-break).
 No preamble, no hedging, no restating the full table."""
+    import providers as _prov
     try:
         return model.complete([{"role": "user", "content": prompt}], max_tokens=900).strip()
     except ProviderError as e:
+        partial = (getattr(e, "partial_text", "") or "").strip()
+        if len(partial) >= 30:
+            rescued, _ = _prov.rescue_and_format_output(
+                partial, output_kind="text",
+                schema_hint="Two concise plain-text sentences summarizing which variant won and why.",
+                models=[model], exclude_model=model, context_label="decider_summary:timeout_rescue",
+            )
+            if rescued:
+                return rescued.strip()
         return f"(decider unreachable: {e})"
 
 
@@ -156,15 +166,34 @@ Answer with JSON only:
     all_agree = bool(ab_verdicts) and all(v.get("prefers_candidate") for v in ab_verdicts)
     majority = sum(1 for v in ab_verdicts if v.get("prefers_candidate")) > (len(ab_verdicts) / 2.0)
     fallback_decision = "promote" if (all_agree or majority) else "hold"
+    import providers as _prov
+    _arb_hint = 'JSON object with keys: "decision" ("promote" or "hold"), "confidence" ("high"|"medium"|"low"), "rationale" (string).'
+    raw = ""
     try:
         raw = model.complete([{"role": "user", "content": prompt}], max_tokens=700, retries=1)
     except ProviderError as e:
-        return {
-            "decision": fallback_decision,
-            "confidence": "low",
-            "rationale": f"arbiter unreachable ({e}) — fell back to VLM vote ({fallback_decision})",
-        }
+        partial = (getattr(e, "partial_text", "") or "").strip()
+        if len(partial) >= 30:
+            rescued, _ = _prov.rescue_and_format_json(
+                partial, schema_hint=_arb_hint, models=[model], exclude_model=model,
+                context_label="arbiter:timeout_rescue",
+            )
+            if rescued:
+                raw = rescued
+        if not raw:
+            return {
+                "decision": fallback_decision,
+                "confidence": "low",
+                "rationale": f"arbiter unreachable ({e}) — fell back to VLM vote ({fallback_decision})",
+            }
     data = _as_json(raw)
+    if not data and len((raw or "").strip()) >= 20:
+        rescued, _ = _prov.rescue_and_format_json(
+            raw, schema_hint=_arb_hint, models=[model], exclude_model=model,
+            context_label="arbiter:format_rescue",
+        )
+        if rescued:
+            data = _as_json(rescued)
     if not data:
         return {
             "decision": fallback_decision,
@@ -191,7 +220,7 @@ def _run(prompt: str, model: TextModel) -> dict:
         partial = (getattr(e, "partial_text", "") or "").strip()
         if len(partial) >= 40:
             rescued, _ = _prov.rescue_and_format_json(
-                partial, schema_hint=_dec_hint, models=[model], context_label="decider:timeout_rescue",
+                partial, schema_hint=_dec_hint, models=[model], exclude_model=model, context_label="decider:timeout_rescue",
             )
             if rescued:
                 raw = rescued

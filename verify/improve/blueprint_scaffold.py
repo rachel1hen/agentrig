@@ -3919,6 +3919,7 @@ def scaffold_new_recipe(
             prompt = prompt + "\n\n" + rewrite.LOCAL_CPU_COMPACT_NOTE
         eff_tokens = 3072 if is_local_cpu else 12288
         print(f"[scaffold:{slug}] attempt {attempt + 1}/{total_tries} via {(getattr(model, 'model', None) or getattr(model, 'id', 'model'))} (archetype={archetype}{' [local-compact]' if is_local_cpu else ''})")
+        reply = ""
         try:
             _scaf_msgs = [
                 {"role": "system", "content": SCAFFOLD_SYSTEM},
@@ -3929,12 +3930,42 @@ def scaffold_new_recipe(
             except TypeError:
                 reply = model.complete(_scaf_msgs, max_tokens=min(eff_tokens, 8192))
         except Exception as e:  # noqa: BLE001
-            last_error = f"model unreachable: {e}"
-            attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
-            print(f"[scaffold:{slug}] {last_error}")
-            continue
+            partial = (getattr(e, "partial_text", "") or "").strip()
+            if len(partial) >= 60:
+                print(
+                    f"[scaffold:{slug}] legacy scaffold timed out with {len(partial)} chars of partial data "
+                    "-> rescuing via text formatter..."
+                )
+                rescued_txt, rescue_src = providers.rescue_and_format_json(
+                    partial,
+                    schema_hint=_BLUEPRINT_SCHEMA_HINT,
+                    models=models,
+                    exclude_model=model,
+                    context_label=f"scaffold:{slug}:legacy_timeout_rescue",
+                )
+                if rescued_txt:
+                    print(f"[scaffold:{slug}] rescued legacy partial output via {rescue_src}")
+                    reply = rescued_txt
+            if not reply:
+                last_error = f"model unreachable: {e}"
+                attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
+                print(f"[scaffold:{slug}] {last_error}")
+                continue
 
         bp, status = parse_blueprint_yaml(reply, name=name, archetype=archetype)
+        if bp is None and len((reply or "").strip()) >= 40:
+            rescued_txt, rescue_src = providers.rescue_and_format_json(
+                reply,
+                schema_hint=_BLUEPRINT_SCHEMA_HINT,
+                models=models,
+                exclude_model=model,
+                context_label=f"scaffold:{slug}:legacy_format_rescue",
+            )
+            if rescued_txt:
+                bp2, status2 = parse_blueprint_yaml(rescued_txt, name=name, archetype=archetype)
+                if bp2 is not None:
+                    print(f"[scaffold:{slug}] rescued malformed legacy blueprint via {rescue_src}")
+                    bp, status, reply = bp2, f"{status2} (rescued via {rescue_src})", rescued_txt
         if bp is None:
             last_error = status
             last_yaml = rewrite.parse_blueprint(reply)
