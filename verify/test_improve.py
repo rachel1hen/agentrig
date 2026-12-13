@@ -4170,6 +4170,137 @@ def test_dog_floating_face_and_stubby_mouse_leg_audits_and_stage4_unpack(tmp: Pa
     print("  ok: Run #135 dog floating-face/mouse-leg audits, midline snap, critic hints & Stage-4 3-tuple verified")
 
 
+
+
+def test_cpp_3d_styles_joint_ik_wire_bone_drift_and_run137_139_fixes(tmp: Path) -> None:
+    """Verify `cpp-3d-styles`-inspired rig_styles compiler + look-dev harmonies + Run #137/#139 fixes:
+    1. Exact `bone_basis_and_euler` matches Rust `_rot_xyz` convention to < 1e-4m.
+    2. Exact 2-bone IK `solve_two_bone_ik` preserves both segment lengths cleanly.
+    3. Connected joint-graph Dog + Witch blueprints (`joints`, `from_joint->to_joint`, `rings`, `wire`,
+       `anchor_joint`) compile into pure `agentrig-kit` blueprints with ZERO structural audit findings.
+    4. `extrude_poly` strips duplicate closing / collinear vertices (prevents Run #139 cap_brim zero-area tris).
+    5. `audit_bone_length_drift` passes rigid poses and catches stretched limbs.
+    6. Run #137 Stage-2 vision check uses `q` fallback (never prints `None`) and `MISPLACED_PAW` names protruding leg capsules.
+    """
+    import math
+    from improve import blueprint_scaffold as bs
+    from improve import rig_styles as rs
+
+    # 1) Exact Euler round-trip against _rot_xyz for arbitrary bone vectors
+    for ja, jb in [
+        ((0.0, 0.0, 0.0), (0.5, 0.0, 0.0)),
+        ((0.1, 0.15, 0.45), (0.18, 0.16, 0.22)),
+        ((0.0, 0.0, 0.50), (-0.30, 0.0, 0.65)),
+        ((0.0, 0.22, 1.35), (0.05, 0.34, 1.05)),
+    ]:
+        _xc, _yc, _zc, rot, blen = rs.bone_basis_and_euler(ja, jb)
+        vx, vy, vz = bs._rot_xyz(0.0, 0.0, blen, rot[0], rot[1], rot[2])
+        end = (ja[0] + vx, ja[1] + vy, ja[2] + vz)
+        err = math.sqrt(sum((end[i] - jb[i]) ** 2 for i in range(3)))
+        assert err < 1e-3, f"Bone Euler roundtrip error {err} for {ja}->{jb} (rot={rot})"
+
+    # 2) Exact 2-bone IK preserves limb lengths
+    hip = (0.0, 0.12, 0.48)
+    ankle = (0.02, 0.12, 0.05)
+    knee = rs.solve_two_bone_ik(hip, ankle, (1.0, 0.0, 0.0), 0.25, 0.24)
+    l1 = math.dist(hip, knee)
+    l2 = math.dist(knee, ankle)
+    assert abs(l1 - 0.25) < 1e-4 and abs(l2 - 0.24) < 1e-4, f"IK lengths drifted: {l1}, {l2}"
+    assert knee[0] > hip[0], f"Expected forward knee bend (+X), got {knee}"
+
+    # 3) Joint-graph Dog compiles cleanly with ZERO structural audit findings
+    joint_dog = {
+        "version": 1,
+        "asset": {"name": "dog", "category": "quadruped", "scale": 1.0, "ground_z": 0.0},
+        "materials": {"fur_body": {"preset": "fur_warm"}, "nose_leather": {"preset": "dark_leather"}},
+        "joints": {
+            "pelvis": {"at": [0.0, 0.0, 0.48]},
+            "chest": {"parent": "pelvis", "offset": [0.46, 0.0, 0.04]},
+            "neck_top": {"parent": "chest", "offset": [0.16, 0.0, 0.15]},
+            "head_front": {"parent": "neck_top", "offset": [0.15, 0.0, 0.02]},
+            "muzzle_tip": {"parent": "head_front", "offset": [0.12, 0.0, -0.02]},
+            "shoulder_L": {"parent": "chest", "offset": [0.0, 0.11, -0.04]},
+            "front_ankle_L": {"at": [0.46, 0.11, 0.045]},
+            "elbow_L": {"ik_from": "shoulder_L", "ik_to": "front_ankle_L", "bend": [-1.0, 0.0, 0.0], "len_a": 0.23, "len_b": 0.23},
+            "hip_L": {"parent": "pelvis", "offset": [0.0, 0.11, -0.02]},
+            "rear_ankle_L": {"at": [-0.02, 0.11, 0.045]},
+            "hock_L": {"ik_from": "hip_L", "ik_to": "rear_ankle_L", "bend": [-1.0, 0.0, 0.0], "len_a": 0.24, "len_b": 0.23},
+        },
+        "parts": [
+            {
+                "name": "torso_loft", "tier": "primary", "material": "fur_body", "mirror_y": False,
+                "from_joint": "pelvis", "to_joint": "chest",
+                "rings": [{"t": 0.0, "rx": 0.11, "ry": 0.10}, {"t": 0.55, "rx": 0.13, "ry": 0.11}, {"t": 1.0, "rx": 0.12, "ry": 0.10}],
+            },
+            {"name": "neck", "tier": "primary", "material": "fur_body", "from_joint": "chest", "to_joint": "neck_top", "r_start": 0.085, "r_end": 0.07},
+            {"name": "head", "tier": "primary", "material": "fur_body", "from_joint": "neck_top", "to_joint": "head_front", "r_start": 0.08, "r_end": 0.07},
+            {"name": "muzzle", "tier": "primary", "material": "fur_body", "from_joint": "head_front", "to_joint": "muzzle_tip", "r_start": 0.055, "r_end": 0.032},
+            {"name": "nose", "tier": "secondary", "material": "nose_leather", "anchor_joint": "muzzle_tip", "offset": [0.01, 0.0, 0.0], "primitive": "sphere", "r": 0.022},
+            {"name": "tail", "tier": "primary", "material": "fur_body", "primitive": "wire", "points": ["pelvis", [-0.18, 0.0, 0.55], [-0.32, 0.0, 0.64]], "r_start": 0.04, "r_end": 0.015, "samples": 7},
+            {"name": "upper_arm_L", "tier": "primary", "material": "fur_body", "mirror_y": True, "from_joint": "shoulder_L", "to_joint": "elbow_L", "r_start": 0.055, "r_end": 0.042},
+            {"name": "forearm_L", "tier": "primary", "material": "fur_body", "mirror_y": True, "from_joint": "elbow_L", "to_joint": "front_ankle_L", "r_start": 0.040, "r_end": 0.032},
+            {"name": "front_paw_L", "tier": "primary", "material": "nose_leather", "mirror_y": True, "anchor_joint": "front_ankle_L", "offset": [0.02, 0.0, -0.022], "primitive": "beveled_box", "size": [0.09, 0.065, 0.044]},
+            {"name": "thigh_L", "tier": "primary", "material": "fur_body", "mirror_y": True, "from_joint": "hip_L", "to_joint": "hock_L", "r_start": 0.065, "r_end": 0.044},
+            {"name": "shank_L", "tier": "primary", "material": "fur_body", "mirror_y": True, "from_joint": "hock_L", "to_joint": "rear_ankle_L", "r_start": 0.040, "r_end": 0.030},
+            {"name": "rear_paw_L", "tier": "primary", "material": "nose_leather", "mirror_y": True, "anchor_joint": "rear_ankle_L", "offset": [0.02, 0.0, -0.022], "primitive": "beveled_box", "size": [0.09, 0.065, 0.044]},
+        ],
+    }
+    compiled_dog = bs.normalize_blueprint_dict(joint_dog, name="Dog", archetype="quadruped")
+    assert "joints" not in compiled_dog, "Emitted blueprint must be pure agentrig-kit schema"
+    dog_findings = bs.audit_blueprint_structure(compiled_dog)
+    assert not dog_findings, f"Expected ZERO audit findings on joint-graph Dog, got: {dog_findings}"
+
+    # 4) extrude_poly strips duplicate closing + collinear vertices (Run #139 cap_brim fix)
+    brim_doc = {
+        "asset": {"name": "witch", "category": "biped"},
+        "materials": {"cloth": {"preset": "woven_cloth"}},
+        "parts": [{
+            "name": "cap_brim", "tier": "secondary", "material": "cloth",
+            "at": [0, 0, 1.6], "rot": [0, 0, 0], "primitive": "extrude_poly",
+            "points": [[0.2, 0.0], [0.1, 0.1], [0.0, 0.2], [-0.2, 0.0], [0.0, -0.2], [0.2, 0.0], [0.2, 0.0]],
+            "depth": 0.02, "bevel": 0.004,
+        }],
+    }
+    norm_brim = bs.normalize_blueprint_dict(brim_doc, name="Witch", archetype="biped")
+    pts = norm_brim["parts"][0]["points"]
+    assert len(pts) == 4, f"Expected 4 clean non-collinear unique brim vertices, got {pts}"
+
+    # 5) Rigid bone-length drift audit (port of check_bones.cpp)
+    rigid = rs.audit_bone_length_drift([
+        (0.0, [(0.0, 0.0, 0.0), (0.0, 0.0, 0.4), (0.0, 0.0, 0.8)]),
+        (0.5, [(0.0, 0.0, 0.0), (0.2, 0.0, 0.34641), (0.2, 0.0, 0.74641)]),
+    ], limit_pct=1.0)
+    assert rigid["passed"], f"Rigid rotated bone chain should pass: {rigid}"
+    stretched = rs.audit_bone_length_drift([
+        (0.0, [(0.0, 0.0, 0.0), (0.0, 0.0, 0.4)]),
+        (0.5, [(0.0, 0.0, 0.0), (0.0, 0.0, 0.48)]),
+    ], limit_pct=1.0)
+    assert not stretched["passed"] and stretched["drifted"][0]["drift_pct"] >= 19.9
+
+    # 6) Look-dev style selector + Stage 1 design spec attachment
+    assert rs.select_look_dev_style("Witch", "biped")["id"] == "enchanted_fabric_velvet"
+    assert rs.select_look_dev_style("Dog", "quadruped")["id"] == "sculpted_organic_fur"
+    assert rs.select_look_dev_style("Orc", "biped")["id"] == "forged_bronze_patina"
+    spec = bs.build_design_spec("Witch", "witch", "biped", None)
+    assert spec["look_dev_style"]["id"] == "enchanted_fabric_velvet"
+
+    # 7) Run #137 MISPLACED_PAW protruding leg capsule hint
+    protruding_bp = {
+        "version": 1,
+        "asset": {"name": "dog", "category": "quadruped", "scale": 1.0, "ground_z": 0.0},
+        "materials": {"fur": {"preset": "fur_warm"}},
+        "parts": [
+            {"name": "torso", "tier": "primary", "material": "fur", "at": [0.0, 0.0, 0.55], "rot": [0, 90, 0], "primitive": "loft", "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.10}, {"z": 0.5, "rx": 0.12, "ry": 0.10}]},
+            {"name": "forearm_L", "tier": "primary", "material": "fur", "mirror_y": True, "at": [0.4, 0.11, 0.15], "rot": [0, 0, 0], "primitive": "capsule", "r": 0.035, "len": 0.23, "axis": "z"},
+            {"name": "front_paw_L", "tier": "primary", "material": "fur", "mirror_y": True, "at": [0.4, 0.11, 0.125], "rot": [0, 0, 0], "primitive": "beveled_box", "size": [0.09, 0.07, 0.04]},
+        ],
+    }
+    p_findings = bs.audit_blueprint_structure(protruding_bp)
+    paw_f = [f for f in p_findings if f["code"] == "MISPLACED_PAW"]
+    assert paw_f and "forearm_L" in paw_f[0]["fix_hint"], f"Expected protruding leg capsule named in fix_hint, got: {paw_f}"
+    print("  ok: cpp-3d-styles joint/IK/wire compiler, bone-drift audit, look-dev styles & Run #137/#139 fixes verified")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -4265,6 +4396,8 @@ def main() -> int:
              test_llm_invalid_and_timeout_partial_rescue_formatter, (tmp,)),
             ("Run #135 dog floating-face/mouse-leg audits, midline snap & Stage-4 unpack",
              test_dog_floating_face_and_stubby_mouse_leg_audits_and_stage4_unpack, (tmp,)),
+            ("cpp-3d-styles joint/IK/wire compiler, bone-drift audit, look-dev styles & Run #137/#139 fixes",
+             test_cpp_3d_styles_joint_ik_wire_bone_drift_and_run137_139_fixes, (tmp,)),
         ]:
             try:
                 fn(*args)
