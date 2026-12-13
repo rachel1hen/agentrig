@@ -7,7 +7,7 @@ axes_proven:
 - mesh rewrite by nvidia/nemotron-3.5-lightning-30b-a3b
 - idle_breathe=0.3
 castle:
-  attempts: 16
+  attempts: 17
   best_score: 0
   history:
   - lessons: []
@@ -104,6 +104,14 @@ castle:
     - godot measurement produced nothing — check the glb exports
     parts: []
     run: 20
+    score: 0
+    target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unexpected character ''?''
+      in DSL'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 21
     score: 0
     target: castle
 lessons:
@@ -218,6 +226,8 @@ lessons:
 - '[dragon/v2] promoted llm_r1_nemotron-3.5-lightning-3_0 (quality 43.23): mesh rewrite
   by nvidia/nemotron-3.5-lightning-30b-a3b'
 - '[quadruped/v3] promoted idle_breathe-0.3 (quality 86.05): idle_breathe=0.3'
+- 'engine rejected the script: eval failed rc=1: error: unexpected character ''?''
+  in DSL'
 part_craft_rules:
   general_geometry:
   - Mesh 'back_paw_R' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate
@@ -407,5 +417,5 @@ skeleton_archetypes:
     - dog/v1
     - quadruped/v2
     - quadruped/v3
-stage: packs
+stage: castle
 version: 2

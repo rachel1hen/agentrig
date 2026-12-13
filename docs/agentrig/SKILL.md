@@ -347,7 +347,6 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
   - Floating/disconnected part 'tail_spade' is 0.254m away from nearest body part 'torso_loft'. -> Translate 'tail_spade' by [-0.254, +0.000, +0.000]m (or bridge it with a connector) to attach to 'torso_loft'
 
 ### Latest Distilled Field Lessons
-- [biped/v6 helmet_plume] missing for 100/100: feathery tuft shape instead of block; plume is a simple red block rather than feathery tuft -> replace block with layered feather cards or tapered cone
 - [biped/v6 helmet_visor] missing for 100/100: recessed eye slit depth; visor reads as flat slab lacking eye slit depth -> carve recessed slit geometry into visor
 - [biped/v6 cuirass_keel] missing for 100/100: sharper raised ridge; center keel ridge is too soft to read from distance -> sharpen keel edge and increase ridge height
 - [biped/v6 helmet_visor] visor reads as flat slab lacking eye slit depth -> carve recessed slit geometry into visor
@@ -357,4 +356,5 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 - [cat/v1] promoted llm_r1_minimax-m3.1-flash_0 (quality 60.41): mesh rewrite by minimaxai/minimax-m3.1-flash
 - [dragon/v2] promoted llm_r1_nemotron-3.5-lightning-3_0 (quality 43.23): mesh rewrite by nvidia/nemotron-3.5-lightning-30b-a3b
 - [quadruped/v3] promoted idle_breathe-0.3 (quality 86.05): idle_breathe=0.3
+- engine rejected the script: eval failed rc=1: error: unexpected character '?' in DSL
 <!-- AGENTRIG_SKILL_EVOLVED:END -->
