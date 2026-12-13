@@ -5,7 +5,7 @@ axes_proven:
 - mesh rewrite by nvidia/nemotron-3-ultra-550b-a55b
 - mesh rewrite by minimaxai/minimax-m3.1-flash
 castle:
-  attempts: 13
+  attempts: 14
   best_score: 0
   history:
   - lessons: []
@@ -84,6 +84,11 @@ castle:
   - lessons: []
     parts: []
     run: 17
+    score: 0
+    target: castle
+  - lessons: []
+    parts: []
+    run: 18
     score: 0
     target: castle
 lessons:
@@ -357,5 +362,5 @@ skeleton_archetypes:
     - cat/v1
     - quadruped/v2
     - quadruped/v3
-stage: packs
+stage: castle
 version: 2
