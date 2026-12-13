@@ -4,7 +4,7 @@ axes_proven:
 - cape_width=0.9
 - mesh rewrite by nvidia/nemotron-3-ultra-550b-a55b
 castle:
-  attempts: 12
+  attempts: 13
   best_score: 0
   history:
   - lessons: []
@@ -78,6 +78,11 @@ castle:
     - godot measurement produced nothing — check the glb exports
     parts: []
     run: 16
+    score: 0
+    target: castle
+  - lessons: []
+    parts: []
+    run: 17
     score: 0
     target: castle
 lessons:
@@ -328,5 +333,5 @@ skeleton_archetypes:
     - cat/v1
     - quadruped/v2
     - quadruped/v3
-stage: packs
+stage: castle
 version: 2
