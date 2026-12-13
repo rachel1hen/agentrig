@@ -835,7 +835,28 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                 })
 
         if _TORSO_NAME_RE.search(nm) and (has_head_or_neck or has_tail) and len(parts) >= 6:
-            if span_y > 1.15 * max(span_x, 0.12) and span_y > 0.42 * total_x:
+            asset_cat = str((bp.get("asset") or {}).get("category") or "").strip().lower()
+            is_upright_biped = (asset_cat == "biped") or (
+                not has_tail and total_z > 1.15 * total_x and span_z > span_x
+            )
+            if is_upright_biped:
+                # Upright humanoids/orcs/mechs naturally have shoulders wider (Y) than chest depth (X).
+                # Only flag a bloated sphere/ball torso that is wider AND deeper than it is tall.
+                if span_y > 1.35 * max(span_z, 0.12) and span_x > 1.10 * max(span_z, 0.12):
+                    findings.append({
+                        "code": "BLOATED_BLOB_TORSO",
+                        "severity": "major",
+                        "part": nm,
+                        "issue": (
+                            f"Upright torso '{nm}' is bloated like a ball (span_y={span_y:.2f}m, "
+                            f"span_x={span_x:.2f}m vs height span_z={span_z:.2f}m)."
+                        ),
+                        "fix_hint": (
+                            f"Slim `{nm}` chest depth (`rx`) and taper waist/pelvis stations so the "
+                            "upright torso reads as athletic shoulders tapering to a narrower waist."
+                        ),
+                    })
+            elif span_y > 1.15 * max(span_x, 0.12) and span_y > 0.42 * total_x:
                 findings.append({
                     "code": "BLOATED_BLOB_TORSO",
                     "severity": "major",
@@ -1879,7 +1900,7 @@ def scaffold_new_recipe(
         )
         if is_local_cpu:
             prompt = prompt + "\n\n" + rewrite.LOCAL_CPU_COMPACT_NOTE
-        eff_tokens = 2048 if is_local_cpu else 12288
+        eff_tokens = 3072 if is_local_cpu else 12288
         print(f"[scaffold:{slug}] attempt {attempt + 1}/{total_tries} via {(getattr(model, 'model', None) or getattr(model, 'id', 'model'))} (archetype={archetype}{' [local-compact]' if is_local_cpu else ''})")
         try:
             _scaf_msgs = [

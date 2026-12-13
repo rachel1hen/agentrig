@@ -3539,6 +3539,25 @@ def test_local_ctx_window_compact_prompt_and_exact_loft_reground(tmp: Path) -> N
     assert plan is not None and len(plan["structural_parts"]) == 1
     assert seen_tokens and seen_tokens[0] >= 4096, seen_tokens
 
+    # 5. Broad-shouldered upright biped torso (span_y > span_x) must NOT trigger BLOATED_BLOB_TORSO
+    orc_biped_bp = {
+        "asset": {"name": "orc", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"skin": {"preset": "leather"}},
+        "parts": [
+            {"name": "torso_ribcage", "primitive": "loft", "at": [0.0, 0.0, 0.95], "rot": [0, 0, 0], "material": "skin",
+             "stations": [{"z": 0.0, "rx": 0.22, "ry": 0.26}, {"z": 0.65, "rx": 0.28, "ry": 0.42}]},
+            {"name": "pelvis", "primitive": "beveled_box", "size": [0.34, 0.44, 0.20], "at": [0.0, 0.0, 0.88], "material": "skin"},
+            {"name": "head", "primitive": "sphere", "r": 0.16, "at": [0.04, 0.0, 1.72], "material": "skin"},
+            {"name": "thigh_L", "primitive": "capsule", "r": 0.11, "len": 0.36, "at": [0.0, 0.16, 0.62], "mirror_y": True, "material": "skin"},
+            {"name": "shin_L", "primitive": "capsule", "r": 0.09, "len": 0.36, "at": [0.0, 0.16, 0.24], "mirror_y": True, "material": "skin"},
+            {"name": "upper_arm_L", "primitive": "capsule", "r": 0.10, "len": 0.32, "at": [0.0, 0.46, 1.38], "mirror_y": True, "material": "skin"},
+        ],
+    }
+    orc_findings = bs.audit_blueprint_structure(orc_biped_bp)
+    orc_codes = {f["code"] for f in orc_findings}
+    assert "BLOATED_BLOB_TORSO" not in orc_codes, f"biped Orc torso falsely flagged: {orc_findings}"
+
+
 
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")

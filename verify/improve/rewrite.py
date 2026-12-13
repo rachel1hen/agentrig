@@ -592,7 +592,7 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
     )
     if is_local_cpu:
         user_prompt = user_prompt + "\n\n" + LOCAL_CPU_COMPACT_NOTE
-    eff_tokens = 2048 if is_local_cpu else 12288
+    eff_tokens = 3072 if is_local_cpu else 12288
     msgs = [
         {"role": "system", "content": BLUEPRINT_SYSTEM},
         {"role": "user", "content": user_prompt},

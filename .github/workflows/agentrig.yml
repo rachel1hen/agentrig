@@ -86,7 +86,7 @@ on:
           - simd_bench
 
 concurrency:
-  group: agentrig-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'interactive' }}
+  group: agentrig-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
