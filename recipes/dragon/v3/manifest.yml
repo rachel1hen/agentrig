@@ -1,4 +1,4 @@
-id: dragon/v1
+id: dragon/v3
 rig: skeleton_bind_skin
 mesh_blueprint: blueprint.yml
 mesh_out: build/dragon_mesh.glb

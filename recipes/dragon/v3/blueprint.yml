@@ -70,7 +70,7 @@ parts:
   at:
   - 0.0
   - 0.0
-  - 0.5
+  - 0.5353
   rot:
   - 0.0
   - 90.0
@@ -121,7 +121,7 @@ parts:
   at:
   - 0.7
   - 0.0
-  - 0.75
+  - 0.7853
   rot:
   - 0.0
   - 90.0
@@ -166,7 +166,7 @@ parts:
   at:
   - 1.55
   - 0.0
-  - 1.0
+  - 1.0353
   rot:
   - 0.0
   - 90.0
@@ -211,7 +211,7 @@ parts:
   at:
   - 1.85
   - 0.0
-  - 1.0
+  - 1.0353
   rot:
   - 0.0
   - 90.0
@@ -250,7 +250,7 @@ parts:
   at:
   - 1.45
   - 0.12
-  - 1.25
+  - 1.2853
   rot:
   - -30.0
   - 0.0
@@ -271,7 +271,7 @@ parts:
   at:
   - 1.6
   - 0.15
-  - 1.05
+  - 1.0853
   rot:
   - -15.0
   - 0.0
@@ -292,7 +292,7 @@ parts:
   at:
   - 1.65
   - 0.1
-  - 1.02
+  - 1.0553
   rot:
   - 0.0
   - 0.0
@@ -312,7 +312,7 @@ parts:
   at:
   - 1.9
   - 0.06
-  - 0.95
+  - 0.9853
   rot:
   - 90.0
   - 0.0
@@ -333,7 +333,7 @@ parts:
   at:
   - -0.7
   - 0.0
-  - 0.45
+  - 0.4853
   rot:
   - 0.0
   - 90.0
@@ -370,12 +370,12 @@ parts:
   tier: primary
   material: scales_main
   at:
-  - -1.05
+  - -0.7
   - 0.0
-  - 0.4
+  - 0.4353
   rot:
   - 0.0
-  - 90.0
+  - -90.0
   - 0.0
   scale:
   - 1.0
@@ -429,7 +429,7 @@ parts:
   at:
   - 1.0
   - 0.0
-  - 0.2
+  - 0.2353
   rot:
   - 0.0
   - 90.0
@@ -455,7 +455,7 @@ parts:
   at:
   - 0.2
   - 0.45
-  - 0.7
+  - 0.7353
   rot:
   - 0.0
   - 0.0
@@ -492,78 +492,137 @@ parts:
   at:
   - 0.0
   - 0.65
-  - 0.7
+  - 0.7353
   rot:
+  - -90.0
   - 0.0
-  - 0.0
-  - 0.0
+  - -15.0
   scale:
   - 1.0
   - 1.0
   - 1.0
   mirror_y: true
-  primitive: lathe
-  profile:
+  primitive: extrude_poly
+  points:
+  - - -0.05
+    - -0.02
   - - 0.0
-    - 0.0
+    - 0.04
   - - 0.05
-    - 0.2
-  - - 0.0
-    - 0.4
-  segments: 20
-- name: wing_membrane_R
-  tier: tertiary
-  material: wing_membrane
+    - -0.02
+  depth: 0.03
+  bevel: 0.003
+- name: wing_finger_1_L
+  tier: secondary
+  material: scales_main
   at:
-  - 0.0
-  - -0.65
-  - 0.7
+  - 0.5
+  - 0.65
+  - 0.7353
   rot:
+  - -90.0
   - 0.0
-  - 0.0
-  - 0.0
+  - -15.0
   scale:
   - 1.0
   - 1.0
   - 1.0
   mirror_y: true
-  primitive: lathe
-  profile:
+  primitive: extrude_poly
+  points:
+  - - -0.02
+    - -0.01
   - - 0.0
-    - 0.0
-  - - 0.05
-    - 0.2
+    - 0.05
+  - - 0.02
+    - -0.01
+  depth: 0.05
+  bevel: 0.003
+- name: wing_finger_2_L
+  tier: secondary
+  material: scales_main
+  at:
+  - 0.5
+  - 0.65
+  - 0.7353
+  rot:
+  - -90.0
+  - 0.0
+  - -15.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: extrude_poly
+  points:
+  - - -0.02
+    - -0.01
   - - 0.0
-    - 0.4
-  segments: 20
+    - 0.05
+  - - 0.02
+    - -0.01
+  depth: 0.05
+  bevel: 0.003
+- name: wing_finger_3_L
+  tier: secondary
+  material: scales_main
+  at:
+  - 0.5
+  - 0.65
+  - 0.7353
+  rot:
+  - -90.0
+  - 0.0
+  - -15.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: extrude_poly
+  points:
+  - - -0.02
+    - -0.01
+  - - 0.0
+    - 0.05
+  - - 0.02
+    - -0.01
+  depth: 0.05
+  bevel: 0.003
+- name: wing_finger_4_L
+  tier: secondary
+  material: scales_main
+  at:
+  - 0.5
+  - 0.65
+  - 0.7353
+  rot:
+  - -90.0
+  - 0.0
+  - -15.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: extrude_poly
+  points:
+  - - -0.02
+    - -0.01
+  - - 0.0
+    - 0.05
+  - - 0.02
+    - -0.01
+  depth: 0.05
+  bevel: 0.003
 - name: claw_front_L
   tier: tertiary
   material: claw_horn
   at:
   - -0.3
   - 0.1
-  - 0.4
-  rot:
-  - 20.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: cone
-  r_bottom: 0.03
-  r_top: 0.005
-  h: 0.12
-  segments: 20
-- name: claw_front_R
-  tier: tertiary
-  material: claw_horn
-  at:
-  - -0.3
-  - -0.1
-  - 0.4
+  - 0.4353
   rot:
   - 20.0
   - 0.0
@@ -584,28 +643,7 @@ parts:
   at:
   - -0.5
   - 0.3
-  - 0.7
-  rot:
-  - 45.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: cone
-  r_bottom: 0.02
-  r_top: 0.002
-  h: 0.15
-  segments: 20
-- name: spike_back_R
-  tier: secondary
-  material: horn_bone
-  at:
-  - -0.5
-  - -0.3
-  - 0.7
+  - 0.7353
   rot:
   - 45.0
   - 0.0
@@ -626,28 +664,7 @@ parts:
   at:
   - 1.5
   - 0.35
-  - 1.0
-  rot:
-  - 15.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: cone
-  r_bottom: 0.02
-  r_top: 0.005
-  h: 0.2
-  segments: 20
-- name: ear_R
-  tier: tertiary
-  material: horn_bone
-  at:
-  - 1.5
-  - -0.35
-  - 1.0
+  - 1.0353
   rot:
   - 15.0
   - 0.0
@@ -668,28 +685,7 @@ parts:
   at:
   - -0.5
   - 0.2
-  - 0.332
-  rot:
-  - 30.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: cone
-  r_bottom: 0.015
-  r_top: 0.002
-  h: 0.08
-  segments: 20
-- name: toes_front_R
-  tier: tertiary
-  material: claw_horn
-  at:
-  - -0.5
-  - -0.2
-  - 0.332
+  - 0.3673
   rot:
   - 30.0
   - 0.0
@@ -710,7 +706,7 @@ parts:
   at:
   - 0.0
   - 0.0
-  - 0.832
+  - 0.8673
   rot:
   - 0.0
   - 90.0
@@ -742,4 +738,280 @@ parts:
     ox: 0.0
     oy: 0.0
     squareness: 2.0
+  segments: 20
+- name: hind_leg_upper_L
+  tier: primary
+  material: scales_main
+  at:
+  - -0.55
+  - 0.18
+  - 0.3533
+  rot:
+  - 0.0
+  - 0.0
+  - -30.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.12
+    ry: 0.15
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.25
+    rx: 0.1
+    ry: 0.12
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.5
+    rx: 0.08
+    ry: 0.1
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  segments: 20
+- name: hind_leg_lower_L
+  tier: primary
+  material: scales_main
+  at:
+  - -0.55
+  - 0.18
+  - 0.1033
+  rot:
+  - 0.0
+  - 0.0
+  - -10.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.08
+    ry: 0.1
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.25
+    rx: 0.07
+    ry: 0.09
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.5
+    rx: 0.06
+    ry: 0.08
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  segments: 20
+- name: hind_paw_L
+  tier: secondary
+  material: scales_accent
+  at:
+  - -0.55
+  - 0.18
+  - 0.0333
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.06
+    ry: 0.08
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.1
+    rx: 0.05
+    ry: 0.07
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.2
+    rx: 0.04
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  segments: 20
+- name: hind_claw_L
+  tier: tertiary
+  material: claw_horn
+  at:
+  - -0.55
+  - 0.22
+  - 0.0533
+  rot:
+  - 30.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: cone
+  r_bottom: 0.02
+  r_top: 0.003
+  h: 0.1
+  segments: 20
+- name: front_leg_upper_L
+  tier: primary
+  material: scales_main
+  at:
+  - 0.3
+  - 0.18
+  - 0.3533
+  rot:
+  - 0.0
+  - 0.0
+  - 30.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.1
+    ry: 0.12
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.25
+    rx: 0.08
+    ry: 0.1
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.5
+    rx: 0.07
+    ry: 0.09
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  segments: 20
+- name: front_leg_lower_L
+  tier: primary
+  material: scales_main
+  at:
+  - 0.3
+  - 0.18
+  - 0.1033
+  rot:
+  - 0.0
+  - 0.0
+  - 10.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.07
+    ry: 0.09
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.25
+    rx: 0.06
+    ry: 0.08
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.5
+    rx: 0.05
+    ry: 0.07
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  segments: 20
+- name: front_paw_L
+  tier: secondary
+  material: scales_accent
+  at:
+  - 0.3
+  - 0.18
+  - 0.0333
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.05
+    ry: 0.07
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.1
+    rx: 0.04
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  - z: 0.2
+    rx: 0.03
+    ry: 0.05
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.5
+  segments: 20
+- name: front_claw_L
+  tier: tertiary
+  material: claw_horn
+  at:
+  - 0.3
+  - 0.22
+  - 0.0533
+  rot:
+  - 30.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: cone
+  r_bottom: 0.02
+  r_top: 0.003
+  h: 0.1
   segments: 20

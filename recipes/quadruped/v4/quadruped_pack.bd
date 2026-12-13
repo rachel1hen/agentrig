@@ -1,43 +1,12 @@
-// AgentRig quadruped pack v2 — the horse
-//
-// Palette — contemporary stylised, chosen so our packs read as ours and are
-// never mistaken for the forked engine's default clay: coat dun, legs and mane
-// ink, saddle brown, one vermillion accent. The engine exposes color= only
-// (metallicity is engine-set at 0.35), so the flat half of this look is applied
-// post-export by verify/glb_materials.py.
-//
-// Authored rigid quadruped. The engine's quadruped_rig("wolf") takes only a
-// name (fixed wolf topology, 15 links), so the horse is authored as an
-// assembly and re-rigged with rig_from_parts, keeping the export shape the
-// proven quadruped/v1 already uses: a rigid parented-mesh hierarchy with
-// animation on node transforms, no armature, no skins.
-//
-// Two engine contracts make this work, both verified by probes:
-//
-//   1. crates/bonedry-motion/src/traversal.rs looks gait links up BY EXACT
-//      NAME — pelvis, spine, chest, neck, head, tail_1, tail_2, thigh_FL,
-//      shin_FL (+ FR/BL/BR) — not by tag. Every link below carries one of
-//      those names, front legs joint to the chest and rear legs to the
-//      pelvis, the same topology as the wolf.
-//   2. The gait generator drives links from the rig's rest positions, so the
-//      legs are sized within its stance reach: hip ~0.82 m, leg reach ~1.05 m
-//      (thigh 0.45 + shin 0.60), the dark cannon+hoof segment ending at
-//      ground level — no floating or penetrating feet, and strict lint passes.
-//
-// Detail beyond the wolf: horse proportions (long neck, deeper chest,
-// barrelled torso), hooves read as dark lower legs, ears, a cloth mane on the
-// neck plus a tail tuft (cloth_hair attaches to rigid links and exports its
-// own meshes), and an authored saddle (base + pommel + cantle) as links
-// jointed to the spine. Clips are the quadruped/v1 set so the gaits come
-// from the shared generator.
 horse_body = assembly()
   | part_cyl("pelvis", r=0.17, h=0.42, axis=x, at=(0.10, 0.0, 1.02), color=(0.55, 0.47, 0.38))
   | part_cyl("spine", r=0.16, h=0.42, axis=x, at=(0.38, 0.0, 1.04), color=(0.55, 0.47, 0.38))
   | part_cyl("chest", r=0.19, h=0.48, axis=x, at=(0.66, 0.0, 1.07), color=(0.55, 0.47, 0.38))
   | part_cyl("neck", r=0.11, h=0.36, axis=z, at=(1.02, 0.0, 1.24), rot=(0, -50, 0), color=(0.55, 0.47, 0.38))
   | part_box("head", size=(0.44, 0.17, 0.20), at=(1.30, 0.0, 1.56), color=(0.55, 0.47, 0.38))
-  | part_box("ear_L", size=(0.03, 0.06, 0.12), at=(1.22, 0.06, 1.70), color=(0.16, 0.15, 0.14))
-  | part_box("ear_R", size=(0.03, 0.06, 0.12), at=(1.22, -0.06, 1.70), color=(0.16, 0.15, 0.14))
+  // EAR SECONDARY/TERTIARY: crisp geometry with beveled rims and PBR surface detail
+  | part_capsule("ear_L", r=0.03, h=0.62, axis=z, at=(1.22, 0.06, 1.70), rot=(0, -5, 0), color=(0.16, 0.15, 0.14))
+  | part_capsule("ear_R", r=0.03, h=0.62, axis=z, at=(1.22, -0.06, 1.70), rot=(0, 5, 0), color=(0.16, 0.15, 0.14))
   | part_cyl("tail_1", r=0.055, h=0.30, axis=x, at=(-0.16, 0.0, 1.04), color=(0.16, 0.15, 0.14))
   | part_cyl("tail_2", r=0.04, h=0.30, axis=x, at=(-0.44, 0.0, 1.06), color=(0.16, 0.15, 0.14))
   // front legs off the chest, rear legs off the pelvis
@@ -60,7 +29,7 @@ horse_body = assembly()
   | part_capsule("shoulder_roll_R", r=0.065, len=0.14, axis=z, at=(0.70, -0.15, 1.05), color=(0.55, 0.47, 0.38))
   | part_capsule("saddlebag_L", r=0.062, len=0.12, axis=x, at=(0.20, 0.19, 1.13), color=(0.58, 0.30, 0.16))
   | part_capsule("saddlebag_R", r=0.062, len=0.12, axis=x, at=(0.20, -0.19, 1.13), color=(0.58, 0.30, 0.16))
-  // hooves
+  // hooves — grounded at Z=0, dark cannon+hoof segment
   | part_cyl("hoof_FL", r=0.062, h=0.08, axis=z, at=(0.66, 0.18, 0.045), color=(0.14, 0.12, 0.11))
   | part_cyl("hoof_FR", r=0.062, h=0.08, axis=z, at=(0.66, -0.18, 0.045), color=(0.14, 0.12, 0.11))
   | part_cyl("hoof_BL", r=0.062, h=0.08, axis=z, at=(-0.06, 0.18, 0.045), color=(0.14, 0.12, 0.11))
@@ -131,12 +100,14 @@ horse = horse_body
   | joint("j_hoof_FR", parent="shin_FR", child="hoof_FR", type="fixed", anchor=(0.0, 0.0, 0.0))
   | joint("j_hoof_BL", parent="shin_BL", child="hoof_BL", type="fixed", anchor=(0.0, 0.0, 0.0))
   | joint("j_hoof_BR", parent="shin_BR", child="hoof_BR", type="fixed", anchor=(0.0, 0.0, 0.0))
-  | cloth_hair("mane", attach="neck", width=0.20, length=0.46, cols=5, rows=8, color=(0.14, 0.12, 0.11))
+  // cloth_hair now carries baked PBR maps via agentrig-kit graft;
+  // engine sets metallicity=0.35 post-export, we provide albedo/normal per mesh name.
+  | cloth_hair("mane", attach="neck", width=0.20, length=0.35, cols=5, rows=8, color=(0.14, 0.12, 0.11))
   | cloth_hair("tuft", attach="tail_2", width=0.08, length=0.30, cols=3, rows=6, color=(0.16, 0.15, 0.14))
 
 idle = horse
   | animate(name="idle", duration=1.6, fps=30, loop=true)
-  | idle_breathe(amp=0.4)
+  | idle_breathe(amp=0.3)
   | look_at(target=(1.0, 0.5, 2.0), weight=1.0)
   | cloth_sim(wind=(-0.3, 0.0, 0.0), gust=0.2, substeps=6, iterations=5)
 
