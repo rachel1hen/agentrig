@@ -1,0 +1,16 @@
+{
+  "status": "advisory_no_judge",
+  "passed": 0,
+  "total": 4,
+  "pass_rate": 0.0,
+  "perceived_subject": "",
+  "silhouette_match": null,
+  "aesthetic_score": null,
+  "renders": [],
+  "checkpoints": [],
+  "missed_points": [],
+  "guidance": [],
+  "handoff_directives": [],
+  "note": "no turnaround renders available in this environment (advisory skip)",
+  "repairs_run": []
+}

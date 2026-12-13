@@ -1,0 +1,270 @@
+version: 1
+subject:
+  name: Orc
+  slug: orc
+  archetype: biped
+  brief: ''
+  space: Z-up meters, +X forward, +Y left, -Y right, Z=0.0 ground
+visual_understanding:
+  summary: A massive, stooped biped with broad shoulders spanning +Y/-Y, thick barrel
+    chest extending +X, and a low-slung pelvis at ~0.55*height_z. The spine curves
+    forward (+X) from pelvis to skull, creating a distinctive hunched silhouette.
+    Arms hang low with elbows below pelvis level, hands near knees. Legs are short
+    and bowed outward (+Y/-Y) with wide stance for st
+  silhouette_cues:
+  - Hunched forward lean with spine curving +X from pelvis to skull
+  - Extreme shoulder breadth exceeding chest depth (width_y > length_x at shoulders)
+  - Arms hanging past pelvis with elbows flared outward
+  - Bowed legs creating wide A-frame stance from front
+  - Protruding jaw/tusks breaking the facial plane forward (+X)
+  posture_and_spine: 'upright_biped with pronounced forward hunch: spine curves +X
+    from pelvis (Z=0.55*height) through thoracic kyphosis to cervical lordosis, skull
+    centered forward of pelvis by ~0.15*l'
+  focal_landmarks:
+  - Heavy brow ridge and deep-set eyes
+  - Protruding lower jaw with upward-curving tusks
+  - Broad trapezius merging into neck (no visible neck)
+  - Massive deltoids creating shoulder 'armor' silhouette
+  - Wide iliac crests flaring at pelvis
+  - Thick forearm/wrist mass with minimal taper
+bounds_target:
+  length_x: 0.95
+  width_y: 1.1
+  height_z: 2.1
+  torso_bottom_z: 1.15
+skeleton_landmarks:
+- part: pelvis
+  role: primary
+  parent: ground
+  extends_along: +Y
+  primitive: beveled_box
+  rot_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  mirror_y: false
+  world_span: x=-0.15..0.15 y=-0.45..0.45 z=1.05..1.25
+- part: spine_lumbar
+  role: primary
+  parent: pelvis
+  extends_along: +Z
+  primitive: capsule
+  rot_deg:
+  - 15.0
+  - 0.0
+  - 0.0
+  mirror_y: false
+  world_span: x=-0.1..0.1 y=-0.15..0.15 z=1.15..1.45
+- part: spine_thoracic
+  role: primary
+  parent: spine_lumbar
+  extends_along: +Z
+  primitive: capsule
+  rot_deg:
+  - 35.0
+  - 0.0
+  - 0.0
+  mirror_y: false
+  world_span: x=0.0..0.25 y=-0.2..0.2 z=1.45..1.75
+- part: ribcage
+  role: primary
+  parent: spine_thoracic
+  extends_along: +Y
+  primitive: beveled_box
+  rot_deg:
+  - 35.0
+  - 0.0
+  - 0.0
+  mirror_y: false
+  world_span: x=0.0..0.35 y=-0.4..0.4 z=1.55..1.85
+- part: clavicle_L
+  role: primary
+  parent: ribcage
+  extends_along: +Y
+  primitive: capsule
+  rot_deg:
+  - -90.0
+  - 0.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.1..0.25 y=0.2..0.55 z=1.7..1.8
+- part: scapula_L
+  role: primary
+  parent: ribcage
+  extends_along: +Z
+  primitive: extrude_poly
+  rot_deg:
+  - 35.0
+  - 0.0
+  - -20.0
+  mirror_y: true
+  world_span: x=0.05..0.3 y=0.3..0.6 z=1.6..1.9
+- part: humerus_L
+  role: primary
+  parent: scapula_L
+  extends_along: -Z
+  primitive: capsule
+  rot_deg:
+  - 0.0
+  - 180.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.0..0.25 y=0.4..0.7 z=1.1..1.7
+- part: forearm_L
+  role: primary
+  parent: humerus_L
+  extends_along: -Z
+  primitive: capsule
+  rot_deg:
+  - 0.0
+  - 180.0
+  - 0.0
+  mirror_y: true
+  world_span: x=-0.05..0.2 y=0.45..0.75 z=0.5..1.1
+- part: hand_L
+  role: primary
+  parent: forearm_L
+  extends_along: +X
+  primitive: beveled_box
+  rot_deg:
+  - 35.0
+  - 0.0
+  - -110.0
+  mirror_y: true
+  world_span: x=-0.05..0.15 y=0.5..0.7 z=0.4..0.6
+- part: femur_L
+  role: primary
+  parent: pelvis
+  extends_along: -Z
+  primitive: capsule
+  rot_deg:
+  - 0.0
+  - 180.0
+  - 0.0
+  mirror_y: true
+  world_span: x=-0.1..0.1 y=0.25..0.45 z=0.4..1.1
+- part: tibia_L
+  role: primary
+  parent: femur_L
+  extends_along: -Z
+  primitive: capsule
+  rot_deg:
+  - 0.0
+  - 180.0
+  - 0.0
+  mirror_y: true
+  world_span: x=-0.1..0.1 y=0.3..0.5 z=0.0..0.45
+- part: foot_L
+  role: primary
+  parent: tibia_L
+  extends_along: +X
+  primitive: beveled_box
+  rot_deg:
+  - 5.0
+  - 0.0
+  - -10.0
+  mirror_y: true
+  world_span: x=-0.15..0.1 y=0.25..0.5 z=0.0..0.15
+- part: neck
+  role: primary
+  parent: spine_thoracic
+  extends_along: +Z
+  primitive: capsule
+  rot_deg:
+  - 25.0
+  - 0.0
+  - 0.0
+  mirror_y: false
+  world_span: x=0.15..0.3 y=-0.1..0.1 z=1.75..1.95
+- part: skull
+  role: primary
+  parent: neck
+  extends_along: +X
+  primitive: loft
+  rot_deg:
+  - 0.0
+  - 90.0
+  - 0.0
+  mirror_y: false
+  world_span: x=0.25..0.6 y=-0.18..0.18 z=1.85..2.1
+skin_and_tone:
+  primary_skin:
+    material: skin_or_hide
+    preset: skin_warm
+    rgb:
+    - 0.38
+    - 0.32
+    - 0.26
+    roughness: 0.72
+    note: Muted olive-brown skin with subtle subsurface scattering in thinner areas
+  secondary_surfaces:
+  - material: armor_or_cloth
+    preset: stitched_leather
+    rgb:
+    - 0.18
+    - 0.15
+    - 0.12
+    roughness: 0.55
+    metallic: 0.1
+    note: Rough leather harness/loincloth with visible stitching
+  - material: armor_or_cloth
+    preset: forged_steel
+    rgb:
+    - 0.25
+    - 0.23
+    - 0.21
+    roughness: 0.4
+    metallic: 0.75
+    note: Blackened iron pauldrons and wrist guards with pitted wear
+  accents:
+  - material: eyes_or_trim
+    preset: emissive_accent
+    rgb:
+    - 0.95
+    - 0.35
+    - 0.15
+    note: Glowing ember-orange eyes deep in sockets
+  - material: eyes_or_trim
+    preset: bone_horn
+    rgb:
+    - 0.88
+    - 0.82
+    - 0.72
+    note: Yellowed ivory tusks curving upward from lower jaw
+  contrast_notes: Matte olive-brown skin (roughness 0.72) contrasts with rough leather
+    (0.55) and pitted blackened steel (0.4 roughness, 0.75 metallic); ember eyes and
+    ivory tusks provide warm highlights against cool shadows.
+anti_patterns:
+- Symmetrical upright posture — orc must hunch forward with spine curvature
+- Narrow shoulders — width_y must exceed length_x at shoulder level
+- Visible neck — trapezius should merge directly into skull base
+- Straight legs — femurs must angle outward (+Y/-Y) for wide stance
+- Tapered forearms — wrist mass should nearly match elbow mass
+saved_points:
+- id: cp_1
+  category: silhouette
+  view: three_quarter
+  q: Does the outline show a continuous forward-leaning curve from pelvis through
+    hunched thoracic spine to protruding jaw, with shoulders wider than chest depth
+    and arms hanging below pelvis level?
+  want: 'yes'
+- id: cp_2
+  category: skeleton
+  view: side_profile
+  q: Is the pelvis centered at Z≈1.15m (0.55*height), spine curving +X 35° at thoracic,
+    skull forward of pelvis by ~0.35m, and femurs angled outward 10-15° from vertical?
+  want: 'yes'
+- id: cp_3
+  category: mesh
+  view: front
+  q: Do clavicles span +Y to 0.55m width, scapulae flare posteriorly, iliac crests
+    visible at pelvis sides, and bowed legs create clear negative space between thighs
+    down to ankles?
+  want: 'yes'
+- id: cp_4
+  category: skin_tone
+  view: three_quarter
+  q: Does skin read as muted olive-brown (RGB ~0.38/0.32/0.26) with roughness ~0.72,
+    contrasting against blackened steel pauldrons (metallic ~0.75) and ivory tusks
+    (RGB ~0.88/0.82/0.72)?
+  want: 'yes'

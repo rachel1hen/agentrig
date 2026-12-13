@@ -1,0 +1,44 @@
+// Auto-scaffolded AgentRig biped wrapper for orc (archetype: biped)
+asset_body = load("build/orc_mesh.glb")
+rig = asset_body
+  | skeleton("orc")
+  | bone("pelvis", head=(0.175, 0.000, 1.348), tail=(0.175, 0.000, 1.638), tag="pelvis")
+  | bone("spine", parent="pelvis", head=(0.175, 0.000, 1.638), tail=(0.175, 0.000, 1.955), tag="spine")
+  | bone("chest", parent="spine", head=(0.175, 0.000, 1.955), tail=(0.175, 0.000, 2.272), tag="chest")
+  | bone("head", parent="chest", head=(0.175, 0.000, 2.272), tail=(0.175, 0.000, 2.589), tag="head")
+  | bone("thigh_L", parent="pelvis", head=(0.175, 0.215, 1.348), tail=(0.175, 0.215, 0.713), tag="leg_L")
+  | bone("shin_L", parent="thigh_L", head=(0.175, 0.215, 0.713), tail=(0.175, 0.215, 0.079), tag="leg_L")
+  | bone("foot_L", parent="shin_L", head=(0.175, 0.215, 0.079), tail=(0.298, 0.215, 0.053), tag="foot_L")
+  | bone("thigh_R", parent="pelvis", head=(0.175, -0.215, 1.348), tail=(0.175, -0.215, 0.713), tag="leg_R")
+  | bone("shin_R", parent="thigh_R", head=(0.175, -0.215, 0.713), tail=(0.175, -0.215, 0.079), tag="leg_R")
+  | bone("foot_R", parent="shin_R", head=(0.175, -0.215, 0.079), tail=(0.298, -0.215, 0.053), tag="foot_R")
+  | bone("upper_arm_L", parent="chest", head=(0.175, 0.323, 2.114), tail=(0.175, 0.538, 1.717), tag="arm_L")
+  | bone("forearm_L", parent="upper_arm_L", head=(0.175, 0.538, 1.717), tail=(0.175, 0.722, 1.374), tag="arm_L")
+  | bone("upper_arm_R", parent="chest", head=(0.175, -0.323, 2.114), tail=(0.175, -0.538, 1.717), tag="arm_R")
+  | bone("forearm_R", parent="upper_arm_R", head=(0.175, -0.538, 1.717), tail=(0.175, -0.722, 1.374), tag="arm_R")
+  | bind_skin(mesh="asset_body", res=32, mode="cor")
+
+idle = rig
+  | animate(name="idle", duration=1.5, fps=30, loop=true)
+  | idle_breathe(amp=0.8)
+
+walk = rig
+  | animate(name="walk", duration=0.9, fps=30, loop=true)
+  | walk_cycle(speed=1.1)
+
+run = rig
+  | animate(name="run", duration=0.7, fps=30, loop=true)
+  | run_cycle(speed=2.8)
+
+pack = pack_clips([idle, walk, run])
+  | state_machine(
+      name="BipedSM",
+      entry="idle",
+      transitions=[
+        ("idle", "walk", 0.20, "speed > 0.2"),
+        ("walk", "run", 0.18, "speed > 2.0"),
+        ("run", "walk", 0.20, "speed <= 2.0"),
+        ("walk", "idle", 0.25, "speed <= 0.2")
+      ]
+    )
+  | lint(swept_collision=false)

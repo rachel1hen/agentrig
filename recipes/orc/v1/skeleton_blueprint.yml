@@ -1,0 +1,367 @@
+version: 1
+asset:
+  name: orc_bare_skeleton
+  category: biped
+  ground_z: 0.0
+  scale: 1.0
+materials:
+  bone_frame:
+    preset: bone_horn
+    tint:
+    - 0.95
+    - 0.92
+    - 0.88
+    roughness: 0.7
+    metallic: 0.0
+    wear: 0.15
+    emissive:
+    - 0.0
+    - 0.0
+    - 0.0
+  joint_marker:
+    preset: carved_stone
+    tint:
+    - 0.6
+    - 0.55
+    - 0.5
+    roughness: 0.85
+    metallic: 0.0
+    wear: 0.25
+    emissive:
+    - 0.0
+    - 0.0
+    - 0.0
+parts:
+- name: pelvis
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.0
+  - 0.0
+  - 1.25
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: beveled_box
+  size:
+  - 0.3
+  - 0.9
+  - 0.2
+  bevel: 0.015
+  segments: 2
+- name: spine_lumbar
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.0
+  - 0.0
+  - 1.4
+  rot:
+  - 15.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: capsule
+  r: 0.1
+  len: 0.3
+  axis: z
+  segments: 20
+  rings: 8
+- name: spine_thoracic
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.125
+  - 0.0
+  - 1.7
+  rot:
+  - 35.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: capsule
+  r: 0.15
+  len: 0.3
+  axis: z
+  segments: 20
+  rings: 8
+- name: ribcage
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.175
+  - 0.0
+  - 1.8
+  rot:
+  - 35.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: beveled_box
+  size:
+  - 0.35
+  - 0.8
+  - 0.3
+  bevel: 0.015
+  segments: 2
+- name: clavicle_L
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.175
+  - 0.375
+  - 1.85
+  rot:
+  - -90.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: capsule
+  r: 0.075
+  len: 0.35
+  axis: y
+  segments: 20
+  rings: 8
+- name: scapula_L
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.175
+  - 0.45
+  - 1.85
+  rot:
+  - 35.0
+  - 0.0
+  - -20.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: extrude_poly
+  points:
+  - - -0.0
+    - 0.0
+  - - -0.25
+    - 0.0
+  - - -0.25
+    - 0.3
+  - - -0.0
+    - 0.3
+  depth: 0.04
+  bevel: 0.008
+- name: humerus_L
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.125
+  - 0.55
+  - 1.5
+  rot:
+  - 0.0
+  - 180.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: capsule
+  r: 0.125
+  len: 0.6
+  axis: z
+  segments: 20
+  rings: 8
+- name: forearm_L
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.075
+  - 0.6
+  - 0.9
+  rot:
+  - 0.0
+  - 180.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: capsule
+  r: 0.125
+  len: 0.6
+  axis: z
+  segments: 20
+  rings: 8
+- name: hand_L
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.05
+  - 0.6
+  - 0.6
+  rot:
+  - 35.0
+  - 0.0
+  - -110.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: beveled_box
+  size:
+  - 0.2
+  - 0.2
+  - 0.2
+  bevel: 0.015
+  segments: 2
+- name: femur_L
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.0
+  - 0.35
+  - 0.85
+  rot:
+  - 0.0
+  - 180.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: capsule
+  r: 0.1
+  len: 0.7
+  axis: z
+  segments: 20
+  rings: 8
+- name: tibia_L
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.0
+  - 0.4
+  - 0.325
+  rot:
+  - 0.0
+  - 180.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: capsule
+  r: 0.1
+  len: 0.45
+  axis: z
+  segments: 20
+  rings: 8
+- name: foot_L
+  tier: primary
+  material: bone_frame
+  at:
+  - -0.025
+  - 0.375
+  - 0.175
+  rot:
+  - 5.0
+  - 0.0
+  - -10.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: beveled_box
+  size:
+  - 0.25
+  - 0.25
+  - 0.15
+  bevel: 0.015
+  segments: 2
+- name: neck
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.225
+  - 0.0
+  - 1.95
+  rot:
+  - 25.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: capsule
+  r: 0.1
+  len: 0.2
+  axis: z
+  segments: 20
+  rings: 8
+- name: skull
+  tier: primary
+  material: bone_frame
+  at:
+  - 0.25
+  - 0.0
+  - 1.95
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.18
+    ry: 0.18
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.15
+    rx: 0.18
+    ry: 0.18
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  - z: 0.25
+    rx: 0.15
+    ry: 0.15
+    ox: 0.0
+    oy: 0.0
+    squareness: 1.2
+  segments: 20

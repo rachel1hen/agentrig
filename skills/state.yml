@@ -197,22 +197,27 @@ recipes:
   dragon/v2:
     score: 5
     winner: base
+  orc/v1:
+    score: 3
+    winner: base
   quadruped/v2:
     score: 7
     winner: llm_r2_nemotron-3.5-lightning-3_1
   quadruped/v3:
     score: 6
     winner: base
-run: 17
+run: 18
 skeleton_archetypes:
   biped:
     best_quality: 94.62
-    best_score: 7/7
+    best_score: 3/10
     clips_count: 8
     locked_parts: 0
     rig_mode: skinned
     skeleton_rules:
     - Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and
+      swap only modular outer parts for new characters.
+    - Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
     total_parts: 24
     verified_recipes:
@@ -220,6 +225,7 @@ skeleton_archetypes:
     - biped/v4
     - biped/v5
     - biped/v6
+    - orc/v1
   cat:
     best_quality: null
     best_score: null

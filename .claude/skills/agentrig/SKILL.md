@@ -157,7 +157,7 @@ Read `recipes/registry.yml` and [MESHKIT.md](MESHKIT.md) before writing geometry
 
 1. **Always sculpt curved/beveled/organic shapes with `mesh_script`:**
    - Declare `mesh_script: mesh.py` and `mesh_out: build/<name>_mesh.glb` in `manifest.yml`.
-   - Use [`verify/meshkit`](../../verify/meshkit/__init__.py) (zero-Blender pure Python +
+   - Use [`verify/meshkit`](../../../verify/meshkit/__init__.py) (zero-Blender pure Python +
      NumPy, works on every runner) OR set `mesh_runner: blender` to run a Blender `bpy`
      script cleanly on CI.
    - Never leave raw sharp 90° cubes: use `box_beveled`, `lathe`, `loft` (multi-station
@@ -281,7 +281,7 @@ Exit codes for `run_pipeline.py`: `0` pass, `1` fail, `2` judge inconclusive, `3
 
 ## NVIDIA NIM & Critical Engine Traps
 
-See [NIM_GUIDE.md](NIM_GUIDE.md) for provider configuration (`providers.yml`, canary selection,
+See [NIM_GUIDE.md](../../../docs/agentrig/NIM_GUIDE.md) for provider configuration (`providers.yml`, canary selection,
 vision fallback, capacity retries, and `which_models.py`). Critical traps from `recipes/registry.yml`:
 
 - `--strict --deny-warnings` is mandatory (`FLOOR_PENETRATION`, `FOOT_SLIDE`, `LDLJ_JERK_SPIKE`).
@@ -295,13 +295,13 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **17** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **18** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v2`, `biped/v4`, `biped/v5` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v2`, `biped/v4`, `biped/v5` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters.; Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
 | `prop_creature` | skinned | 1 | 92.6/100 | 0/24 | `dragon/v1`, `dragon/v2` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `quadruped` | skinned | 5 | 94.6/100 | 0/24 | `cat/v1`, `quadruped/v2`, `quadruped/v3` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters.; Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
