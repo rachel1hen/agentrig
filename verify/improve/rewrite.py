@@ -59,8 +59,13 @@ MICRO_CRAFT_CARD = """Compact craft & syntax card (1B-1T safe):
 
 
 def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None = None,
-                        extra_lessons: str = "", rig_family: str = "") -> str:
-    """Compact generic craft rules (SKILL.md) + evolved cross-asset archetypes/part rules (skills/state.yml)."""
+                        extra_lessons: str = "", rig_family: str = "",
+                        compact: bool = False) -> str:
+    """Compact generic craft rules (SKILL.md) + evolved cross-asset archetypes/part rules (skills/state.yml).
+
+    When ``compact=True`` (used for local CPU GGUF models), trims verbose prose so prompts stay
+    fast on CPU prefill while keeping MICRO_CRAFT_CARD, the Euler axis table, and recent lessons.
+    """
     import yaml
     import skill_state as sk
 
@@ -75,10 +80,12 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
                 if end_marker in section:
                     section = section.split(end_marker, 1)[0]
                     break
-            chunks.append("3D craft & modeling contract (from SKILL.md):\n" + section.strip()[:7500])
-        evolved = sk.extract_evolved_section(txt)
-        if evolved:
-            chunks.append("Evolved cross-asset field knowledge (from SKILL.md):\n" + evolved[:2000])
+            sec_limit = 2200 if compact else 7500
+            chunks.append("3D craft & modeling contract (from SKILL.md):\n" + section.strip()[:sec_limit])
+        if not compact:
+            evolved = sk.extract_evolved_section(txt)
+            if evolved:
+                chunks.append("Evolved cross-asset field knowledge (from SKILL.md):\n" + evolved[:2000])
 
     state_file = skill_state
     if state_file is None and os.environ.get("AGENTRIG_SKILL_STATE"):
@@ -96,7 +103,7 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
         except Exception:  # noqa: BLE001
             st = {}
             lessons = []
-    if st:
+    if st and not compact:
         structured = sk.format_prompt_knowledge(st, rig_family=rig_family)
         if structured:
             chunks.append(structured)
@@ -106,8 +113,9 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
             if s and s not in lessons:
                 lessons.append(s)
     if lessons:
+        max_l = 6 if compact else 12
         chunks.append("Proven craft lessons learned across prior assets:\n"
-                      + "\n".join(f"- {l}" for l in lessons[-12:]))
+                      + "\n".join(f"- {l}" for l in lessons[-max_l:]))
     return "\n\n".join(chunks)
 
 
@@ -507,16 +515,22 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
                            notes: list[str] | None = None,
                            repair_error: str | None = None,
                            skill_lessons: str = "",
-                           part_directive: str = "") -> str:
+                           part_directive: str = "",
+                           compact: bool = False) -> str:
     import json as _json
     bp_display = blueprint_text
     try:
         import yaml as _yaml
         _bp_obj = _yaml.safe_load(blueprint_text)
         if isinstance(_bp_obj, dict):
-            bp_display = _json.dumps(_bp_obj, indent=2)
+            bp_display = (
+                _json.dumps(_bp_obj, separators=(",", ":"))
+                if compact
+                else _json.dumps(_bp_obj, indent=2)
+            )
     except Exception:  # noqa: BLE001
         pass
+    pack_snippet = pack_text[:1800] if compact else pack_text
     parts = [
         f"Recipe: {manifest.get('id')} (`agentrig-kit` strict JSON blueprint).",
         "Compact blueprint schema reference:",
@@ -527,7 +541,7 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
         "",
         "Companion BoneDry .bd script (read-only context for bone & socket coordinates):",
         "```",
-        pack_text,
+        pack_snippet,
         "```",
         "",
         "Visual judge & geometric critic feedback:",
@@ -536,10 +550,14 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
     if part_directive:
         parts += ["", part_directive]
     if notes:
-        parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
+        parts += ["", "Decision model observations:"] + [f"- {n}" for n in (notes[:4] if compact else notes)]
     if repair_error:
-        parts += ["", "Previous blueprint failed with this error — fix it cleanly:", repair_error]
-    craft = skill_craft_context(extra_lessons=skill_lessons, rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]))
+        parts += ["", "Previous blueprint failed with this error — fix it cleanly:", repair_error[:1200] if compact else repair_error]
+    craft = skill_craft_context(
+        extra_lessons=skill_lessons,
+        rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]),
+        compact=compact,
+    )
     if craft:
         parts += ["", craft]
     return "\n".join(parts)
@@ -570,6 +588,7 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
         blueprint_text, pack_text, manifest, failures,
         defects=defects, notes=notes, repair_error=repair_error,
         skill_lessons=skill_lessons, part_directive=part_directive,
+        compact=is_local_cpu,
     )
     if is_local_cpu:
         user_prompt = user_prompt + "\n\n" + LOCAL_CPU_COMPACT_NOTE

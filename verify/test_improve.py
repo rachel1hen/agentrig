@@ -3446,6 +3446,100 @@ def test_skeleton_first_thinking_structural_audit_and_detailed_decider_guidance(
     print("OK  skeleton-first thinking, universal structural audit, and detailed decider guidance")
 
 
+
+
+def test_local_ctx_window_compact_prompt_and_exact_loft_reground(tmp: Path) -> None:
+    """Verify Run #121 fixes: enlarged llama-server context window (16K vision / 24K text-only),
+    compact local-CPU prompt budgeting, exact per-station loft bounds, and Stage-1 planner budget."""
+    import blueprint_scaffold as bs
+    import providers as prov
+    import rewrite
+
+    # 1. start_llamacpp.sh defaults to 24576 for AGENTRIG_TEXT_ONLY=1 and 16384 otherwise
+    sh_txt = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
+    assert "-c 8192" not in sh_txt, "hardcoded -c 8192 should be replaced with dynamic CTX_SIZE"
+    assert "DEFAULT_CTX=24576" in sh_txt and "DEFAULT_CTX=16384" in sh_txt, sh_txt
+    assert 'AGENTRIG_LLAMACPP_CTX' in sh_txt and '-c "$CTX_SIZE"' in sh_txt
+
+    # 2. Compact prompt mode keeps local CPU scaffold & blueprint prompts well under ~4K tokens
+    big_prev = "parts:\n" + ("  - name: plate_x\n    primitive: beveled_box\n    at: [0.0, 0.0, 0.5]\n" * 160)
+    big_lessons = "- lesson line\n" * 200
+    full_prompt = bs.build_scaffold_prompt(
+        "Orc", "biped",
+        brief="Armored warlord orc with axe",
+        skill_lessons=big_lessons,
+        previous_yaml=big_prev,
+        repair_error="err " * 400,
+        compact=False,
+    )
+    compact_prompt = bs.build_scaffold_prompt(
+        "Orc", "biped",
+        brief="Armored warlord orc with axe",
+        skill_lessons=big_lessons,
+        previous_yaml=big_prev,
+        repair_error="err " * 400,
+        compact=True,
+    )
+    assert len(compact_prompt) < len(full_prompt) * 0.65, (len(compact_prompt), len(full_prompt))
+    assert len(compact_prompt) < 12000, f"compact scaffold prompt still too large: {len(compact_prompt)} chars"
+    assert "Euler XYZ" in compact_prompt, "compact prompt must retain MICRO_CRAFT_CARD Euler table"
+
+    # 3. Tight per-station loft bounds: a rotated loft with large ox offset must NOT over-shift Z
+    bp_offset_loft = {
+        "asset": {"name": "orc_test", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"iron": {"preset": "steel"}},
+        "parts": [
+            {
+                "name": "boots",
+                "primitive": "beveled_box",
+                "size": [0.22, 0.14, 0.10],
+                "at": [0.0, 0.15, 0.05],
+                "mirror_y": True,
+                "material": "iron",
+            },
+            {
+                # Under rot=[0,90,0], local +X maps to world -Z; station ox=-0.8 should map to world +Z (+0.8),
+                # NOT create a phantom local +X=+0.8 corner at world -Z=-0.8!
+                "name": "curved_axe_handle",
+                "primitive": "loft",
+                "at": [0.2, 0.3, 1.2],
+                "rot": [0.0, 90.0, 0.0],
+                "stations": [
+                    {"z": 0.0, "rx": 0.03, "ry": 0.03, "ox": -0.8, "oy": 0.0},
+                    {"z": 0.5, "rx": 0.03, "ry": 0.03, "ox": -0.8, "oy": 0.0},
+                ],
+                "material": "iron",
+            },
+        ],
+    }
+    norm = bs.normalize_blueprint_dict(bp_offset_loft, name="Orc", archetype="biped")
+    lo, _hi = bs.estimate_blueprint_bounds(norm)
+    assert abs(lo[2] - 0.0) < 0.02, f"expected exact ground_z=0.0, got {lo[2]}"
+    boot = [p for p in norm["parts"] if p["name"] == "boots"][0]
+    assert abs(boot["at"][2] - 0.05) < 0.02, f"boots should NOT have been shifted upward: {boot['at']}"
+
+    # 4. Stage-1 planner gives remote cloud models >= 4096 max_tokens
+    seen_tokens: list[int] = []
+    class _FakeRemoteModel:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="nemotron")
+        model = "nvidia/nemotron-3-ultra-550b-a55b"
+        def complete(self, msgs, **kw):
+            seen_tokens.append(int(kw.get("max_tokens", 0)))
+            return json.dumps({
+                "skeleton_summary": "Hulking orc warrior standing on Z=0",
+                "bounds_m": {"length_x": 0.8, "width_y": 1.1, "height_z": 1.95, "torso_bottom_z": 0.9},
+                "structural_parts": [
+                    {"part": "torso", "role": "primary", "extends_along": "+Z", "primitive": "loft", "rot_deg": [0, 0, 0], "mirror_y": False, "world_span": "z=0.9..1.6"},
+                ],
+                "anti_patterns": ["Do not bury legs"],
+                "judge_questions": [{"id": "orc_sil", "view": "three_quarter", "q": "Does the silhouette read as a muscular orc warrior?", "want": "yes"}],
+            })
+
+    plan = bs.plan_asset_skeleton("Orc", "biped", _FakeRemoteModel())
+    assert plan is not None and len(plan["structural_parts"]) == 1
+    assert seen_tokens and seen_tokens[0] >= 4096, seen_tokens
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -3531,6 +3625,8 @@ def main() -> int:
              test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding, (tmp,)),
             ("Skeleton-first thinking, universal structural audit, and detailed decider guidance",
              test_skeleton_first_thinking_structural_audit_and_detailed_decider_guidance, (tmp,)),
+            ("Local 16K/24K ctx window, compact CPU prompts, exact loft grounding, and planner budget",
+             test_local_ctx_window_compact_prompt_and_exact_loft_reground, (tmp,)),
         ]:
             try:
                 fn(*args)

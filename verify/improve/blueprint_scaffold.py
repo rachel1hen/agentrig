@@ -621,30 +621,75 @@ def _part_local_extents(p: dict[str, Any]) -> tuple[float, float, float, float, 
     )
 
 
+def _part_local_sample_points(p: dict[str, Any]) -> list[tuple[float, float, float]]:
+    """Return tight local-space extremal sample points (scaled by part.scale) matching Rust `geom.rs`."""
+    sc = _as_vec3(p.get("scale"), (1.0, 1.0, 1.0))
+    prim = p.get("primitive")
+    pts: list[tuple[float, float, float]] = []
+    if prim == "loft":
+        sts = p.get("stations") or []
+        for s in sts:
+            if not isinstance(s, dict):
+                continue
+            z = _as_float(s.get("z"), 0.0)
+            rx = abs(_as_float(s.get("rx"), 0.05))
+            ry = abs(_as_float(s.get("ry"), 0.05))
+            ox = _as_float(s.get("ox"), 0.0)
+            oy = _as_float(s.get("oy"), 0.0)
+            for sx in (ox - rx, ox + rx):
+                for sy in (oy - ry, oy + ry):
+                    pts.append((sx * sc[0], sy * sc[1], z * sc[2]))
+    elif prim == "lathe":
+        prof = p.get("profile") or []
+        for pt in prof:
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                r = abs(_as_float(pt[0], 0.05))
+                z = _as_float(pt[1], 0.0)
+                for sx in (-r, r):
+                    for sy in (-r, r):
+                        pts.append((sx * sc[0], sy * sc[1], z * sc[2]))
+    elif prim == "extrude_poly":
+        poly = p.get("points") or []
+        hz = 0.5 * abs(_as_float(p.get("depth"), 0.04))
+        for pt in poly:
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                x = _as_float(pt[0], 0.0)
+                y = _as_float(pt[1], 0.0)
+                pts.append((x * sc[0], y * sc[1], -hz * sc[2]))
+                pts.append((x * sc[0], y * sc[1], hz * sc[2]))
+    if not pts:
+        x0, x1, y0, y1, z0, z1 = _part_local_extents(p)
+        for dx in (x0, x1):
+            for dy in (y0, y1):
+                for dz in (z0, z1):
+                    pts.append((dx, dy, dz))
+    return pts
+
+
 def part_world_boxes(p: dict[str, Any], scale_global: float = 1.0) -> list[tuple[list[float], list[float]]]:
     """Compute world-space AABB(s) for a blueprint part (1 box normally, 2 if `mirror_y: true`)."""
     at = _as_vec3(p.get("at"), (0.0, 0.0, 0.0))
     rot = _as_vec3(p.get("rot"), (0.0, 0.0, 0.0))
-    x0, x1, y0, y1, z0, z1 = _part_local_extents(p)
+    sample_pts = _part_local_sample_points(p)
 
     def _one(at_v: list[float], rot_v: list[float]) -> tuple[list[float], list[float]]:
         lo = [math.inf, math.inf, math.inf]
         hi = [-math.inf, -math.inf, -math.inf]
-        for dx in (x0, x1):
-            for dy in (y0, y1):
-                for dz in (z0, z1):
-                    wx, wy, wz = _rot_xyz(dx, dy, dz, rot_v[0], rot_v[1], rot_v[2])
-                    px = (at_v[0] + wx) * scale_global
-                    py = (at_v[1] + wy) * scale_global
-                    pz = (at_v[2] + wz) * scale_global
-                    lo[0], hi[0] = min(lo[0], px), max(hi[0], px)
-                    lo[1], hi[1] = min(lo[1], py), max(hi[1], py)
-                    lo[2], hi[2] = min(lo[2], pz), max(hi[2], pz)
+        for dx, dy, dz in sample_pts:
+            wx, wy, wz = _rot_xyz(dx, dy, dz, rot_v[0], rot_v[1], rot_v[2])
+            px = (at_v[0] + wx) * scale_global
+            py = (at_v[1] + wy) * scale_global
+            pz = (at_v[2] + wz) * scale_global
+            lo[0], hi[0] = min(lo[0], px), max(hi[0], px)
+            lo[1], hi[1] = min(lo[1], py), max(hi[1], py)
+            lo[2], hi[2] = min(lo[2], pz), max(hi[2], pz)
         return lo, hi
 
     boxes = [_one(at, rot)]
     if p.get("mirror_y"):
-        boxes.append(_one([at[0], -at[1], at[2]], [-rot[0], rot[1], -rot[2]]))
+        # Mirror world-space box across Y=0 to match Rust `RawMesh::mirror_y()`.
+        blo, bhi = boxes[0]
+        boxes.append([[blo[0], -bhi[1], blo[2]], [bhi[0], -blo[1], bhi[2]]])
     return boxes
 
 
@@ -1448,12 +1493,18 @@ def plan_asset_skeleton(
         {"role": "system", "content": PLANNER_SYSTEM},
         {"role": "user", "content": "\n".join(user_lines)},
     ]
+    is_local_cpu = bool(
+        getattr(model, "provider", None)
+        and not providers.judge_vision.is_remote_endpoint(model.provider.base_url)
+    )
+    plan_tokens = 2048 if is_local_cpu else 4096
     try:
         try:
-            reply = model.complete(msgs, max_tokens=2048, response_format={"type": "json_object"})
+            reply = model.complete(msgs, max_tokens=plan_tokens, response_format={"type": "json_object"})
         except TypeError:
-            reply = model.complete(msgs, max_tokens=2048)
-    except Exception:  # noqa: BLE001
+            reply = model.complete(msgs, max_tokens=plan_tokens)
+    except Exception as e:  # noqa: BLE001
+        print(f"[scaffold:{slugify_asset(name)}] stage-1 plan skipped ({type(e).__name__}: {str(e)[:160]})")
         return None
     raw = (reply or "").strip()
     raw = re.sub(r"<\|?thought\|?>.*?<\|?/?thought\|?>", " ", raw, flags=re.S | re.I)
@@ -1503,38 +1554,43 @@ def build_scaffold_prompt(
     previous_yaml: str = "",
     repair_error: str = "",
     skeleton_plan: dict[str, Any] | None = None,
+    compact: bool = False,
 ) -> str:
-    """Build the LLM prompt for initial Blueprint YAML authoring or targeted self-repair."""
+    """Build the LLM prompt for initial Blueprint YAML authoring or targeted self-repair.
+
+    When ``compact=True`` (used for local CPU GGUF models), trims secondary context so prompt
+    prefill stays fast and well inside local context budgets without dropping core geometry rules.
+    """
     parts = [
         f"Create a production-grade `agentrig-kit` YAML Blueprint for: **{name}**",
     ]
     if brief.strip():
-        parts.append(f"Design brief: {brief.strip()}")
+        parts.append(f"Design brief: {brief.strip()[:600] if compact else brief.strip()}")
     plan_txt = format_skeleton_plan(skeleton_plan)
     parts += [
         "",
         _archetype_guidance(name, archetype),
     ]
     if plan_txt:
-        parts += ["", plan_txt]
+        parts += ["", plan_txt[:1400] if compact else plan_txt]
     parts += [
         "",
         "Compact `agentrig-kit` Blueprint schema:",
         rewrite.kit_schema_context(),
     ]
-    craft = rewrite.skill_craft_context(rig_family=archetype)
+    craft = rewrite.skill_craft_context(rig_family=archetype, compact=compact)
     if craft:
         parts += ["", "Distilled AgentRig SKILL.md mastery rules:", craft]
     if skill_lessons.strip():
-        parts += ["", "Additional field lessons:", skill_lessons.strip()[:1200]]
+        parts += ["", "Additional field lessons:", skill_lessons.strip()[: (450 if compact else 1200)]]
     if previous_yaml.strip() and repair_error.strip():
         parts += [
             "",
             "Previous blueprint draft failed verification with this exact error — fix it cleanly while keeping all silhouette richness:",
-            repair_error.strip(),
+            repair_error.strip()[: (1000 if compact else 2400)],
             "",
             "Previous blueprint YAML:",
-            previous_yaml.strip()[:6000],
+            previous_yaml.strip()[: (2400 if compact else 6000)],
         ]
     parts += [
         "",
@@ -1609,25 +1665,64 @@ def verify_scaffold_dir(
         except Exception:  # noqa: BLE001
             details["sculpt_raw"] = sculpt.stdout.strip()[:300]
 
-        critic = subprocess.run(
-            [str(kit_bin), "critic", "--in", str(mesh_out), "--json"],
-            capture_output=True, text=True,
-        )
-        if critic.returncode == 0 and critic.stdout.strip():
-            try:
-                cdata = json.loads(critic.stdout)
-                details["critic"] = cdata
-                # Early attempts reject critical+major (for self-repair); final attempt accepts valid GLB with 0 critical errors for improve-loop refinement
-                sev_set = ("critical",) if allow_major_warnings else ("critical", "major")
-                blocking = [
-                    f for f in (cdata.get("findings") or [])
-                    if isinstance(f, dict) and str(f.get("severity") or "").lower() in sev_set
-                ]
-                if blocking:
-                    msg = "; ".join(str(f.get("issue") or f.get("code")) for f in blocking[:4])
-                    return False, f"agentrig-kit critic found geometry error(s): {msg}", details
-            except Exception:  # noqa: BLE001
-                pass
+        def _run_critic() -> dict[str, Any] | None:
+            cr = subprocess.run(
+                [str(kit_bin), "critic", "--in", str(mesh_out), "--json"],
+                capture_output=True, text=True,
+            )
+            if cr.returncode == 0 and cr.stdout.strip():
+                try:
+                    return json.loads(cr.stdout)
+                except Exception:  # noqa: BLE001
+                    return None
+            return None
+
+        cdata = _run_critic()
+        # If exact vertex-level GLB min_z differs from ground_z (e.g. due to subdiv/smooth shrinkage or
+        # complex loft rotations), deterministically re-snap `at[2]` in blueprint.yml and re-sculpt once.
+        if isinstance(cdata, dict) and bp_path.is_file():
+            bmin = cdata.get("bounds_zup_min")
+            target_gz = _as_float(cdata.get("ground_z"), 0.0)
+            if isinstance(bmin, list) and len(bmin) >= 3:
+                actual_min_z = _as_float(bmin[2], target_gz)
+                dz_err = target_gz - actual_min_z
+                if math.isfinite(dz_err) and abs(dz_err) > 0.015:
+                    try:
+                        bp_fix = yaml.safe_load(bp_path.read_text(encoding="utf-8")) or {}
+                        parts_fix = bp_fix.get("parts") if isinstance(bp_fix, dict) else None
+                        if isinstance(parts_fix, list) and parts_fix:
+                            sc_g = max(0.05, _as_float((bp_fix.get("asset") or {}).get("scale"), 1.0))
+                            shift_z = dz_err / sc_g
+                            for p_fix in parts_fix:
+                                if isinstance(p_fix, dict) and isinstance(p_fix.get("at"), list) and len(p_fix["at"]) >= 3:
+                                    p_fix["at"][2] = round(_as_float(p_fix["at"][2], 0.0) + shift_z, 5)
+                            bp_path.write_text(
+                                yaml.safe_dump(bp_fix, sort_keys=False, allow_unicode=True),
+                                encoding="utf-8",
+                            )
+                            resculpt = subprocess.run(
+                                [str(kit_bin), "sculpt", "--in", str(bp_path), "--out", str(mesh_out), "--json"],
+                                capture_output=True, text=True,
+                            )
+                            if resculpt.returncode == 0:
+                                details["auto_regrounded_dz"] = round(dz_err, 4)
+                                cdata2 = _run_critic()
+                                if isinstance(cdata2, dict):
+                                    cdata = cdata2
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        if isinstance(cdata, dict):
+            details["critic"] = cdata
+            # Early attempts reject critical+major (for self-repair); final attempt accepts valid GLB with 0 critical errors for improve-loop refinement
+            sev_set = ("critical",) if allow_major_warnings else ("critical", "major")
+            blocking = [
+                f for f in (cdata.get("findings") or [])
+                if isinstance(f, dict) and str(f.get("severity") or "").lower() in sev_set
+            ]
+            if blocking:
+                msg = "; ".join(str(f.get("issue") or f.get("code")) for f in blocking[:4])
+                return False, f"agentrig-kit critic found geometry error(s): {msg}", details
 
     if verify_gate and find_bonedry_binary(repo_root) is not None:
         with tempfile.TemporaryDirectory(prefix="agentrig_scaffold_gate_") as tmp:
@@ -1753,15 +1848,17 @@ def scaffold_new_recipe(
     skeleton_plan: dict[str, Any] | None = None
     do_plan = bool(remote_ms) if enable_planning is None else bool(enable_planning)
     if do_plan and ordered_attempts:
-        plan_model = remote_ms[0] if remote_ms else ordered_attempts[0]
-        print(f"[scaffold:{slug}] stage-1 skeleton planning via {(getattr(plan_model, 'model', None) or getattr(plan_model, 'id', 'model'))}...")
-        skeleton_plan = plan_asset_skeleton(name, archetype, plan_model, brief=brief)
-        if skeleton_plan:
-            print(
-                f"[scaffold:{slug}] stage-1 plan ready: "
-                f"{len(skeleton_plan.get('structural_parts') or [])} skeleton block(s), "
-                f"{len(skeleton_plan.get('judge_questions') or [])} tailored judge question(s)"
-            )
+        plan_candidates = (remote_ms[:2] if remote_ms else ordered_attempts[:1])
+        for plan_model in plan_candidates:
+            print(f"[scaffold:{slug}] stage-1 skeleton planning via {(getattr(plan_model, 'model', None) or getattr(plan_model, 'id', 'model'))}...")
+            skeleton_plan = plan_asset_skeleton(name, archetype, plan_model, brief=brief)
+            if skeleton_plan:
+                print(
+                    f"[scaffold:{slug}] stage-1 plan ready: "
+                    f"{len(skeleton_plan.get('structural_parts') or [])} skeleton block(s), "
+                    f"{len(skeleton_plan.get('judge_questions') or [])} tailored judge question(s)"
+                )
+                break
     custom_qs = list((skeleton_plan or {}).get("judge_questions") or [])
 
     for attempt in range(total_tries):
@@ -1778,6 +1875,7 @@ def scaffold_new_recipe(
             previous_yaml=last_yaml,
             repair_error=last_error,
             skeleton_plan=skeleton_plan,
+            compact=is_local_cpu,
         )
         if is_local_cpu:
             prompt = prompt + "\n\n" + rewrite.LOCAL_CPU_COMPACT_NOTE
@@ -1836,6 +1934,8 @@ def scaffold_new_recipe(
                 "details": details,
             }
 
+        if written["blueprint"].is_file():
+            last_yaml = written["blueprint"].read_text(encoding="utf-8")
         last_error = vmsg
         attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
         print(f"[scaffold:{slug}] verify failed: {last_error}")
