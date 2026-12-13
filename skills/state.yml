@@ -4,7 +4,7 @@ axes_proven:
 - cape_width=0.9
 - mesh rewrite by nvidia/nemotron-3-ultra-550b-a55b
 castle:
-  attempts: 11
+  attempts: 12
   best_score: 0
   history:
   - lessons: []
@@ -71,6 +71,13 @@ castle:
   - lessons: []
     parts: []
     run: 15
+    score: 0
+    target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: part_cyl() requires r'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 16
     score: 0
     target: castle
 lessons:
@@ -143,6 +150,7 @@ lessons:
   by [+0.050, +0.000,'
 - '[dragon/v1] promoted llm_r1_nemotron-3-ultra-550b-a5_0 (quality 92.58): mesh rewrite
   by nvidia/nemotron-3-ultra-550b-a55b'
+- 'engine rejected the script: eval failed rc=1: error: part_cyl() requires r'
 part_craft_rules:
   general_geometry:
   - Floating/disconnected part 'back_leg_lower_L' is 0.071m away from nearest body
@@ -314,5 +322,5 @@ skeleton_archetypes:
     - cat/v1
     - quadruped/v2
     - quadruped/v3
-stage: packs
+stage: castle
 version: 2
