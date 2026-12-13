@@ -618,7 +618,7 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
     rig_hint = str(manifest.get("rig") or "").strip()
     ctx = f" ({desc})" if desc else (f" (rig={rig_hint})" if rig_hint else "")
     q = (
-        f"Act as a brutally honest Lead 3D Art Director critiquing this `{rid}`{ctx} asset across all visible views "
+        f"Critique the 3D quality and visual fidelity of this `{rid}`{ctx} asset across all visible views as a brutally honest Lead 3D Art Director "
         "so a decision model can guide exact geometric fixes.\n"
         "Answer these detailed diagnostic questions in your JSON:\n"
         "1. BLIND SILHOUETTE CHECK (`perceived_subject` & `silhouette_match` 0-100): Looking ONLY at the render without assuming the label, "

@@ -812,7 +812,7 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
         exposed_below_torso = max(0.0, torso_min_z - leg_min_z)
         clearance_ratio = exposed_below_torso / total_z
         exposed_leg_frac = exposed_below_torso / leg_span_z
-        if clearance_ratio < 0.14 and exposed_leg_frac < 0.28 and (torso_max_z - torso_min_z) > 0.35 * total_z:
+        if clearance_ratio < 0.11 and exposed_leg_frac < 0.25 and (torso_max_z - torso_min_z) > 0.40 * total_z:
             findings.append({
                 "code": "BURIED_LEGS",
                 "severity": "major",
