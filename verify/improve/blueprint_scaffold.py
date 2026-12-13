@@ -729,7 +729,7 @@ _PLANAR_NAME_RE = re.compile(
 _TAIL_NAME_RE = re.compile(r"(?:^|_)tail(?:_|$|\d)", re.I)
 _WING_NAME_RE = re.compile(r"(?:^|_)wing(?:_|$|\d)", re.I)
 _TORSO_NAME_RE = re.compile(r"(?:^|_)(?:torso|body|chest|ribcage|spine_guard|belly|abdomen|chassis|hull|fuselage)(?:_|$|\d)", re.I)
-_LEG_NAME_RE = re.compile(r"(?:^|_)(?:leg|thigh|shin|calf|femur|tibia|foreleg|hindleg|hind_leg|front_leg|back_leg)(?:_|$|\d)", re.I)
+_LEG_NAME_RE = re.compile(r"(?:^|_)(?:leg|thigh|shin|shank|calf|femur|tibia|foreleg|hindleg|hind_leg|front_leg|back_leg|paw|hoof|foot|hock|ankle)(?:_|$|\d)", re.I)
 _HEAD_NECK_RE = re.compile(r"(?:^|_)(?:head|neck|skull|snout|jaw|muzzle|cranium)(?:_|$|\d)", re.I)
 
 
@@ -776,6 +776,9 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
     torso_max_y = max((max(abs(b[0][1]), abs(b[1][1])) for b in torso_boxes), default=total_y * 0.3)
     torso_min_z = min((b[0][2] for b in torso_boxes), default=all_lo[2])
     torso_max_z = max((b[1][2] for b in torso_boxes), default=all_hi[2])
+
+    asset_cat_top = str((bp.get("asset") or {}).get("category") or "").strip().lower()
+    is_upright_biped = (asset_cat_top == "biped") or (not has_tail and total_z > 1.15 * total_x)
 
     findings: list[dict[str, str]] = []
 
@@ -971,6 +974,178 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                     ),
                 })
 
+    # Cross-asset loft double-offset, inverted vertical limb loft, midline symmetry,
+    # standing quadruped belly clearance / paw grounding / leg stacking, and protruding secondary props.
+    asset_name_str = str((bp.get("asset") or {}).get("name") or "")
+    is_low_slung = bool(re.search(
+        r"(?:mouse|mice|rat|hamster|dachshund|corgi|turtle|tortoise|crocodile|alligator|lizard|gecko|frog|toad|"
+        r"crab|spider|insect|bug|caterpillar|snake|worm|seal|walrus|otter|ferret|badger|hedgehog|beaver|platypus|slug|snail)",
+        asset_name_str, re.I,
+    ))
+    is_quadruped_body = (not is_upright_biped) and (not is_low_slung) and bool(leg_boxes) and bool(torso_boxes)
+
+    # 1) Loft local-zero double-offset & inverted vertical limb loft checks
+    for p, pboxes in boxes_by_part:
+        nm = str(p.get("name") or "")
+        prim = str(p.get("primitive") or "").lower()
+        at = p.get("at") or [0.0, 0.0, 0.0]
+        rot = p.get("rot") or [0.0, 0.0, 0.0]
+        try:
+            ax0, ay0, az0 = float(at[0]), float(at[1]), float(at[2])
+            rx, ry, rz = float(rot[0]), float(rot[1]), float(rot[2])
+        except (TypeError, ValueError, IndexError):
+            ax0 = ay0 = az0 = rx = ry = rz = 0.0
+        if prim == "loft" and isinstance(p.get("stations"), list) and len(p["stations"]) >= 2:
+            zs = [float(st.get("z", 0.0)) for st in p["stations"] if isinstance(st, dict)]
+            if zs:
+                z_lo, z_hi = min(zs), max(zs)
+                ux, uy, uz = _rot_xyz(0.0, 0.0, 1.0, rx, ry, rz)
+                at_along_z = ax0 * ux + ay0 * uy + az0 * uz
+                if (z_lo > 0.15 or z_hi < -0.15) and abs(at_along_z) > 0.12:
+                    findings.append({
+                        "code": "LOFT_STATION_DOUBLE_OFFSET",
+                        "severity": "major",
+                        "part": nm,
+                        "issue": (
+                            f"Loft part '{nm}' double-offsets its position: stations.z spans [{z_lo:.2f}, {z_hi:.2f}]m "
+                            f"while `at=[{ax0:.2f}, {ay0:.2f}, {az0:.2f}]` also shifts {at_along_z:+.2f}m along its local Z axis, "
+                            "launching the mesh far away from its intended anchor."
+                        ),
+                        "fix_hint": (
+                            f"Re-zero `{nm}` stations.z to LOCAL coordinates starting at 0.0 (subtract {z_lo:.2f} from every station z) "
+                            "and place `at` at the exact world start anchor of the part."
+                        ),
+                    })
+                if re.search(r"(?:thigh|shank|shin|forearm|upper_?arm|scapula|humerus|femur|calf|leg)", nm, re.I):
+                    if uz < -0.75 and z_hi > 0.05:
+                        findings.append({
+                            "code": "INVERTED_VERTICAL_LIMB_LOFT",
+                            "severity": "major",
+                            "part": nm,
+                            "issue": (
+                                f"Vertical limb loft '{nm}' uses inverted rotation rot=[{rx:.0f}, {ry:.0f}, {rz:.0f}] "
+                                f"with positive stations.z ([{z_lo:.2f}..{z_hi:.2f}]), flipping it upside-down and crushing leg segments onto the floor."
+                            ),
+                            "fix_hint": (
+                                f"Set `{nm}` rot to upright `[0, 0, 0]` (or slight pitch +/-15 deg), start stations.z locally at 0.0 (bottom) "
+                                "up to segment length (top), and set `at[2]` to the bottom joint Z."
+                            ),
+                        })
+
+        # 2) Midline bilateral symmetry check for unpaired central parts
+        if not p.get("mirror_y") and re.search(
+            r"(?:nose|muzzle|snout|head|skull|neck|torso|ribcage|chest|pelvis|spine|tail|jaw|mouth|tongue|chest_fluff)",
+            nm, re.I,
+        ):
+            lo, hi = pboxes[0]
+            cy = 0.5 * (lo[1] + hi[1])
+            if abs(cy) > 0.025:
+                findings.append({
+                    "code": "MIDLINE_PART_OFF_CENTER",
+                    "severity": "major",
+                    "part": nm,
+                    "issue": (
+                        f"Unpaired midline part '{nm}' is shifted off-center laterally (center Y={cy:+.3f}m instead of 0.0)."
+                    ),
+                    "fix_hint": f"Set `{nm}` `at[1] = 0.0` so it aligns cleanly on the central sagittal plane.",
+                })
+
+    # 3) Standing quadruped leg proportions, paw grounding, and non-telescoped upper/lower legs
+    if is_quadruped_body and total_z >= 0.25:
+        q_leg_boxes = list(leg_boxes)
+        for p, pboxes in boxes_by_part:
+            nm = str(p.get("name") or "")
+            if re.search(r"(?:forearm|upper_?arm|humerus|scapula)", nm, re.I):
+                q_leg_boxes.extend(pboxes)
+        q_leg_min_z = min(b[0][2] for b in q_leg_boxes)
+        q_torso_min_z = min(b[0][2] for b in torso_boxes)
+        q_torso_max_z = max(b[1][2] for b in torso_boxes)
+        clearance = max(0.0, q_torso_min_z - q_leg_min_z)
+        torso_top = max(0.20, q_torso_max_z - q_leg_min_z)
+        if clearance < 0.24 * torso_top:
+            target_belly = round(max(0.22, 0.36 * torso_top), 2)
+            findings.append({
+                "code": "STUBBY_QUADRUPED_LEGS",
+                "severity": "major",
+                "part": "legs",
+                "issue": (
+                    f"Quadruped legs are too short/stubby like a mouse or wheel (belly bottom Z={q_torso_min_z:.2f}m vs "
+                    f"torso top Z={q_torso_max_z:.2f}m -> only {clearance:.2f}m clearance below belly)."
+                ),
+                "fix_hint": (
+                    f"Raise torso/neck/head so belly bottom Z >= {target_belly:.2f}m (35-45% of shoulder height) and build "
+                    "distinct stacked upper legs + lower shins + compact grounded paws at Z=0.0."
+                ),
+            })
+
+        upper_leg_cz: list[tuple[str, float]] = []
+        lower_leg_cz: list[tuple[str, float]] = []
+        for p, pboxes in boxes_by_part:
+            nm = str(p.get("name") or "")
+            lo, hi = pboxes[0]
+            cz = 0.5 * (lo[2] + hi[2])
+            if re.search(r"(?:paw|hoof|foot)", nm, re.I):
+                if lo[2] > 0.055:
+                    findings.append({
+                        "code": "MISPLACED_PAW",
+                        "severity": "major",
+                        "part": nm,
+                        "issue": (
+                            f"Paw/foot '{nm}' sits floating at mid-leg (bottom Z={lo[2]:.3f}m, top Z={hi[2]:.3f}m) instead of resting on the ground Z=0.0."
+                        ),
+                        "fix_hint": (
+                            f"Seat `{nm}` cleanly on the ground at Z=0.0 (`at[2] = height/2`, compact size ~0.09x0.07x0.04m) below the ankle."
+                        ),
+                    })
+            elif re.search(r"(?:upper_?arm|thigh|humerus|femur)", nm, re.I):
+                upper_leg_cz.append((nm, cz))
+            elif re.search(r"(?:forearm|shank|shin|calf|lower_?leg)", nm, re.I):
+                lower_leg_cz.append((nm, cz))
+        if upper_leg_cz and lower_leg_cz:
+            avg_up = sum(c for _, c in upper_leg_cz) / len(upper_leg_cz)
+            avg_lo = sum(c for _, c in lower_leg_cz) / len(lower_leg_cz)
+            if avg_up <= avg_lo + 0.04:
+                findings.append({
+                    "code": "TELESCOPED_LEG_SEGMENTS",
+                    "severity": "major",
+                    "part": upper_leg_cz[0][0],
+                    "issue": (
+                        f"Upper leg segments (avg Z={avg_up:.2f}m) are telescoped/crushed into lower leg segments "
+                        f"(avg Z={avg_lo:.2f}m) instead of stacking vertically."
+                    ),
+                    "fix_hint": (
+                        "Stack legs cleanly from floor up using upright `rot: [0,0,0]` (NEVER `[0,180,0]`): "
+                        "paw at Z=0.00..0.05m -> lower shin/forearm at Z=0.04..0.24m -> upper thigh/arm at Z=0.22..0.44m -> shoulder/hip."
+                    ),
+                })
+
+    # 4) Protruding secondary/fluff parts floating forward past the head/muzzle
+    head_front_x = None
+    for p, pboxes in boxes_by_part:
+        nm = str(p.get("name") or "")
+        if re.search(r"(?:head|skull|muzzle|snout|nose|beak)", nm, re.I):
+            mx = max(b[1][0] for b in pboxes)
+            head_front_x = mx if head_front_x is None else max(head_front_x, mx)
+    if head_front_x is not None:
+        for p, pboxes in boxes_by_part:
+            nm = str(p.get("name") or "")
+            if re.search(r"(?:fluff|chest|collar|mane|fur|bib|scarf|neck_?fur|armor|plate)", nm, re.I):
+                pmx = max(b[1][0] for b in pboxes)
+                if pmx > head_front_x + 0.04:
+                    findings.append({
+                        "code": "PROTRUDING_SECONDARY_BEFORE_FACE",
+                        "severity": "major",
+                        "part": nm,
+                        "issue": (
+                            f"Secondary part '{nm}' protrudes forward past the face/muzzle (max X={pmx:.2f}m vs face front X={head_front_x:.2f}m), "
+                            "creating floating debris in front of the head."
+                        ),
+                        "fix_hint": (
+                            f"Reposition `{nm}` onto the front chest/neck behind the head (X <= {head_front_x - 0.15:.2f}m) "
+                            "with local `stations.z` starting at 0.0."
+                        ),
+                    })
+
     return findings
 
 
@@ -999,21 +1174,26 @@ def snap_slightly_floating_parts(
     if len(boxes_by_part) < 3:
         return []
 
-    all_boxes: list[tuple[int, str, list[float], list[float]]] = []
+    all_boxes: list[tuple[int, str, str, list[float], list[float]]] = []
     for idx, (p, pboxes) in enumerate(boxes_by_part):
         nm = str(p.get("name") or f"part_{idx}")
+        tier = str(p.get("tier") or "primary").lower()
         for blo, bhi in pboxes:
-            all_boxes.append((idx, nm, blo, bhi))
+            all_boxes.append((idx, nm, tier, blo, bhi))
 
     snapped: list[str] = []
     for idx, (p, pboxes) in enumerate(boxes_by_part):
         nm = str(p.get("name") or f"part_{idx}")
+        ptier = str(p.get("tier") or "primary").lower()
+        is_midline = (not p.get("mirror_y")) and isinstance(p.get("at"), list) and len(p["at"]) >= 2 and abs(_as_float(p["at"][1], 0.0)) < 0.015
         blo, bhi = pboxes[0]
         best_d = math.inf
         best_vec = [0.0, 0.0, 0.0]
         best_other = ""
-        for oidx, onm, olo, ohi in all_boxes:
+        for oidx, onm, otier, olo, ohi in all_boxes:
             if oidx == idx:
+                continue
+            if ptier in ("primary", "secondary") and otier == "tertiary":
                 continue
             vec = [0.0, 0.0, 0.0]
             for ax in range(3):
@@ -1021,6 +1201,8 @@ def snap_slightly_floating_parts(
                     vec[ax] = olo[ax] - bhi[ax]
                 elif blo[ax] > ohi[ax]:
                     vec[ax] = ohi[ax] - blo[ax]
+            if is_midline:
+                vec[1] = 0.0
             d = math.sqrt(vec[0] ** 2 + vec[1] ** 2 + vec[2] ** 2)
             if d < best_d:
                 best_d = d
@@ -1028,11 +1210,11 @@ def snap_slightly_floating_parts(
                 best_other = onm
         if 0.004 < best_d <= max_gap_m and best_other:
             scale = (best_d + overlap_m) / max(best_d, 1e-6)
-            dx, dy, dz = best_vec[0] * scale, best_vec[1] * scale, best_vec[2] * scale
+            dx, dy, dz = best_vec[0] * scale, (0.0 if is_midline else best_vec[1] * scale), best_vec[2] * scale
             at = p.get("at")
             if isinstance(at, list) and len(at) == 3:
                 try:
-                    p["at"] = [round(float(at[0]) + dx, 4), round(float(at[1]) + dy, 4), round(float(at[2]) + dz, 4)]
+                    p["at"] = [round(float(at[0]) + dx, 4), round(0.0 if is_midline else float(at[1]) + dy, 4), round(float(at[2]) + dz, 4)]
                     snapped.append(f"{nm}->{best_other} ({best_d:.3f}m)")
                 except (TypeError, ValueError):
                     pass
@@ -1540,8 +1722,10 @@ def _archetype_guidance(name: str, archetype: str) -> str:
         return (
             f"Archetype: QUADRUPED ({name}).\n"
             "- Face +X (head at +X, tail at -X), body centered at Y=0, all 4 paws/hooves resting cleanly on Z=0.0.\n"
-            "- Include: HORIZONTAL tapered multi-station `loft` torso/ribcage (`rot: [0.0, 90.0, 0.0]` so local Z runs along +X, with full rounded `rx` AND `ry` >= 0.06m!), overlapping haunches, arched neck (`rot: [0.0, 35.0, 0.0]`), sculpted head (`sphere`/`loft` cranium + distinct horizontal muzzle + nose tip + mirrored glossy eyes + mirrored pointed ears with inner-ear cones), 4 articulated legs anchored cleanly INTO the torso/haunches (upper thigh + lower shin + paws resting at `Z = 0.0` via `mirror_y: true` on front & back pairs), and a curved multi-segment tail overlapping the rear pelvis, plus secondary details (collar/bell or mane/whisker pads/claws).\n"
-            "- Typical scale: cat ~0.35-0.45m tall & ~0.55m long; dog/wolf ~0.65m tall; horse ~1.5m tall. Keep all parts seamlessly overlapped/joined with zero gaps."
+            "- LOFT LOCAL-ZERO RULE (CRITICAL): For EVERY `loft` part, `stations[].z` MUST be LOCAL coordinates starting at `0.0` up to segment length `L` (NEVER put world X/Z values in `stations[].z` when `at` is already non-zero — world_pos = at + rot * [0,0,z]!).\n"
+            "- QUADRUPED LEG PROPORTIONS & UPRIGHT STACKING (CRITICAL): Lift the torso/belly cleanly off the ground (belly bottom Z = 35-45% of shoulder height, e.g. for a ~0.65m dog: belly bottom Z ~ 0.28-0.34m, torso top Z ~ 0.56-0.62m — clear open daylight under the belly, NEVER mouse-like stubby wheel legs!). Build ALL vertical leg segments with UPRIGHT `rot: [0, 0, 0]` (or slight anatomical pitch +/-15 deg — NEVER `rot: [0, 180, 0]`!), stacked cleanly bottom-to-top: compact grounded paw at Z=0.00..0.045m (`at[2] = 0.022`, size ~0.09x0.07x0.045m) -> lower shin/forearm at Z=0.04..0.26m -> upper thigh/arm at Z=0.23..0.46m -> shoulder/hip.\n"
+            "- HEAD, MUZZLE & SYMMETRY: Keep all unpaired midline parts (`torso`, `chest_fluff`, `neck`, `head`, `muzzle`, `nose`, `tail`) strictly at `at[1] = 0.0`. Anchor `muzzle` directly onto the front of `head`, `nose` on the front tip of `muzzle`, upright or drooping `ear_L` (`mirror_y: true`) rooted into the skull sides (not floating handlebars), and NEVER place `chest_fluff` or any accessory forward of the head/muzzle (and omit stick-like forward whiskers on dogs).\n"
+            "- Typical scale: cat ~0.38-0.45m tall & ~0.55m long; dog/wolf ~0.60-0.70m shoulder height & ~0.95m long; horse ~1.5m tall. Keep all parts seamlessly overlapped/joined with zero gaps."
         )
     if archetype == "biped":
         return (
@@ -1568,7 +1752,7 @@ def _archetype_guidance(name: str, archetype: str) -> str:
 
 _DIR_TO_ROT: dict[str, list[float]] = {
     "+z": [0.0, 0.0, 0.0],
-    "-z": [0.0, 180.0, 0.0],
+    "-z": [0.0, 0.0, 0.0],  # Vertical limbs stay upright [0,0,0] so Stage-3 lofts never invert onto the floor
     "+x": [0.0, 90.0, 0.0],
     "-x": [0.0, -90.0, 0.0],
     "+y": [-90.0, 0.0, 0.0],
@@ -2150,18 +2334,19 @@ def write_scaffold_files(
 SKELETON_SYSTEM = """You are a Senior 3D Rigging & Structural Blocking Artist executing Stage 2 (Bare Skeleton Structure) for AgentRig.
 Build ONLY a clean, lightweight bare structural skeleton in strict raw JSON (`agentrig-kit` Blueprint schema, no markdown fences, no prose).
 Hard rules:
-1. Build 10-16 core primary structural blocks (pelvis, spine/ribcage frame, neck/skull block, articulated thighs/shins/feet, shoulders/upper arms/forearms/hands, tail/wing spars as applicable) matching EVERY Stage-1 landmark and exact Euler `rot_deg`.
-2. Use simple neutral bone/joint materials (`bone_frame` preset `bone_horn`, `joint_marker` preset `carved_stone`) — DO NOT include tiny decorative props (flowers, collars, jewelry, armor plates, trims) or skin textures in Stage 2; save props for Stage 3.
-3. Ground feet/base cleanly at Z=0.0, keep legged torsos lifted cleanly above ground clearance, overlap every connected segment by >=0.02m (zero floating parts!), and set `mirror_y: true` ONLY on left (`+Y`) paired parts.
-4. BILATERAL SYMMETRY & LIMB SEPARATION (CRITICAL FOR BIPEDS): Midline parts (`pelvis`, `spine`, `ribcage`, `neck`, `skull`) MUST have `rot[0] = 0` and `rot[2] = 0` (lean forward using Y pitch `[0, 10..20, 0]` ONLY — NEVER tilt sideways!). Place left arms (`humerus_L`, `forearm_L`, `hand_L` with `mirror_y: true`) OUTSIDE shoulder/ribcage width (`y >= torso_half_y + 0.08m`), NEVER inside the thigh/leg space, and NEVER place floating flat bars/plates at the pelvis."""
+1. Build 10-16 core primary structural blocks (pelvis, spine/ribcage frame, neck/skull/muzzle block, articulated thighs/shins/paws or feet, shoulders/upper arms/forearms/hands, tail/wing spars as applicable) matching EVERY Stage-1 landmark.
+2. Use simple neutral bone/joint materials (`bone_frame` preset `bone_horn`, `joint_marker` preset `carved_stone`) — DO NOT include tiny decorative props (flowers, collars, whiskers, fluff, jewelry, armor plates, trims) or skin textures in Stage 2; save props for Stage 3.
+3. GROUNDING, LEG STACKING & LOFT LOCAL-ZERO: Ground paws/feet cleanly at Z=0.0 (`at[2] = paw_height / 2`), stack lower legs strictly below upper legs using UPRIGHT `rot: [0, 0, 0]` (or slight pitch +/-15 deg — NEVER `rot: [0, 180, 0]`!), lift legged torsos cleanly off the ground (quadruped belly clearance >= 35% of shoulder height — NEVER stubby mouse/wheel legs!), keep `loft` `stations[].z` LOCAL starting at `0.0` (NEVER world coords + non-zero `at`!), overlap every connected segment by >=0.02m, and set `mirror_y: true` ONLY on left (`+Y`) paired parts.
+4. BILATERAL SYMMETRY & LIMB SEPARATION: Unpaired midline parts (`pelvis`, `spine`, `ribcage`, `torso`, `neck`, `skull`, `muzzle`, `nose`, `tail`) MUST have `at[1] = 0.0`, `rot[0] = 0`, and `rot[2] = 0` (use Y pitch only — NEVER tilt sideways!). For bipeds, place left arms (`humerus_L`, `forearm_L`, `hand_L`, `mirror_y: true`) OUTSIDE shoulder/ribcage width (`y >= torso_half_y + 0.08m`), NEVER inside the thigh/leg space."""
 
 MESH_COVER_SYSTEM = """You are a Lead 3D Character & Prop Sculptor executing Stage 3 (Mesh Covering Pass) for AgentRig.
 You are given the APPROVED Stage-2 skeleton blueprint and its exact world anchors. Wrap rich, cohesive sculpted anatomical/armored mesh volumes directly around that approved skeleton.
 Output ONLY a complete valid raw JSON blueprint object (no markdown fences, no prose).
 Hard rules:
-1. LOCK TO THE APPROVED SKELETON: Keep the exact stance height, ground contact at Z=0.0, torso clearance, limb placement, and directional Euler axes (`rot_deg`) proven in Stage 2.
-2. Cover every skeleton segment with contoured multi-station `loft` muscles/torso/limbs, sculpted head/jaw/helmet/ears, thin `extrude_poly` membranes/fins/blades/cloaks (NEVER `lathe` for flat parts), and secondary armor/gear/props (14-24 distinct named parts).
-3. Keep every part overlapped >=0.02m into its parent so zero floating parts exist, and set `mirror_y: true` ONLY on left (`+Y`) paired parts."""
+1. LOCK TO THE APPROVED SKELETON: Keep the exact stance height, grounded paws/feet at Z=0.0, clear underbelly height, upright stacked limbs (`rot: [0,0,0]` or +/-15 deg — NEVER `rot: [0, 180, 0]` on vertical legs!), and directional Euler axes proven in Stage 2.
+2. LOFT LOCAL-ZERO LAW (CRITICAL): Every `loft` part's `stations[].z` MUST be LOCAL coordinates starting at `z = 0.0` up to segment length `L`! Remember `world = at + rot * [ox, oy, z]`. NEVER put world X/Z offsets in BOTH `at` AND `stations[].z` (double-offsetting launches `chest_fluff`, `muzzle`, or limbs into mid-air!).
+3. Cover every skeleton segment with contoured multi-station `loft` muscles/torso/limbs, sculpted head/muzzle/ears, thin `extrude_poly` membranes/fins/blades/cloaks (NEVER `lathe` for flat parts), and secondary armor/gear/props (14-24 distinct named parts). Keep all midline parts strictly at `at[1] = 0.0`, keep paws compact and resting on Z=0.0 (never mid-shin bricks!), NEVER place `chest_fluff`/accessories forward of the face, and NEVER add forward `axis: x` stick whiskers.
+4. Keep every part overlapped >=0.02m into its parent so zero floating parts exist, and set `mirror_y: true` ONLY on left (`+Y`) paired parts."""
 
 SKIN_TONE_SYSTEM = """You are a Lead 3D Look-Dev & Surface Artist executing Stage 4 (Skin, Tone & PBR Material Polish) for AgentRig.
 You are given the verified Stage-3 sculpted mesh blueprint and the Stage-1 Skin & Tone palette plan.
@@ -2179,6 +2364,8 @@ Hard rules:
    - For floating/disconnected parts: translate `at` along the given delta vector so the part solidly overlaps its parent body part by >= 0.02m (or remove tiny non-essential floating accessories in Stage 2).
    - For backwards tails/limbs: flip `rot` to the exact requested Euler angle (e.g. `[0, -90, 0]` for backward `-X` tail) and anchor at the rear pelvis/socket.
    - For zero-area triangles on `extrude_poly`/`loft`: ensure polygon vertices are non-collinear and `loft` stations have strictly distinct positive `r` and strictly increasing `z`.
+   - For `LOFT_STATION_DOUBLE_OFFSET` / `INVERTED_VERTICAL_LIMB_LOFT`: keep `loft` `stations[].z` LOCAL starting at `0.0` (never world coords when `at` is non-zero), and keep vertical legs upright `rot: [0, 0, 0]` (never `[0, 180, 0]`).
+   - NEVER duplicate `_L`/`_R` suffixes on mirrored parts (`mirror_y: true` automatically mirrors `<name>` into `<name>_L` and `<name>_R` in critic output — always edit the original blueprint part `<name>` directly!).
 3. Output ONLY one complete, valid raw JSON blueprint object (no markdown fences, no prose)."""
 
 
@@ -2196,7 +2383,7 @@ def _format_critic_floating_hints(critic_rep: dict[str, Any] | None) -> str:
     for f in findings:
         if not isinstance(f, dict):
             continue
-        msg = str(f.get("message") or "")
+        msg = str(f.get("issue") or f.get("message") or "")
         m = re.search(r"Floating/disconnected part '([^']+)' is ([0-9.]+)m away from nearest body part '([^']+)'", msg)
         if not m:
             continue
@@ -2220,8 +2407,10 @@ def _format_critic_floating_hints(critic_rep: dict[str, Any] | None) -> str:
             scale = (d + 0.025) / d
             dx, dy, dz = vec[0] * scale, vec[1] * scale, vec[2] * scale
             base_nm = re.sub(r"_(?:L|R)$", "", pname)
+            if pname.endswith("_R") and any(f"'{base_nm}'" in h for h in hints):
+                continue
             hints.append(
-                f"Move part '{pname}' (blueprint part '{base_nm}') by delta [{dx:+.3f}, {dy:+.3f}, {dz:+.3f}]m "
+                f"Edit blueprint part '{base_nm}' (do NOT rename it): translate `at` by delta [{dx:+.3f}, {dy:+.3f}, {dz:+.3f}]m "
                 f"so it connects solidly into '{oname}' with 0.025m overlap."
             )
     return " | ".join(hints[:5])
@@ -2353,6 +2542,14 @@ def render_glb_turnaround(
     render_js = repo_root / "verify" / "web" / "render_shots.mjs"
     if not node or not render_js.is_file() or not glb_path.is_file():
         return []
+    web_nm = repo_root / "verify" / "web" / "node_modules"
+    if not web_nm.exists():
+        cand_nm = Path(os.environ.get("AGENTRIG_WEB_MODULES") or "/opt/verify-web/node_modules")
+        if cand_nm.is_dir():
+            try:
+                web_nm.symlink_to(cand_nm)
+            except OSError:
+                pass
     render_dir.mkdir(parents=True, exist_ok=True)
     mode = "castle" if archetype == "architecture" else "character"
     idx_json = render_dir / "index.json"
@@ -2690,7 +2887,8 @@ def review_skeleton_end_to_end(
     skel_glb.parent.mkdir(parents=True, exist_ok=True)
     details: dict[str, Any] = {}
 
-    snap_slightly_floating_parts(skel_bp, max_gap_m=0.09)
+    if snap_slightly_floating_parts(skel_bp, max_gap_m=0.09):
+        skel_bp_path.write_text(yaml.safe_dump(skel_bp, sort_keys=False, allow_unicode=True), encoding="utf-8")
     audit_findings = audit_blueprint_structure(skel_bp)
     if audit_findings:
         details["skeleton_audit"] = audit_findings
@@ -3223,7 +3421,7 @@ def _run_five_stage_once(
                 is_local_cpu=is_local,
             )
             if cand_bp is not None:
-                stage4_bp, stage4_note = apply_skin_tone_with_geometry_guard(stage3_bp, cand_bp, name=name, archetype=archetype)
+                stage4_bp, _s4_ok, stage4_note = apply_skin_tone_with_geometry_guard(stage3_bp, cand_bp, name=name, archetype=archetype)
                 print(f"[scaffold:{slug}] stage-4 SKIN & TONE COMPLETE: {stage4_note}")
                 break
             stage4_note = f"stage-4 fallback ({mname}): {_cstatus[:120]}"

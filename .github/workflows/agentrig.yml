@@ -766,6 +766,9 @@ jobs:
           ASSET_BRIEF: ${{ inputs.asset_brief || inputs.benchmark_brief || '' }}
         run: |
           set -euo pipefail
+          if [ -d /opt/verify-web/node_modules ]; then
+            ln -sfn /opt/verify-web/node_modules verify/web/node_modules
+          fi
           git config --global --add safe.directory "$PWD" 2>/dev/null || true
           git fetch --quiet origin skill/auto 2>/dev/null || true
           git show origin/skill/auto:skills/state.yml > skill-state.yml 2>/dev/null || rm -f skill-state.yml

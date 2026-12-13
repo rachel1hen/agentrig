@@ -4057,6 +4057,119 @@ def test_llm_invalid_and_timeout_partial_rescue_formatter(tmp: Path) -> None:
     print("OK  LLM invalid/timeout partial rescue formatter + floating-prop snap + decider rescue + surgical LLM repair")
 
 
+
+
+def test_dog_floating_face_and_stubby_mouse_leg_audits_and_stage4_unpack(tmp: Path) -> None:
+    """Regression test for Run #135 Dog defects:
+    1. `chest_fluff` loft double-offset launching it in front of the face (`LOFT_STATION_DOUBLE_OFFSET`, `PROTRUDING_SECONDARY_BEFORE_FACE`)
+    2. `rot: [0, 180, 0]` vertical leg lofts telescoping into stubby mouse legs (`INVERTED_VERTICAL_LIMB_LOFT`, `STUBBY_QUADRUPED_LEGS`, `TELESCOPED_LEG_SEGMENTS`, `MISPLACED_PAW`)
+    3. Off-center midline `nose_pad` (`MIDLINE_PART_OFF_CENTER`) and midline-safe `snap_slightly_floating_parts`
+    4. `_format_critic_floating_hints` parsing `issue` findings without duplicating `_L`/`_R`
+    5. Stage 4 `apply_skin_tone_with_geometry_guard` 3-tuple unpacking cleanly without fallback error.
+    """
+    from improve import blueprint_scaffold as bs
+
+    broken_dog_bp = {
+        "version": 1,
+        "asset": {"name": "dog", "scale": 1.0, "ground_z": 0.0},
+        "materials": {"fur_body": {"preset": "fur_warm"}, "skin_nose": {"preset": "dark_leather"}},
+        "parts": [
+            {
+                "name": "torso_loft", "tier": "primary", "material": "fur_body",
+                "at": [0.0, 0.0, 0.25], "rot": [0.0, 90.0, 0.0], "scale": [1, 1, 1], "mirror_y": False,
+                "primitive": "loft",
+                "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.10}, {"z": 0.65, "rx": 0.14, "ry": 0.10}],
+            },
+            {
+                "name": "head_loft", "tier": "primary", "material": "fur_body",
+                "at": [0.75, 0.0, 0.35], "rot": [0.0, 90.0, 0.0], "scale": [1, 1, 1], "mirror_y": False,
+                "primitive": "loft",
+                "stations": [{"z": 0.0, "rx": 0.09, "ry": 0.09}, {"z": 0.22, "rx": 0.06, "ry": 0.06}],
+            },
+            {
+                "name": "nose_pad", "tier": "secondary", "material": "skin_nose",
+                "at": [1.0, 0.041, 0.35], "rot": [0, 0, 0], "scale": [1, 1, 1], "mirror_y": False,
+                "primitive": "sphere", "r": 0.03,
+            },
+            {
+                "name": "chest_fluff", "tier": "secondary", "material": "fur_body",
+                "at": [0.565, 0.0, 0.245], "rot": [0.0, 90.0, 0.0], "scale": [1, 1, 1], "mirror_y": False,
+                "primitive": "loft",
+                "stations": [{"z": 0.65, "rx": 0.12, "ry": 0.10}, {"z": 0.85, "rx": 0.09, "ry": 0.07}],
+            },
+            {
+                "name": "upper_arm_muscle_L", "tier": "primary", "material": "fur_body",
+                "at": [0.55, 0.12, 0.27], "rot": [0.0, 180.0, 0.0], "scale": [1, 1, 1], "mirror_y": True,
+                "primitive": "loft",
+                "stations": [{"z": 0.05, "rx": 0.06, "ry": 0.06}, {"z": 0.24, "rx": 0.06, "ry": 0.06}],
+            },
+            {
+                "name": "forearm_muscle_L", "tier": "primary", "material": "fur_body",
+                "at": [0.55, 0.12, 0.19], "rot": [0.0, 180.0, 0.0], "scale": [1, 1, 1], "mirror_y": True,
+                "primitive": "loft",
+                "stations": [{"z": 0.01, "rx": 0.05, "ry": 0.05}, {"z": 0.15, "rx": 0.05, "ry": 0.05}],
+            },
+            {
+                "name": "front_paw_L", "tier": "primary", "material": "fur_body",
+                "at": [0.55, 0.12, 0.095], "rot": [0, 0, 0], "scale": [1, 1, 1], "mirror_y": True,
+                "primitive": "beveled_box", "size": [0.14, 0.12, 0.05],
+            },
+        ],
+    }
+
+    findings = bs.audit_blueprint_structure(broken_dog_bp)
+    codes = {f["code"] for f in findings}
+    for expected in (
+        "LOFT_STATION_DOUBLE_OFFSET",
+        "INVERTED_VERTICAL_LIMB_LOFT",
+        "MIDLINE_PART_OFF_CENTER",
+        "STUBBY_QUADRUPED_LEGS",
+        "MISPLACED_PAW",
+        "TELESCOPED_LEG_SEGMENTS",
+        "PROTRUDING_SECONDARY_BEFORE_FACE",
+    ):
+        assert expected in codes, f"Expected audit code {expected}, got {sorted(codes)}"
+
+    # Verify midline-safe snap never shifts a centered nose off Y=0 onto a lateral tertiary whisker
+    midline_bp = {
+        "version": 1,
+        "asset": {"name": "dog", "scale": 1.0, "ground_z": 0.0},
+        "materials": {"fur": {"preset": "fur_warm"}},
+        "parts": [
+            {"name": "head", "tier": "primary", "material": "fur", "at": [0.80, 0.0, 0.50], "rot": [0, 0, 0], "scale": [1, 1, 1], "mirror_y": False, "primitive": "sphere", "r": 0.10},
+            {"name": "nose_pad", "tier": "secondary", "material": "fur", "at": [0.95, 0.0, 0.50], "rot": [0, 0, 0], "scale": [1, 1, 1], "mirror_y": False, "primitive": "sphere", "r": 0.025},
+            {"name": "whisker_L", "tier": "tertiary", "material": "fur", "at": [0.94, 0.04, 0.50], "rot": [0, 0, 0], "scale": [1, 1, 1], "mirror_y": True, "primitive": "capsule", "r": 0.004, "len": 0.05, "axis": "y"},
+        ],
+    }
+    bs.snap_slightly_floating_parts(midline_bp, max_gap_m=0.09)
+    nose = next(p for p in midline_bp["parts"] if p["name"] == "nose_pad")
+    assert abs(nose["at"][1]) < 1e-6, f"Midline nose_pad was pulled off Y=0: {nose['at']}"
+
+    # Verify _format_critic_floating_hints parses `issue` key & deduplicates mirrored _L/_R
+    critic_rep = {
+        "findings": [
+            {"severity": "major", "issue": "Floating/disconnected part 'ear_L_L' is 0.150m away from nearest body part 'head'."},
+            {"severity": "major", "issue": "Floating/disconnected part 'ear_L_R' is 0.150m away from nearest body part 'head'."},
+        ],
+        "parts": [
+            {"name": "ear_L_L", "min_zup": [0.95, 0.06, 0.70], "max_zup": [1.02, 0.12, 0.80]},
+            {"name": "ear_L_R", "min_zup": [0.95, -0.12, 0.70], "max_zup": [1.02, -0.06, 0.80]},
+            {"name": "head", "min_zup": [0.85, -0.09, 0.40], "max_zup": [1.05, 0.09, 0.55]},
+        ],
+    }
+    hints = bs._format_critic_floating_hints(critic_rep)
+    assert "Edit blueprint part 'ear_L'" in hints, f"Expected clean blueprint part hint, got: {hints}"
+    assert hints.count("Edit blueprint part 'ear_L'") == 1, f"Duplicate mirrored hint emitted: {hints}"
+
+    # Verify Stage-4 apply_skin_tone_with_geometry_guard returns 3-tuple and caller unpacks cleanly
+    s3 = bs.normalize_blueprint_dict(midline_bp, name="Dog", archetype="quadruped")
+    s4_in = dict(s3)
+    s4_in["materials"] = {"fur": {"preset": "fur_warm", "tint": [0.76, 0.54, 0.30], "roughness": 0.78}}
+    out_bp, ok_guard, note = bs.apply_skin_tone_with_geometry_guard(s3, s4_in, name="Dog", archetype="quadruped")
+    assert ok_guard and out_bp["materials"]["fur"]["tint"] == [0.76, 0.54, 0.3]
+    print("  ok: Run #135 dog floating-face/mouse-leg audits, midline snap, critic hints & Stage-4 3-tuple verified")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -4150,6 +4263,8 @@ def main() -> int:
              test_quality_gate_below_50_retry_stop_and_learn, (tmp,)),
             ("LLM invalid/timeout partial output rescue formatter + prop snap",
              test_llm_invalid_and_timeout_partial_rescue_formatter, (tmp,)),
+            ("Run #135 dog floating-face/mouse-leg audits, midline snap & Stage-4 unpack",
+             test_dog_floating_face_and_stubby_mouse_leg_audits_and_stage4_unpack, (tmp,)),
         ]:
             try:
                 fn(*args)

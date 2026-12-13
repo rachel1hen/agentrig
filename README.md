@@ -50,9 +50,9 @@ Every image and animated `.glb` below was generated, verified, and rendered in h
 | `biped/v5` | `base` | shipped (`base`) | n/a | n/a | n/a |
 | `biped/v6` | `base` | shipped (`base`) | n/a | n/a | n/a |
 | `cat/v1` | `base` | shipped (`base`) | n/a | n/a | n/a |
+| `dog/v1` | `base` | shipped (`base`) | 6/11 | 65.2 | n/a |
 | `dragon/v1` | `base` | shipped (`base`) | n/a | n/a | n/a |
 | `dragon/v2` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `orc/v1` | `base` | shipped (`base`) | 3/10 | 51.5 | n/a |
 | `quadruped/v2` | `base` | shipped (`base`) | n/a | n/a | n/a |
 | `quadruped/v3` | `base` | shipped (`base`) | n/a | n/a | n/a |
 <!-- AGENTRIG_SHOWCASE:END -->
