@@ -3677,6 +3677,9 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
             if "executing Stage 2" in sys_m:
                 stage_calls.append("stage2")
                 return json.dumps(skeleton_bp)
+            if "Surgical 3D Blueprint Repair" in sys_m:
+                stage_calls.append("stage2_repair")
+                return json.dumps(skeleton_bp)
             if "executing Stage 3" in sys_m:
                 stage_calls.append("stage3")
                 return json.dumps(mesh_bp)
@@ -3744,7 +3747,7 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
             sync_skill_doc=True,
         )
         assert res["pipeline"] == "five_stage" and res["status"] == "ok", res
-        assert stage_calls == ["stage1", "stage2", "stage2", "stage3", "stage4", "stage4"], stage_calls
+        assert stage_calls == ["stage1", "stage2", "stage2_repair", "stage3", "stage4", "stage4"], stage_calls
         assert judge_calls == {"skel": 2, "final": 2}, judge_calls
         assert (out_dir / "design_spec.yml").is_file()
         assert (out_dir / "skeleton_blueprint.yml").is_file()
@@ -4020,7 +4023,38 @@ def test_llm_invalid_and_timeout_partial_rescue_formatter(tmp: Path) -> None:
     dres = decide._run("decide prompt", dec_m)
     assert dres["continue"] is True and dres["changes"] == ["refine legs"] and dec_m.n == 2, dres
 
-    print("OK  LLM invalid/timeout partial rescue formatter + floating-prop snap + decider rescue")
+    # 6. Mesh-level critic floating delta hints + surgical LLM repair pass
+    fake_critic = {
+        "findings": [{"severity": "major", "message": "Floating/disconnected part 'skull' is 0.195m away from nearest body part 'spine'."}],
+        "parts": [
+            {"name": "spine", "min_zup": [-0.3, -0.15, 0.35], "max_zup": [0.3, 0.15, 0.55]},
+            {"name": "skull", "min_zup": [0.495, -0.1, 0.40], "max_zup": [0.695, 0.1, 0.60]},
+        ],
+    }
+    hints = bs._format_critic_floating_hints(fake_critic)
+    assert "skull" in hints and "-0.220" in hints, hints
+
+    repair_calls: list[str] = []
+    class _SurgicalCloudModel:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="nvidia/nemotron-3-ultra-550b-a55b")
+        model = "nvidia/nemotron-3-ultra-550b-a55b"
+        def complete(self, messages, **_kw):
+            repair_calls.append(messages[0]["content"][:40])
+            return complete_bp
+
+    rep_bp, rep_note = bs._surgical_llm_repair_blueprint(
+        json.loads(complete_bp),
+        "Floating/disconnected part 'skull' is 0.195m away from nearest body part 'spine'.",
+        name="Dog skeleton",
+        archetype="quadruped",
+        repair_models=[_SurgicalCloudModel()],
+        formatter_models=[_SurgicalCloudModel()],
+        stage_label="stage-2",
+        critic_rep=fake_critic,
+    )
+    assert rep_bp is not None and "nemotron-3-ultra" in rep_note and len(repair_calls) == 1, (rep_bp, rep_note, repair_calls)
+
+    print("OK  LLM invalid/timeout partial rescue formatter + floating-prop snap + decider rescue + surgical LLM repair")
 
 
 def main() -> int:
