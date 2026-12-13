@@ -7,7 +7,7 @@ axes_proven:
 - mesh rewrite by nvidia/nemotron-3.5-lightning-30b-a3b
 - idle_breathe=0.3
 castle:
-  attempts: 15
+  attempts: 16
   best_score: 0
   history:
   - lessons: []
@@ -96,6 +96,14 @@ castle:
   - lessons: []
     parts: []
     run: 19
+    score: 0
+    target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unexpected character ''.''
+      in DSL'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 20
     score: 0
     target: castle
 lessons:
@@ -395,5 +403,5 @@ skeleton_archetypes:
     - dog/v1
     - quadruped/v2
     - quadruped/v3
-stage: packs
+stage: castle
 version: 2
