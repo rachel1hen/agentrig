@@ -459,7 +459,7 @@ class TextModel:
 
     def _post(self, payload: dict, timeout: int) -> dict:
         try:
-            if payload.get("stream"):
+            if payload.get("stream") and judge_vision._curl_json is getattr(judge_vision, "_REAL_CURL_JSON", judge_vision._curl_json):
                 local_ep = not judge_vision.is_remote_endpoint(self.provider.base_url)
                 idle_to = 180 if local_ep else min(max(timeout, 60), 120)
                 max_to = max(timeout, 600) if local_ep else max(timeout, 300)

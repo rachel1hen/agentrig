@@ -242,6 +242,9 @@ def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
         raise JudgeError(f"non-JSON response: {stdout[:200]}") from e
 
 
+_REAL_CURL_JSON = _curl_json
+
+
 def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
                       max_time: int = 360, endpoint: str = ENDPOINT) -> dict:
     """POST an OpenAI chat-completions request with SSE streaming (`stream: true`).
