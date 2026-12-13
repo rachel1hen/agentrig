@@ -752,7 +752,6 @@ jobs:
         shell: bash
         env:
           AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
-          AGENTRIG_TEXT_ONLY: "1"
         run: |
           set -euo pipefail
           bash os/scripts/debloat_runner.sh || true

@@ -16,31 +16,41 @@ following one strict pipeline and a compact set of non-negotiable invariants.
 
 ---
 
-## Core Architecture (4-Stage Pipeline)
+## Core Architecture (5-Stage Studio Asset Creation & Verification Pipeline)
 
-Do **NOT** stop at raw primitive blockouts or wireframe sheets when building
-production 3D game assets:
+Every new asset — regardless of complexity or subject (Orc, Dragon, Cat, Mech, Vehicle, Castle, Prop) — MUST follow this disciplined **5-Stage Creation Workflow** before export and delivery:
 
-```text
-1. SCULPT + PBR TEXTURE (Python `verify/meshkit` OR Blender `bpy`)
-     -> outputs multi-part `build/<asset>_mesh.glb` with beveled/lathed/lofted
-        silhouettes, crease normals, `TEXCOORD_0` UVs, and baked PBR maps
-        (albedo, metallicRoughness, normal) in Z-up meters.
-2. RIG + SKIN + CLOTH + ANIMATE (`bonedry eval --strict --deny-warnings`)
-     -> `body = load("build/<asset>_mesh.glb")` (or procedural `assembly()`)
-     -> Skinned: `skeleton()` + tagged `bone()` + `bind_skin(mesh="body", res=32, mode="cor")`
-     -> Rigid/Articulated: `rig_from_parts(root=...)` + `joint(...)`
-     -> Props/FX: `socket(...)`, `equip(...)`, `cloth_cape(...)`, `cloth_hair(...)`
-     -> Clips + `pack_clips([...])` + optional `state_machine(...)` + `lint(swept_collision=false)`
-3. GRAFT UVs + TANGENTS + PBR MATERIALS (`verify/glb_graft.py` + `verify/glb_materials.py`)
-     -> matches each mesh by unique name and restores UVs, tangents, and PBR
-        textures across `.glb`, `.godot.glb`, `.unity.glb`, and `.ue.glb`.
-4. VALIDATE + 3D STUDIO RENDER (`verify/glb_validate.py` + `verify/web/render_shots.mjs`)
-     -> verifies finite geometry, normalized skin weights, valid sockets, real
-        animation motion, and captures bone-free PBR turnaround views.
-```
+1. **Stage 1 — Visual Understanding & Saved Design Spec (`design_spec.yml`)**:
+   - Before writing a single 3D coordinate, study and record what makes the subject unmistakably recognizable across three-quarter, side-profile, and front views.
+   - Persist `design_spec.yml` inside the recipe directory with:
+     - **Visual understanding**: silhouette outline, posture, spine orientation (upright biped vs. horizontal quadruped/creature vs. architectural), and iconic landmarks.
+     - **Target proportions & clearance**: `length_x`, `width_y`, `height_z`, and `torso_bottom_z` ground clearance in meters.
+     - **Skeleton landmark map**: ordered primary structural blocks with parent anchors, `extends_along` (`+X`/`-X`/`+Y`/`+Z`/`-Z`), verified Euler `rot_deg`, and `mirror_y` symmetry.
+     - **Skin, tone & PBR material palette**: primary skin/hide/hull base tone (RGB + material preset), secondary armor/cloth/trim contrast tones, roughness/metallic contrast targets, and focal accents.
+     - **Saved visual checkpoints (`saved_points`)**: 5–8 falsifiable yes/no visual checks tagged by camera view and category (`silhouette`, `skeleton`, `mesh`, `skin_tone`), plus explicit subject-specific `anti_patterns`.
+   - Distill reusable archetype proportions and anti-patterns into `skills/state.yml` and this `SKILL.md` so every future asset starts smarter.
+2. **Stage 2 — Bare Skeleton Build & End-to-End Review Gate (`skeleton_blueprint.yml`)**:
+   - Build a clean neutral-toned **bare skeleton** first (pelvis, spine/ribcage frame, neck/skull block, articulated limbs, tail/wing spars, ground contact pads) matching every Stage 1 landmark and axis.
+   - Run the **full 4-check skeleton review gate** BEFORE adding any mesh volume or skin:
+     1. `agentrig-kit sculpt` + exact auto-reground to `Z = 0.0`.
+     2. Structural audit (zero detached primary parts, exact Euler directions, proper ground clearance, orientation-aware torso ratios).
+     3. `agentrig-kit critic` (zero critical/major geometry errors).
+     4. Turnaround render (`verify/web/render_shots.mjs`) + vision judge review verifying the bare skeleton silhouette and proportions match Stage 1 landmarks.
+   - Repair and re-review until the skeleton passes end-to-end; lock `skeleton_blueprint.yml` as the authoritative anchor before moving to Stage 3.
+3. **Stage 3 — Mesh Covering Pass (Locked to Approved Skeleton)**:
+   - Wrap sculpted organic anatomy or armored hard-surface volumes (`loft` with tapered stations, beveled plates, sculpted head/jaws, thin `extrude_poly` membranes/fins/weapons, secondary joint pads and props) directly over the approved skeleton coordinates.
+   - Validate **Skeleton Anchor Lock** (bounding envelope, stance height, ground clearance, and directional axes stay faithful to Stage 2) + structural audit + `agentrig-kit critic`.
+4. **Stage 4 — Skin, Tone & PBR Material Polish Pass**:
+   - Dedicated finish pass tuning primary skin/hide/surface base tones, tonal contrast between skin/underbelly/armor/cloth/trims, roughness/metallic differentiation, subtle wear, and focal emissive/eye accents per Stage 1's palette plan.
+   - Protected by a **Geometry Preservation Guard** so surface/color polish never drops parts, shifts joints, or breaks critic checks.
+5. **Stage 5 — Final Render Comparison vs. Saved Points & Continuous Learning (`stage_comparison.json`)**:
+   - Render full turnaround views (`beauty.contact.png` + individual camera views) and compare the finished asset checkpoint-by-checkpoint against every Stage 1 `saved_point`, open-ended `perceived_subject`, and skin/tone fidelity.
+   - If any saved point misses, execute targeted auto-repair (routing silhouette/geometry misses to Stage 3 mesh repair and color/material misses to Stage 4 skin/tone polish), re-render, and re-compare.
+   - Save `stage_comparison.json`, embed all Stage 1 `saved_points` + unresolved gap directives into `manifest.yml` for the downstream improve loop, and distill new lessons into `skills/state.yml` + `SKILL.md`.
 
----
+### Downstream Rigging, Export & Multi-Engine Verification
+- **BoneDry `.bd` DSL** (`bonedry build --strict --deny-warnings`) rigs, skins, animates (`idle`/`walk`/`action`), and exports `.glb` + Godot `.tscn` + Unity `.meta`/`.anim` + `manifest.json`.
+- **`verify/glb_graft.py`** grafts procedural PBR textures, normals, and UVs onto the skinned `.glb`, followed by `verify/glb_validate.py` and multi-engine import checks (Blender 4/5, Godot 4, three.js, Unity).
 
 ## Designer-Grade Claude Code Playbook (Exceeding Any Complex Brief)
 

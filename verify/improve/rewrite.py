@@ -50,12 +50,12 @@ def registry_constraints(path: Path | None = None) -> str:
     return "\n".join(lines)
 
 
-MICRO_CRAFT_CARD = """Compact craft & syntax card (1B-1T safe):
+MICRO_CRAFT_CARD = """Compact craft & 5-stage workflow card (1B-1T safe):
+- 5-Stage Creation Order: (1) Understand appearance & save `design_spec.yml` checkpoints -> (2) Build & review bare `skeleton_blueprint.yml` end-to-end (audit + critic + turnaround render + vision) -> (3) Wrap sculpted mesh volumes locked to approved skeleton anchors -> (4) Polish skin, tone, and PBR material contrast without shifting geometry -> (5) Compare final renders against every Stage-1 saved point and repair misses.
 - Syntax: pipe `|` only, leading zeros (`0.5`), lowercase `true`/`false`, `//` comments.
 - Space: Z-up meters, `+X` forward, `+Y` left, `-Y` right, `Z = 0` ground, positive `+Z_local` limb sockets.
 - Euler XYZ (`R=Rz*Ry*Rx`) for local `+Z` (`loft`/`cone`/`capsule`/`lathe`): UP `+Z`=[0,0,0], DOWN `-Z`=[0,180,0], FORWARD `+X`=[0,90,0], BACKWARD `-X`=[0,-90,0] (tails/exhausts!), OUTWARD LEFT `+Y`=[-90,0,0] (wings/arms/fins!).
-- Skeleton first: lift legged torsos off ground (`torso_bottom_z >= 0.25*H`), never bury legs in an egg belly, use `extrude_poly`/`beveled_box` for flat membranes/fins (NEVER `lathe`), and set `mirror_y: true` ONLY on left (`+Y`) parts (no duplicate `_R` with `mirror_y: true`).
-- Craft: 3 detail layers (Primary skeleton/silhouette -> Secondary anatomy/joints -> Tertiary trims/bevels) + contrasting PBR materials."""
+- Skeleton & silhouette: lift legged torsos off ground (`torso_bottom_z >= 0.25*H`), upright biped shoulders are wider along Y than chest depth X while horizontal creatures are longer along X than Y, use `extrude_poly`/`beveled_box` for flat membranes/fins (NEVER `lathe`), and set `mirror_y: true` ONLY on left (`+Y`) parts."""
 
 
 def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None = None,

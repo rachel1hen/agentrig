@@ -803,6 +803,33 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     best_name = "base"
     active_ledger = base_ledger
     round_notes: list[str] = list(base.get("vision_guidance") or [])
+    # Inject Stage-1 design spec & Stage-5 unresolved saved-point gaps so Round 1+ closes every missed checkpoint
+    for _g in (manifest.get("stage5_gaps") or []):
+        _gs = str(_g).strip()
+        if _gs and _gs not in round_notes:
+            round_notes.append(_gs)
+    _comp_path = rdir / str(manifest.get("stage_comparison") or "stage_comparison.json")
+    if _comp_path.is_file():
+        try:
+            _comp_doc = json.loads(_comp_path.read_text(encoding="utf-8"))
+            for _hd in (_comp_doc.get("handoff_directives") or []):
+                _hds = str(_hd).strip()
+                if _hds and _hds not in round_notes:
+                    round_notes.append(_hds)
+        except Exception:  # noqa: BLE001
+            pass
+    _spec_path = rdir / str(manifest.get("design_spec") or "design_spec.yml")
+    if _spec_path.is_file():
+        try:
+            _spec_doc = yaml.safe_load(_spec_path.read_text(encoding="utf-8")) or {}
+            _vsum = str((_spec_doc.get("visual_understanding") or {}).get("summary") or "").strip()
+            if _vsum:
+                round_notes.append(f"[Design Spec target] {_vsum[:220]}")
+            _skin_note = str((_spec_doc.get("skin_and_tone") or {}).get("contrast_notes") or "").strip()
+            if _skin_note:
+                round_notes.append(f"[Skin & Tone target] {_skin_note[:220]}")
+        except Exception:  # noqa: BLE001
+            pass
     for _ad in base_suggestions:
         if _ad.get("source") == "blueprint_audit" and _ad.get("fix_hint"):
             round_notes.append(f"[{_ad['part']}] {_ad['issue']} -> {_ad['fix_hint']}")
