@@ -182,11 +182,28 @@ Answer with JSON only:
 
 
 def _run(prompt: str, model: TextModel) -> dict:
+    import providers as _prov
+    _dec_hint = 'JSON object with keys: "keep" (list of strings), "changes" (list of strings), "continue" (bool), "rationale" (string).'
+    raw = ""
     try:
         raw = model.complete([{"role": "user", "content": prompt}], max_tokens=1600)
     except ProviderError as e:
-        return _fallback(f"decider unreachable: {e}")
+        partial = (getattr(e, "partial_text", "") or "").strip()
+        if len(partial) >= 40:
+            rescued, _ = _prov.rescue_and_format_json(
+                partial, schema_hint=_dec_hint, models=[model], context_label="decider:timeout_rescue",
+            )
+            if rescued:
+                raw = rescued
+        if not raw:
+            return _fallback(f"decider unreachable: {e}")
     data = _as_json(raw)
+    if not data and len((raw or "").strip()) >= 20:
+        rescued, _ = _prov.rescue_and_format_json(
+            raw, schema_hint=_dec_hint, models=[model], context_label="decider:format_rescue",
+        )
+        if rescued:
+            data = _as_json(rescued)
     if not data:
         return _fallback("decider reply was not parseable JSON — ranked by score alone")
     keep = data.get("keep") or []

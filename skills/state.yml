@@ -244,26 +244,22 @@ part_craft_rules:
   - '(torso_mail-type part) Proactively include: mail link micro-detail under arm
     openings'
   materials_and_surface:
-  - 'Proactively include: Mesh ''front_paw_L'' has 112 degenerate triangles. -> Check
-    bevel or cap rings for collapsed vertices.; Mesh ''front_paw_R'' has 112 degenerate
-    triangles. -> Check bevel or cap rings for collapsed vertic'
-  - 'Proactively include: Mesh ''back_leg_upper_L'' has 112 degenerate triangles.
-    -> Check bevel or cap rings for collapsed vertices.; Mesh ''back_leg_upper_R''
-    has 112 degenerate triangles. -> Check bevel or cap rings for collap'
-  - 'Proactively include: Mesh ''back_leg_lower_L'' has 112 degenerate triangles.
-    -> Check bevel or cap rings for collapsed vertices.; Mesh ''back_leg_lower_R''
-    has 112 degenerate triangles. -> Check bevel or cap rings for collap'
-  - 'Proactively include: Mesh ''back_paw_L'' has 112 degenerate triangles. -> Check
-    bevel or cap rings for collapsed vertices.; Mesh ''back_paw_R'' has 112 degenerate
-    triangles. -> Check bevel or cap rings for collapsed vertices'
-  - Mesh 'head_cranium' has 592 degenerate triangles. -> Check bevel or cap rings
-    for collapsed vertices
-  - Mesh 'whisker_L' has 48 degenerate triangles. -> Check bevel or cap rings for
-    collapsed vertices
   - Mesh 'whisker_R' has 48 degenerate triangles. -> Check bevel or cap rings for
     collapsed vertices
   - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt
     via agentrig-kit or graft baked PBR maps from mesh.glb
+  - 'Proactively include: Mesh ''nose_pad'' has 96 degenerate triangles. -> Check
+    bevel or cap rings for collapsed vertices'
+  - 'Proactively include: Mesh ''eye_L_L'' has 96 degenerate triangles. -> Check bevel
+    or cap rings for collapsed vertices'
+  - 'Proactively include: Mesh ''eye_L_R'' has 96 degenerate triangles. -> Check bevel
+    or cap rings for collapsed vertices'
+  - Mesh 'nose_pad' has 96 degenerate triangles. -> Check bevel or cap rings for collapsed
+    vertices
+  - Mesh 'eye_L_L' has 96 degenerate triangles. -> Check bevel or cap rings for collapsed
+    vertices
+  - Mesh 'eye_L_R' has 96 degenerate triangles. -> Check bevel or cap rings for collapsed
+    vertices
   torso_and_outerwear:
   - '(torso_mail-type part) Proactively include: Chainmail link micro-detail and subsurface
     occlusion under the cuirass'
@@ -298,6 +294,9 @@ recipes:
   cat/v1:
     score: 4
     winner: base
+  dog/v1:
+    score: 6
+    winner: base
   dragon/v1:
     score: 5
     winner: llm_r1_nemotron-3-ultra-550b-a5_0
@@ -313,7 +312,7 @@ recipes:
   quadruped/v3:
     score: 6
     winner: base
-run: 18
+run: 19
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -348,10 +347,10 @@ skeleton_archetypes:
     - dragon/v2
   quadruped:
     best_quality: 86.05
-    best_score: 6/7
+    best_score: 6/11
     clips_count: 5
     locked_parts: 0
-    rig_mode: rigid
+    rig_mode: skinned
     skeleton_rules:
     - Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
@@ -360,7 +359,8 @@ skeleton_archetypes:
     total_parts: 24
     verified_recipes:
     - cat/v1
+    - dog/v1
     - quadruped/v2
     - quadruped/v3
-stage: castle
+stage: packs
 version: 2

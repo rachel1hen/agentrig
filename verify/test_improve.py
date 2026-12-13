@@ -2963,9 +2963,9 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     cfg = yaml.safe_load((ROOT / "verify" / "improve" / "providers.yml").read_text(encoding="utf-8"))
     assert cfg["judge"][0]["model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b", cfg["judge"][0]
     assert any(j["id"] == "llamacpp_gemma" and j["model"] == "gemma-local" for j in cfg["judge"]), cfg["judge"]
-    assert cfg["text"]["prefer"][0] == "stepfun-ai/step-5-preview", cfg["text"]["prefer"]
+    assert cfg["text"]["prefer"][0] == "nvidia/nemotron-3-ultra-550b-a55b" and "stepfun-ai/step-5-preview" in cfg["text"]["prefer"], cfg["text"]["prefer"]
     assert cfg["text"]["patterns"][0] == "step", cfg["text"]["patterns"]
-    assert cfg["decider"]["prefer"][0] == "stepfun-ai/step-5-preview", cfg["decider"]["prefer"]
+    assert cfg["decider"]["prefer"][0] == "nvidia/nemotron-3-ultra-550b-a55b" and "stepfun-ai/step-5-preview" in cfg["decider"]["prefer"], cfg["decider"]["prefer"]
     assert cfg["decider"]["patterns"][0] == "step", cfg["decider"]["patterns"]
 
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
@@ -3306,7 +3306,7 @@ def test_skeleton_first_thinking_structural_audit_and_detailed_decider_guidance(
     craft = rw_mod.skill_craft_context()
     assert "Skeleton-First Structural Blocking" in craft, "missing Law 6 in skill_craft_context"
     assert "[0.0, -90.0, 0.0]" in craft and "[-90.0, 0.0, 0.0]" in craft, "missing Euler direction table"
-    assert (ROOT / "docs/agentrig/SKILL.md").read_text(encoding="utf-8") == (ROOT / ".claude/skills/agentrig/SKILL.md").read_text(encoding="utf-8")
+    assert (ROOT / "docs/agentrig/SKILL.md").read_text(encoding="utf-8").replace("(../../verify/", "(../../../verify/").replace("](NIM_GUIDE.md)", "](../../../docs/agentrig/NIM_GUIDE.md)") == (ROOT / ".claude/skills/agentrig/SKILL.md").read_text(encoding="utf-8")
 
     # 2. Double-mirror sanitizer drops redundant _R when _L has mirror_y=true and fixes midline mirror_y
     raw_mir = {
@@ -3576,7 +3576,7 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
     cl_doc = (ROOT / ".claude/skills/agentrig/SKILL.md").read_text(encoding="utf-8")
     assert "5-Stage Studio Asset Creation" in sk_doc
     assert "design_spec.yml" in sk_doc and "skeleton_blueprint.yml" in sk_doc and "stage_comparison.json" in sk_doc
-    assert sk_doc == cl_doc, "Claude Code SKILL.md mirror must stay byte-identical to docs/agentrig/SKILL.md"
+    assert sk_doc.replace("(../../verify/", "(../../../verify/").replace("](NIM_GUIDE.md)", "](../../../docs/agentrig/NIM_GUIDE.md)") == cl_doc, "Claude Code SKILL.md mirror must stay synced with docs/agentrig/SKILL.md"
 
     # 2. Build deterministic Stage 1..5 payloads for an Orc Warrior
     stage1_plan_json = json.dumps({
@@ -3677,6 +3677,9 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
             if "executing Stage 2" in sys_m:
                 stage_calls.append("stage2")
                 return json.dumps(skeleton_bp)
+            if "Surgical 3D Blueprint Repair" in sys_m:
+                stage_calls.append("stage2_repair")
+                return json.dumps(skeleton_bp)
             if "executing Stage 3" in sys_m:
                 stage_calls.append("stage3")
                 return json.dumps(mesh_bp)
@@ -3744,7 +3747,7 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
             sync_skill_doc=True,
         )
         assert res["pipeline"] == "five_stage" and res["status"] == "ok", res
-        assert stage_calls == ["stage1", "stage2", "stage2", "stage3", "stage4", "stage4"], stage_calls
+        assert stage_calls == ["stage1", "stage2", "stage2_repair", "stage3", "stage4", "stage4"], stage_calls
         assert judge_calls == {"skel": 2, "final": 2}, judge_calls
         assert (out_dir / "design_spec.yml").is_file()
         assert (out_dir / "skeleton_blueprint.yml").is_file()
@@ -3767,6 +3770,291 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
         prov.critique_with = orig_cwith
         bs.find_kit_binary = orig_kit
     print("OK  5-stage studio asset creation (spec -> skeleton review -> mesh cover -> skin/tone guard -> compare/repair + skill learning)")
+
+
+
+def test_quality_gate_below_50_retry_stop_and_learn(tmp: Path) -> None:
+    """Verify --outdir fix, biped tilt/arm audit, and <50 overall score -> retry -> stop + learn."""
+    import inspect
+    import yaml
+    import blueprint_scaffold as bs
+    import providers as prov
+    import skill_state as sk
+
+    # 1. Confirm render_glb_turnaround uses --outdir (not --out)
+    rsrc = inspect.getsource(bs.render_glb_turnaround)
+    assert '"--outdir"' in rsrc and '"--out"' not in rsrc, "render_glb_turnaround must pass --outdir"
+
+    # 2. Confirm biped audit catches sideways-tilted torso and collapsed arms
+    bad_biped = {
+        "name": "bad_orc",
+        "materials": {"bone": {"preset": "bone_horn"}},
+        "parts": [
+            {"name": "pelvis", "primitive": "box", "size": [0.3, 0.4, 0.2], "at": [0.0, 0.0, 1.0], "material": "bone"},
+            {"name": "ribcage", "primitive": "box", "size": [0.35, 0.5, 0.6], "at": [0.0, 0.0, 1.5], "rot": [40.0, 0.0, 0.0], "material": "bone"},
+            {"name": "humerus_L", "primitive": "capsule", "radius": 0.08, "length": 0.4, "at": [0.0, 0.12, 1.3], "mirror_y": True, "material": "bone"},
+            {"name": "femur_L", "primitive": "capsule", "radius": 0.09, "length": 0.9, "at": [0.0, 0.18, 0.5], "mirror_y": True, "material": "bone"},
+        ],
+    }
+    codes = {f["code"] for f in bs.audit_blueprint_structure(bad_biped)}
+    assert "TORSO_SIDEWAYS_TILT" in codes, codes
+    assert "ARM_COLLAPSED_INWARD" in codes, codes
+
+    # 3. Confirm compute_stage5_overall_score caps unrecognizable (<25% or silhouette=no) below 50
+    low = bs.compute_stage5_overall_score(passed=0, total=4, aesthetic_score=2.0, silhouette_match="no", critic_score=100.0)
+    assert low < 50.0, low
+    high = bs.compute_stage5_overall_score(passed=4, total=4, aesthetic_score=8.0, silhouette_match="yes", critic_score=100.0)
+    assert high >= 85.0, high
+
+    # 4. End-to-end <50 fail -> retry -> still <50 -> STOP + LEARN
+    briefs_seen: list[str] = []
+    plan_json = json.dumps({
+        "visual_understanding": {"summary": "Hunched green-skinned Orc warrior", "silhouette_traits": ["wide shoulders"], "proportions_notes": "2.0m tall"},
+        "skin_and_tone": {"primary_skin": {"material": "orc_skin", "preset": "skin_warm", "rgb": [0.32, 0.46, 0.28], "roughness": 0.72}, "contrast_notes": "green skin vs iron"},
+        "bounds_target": {"height_z": 2.0, "width_y": 0.9, "length_x": 0.55, "torso_bottom_z": 0.85},
+        "landmarks": [
+            {"part": "pelvis", "role": "primary", "primitive": "box", "rot_deg": [0, 0, 0], "mirror_y": False, "world_span": "z=0.85..1.05"},
+            {"part": "femur_L", "role": "primary", "primitive": "capsule", "rot_deg": [0, 180, 0], "mirror_y": True, "world_span": "z=0.0..0.90"},
+        ],
+        "saved_points": [
+            {"id": "cp_1", "category": "silhouette", "view": "three_quarter", "q": "Does it read as an Orc?", "want": "yes"},
+            {"id": "cp_2", "category": "skin_tone", "view": "three_quarter", "q": "Is the skin mossy olive-green?", "want": "yes"},
+        ],
+    })
+    skel_bp = json.dumps({
+        "name": "orc_skeleton",
+        "materials": {"bone_frame": {"preset": "bone_horn"}},
+        "parts": [
+            {"name": "pelvis", "primitive": "box", "size": [0.3, 0.42, 0.22], "at": [0.0, 0.0, 0.95], "material": "bone_frame"},
+            {"name": "torso", "primitive": "box", "size": [0.34, 0.58, 0.55], "at": [0.0, 0.0, 1.35], "material": "bone_frame"},
+            {"name": "head", "primitive": "sphere", "radius": 0.16, "at": [0.05, 0.0, 1.78], "material": "bone_frame"},
+            {"name": "femur_L", "primitive": "capsule", "radius": 0.09, "length": 0.88, "at": [0.0, 0.18, 0.48], "mirror_y": True, "material": "bone_frame"},
+            {"name": "humerus_L", "primitive": "capsule", "radius": 0.08, "length": 0.55, "at": [0.0, 0.42, 1.30], "mirror_y": True, "material": "bone_frame"},
+        ],
+    })
+    mesh_bp = json.dumps({
+        "name": "orc",
+        "materials": {"orc_skin": {"preset": "skin_warm", "tint": [0.32, 0.46, 0.28], "roughness": 0.72}},
+        "parts": [
+            {"name": "pelvis", "primitive": "box", "size": [0.3, 0.42, 0.22], "at": [0.0, 0.0, 0.95], "material": "orc_skin"},
+            {"name": "torso", "primitive": "box", "size": [0.34, 0.58, 0.55], "at": [0.0, 0.0, 1.35], "material": "orc_skin"},
+            {"name": "head", "primitive": "sphere", "radius": 0.16, "at": [0.05, 0.0, 1.78], "material": "orc_skin"},
+            {"name": "femur_L", "primitive": "capsule", "radius": 0.09, "length": 0.88, "at": [0.0, 0.18, 0.48], "mirror_y": True, "material": "orc_skin"},
+            {"name": "humerus_L", "primitive": "capsule", "radius": 0.08, "length": 0.55, "at": [0.0, 0.42, 1.30], "mirror_y": True, "material": "orc_skin"},
+        ],
+    })
+
+    class _FailModel:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="nemotron")
+        model = "nvidia/nemotron-test"
+        def complete(self, messages, **_kw):
+            sys_m = messages[0]["content"]
+            usr_m = messages[-1]["content"]
+            if "executing Stage 1" in sys_m:
+                briefs_seen.append(usr_m)
+                return plan_json
+            if "executing Stage 2" in sys_m:
+                return skel_bp
+            return mesh_bp
+
+    fake_png = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0])
+    orig_render = bs.render_glb_turnaround
+    orig_pick = bs.pick_scaffold_vision_judge
+    orig_kit = bs.find_kit_binary
+    orig_judge = prov.judge_with
+    orig_crit = prov.critique_with
+
+    try:
+        bs.render_glb_turnaround = lambda glb, rdir, **kw: (
+            rdir.mkdir(parents=True, exist_ok=True),
+            (rdir / "beauty.contact.png").write_bytes(fake_png),
+            [rdir / "beauty.contact.png"],
+        )[-1]
+        bs.pick_scaffold_vision_judge = lambda *a, **k: prov.Provider(id="fake_vl", kind="openai", base_url="http://127.0.0.1:1/v1", model="fake-vl")
+        bs.find_kit_binary = lambda *_a, **_kw: None
+
+        def _fake_judge(p, man, imgs, **kw):
+            qs = man.get("judge_questions") or []
+            if "skeleton" in str(man.get("id", "")).lower():
+                return {"status": "PASS", "checks": [{"id": q["id"], "view": q.get("view", "three_quarter"), "question": q["q"], "want": "yes", "got": "yes", "ok": True} for q in qs]}
+            return {"status": "FAIL", "checks": [{"id": q["id"], "view": q.get("view", "three_quarter"), "question": q["q"], "want": "yes", "got": "no", "ok": False} for q in qs]}
+
+        prov.judge_with = _fake_judge
+        prov.critique_with = lambda p, man, imgs, **kw: {"perceived_subject": "blocky grey robot", "silhouette_match": "no", "aesthetic_score": 2.0, "guidance": ["Arms are too blocky and skin is not green"]}
+
+        out_dir = tmp / "orc_fail" / "v1"
+        st_path = tmp / "skills_state.yml"
+        caught = None
+        try:
+            bs.scaffold_new_recipe(
+                "Orc", out_dir,
+                brief="green warrior orc",
+                models=[_FailModel()],
+                skill_state_path=st_path,
+                verify_gate=False,
+                max_repairs=1,
+                staged_pipeline=True,
+                min_overall_score=50.0,
+                max_generation_retries=1,
+            )
+        except bs.ScaffoldQualityError as qe:
+            caught = qe
+
+        assert caught is not None, "expected ScaffoldQualityError when overall_score < 50 after retry"
+        assert caught.report["status"] == "failed_quality_gate", caught.report
+        assert caught.report["overall_score"] < 50.0, caught.report
+        assert len(caught.report["generations"]) == 2, caught.report["generations"]
+        assert len(briefs_seen) == 2 and "CRITICAL FIXES LEARNED" in briefs_seen[1], briefs_seen
+        assert not (out_dir / "manifest.yml").exists(), "failed <50 recipe must not ship manifest.yml"
+        assert (out_dir / "_failed_diagnostics" / "stage_comparison.json").is_file()
+        st_loaded = sk.load(st_path)
+        assert any("Failed <50 quality gate" in l for l in (st_loaded.get("lessons") or [])), st_loaded.get("lessons")
+        assert any("blocky grey robot" in l for l in (st_loaded.get("lessons") or [])), st_loaded.get("lessons")
+    finally:
+        bs.render_glb_turnaround = orig_render
+        bs.pick_scaffold_vision_judge = orig_pick
+        bs.find_kit_binary = orig_kit
+        prov.judge_with = orig_judge
+        prov.critique_with = orig_crit
+
+    print("OK  quality gate <50 -> retry -> stop + skill learning")
+
+
+
+def test_llm_invalid_and_timeout_partial_rescue_formatter(tmp: Path) -> None:
+    """Verify invalid/truncated JSON AND mid-stream timeout partial output are sent to a
+    fast text formatter model to complete & repair, plus auto-snap of tiny floating props.
+    """
+    import blueprint_scaffold as bs
+    import providers as prov
+    import decide
+
+    complete_bp = json.dumps({
+        "asset": {"name": "Dog", "category": "quadruped", "units": "m", "up": "Z", "forward": "+X"},
+        "materials": {"fur": {"preset": "fur_coarse", "tint": [0.55, 0.38, 0.22], "roughness": 0.85}},
+        "parts": [
+            {"name": "torso", "primitive": "box", "size": [0.60, 0.28, 0.26], "at": [0.0, 0.0, 0.45], "material": "fur"},
+            {"name": "head", "primitive": "sphere", "radius": 0.14, "at": [0.36, 0.0, 0.58], "material": "fur"},
+            {"name": "leg_fl", "primitive": "capsule", "radius": 0.045, "length": 0.36, "at": [0.22, 0.10, 0.18], "mirror_y": True, "material": "fur"},
+            {"name": "leg_rl", "primitive": "capsule", "radius": 0.045, "length": 0.36, "at": [-0.22, 0.10, 0.18], "mirror_y": True, "material": "fur"},
+        ],
+    })
+    # Truncated mid-part (exactly like Run #132 gemma-local cutting off at char 7317)
+    truncated_bp = complete_bp[:-45]
+
+    formatter_calls: list[str] = []
+
+    class _SlowBrokenModel:
+        provider = prov.Provider(id="local", kind="openai", base_url="http://127.0.0.1:8080/v1", model="gemma-local")
+        model = "gemma-local"
+        def __init__(self, mode: str) -> None:
+            self.mode = mode
+        def complete(self, messages, **_kw):
+            if self.mode == "truncated":
+                return truncated_bp
+            raise prov.ProviderError("curl exited 28: timed out mid-stream", partial_text=truncated_bp)
+
+    class _FastFormatterModel:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="nvidia/nemotron-3.5-lightning-30b-a3b")
+        model = "nvidia/nemotron-3.5-lightning-30b-a3b"
+        def complete(self, messages, **_kw):
+            formatter_calls.append(messages[-1]["content"][:80])
+            return complete_bp
+
+    fast_fmt = _FastFormatterModel()
+
+    # 1. Invalid/truncated raw output -> formatted & completed by fast cloud formatter
+    bad_m = _SlowBrokenModel("truncated")
+    bp1, st1, _ = bs._invoke_blueprint_with_rescue(
+        bad_m, "sys", "usr",
+        name="Dog", archetype="quadruped",
+        formatter_models=[bad_m, fast_fmt],
+        context_label="stage2:dog",
+        is_local_cpu=True,
+    )
+    assert bp1 is not None and len(bp1["parts"]) == 4, (bp1, st1)
+    assert "formatted & completed" in st1 and "nemotron-3.5-lightning" in st1, st1
+
+    # 2. Mid-stream timeout with partial_text -> rescued & completed by fast cloud formatter
+    to_m = _SlowBrokenModel("timeout")
+    bp2, st2, _ = bs._invoke_blueprint_with_rescue(
+        to_m, "sys", "usr",
+        name="Dog", archetype="quadruped",
+        formatter_models=[to_m, fast_fmt],
+        context_label="stage3:dog",
+        is_local_cpu=True,
+    )
+    assert bp2 is not None and len(bp2["parts"]) == 4, (bp2, st2)
+    assert "rescued partial timeout" in st2 and "nemotron-3.5-lightning" in st2, st2
+    assert len(formatter_calls) == 2, formatter_calls
+
+    # 3. Deterministic zero-LLM closer salvages truncated JSON even without a formatter LLM
+    closed = prov.try_deterministic_json_close('{"a": 1, "parts": [{"name": "body", "size": [1, 2, 3]}, {"name": "cut')
+    assert closed is not None and json.loads(closed)["a"] == 1, closed
+
+    # 4. Tiny floating accessory (like Run #132 Dog flower 0.036m away) snaps solidly onto head
+    dog_with_flower = {
+        "name": "dog",
+        "materials": {"m": {"preset": "fur_coarse"}},
+        "parts": [
+            {"name": "torso", "primitive": "box", "size": [0.6, 0.3, 0.3], "at": [0.0, 0.0, 0.45], "material": "m"},
+            {"name": "head", "primitive": "sphere", "r": 0.14, "at": [0.36, 0.0, 0.58], "material": "m"},
+            {"name": "flower", "primitive": "sphere", "r": 0.04, "at": [0.36, 0.0, 0.80], "material": "m"},
+        ],
+    }
+    snapped = bs.snap_slightly_floating_parts(dog_with_flower, max_gap_m=0.09)
+    assert any("flower->head" in s for s in snapped), snapped
+    # Flower should now overlap head cleanly (center z <= 0.58 + 0.14 + 0.04 - 0.01 = 0.75)
+    assert dog_with_flower["parts"][2]["at"][2] < 0.76, dog_with_flower["parts"][2]["at"]
+
+    # 5. Decider prose-to-JSON rescue
+    class _ProseThenJsonDecider:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="decider-test")
+        model = "decider-test"
+        def __init__(self) -> None:
+            self.n = 0
+        def complete(self, messages, **_kw):
+            self.n += 1
+            if self.n == 1:
+                return "Let me think... base looks good so we should continue refining the legs and head."
+            return json.dumps({"keep": ["torso"], "changes": ["refine legs"], "continue": True, "rationale": "legs need work"})
+
+    dec_m = _ProseThenJsonDecider()
+    dres = decide._run("decide prompt", dec_m)
+    assert dres["continue"] is True and dres["changes"] == ["refine legs"] and dec_m.n == 2, dres
+
+    # 6. Mesh-level critic floating delta hints + surgical LLM repair pass
+    fake_critic = {
+        "findings": [{"severity": "major", "message": "Floating/disconnected part 'skull' is 0.195m away from nearest body part 'spine'."}],
+        "parts": [
+            {"name": "spine", "min_zup": [-0.3, -0.15, 0.35], "max_zup": [0.3, 0.15, 0.55]},
+            {"name": "skull", "min_zup": [0.495, -0.1, 0.40], "max_zup": [0.695, 0.1, 0.60]},
+        ],
+    }
+    hints = bs._format_critic_floating_hints(fake_critic)
+    assert "skull" in hints and "-0.220" in hints, hints
+
+    repair_calls: list[str] = []
+    class _SurgicalCloudModel:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="nvidia/nemotron-3-ultra-550b-a55b")
+        model = "nvidia/nemotron-3-ultra-550b-a55b"
+        def complete(self, messages, **_kw):
+            repair_calls.append(messages[0]["content"][:40])
+            return complete_bp
+
+    rep_bp, rep_note = bs._surgical_llm_repair_blueprint(
+        json.loads(complete_bp),
+        "Floating/disconnected part 'skull' is 0.195m away from nearest body part 'spine'.",
+        name="Dog skeleton",
+        archetype="quadruped",
+        repair_models=[_SurgicalCloudModel()],
+        formatter_models=[_SurgicalCloudModel()],
+        stage_label="stage-2",
+        critic_rep=fake_critic,
+    )
+    assert rep_bp is not None and "nemotron-3-ultra" in rep_note and len(repair_calls) == 1, (rep_bp, rep_note, repair_calls)
+
+    print("OK  LLM invalid/timeout partial rescue formatter + floating-prop snap + decider rescue + surgical LLM repair")
 
 
 def main() -> int:
@@ -3858,6 +4146,10 @@ def main() -> int:
              test_local_ctx_window_compact_prompt_and_exact_loft_reground, (tmp,)),
             ("5-stage studio asset creation (spec -> skeleton review -> mesh -> skin/tone -> compare/repair)",
              test_five_stage_asset_creation_and_skill_learning, (tmp,)),
+            ("Quality gate <50 -> retry -> stop + skill learning + --outdir render fix",
+             test_quality_gate_below_50_retry_stop_and_learn, (tmp,)),
+            ("LLM invalid/timeout partial output rescue formatter + prop snap",
+             test_llm_invalid_and_timeout_partial_rescue_formatter, (tmp,)),
         ]:
             try:
                 fn(*args)

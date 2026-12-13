@@ -23,6 +23,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -53,7 +54,9 @@ NOT_TEXT = ("calibration", "ising", "embed", "rerank", "nvclip", "vila", "guard"
 
 
 class ProviderError(Exception):
-    pass
+    def __init__(self, message: str, *, partial_text: str = "") -> None:
+        super().__init__(message)
+        self.partial_text = str(partial_text or "")
 
 
 @dataclass
@@ -452,7 +455,10 @@ class TextModel:
             if rc and (not wants_json or ("{" in rc and "}" in rc)):
                 content = rc
             elif rc and wants_json:
-                raise ProviderError("empty content (model spent token budget in reasoning_content without emitting JSON)")
+                raise ProviderError(
+                    "empty content (model spent token budget in reasoning_content without emitting JSON)",
+                    partial_text=rc,
+                )
         if not content:
             raise ProviderError("empty content (model still reasoning?)")
         return content
@@ -472,7 +478,10 @@ class TextModel:
                 resp = judge_vision._curl_json(payload, self.provider.api_key(), timeout,
                                                self.provider.endpoint)
         except judge_vision.JudgeError as e:
-            raise ProviderError(f"{self.model} unreachable: {e}") from e
+            raise ProviderError(
+                f"{self.model} unreachable: {e}",
+                partial_text=str(getattr(e, "partial_content", "") or ""),
+            ) from e
         except json.JSONDecodeError as e:
             raise ProviderError(f"{self.model} returned non-JSON: {e}") from e
         if isinstance(resp, dict) and (resp.get("error") or resp.get("detail")):
@@ -762,3 +771,205 @@ def smoke_test_quick_model(models: list[TextModel], *, timeout: int = 20,
             if cand_lat <= 4.0:
                 break
     return best[1] if best is not None else None
+
+
+# ---------------------------------------------------------------------------
+# LLM Format & Completion Rescue Engine
+# ---------------------------------------------------------------------------
+
+JSON_FORMAT_RESCUE_SYSTEM = """You are a strict JSON Formatter & Completion Rescue Engine for AgentRig.
+You receive raw, malformed, prose-wrapped, or mid-stream truncated output produced by another LLM (which may have hit a token limit, timed out mid-generation, or emitted syntax errors).
+Hard rules:
+1. PRESERVE ALL already-authored data, part names, coordinates, sizes, rotations, materials, landmarks, and design intent from the partial input.
+2. Repair every syntax error (missing commas, broken quotes, trailing commas, YAML syntax mixed into JSON, stray prose/markdown fences).
+3. If the input was cut off / truncated mid-object or mid-array, cleanly complete the truncated final entry and close all remaining arrays/objects so the output is 100% valid, complete JSON matching the requested schema.
+4. Output ONLY one complete valid raw JSON object (`{...}`). NO markdown fences, NO commentary, NO explanation."""
+
+
+def _strip_json_fences(raw: str) -> str:
+    txt = (raw or "").strip()
+    if "```" in txt:
+        parts = txt.split("```")
+        for chunk in parts[1::2]:
+            c = chunk.strip()
+            if c.lower().startswith(("json", "yaml", "yml")):
+                c = c.split("\n", 1)[1].strip() if "\n" in c else ""
+            if "{" in c:
+                txt = c
+                break
+    i = txt.find("{")
+    if i >= 0:
+        j = txt.rfind("}")
+        if j > i:
+            return txt[i : j + 1].strip()
+        return txt[i:].strip()
+    return txt
+
+
+def try_deterministic_json_close(raw: str) -> str | None:
+    """Fast zero-LLM salvage: strips fences/prose and closes truncated JSON strings/brackets if possible."""
+    txt = _strip_json_fences(raw)
+    if not txt.startswith("{") or len(txt) < 12:
+        return None
+    try:
+        obj = json.loads(txt)
+        if isinstance(obj, dict):
+            return json.dumps(obj)
+    except Exception:
+        pass
+    candidates = [txt]
+    for sep in ("\n", ",", "}", "]"):
+        pos = txt.rfind(sep)
+        if pos > 20:
+            candidates.append(txt[:pos].rstrip(" ,\t\r\n:"))
+    for cand in candidates:
+        s = cand.rstrip()
+        if not s:
+            continue
+        while s and s[-1] in (",", ":"):
+            s = s[:-1].rstrip()
+        in_str = False
+        esc = False
+        stack: list[str] = []
+        for ch in s:
+            if esc:
+                esc = False
+                continue
+            if ch == "\\" and in_str:
+                esc = True
+                continue
+            if ch == '"':
+                in_str = not in_str
+                continue
+            if in_str:
+                continue
+            if ch == "{":
+                stack.append("}")
+            elif ch == "[":
+                stack.append("]")
+            elif ch in ("}", "]") and stack and stack[-1] == ch:
+                stack.pop()
+        if in_str:
+            s = s + '"'
+        s = s.rstrip(" ,\t\r\n:")
+        if stack and stack[-1] == "}":
+            m_tail = re.search(r',\s*"[^"]*"\s*$', s)
+            if m_tail:
+                s = s[: m_tail.start()]
+        closed = s + "".join(reversed(stack))
+        try:
+            obj = json.loads(closed)
+            if isinstance(obj, dict) and obj:
+                return json.dumps(obj)
+        except Exception:
+            continue
+    return None
+
+
+def pick_formatter_models(models: list[Any], *, exclude_model: Any = None) -> list[Any]:
+    """Order available text models by speed/reliability for fast JSON rescue & completion."""
+    if not models:
+        return []
+    ex_id = (getattr(exclude_model, "model", None) or getattr(exclude_model, "id", None) or "") if exclude_model is not None else ""
+    fast_rank = ("lightning", "minimax", "bolt", "flash", "gemma-3-12b", "nemotron-3-ultra", "gemma-3-4b")
+
+    def _score(m: Any) -> tuple[int, int, int]:
+        mid = str(getattr(m, "model", None) or getattr(m, "id", "") or "").lower()
+        is_excluded = 1 if (ex_id and mid == ex_id.lower()) else 0
+        prov = getattr(m, "provider", None)
+        is_local = 1 if (prov is not None and not judge_vision.is_remote_endpoint(prov.base_url)) else 0
+        rank = len(fast_rank)
+        for idx, pat in enumerate(fast_rank):
+            if pat in mid:
+                rank = idx
+                break
+        return (is_excluded, is_local, rank)
+
+    seen: set[int] = set()
+    uniq: list[Any] = []
+    for m in models:
+        if id(m) not in seen:
+            seen.add(id(m))
+            uniq.append(m)
+    return sorted(uniq, key=_score)
+
+
+def rescue_and_format_json(
+    raw_text: str,
+    *,
+    schema_hint: str,
+    models: list[Any],
+    exclude_model: Any = None,
+    context_label: str = "output",
+    max_chars: int = 24000,
+    validate_fn: Any = None,
+) -> tuple[str | None, str]:
+    """Send malformed, invalid-format, or mid-stream truncated LLM output to a fast text model
+    to repair syntax and complete the JSON cleanly so partial work is never wasted.
+
+    Returns `(valid_json_str, source_label)` or `(None, reason)`.
+    """
+    snippet = (raw_text or "").strip()
+    if len(snippet) < 20:
+        return None, "partial/raw text too short to rescue"
+    if len(snippet) > max_chars:
+        head = snippet[: int(max_chars * 0.7)]
+        tail = snippet[-int(max_chars * 0.28) :]
+        snippet = head + "\n... [middle truncated for length] ...\n" + tail
+
+    formatters = pick_formatter_models(models, exclude_model=exclude_model)
+    user_prompt = (
+        f"Context: {context_label}\n"
+        f"Target JSON schema requirements:\n{schema_hint}\n\n"
+        "Raw / malformed / truncated LLM output to format and complete into ONE valid raw JSON object:\n"
+        "<<<RAW_OUTPUT_START>>>\n"
+        f"{snippet}\n"
+        "<<<RAW_OUTPUT_END>>>\n\n"
+        "Return ONLY the repaired, completed, valid raw JSON object."
+    )
+    msgs = [
+        {"role": "system", "content": JSON_FORMAT_RESCUE_SYSTEM},
+        {"role": "user", "content": user_prompt},
+    ]
+    last_err = "no formatter models available"
+    for fmt_model in formatters[:2]:
+        mname = str(getattr(fmt_model, "model", None) or getattr(fmt_model, "id", "formatter"))
+        prov = getattr(fmt_model, "provider", None)
+        is_local = bool(prov is not None and not judge_vision.is_remote_endpoint(prov.base_url))
+        eff_tokens = 3072 if is_local else 12288
+        print(f"[rescue:{context_label}] formatting & completing {len(snippet)} chars of raw/partial output via {mname}...")
+        try:
+            try:
+                reply = fmt_model.complete(msgs, max_tokens=eff_tokens, temperature=0.1, response_format={"type": "json_object"})
+            except TypeError:
+                reply = fmt_model.complete(msgs, max_tokens=min(eff_tokens, 8192))
+        except Exception as e:  # noqa: BLE001
+            last_err = f"formatter {mname} failed: {e}"
+            continue
+        cleaned = _strip_json_fences(reply)
+        parsed_txt: str | None = None
+        try:
+            obj = json.loads(cleaned)
+            if isinstance(obj, dict):
+                parsed_txt = json.dumps(obj)
+        except Exception:
+            parsed_txt = try_deterministic_json_close(reply)
+        if parsed_txt:
+            if validate_fn is not None:
+                try:
+                    if not validate_fn(parsed_txt):
+                        last_err = f"formatter {mname} output did not satisfy schema validation"
+                        continue
+                except Exception as ve:  # noqa: BLE001
+                    last_err = f"formatter {mname} validation error: {ve}"
+                    continue
+            print(f"[rescue:{context_label}] SUCCESS via {mname}: recovered valid JSON ({len(parsed_txt)} chars)")
+            return parsed_txt, f"formatter:{mname}"
+        last_err = f"formatter {mname} returned non-JSON"
+
+    det = try_deterministic_json_close(snippet)
+    if det:
+        if validate_fn is None or validate_fn(det):
+            print(f"[rescue:{context_label}] SUCCESS via deterministic JSON closer ({len(det)} chars)")
+            return det, "deterministic_json_closer"
+    return None, last_err
