@@ -235,7 +235,36 @@ def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
         except OSError:
             pass
     if proc.returncode != 0:
-        raise JudgeError(f"curl exited {proc.returncode}: {stderr.strip()[:200]}")
+        # Preserve any partial SSE content already received before curl timed out or dropped!
+        partial_txt = ""
+        raw_partial = (stdout or "").strip()
+        if raw_partial:
+            p_content: list[str] = []
+            p_reason: list[str] = []
+            for _ln in raw_partial.splitlines():
+                _ls = _ln.strip()
+                if not _ls.startswith("data:"):
+                    continue
+                _ds = _ls[5:].strip()
+                if not _ds or _ds == "[DONE]":
+                    continue
+                try:
+                    _ev = json.loads(_ds)
+                except json.JSONDecodeError:
+                    continue
+                _chs = _ev.get("choices") if isinstance(_ev, dict) else None
+                if isinstance(_chs, list) and _chs:
+                    _dl = (_chs[0] or {}).get("delta") or {}
+                    if isinstance(_dl.get("content"), str) and _dl["content"]:
+                        p_content.append(_dl["content"])
+                    if isinstance(_dl.get("reasoning_content"), str) and _dl["reasoning_content"]:
+                        p_reason.append(_dl["reasoning_content"])
+            partial_txt = "".join(p_content).strip() or "".join(p_reason).strip()
+            if not partial_txt and "{" in raw_partial:
+                partial_txt = raw_partial[raw_partial.find("{"):].strip()
+        err = JudgeError(f"curl exited {proc.returncode}: {stderr.strip()[:200]}")
+        err.partial_content = partial_txt  # type: ignore[attr-defined]
+        raise err
     try:
         return json.loads(stdout)
     except json.JSONDecodeError as e:

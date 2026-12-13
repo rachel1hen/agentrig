@@ -3917,6 +3917,112 @@ def test_quality_gate_below_50_retry_stop_and_learn(tmp: Path) -> None:
     print("OK  quality gate <50 -> retry -> stop + skill learning")
 
 
+
+def test_llm_invalid_and_timeout_partial_rescue_formatter(tmp: Path) -> None:
+    """Verify invalid/truncated JSON AND mid-stream timeout partial output are sent to a
+    fast text formatter model to complete & repair, plus auto-snap of tiny floating props.
+    """
+    import blueprint_scaffold as bs
+    import providers as prov
+    import decide
+
+    complete_bp = json.dumps({
+        "asset": {"name": "Dog", "category": "quadruped", "units": "m", "up": "Z", "forward": "+X"},
+        "materials": {"fur": {"preset": "fur_coarse", "tint": [0.55, 0.38, 0.22], "roughness": 0.85}},
+        "parts": [
+            {"name": "torso", "primitive": "box", "size": [0.60, 0.28, 0.26], "at": [0.0, 0.0, 0.45], "material": "fur"},
+            {"name": "head", "primitive": "sphere", "radius": 0.14, "at": [0.36, 0.0, 0.58], "material": "fur"},
+            {"name": "leg_fl", "primitive": "capsule", "radius": 0.045, "length": 0.36, "at": [0.22, 0.10, 0.18], "mirror_y": True, "material": "fur"},
+            {"name": "leg_rl", "primitive": "capsule", "radius": 0.045, "length": 0.36, "at": [-0.22, 0.10, 0.18], "mirror_y": True, "material": "fur"},
+        ],
+    })
+    # Truncated mid-part (exactly like Run #132 gemma-local cutting off at char 7317)
+    truncated_bp = complete_bp[:-45]
+
+    formatter_calls: list[str] = []
+
+    class _SlowBrokenModel:
+        provider = prov.Provider(id="local", kind="openai", base_url="http://127.0.0.1:8080/v1", model="gemma-local")
+        model = "gemma-local"
+        def __init__(self, mode: str) -> None:
+            self.mode = mode
+        def complete(self, messages, **_kw):
+            if self.mode == "truncated":
+                return truncated_bp
+            raise prov.ProviderError("curl exited 28: timed out mid-stream", partial_text=truncated_bp)
+
+    class _FastFormatterModel:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="nvidia/nemotron-3.5-lightning-30b-a3b")
+        model = "nvidia/nemotron-3.5-lightning-30b-a3b"
+        def complete(self, messages, **_kw):
+            formatter_calls.append(messages[-1]["content"][:80])
+            return complete_bp
+
+    fast_fmt = _FastFormatterModel()
+
+    # 1. Invalid/truncated raw output -> formatted & completed by fast cloud formatter
+    bad_m = _SlowBrokenModel("truncated")
+    bp1, st1, _ = bs._invoke_blueprint_with_rescue(
+        bad_m, "sys", "usr",
+        name="Dog", archetype="quadruped",
+        formatter_models=[bad_m, fast_fmt],
+        context_label="stage2:dog",
+        is_local_cpu=True,
+    )
+    assert bp1 is not None and len(bp1["parts"]) == 4, (bp1, st1)
+    assert "formatted & completed" in st1 and "nemotron-3.5-lightning" in st1, st1
+
+    # 2. Mid-stream timeout with partial_text -> rescued & completed by fast cloud formatter
+    to_m = _SlowBrokenModel("timeout")
+    bp2, st2, _ = bs._invoke_blueprint_with_rescue(
+        to_m, "sys", "usr",
+        name="Dog", archetype="quadruped",
+        formatter_models=[to_m, fast_fmt],
+        context_label="stage3:dog",
+        is_local_cpu=True,
+    )
+    assert bp2 is not None and len(bp2["parts"]) == 4, (bp2, st2)
+    assert "rescued partial timeout" in st2 and "nemotron-3.5-lightning" in st2, st2
+    assert len(formatter_calls) == 2, formatter_calls
+
+    # 3. Deterministic zero-LLM closer salvages truncated JSON even without a formatter LLM
+    closed = prov.try_deterministic_json_close('{"a": 1, "parts": [{"name": "body", "size": [1, 2, 3]}, {"name": "cut')
+    assert closed is not None and json.loads(closed)["a"] == 1, closed
+
+    # 4. Tiny floating accessory (like Run #132 Dog flower 0.036m away) snaps solidly onto head
+    dog_with_flower = {
+        "name": "dog",
+        "materials": {"m": {"preset": "fur_coarse"}},
+        "parts": [
+            {"name": "torso", "primitive": "box", "size": [0.6, 0.3, 0.3], "at": [0.0, 0.0, 0.45], "material": "m"},
+            {"name": "head", "primitive": "sphere", "r": 0.14, "at": [0.36, 0.0, 0.58], "material": "m"},
+            {"name": "flower", "primitive": "sphere", "r": 0.04, "at": [0.36, 0.0, 0.80], "material": "m"},
+        ],
+    }
+    snapped = bs.snap_slightly_floating_parts(dog_with_flower, max_gap_m=0.09)
+    assert any("flower->head" in s for s in snapped), snapped
+    # Flower should now overlap head cleanly (center z <= 0.58 + 0.14 + 0.04 - 0.01 = 0.75)
+    assert dog_with_flower["parts"][2]["at"][2] < 0.76, dog_with_flower["parts"][2]["at"]
+
+    # 5. Decider prose-to-JSON rescue
+    class _ProseThenJsonDecider:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="decider-test")
+        model = "decider-test"
+        def __init__(self) -> None:
+            self.n = 0
+        def complete(self, messages, **_kw):
+            self.n += 1
+            if self.n == 1:
+                return "Let me think... base looks good so we should continue refining the legs and head."
+            return json.dumps({"keep": ["torso"], "changes": ["refine legs"], "continue": True, "rationale": "legs need work"})
+
+    dec_m = _ProseThenJsonDecider()
+    dres = decide._run("decide prompt", dec_m)
+    assert dres["continue"] is True and dres["changes"] == ["refine legs"] and dec_m.n == 2, dres
+
+    print("OK  LLM invalid/timeout partial rescue formatter + floating-prop snap + decider rescue")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -4008,6 +4114,8 @@ def main() -> int:
              test_five_stage_asset_creation_and_skill_learning, (tmp,)),
             ("Quality gate <50 -> retry -> stop + skill learning + --outdir render fix",
              test_quality_gate_below_50_retry_stop_and_learn, (tmp,)),
+            ("LLM invalid/timeout partial output rescue formatter + prop snap",
+             test_llm_invalid_and_timeout_partial_rescue_formatter, (tmp,)),
         ]:
             try:
                 fn(*args)

@@ -974,6 +974,70 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
     return findings
 
 
+
+def snap_slightly_floating_parts(
+    bp: dict[str, Any],
+    *,
+    max_gap_m: float = 0.09,
+    overlap_m: float = 0.02,
+) -> list[str]:
+    """Deterministically snap small/secondary slightly floating parts (gap <= max_gap_m)
+    into solid contact with their nearest body part (0.02m overlap) so tiny decorative props
+    like flowers, collars, or ears never fail Stage-2/3 critic for a 3-8cm floating gap.
+    Mutates `bp` in-place and returns a list of snapped part descriptions.
+    """
+    parts = bp.get("parts")
+    if not isinstance(parts, list) or len(parts) < 3:
+        return []
+    boxes_by_part: list[tuple[dict[str, Any], list[tuple[list[float], list[float]]]]] = []
+    for p in parts:
+        if not isinstance(p, dict):
+            continue
+        pboxes = part_world_boxes(p)
+        if pboxes:
+            boxes_by_part.append((p, pboxes))
+    if len(boxes_by_part) < 3:
+        return []
+
+    all_boxes: list[tuple[int, str, list[float], list[float]]] = []
+    for idx, (p, pboxes) in enumerate(boxes_by_part):
+        nm = str(p.get("name") or f"part_{idx}")
+        for blo, bhi in pboxes:
+            all_boxes.append((idx, nm, blo, bhi))
+
+    snapped: list[str] = []
+    for idx, (p, pboxes) in enumerate(boxes_by_part):
+        nm = str(p.get("name") or f"part_{idx}")
+        blo, bhi = pboxes[0]
+        best_d = math.inf
+        best_vec = [0.0, 0.0, 0.0]
+        best_other = ""
+        for oidx, onm, olo, ohi in all_boxes:
+            if oidx == idx:
+                continue
+            vec = [0.0, 0.0, 0.0]
+            for ax in range(3):
+                if bhi[ax] < olo[ax]:
+                    vec[ax] = olo[ax] - bhi[ax]
+                elif blo[ax] > ohi[ax]:
+                    vec[ax] = ohi[ax] - blo[ax]
+            d = math.sqrt(vec[0] ** 2 + vec[1] ** 2 + vec[2] ** 2)
+            if d < best_d:
+                best_d = d
+                best_vec = vec
+                best_other = onm
+        if 0.004 < best_d <= max_gap_m and best_other:
+            scale = (best_d + overlap_m) / max(best_d, 1e-6)
+            dx, dy, dz = best_vec[0] * scale, best_vec[1] * scale, best_vec[2] * scale
+            at = p.get("at")
+            if isinstance(at, list) and len(at) == 3:
+                try:
+                    p["at"] = [round(float(at[0]) + dx, 4), round(float(at[1]) + dy, 4), round(float(at[2]) + dz, 4)]
+                    snapped.append(f"{nm}->{best_other} ({best_d:.3f}m)")
+                except (TypeError, ValueError):
+                    pass
+    return snapped
+
 def _fmt3(x: float, y: float, z: float) -> str:
     return f"({x:.3f}, {y:.3f}, {z:.3f})"
 
@@ -1614,12 +1678,103 @@ def _sanitize_skeleton_plan(raw_obj: Any) -> dict[str, Any] | None:
     }
 
 
+_PLAN_SCHEMA_HINT = (
+    'JSON object with keys: "visual_understanding" ({summary, silhouette_traits, proportions_notes}), '
+    '"skin_and_tone" ({primary_skin, secondary_surfaces, accents, contrast_notes}), '
+    '"bounds_target" ({height_z, width_y, length_x, torso_bottom_z}), '
+    '"landmarks" (list of {part, role, parent, extends_along, primitive, rot_deg, mirror_y, world_span}), '
+    '"anti_patterns" (list of strings), and "saved_points" (list of 4-6 {id, category, view, q, want}).'
+)
+
+_BLUEPRINT_SCHEMA_HINT = (
+    'Valid agentrig-kit Blueprint JSON object with keys: '
+    '"asset" ({name, category, units: "m", up: "Z", forward: "+X"}), '
+    '"materials" (dict of material_name -> {preset, tint: [r,g,b], roughness, metallic}), '
+    'and "parts" (non-empty list of part objects each with name, primitive, material, at: [x,y,z], '
+    'rot: [rx,ry,rz], mirror_y: bool, and valid primitive parameters such as size/radius/length/stations/points).'
+)
+
+
+def _invoke_blueprint_with_rescue(
+    model: Any,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    name: str,
+    archetype: str,
+    formatter_models: list[Any],
+    context_label: str,
+    is_local_cpu: bool = False,
+    min_parts: int = 4,
+) -> tuple[dict[str, Any] | None, str, str]:
+    """Call an LLM for a JSON blueprint; if it times out with partial streamed content OR
+    emits invalid/truncated JSON/YAML, send that raw data to a fast text formatter model
+    to repair and complete it cleanly instead of discarding the work.
+
+    Returns `(normalized_bp_or_None, status_message, raw_reply_for_repair)`.
+    """
+    raw_reply = ""
+    call_err = ""
+    try:
+        raw_reply = _invoke_model_json(model, system_prompt, user_prompt, is_local_cpu=is_local_cpu)
+    except providers.ProviderError as e:
+        call_err = str(e)
+        partial = (getattr(e, "partial_text", "") or "").strip()
+        if len(partial) >= 60:
+            print(
+                f"[scaffold:{slugify_asset(name)}] {context_label}: primary model failed/timed out with "
+                f"{len(partial)} chars of partial data -> rescuing via text formatter..."
+            )
+            rescued_txt, rescue_src = providers.rescue_and_format_json(
+                partial,
+                schema_hint=_BLUEPRINT_SCHEMA_HINT,
+                models=formatter_models,
+                exclude_model=model,
+                context_label=f"{context_label}:timeout_rescue",
+            )
+            if rescued_txt:
+                bp_r, st_r = parse_blueprint_yaml(rescued_txt, name=name, archetype=archetype, min_parts=min_parts)
+                if bp_r is not None:
+                    snap_slightly_floating_parts(bp_r, max_gap_m=0.08)
+                    return bp_r, f"ok (rescued partial timeout via {rescue_src})", rescued_txt
+        return None, f"model unreachable: {call_err}", ""
+    except Exception as e:  # noqa: BLE001
+        return None, f"model unreachable: {e}", ""
+
+    bp, status = parse_blueprint_yaml(raw_reply, name=name, archetype=archetype, min_parts=min_parts)
+    if bp is not None:
+        snap_slightly_floating_parts(bp, max_gap_m=0.08)
+        return bp, "ok", raw_reply
+
+    if len((raw_reply or "").strip()) >= 40:
+        print(
+            f"[scaffold:{slugify_asset(name)}] {context_label}: invalid/truncated output ({status[:100]}) "
+            f"with {len(raw_reply)} chars -> sending to text formatter to complete & repair..."
+        )
+        rescued_txt, rescue_src = providers.rescue_and_format_json(
+            raw_reply,
+            schema_hint=_BLUEPRINT_SCHEMA_HINT,
+            models=formatter_models,
+            exclude_model=model,
+            context_label=f"{context_label}:format_rescue",
+        )
+        if rescued_txt:
+            bp_r, st_r = parse_blueprint_yaml(rescued_txt, name=name, archetype=archetype, min_parts=min_parts)
+            if bp_r is not None:
+                snap_slightly_floating_parts(bp_r, max_gap_m=0.08)
+                return bp_r, f"ok (formatted & completed via {rescue_src})", rescued_txt
+            status = f"{status}; rescue re-parse failed: {st_r}"
+
+    return None, status, rewrite.parse_blueprint(raw_reply)
+
+
 def plan_asset_skeleton(
     name: str,
     archetype: str,
     model: Any,
     *,
     brief: str = "",
+    formatter_models: list[Any] | None = None,
 ) -> dict[str, Any] | None:
     """Stage-1 Thinking Pass: design a clean structural skeleton, axis table, anti-patterns,
     and subject-specific vision judge questions BEFORE authoring raw blueprint coordinates.
@@ -1643,23 +1798,54 @@ def plan_asset_skeleton(
         and not providers.judge_vision.is_remote_endpoint(model.provider.base_url)
     )
     plan_tokens = 2048 if is_local_cpu else 4096
+    reply = ""
     try:
         try:
             reply = model.complete(msgs, max_tokens=plan_tokens, response_format={"type": "json_object"})
         except TypeError:
             reply = model.complete(msgs, max_tokens=plan_tokens)
+    except providers.ProviderError as e:
+        partial = (getattr(e, "partial_text", "") or "").strip()
+        if len(partial) >= 60:
+            rescued, _rsrc = providers.rescue_and_format_json(
+                partial,
+                schema_hint=_PLAN_SCHEMA_HINT,
+                models=list(formatter_models or [model]),
+                exclude_model=model,
+                context_label=f"stage1:{slugify_asset(name)}:timeout_rescue",
+            )
+            if rescued:
+                reply = rescued
+        if not reply:
+            print(f"[scaffold:{slugify_asset(name)}] stage-1 plan skipped ({type(e).__name__}: {str(e)[:160]})")
+            return None
     except Exception as e:  # noqa: BLE001
         print(f"[scaffold:{slugify_asset(name)}] stage-1 plan skipped ({type(e).__name__}: {str(e)[:160]})")
         return None
     raw = (reply or "").strip()
     raw = re.sub(r"<\|?thought\|?>.*?<\|?/?thought\|?>", " ", raw, flags=re.S | re.I)
     raw = re.sub(r"<think>.*?</think>", " ", raw, flags=re.S | re.I).strip()
+    parsed = None
     m = re.search(r"\{.*\}", raw, flags=re.S)
-    if not m:
-        return None
-    try:
-        parsed = json.loads(m.group(0))
-    except Exception:  # noqa: BLE001
+    if m:
+        try:
+            parsed = json.loads(m.group(0))
+        except Exception:  # noqa: BLE001
+            parsed = None
+    if parsed is None and len(raw) >= 40:
+        rescued, _rsrc = providers.rescue_and_format_json(
+            raw,
+            schema_hint=_PLAN_SCHEMA_HINT,
+            models=list(formatter_models or [model]),
+            exclude_model=model,
+            context_label=f"stage1:{slugify_asset(name)}:format_rescue",
+        )
+        if rescued:
+            try:
+                parsed = json.loads(rescued)
+            except Exception:  # noqa: BLE001
+                parsed = None
+    if parsed is None:
         return None
     return _sanitize_skeleton_plan(parsed)
 
@@ -1965,7 +2151,7 @@ SKELETON_SYSTEM = """You are a Senior 3D Rigging & Structural Blocking Artist ex
 Build ONLY a clean, lightweight bare structural skeleton in strict raw JSON (`agentrig-kit` Blueprint schema, no markdown fences, no prose).
 Hard rules:
 1. Build 10-16 core primary structural blocks (pelvis, spine/ribcage frame, neck/skull block, articulated thighs/shins/feet, shoulders/upper arms/forearms/hands, tail/wing spars as applicable) matching EVERY Stage-1 landmark and exact Euler `rot_deg`.
-2. Use simple neutral bone/joint materials (`bone_frame` preset `bone_horn`, `joint_marker` preset `carved_stone`) — DO NOT waste tokens on decorative armor, trims, or skin textures yet.
+2. Use simple neutral bone/joint materials (`bone_frame` preset `bone_horn`, `joint_marker` preset `carved_stone`) — DO NOT include tiny decorative props (flowers, collars, jewelry, armor plates, trims) or skin textures in Stage 2; save props for Stage 3.
 3. Ground feet/base cleanly at Z=0.0, keep legged torsos lifted cleanly above ground clearance, overlap every connected segment by >=0.02m (zero floating parts!), and set `mirror_y: true` ONLY on left (`+Y`) paired parts.
 4. BILATERAL SYMMETRY & LIMB SEPARATION (CRITICAL FOR BIPEDS): Midline parts (`pelvis`, `spine`, `ribcage`, `neck`, `skull`) MUST have `rot[0] = 0` and `rot[2] = 0` (lean forward using Y pitch `[0, 10..20, 0]` ONLY — NEVER tilt sideways!). Place left arms (`humerus_L`, `forearm_L`, `hand_L` with `mirror_y: true`) OUTSIDE shoulder/ribcage width (`y >= torso_half_y + 0.08m`), NEVER inside the thigh/leg space, and NEVER place floating flat bars/plates at the pelvis."""
 
@@ -2393,6 +2579,7 @@ def review_skeleton_end_to_end(
     skel_glb.parent.mkdir(parents=True, exist_ok=True)
     details: dict[str, Any] = {}
 
+    snap_slightly_floating_parts(skel_bp, max_gap_m=0.09)
     audit_findings = audit_blueprint_structure(skel_bp)
     if audit_findings:
         details["skeleton_audit"] = audit_findings
@@ -2692,7 +2879,7 @@ def _run_five_stage_once(
     for plan_model in plan_candidates:
         mname = getattr(plan_model, "model", None) or getattr(plan_model, "id", "model")
         print(f"[scaffold:{slug}] stage-1 visual understanding & design spec via {mname}...")
-        skeleton_plan = plan_asset_skeleton(name, archetype, plan_model, brief=brief)
+        skeleton_plan = plan_asset_skeleton(name, archetype, plan_model, brief=brief, formatter_models=ordered_attempts)
         if skeleton_plan:
             break
     design_spec = build_design_spec(name, slug, archetype, skeleton_plan, brief=brief)
@@ -2723,19 +2910,19 @@ def _run_five_stage_once(
             name, archetype, design_spec,
             previous_yaml=skel_last_yaml, repair_error=skel_last_err, compact=is_local,
         )
-        try:
-            sreply = _invoke_model_json(model, SKELETON_SYSTEM, sprompt, is_local_cpu=is_local)
-        except Exception as e:  # noqa: BLE001
-            skel_last_err = f"model unreachable: {e}"
-            skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": skel_last_err})
-            print(f"[scaffold:{slug}] stage-2 {skel_last_err}")
-            continue
-        sbp, sstatus = parse_blueprint_yaml(sreply, name=f"{name} skeleton", archetype=archetype)
+        sbp, sstatus, sraw_fb = _invoke_blueprint_with_rescue(
+            model, SKELETON_SYSTEM, sprompt,
+            name=f"{name} skeleton", archetype=archetype,
+            formatter_models=ordered_attempts,
+            context_label=f"stage2:{slug}",
+            is_local_cpu=is_local,
+        )
         if sbp is None:
             skel_last_err = sstatus
-            skel_last_yaml = rewrite.parse_blueprint(sreply)
+            if sraw_fb:
+                skel_last_yaml = sraw_fb
             skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": skel_last_err})
-            print(f"[scaffold:{slug}] stage-2 parse rejected: {skel_last_err}")
+            print(f"[scaffold:{slug}] stage-2 rejected: {skel_last_err}")
             continue
         ok, vmsg, sdet, judge_provider = review_skeleton_end_to_end(
             sbp, out_dir, design_spec,
@@ -2786,19 +2973,19 @@ def _run_five_stage_once(
             skill_lessons=skill_lessons, previous_yaml=mesh_last_yaml,
             repair_error=mesh_last_err, compact=is_local,
         )
-        try:
-            mreply = _invoke_model_json(model, MESH_COVER_SYSTEM, mprompt, is_local_cpu=is_local)
-        except Exception as e:  # noqa: BLE001
-            mesh_last_err = f"model unreachable: {e}"
-            mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": mesh_last_err})
-            print(f"[scaffold:{slug}] stage-3 {mesh_last_err}")
-            continue
-        mbp, mstatus = parse_blueprint_yaml(mreply, name=name, archetype=archetype)
+        mbp, mstatus, mraw_fb = _invoke_blueprint_with_rescue(
+            model, MESH_COVER_SYSTEM, mprompt,
+            name=name, archetype=archetype,
+            formatter_models=ordered_attempts,
+            context_label=f"stage3:{slug}",
+            is_local_cpu=is_local,
+        )
         if mbp is None:
             mesh_last_err = mstatus
-            mesh_last_yaml = rewrite.parse_blueprint(mreply)
+            if mraw_fb:
+                mesh_last_yaml = mraw_fb
             mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": mesh_last_err})
-            print(f"[scaffold:{slug}] stage-3 parse rejected: {mesh_last_err}")
+            print(f"[scaffold:{slug}] stage-3 rejected: {mesh_last_err}")
             continue
         lock_issues = check_skeleton_anchor_lock(approved_skeleton, mbp)
         if lock_issues and attempt < mesh_tries - 1:
@@ -2843,12 +3030,18 @@ def _run_five_stage_once(
         print(f"[scaffold:{slug}] stage-4 skin & tone polish via {mname}...")
         try:
             s4_prompt = build_skin_tone_prompt(name, archetype, design_spec, stage3_bp, compact=is_local)
-            s4_reply = _invoke_model_json(s4_model, SKIN_TONE_SYSTEM, s4_prompt, is_local_cpu=is_local)
-            cand_bp, _cstatus = parse_blueprint_yaml(s4_reply, name=name, archetype=archetype)
+            cand_bp, _cstatus, _ = _invoke_blueprint_with_rescue(
+                s4_model, SKIN_TONE_SYSTEM, s4_prompt,
+                name=name, archetype=archetype,
+                formatter_models=ordered_attempts,
+                context_label=f"stage4:{slug}",
+                is_local_cpu=is_local,
+            )
             if cand_bp is not None:
                 stage4_bp, stage4_note = apply_skin_tone_with_geometry_guard(stage3_bp, cand_bp, name=name, archetype=archetype)
                 print(f"[scaffold:{slug}] stage-4 SKIN & TONE COMPLETE: {stage4_note}")
                 break
+            stage4_note = f"stage-4 fallback ({mname}): {_cstatus[:120]}"
         except Exception as e:  # noqa: BLE001
             stage4_note = f"stage-4 fallback ({mname}): {str(e)[:120]}"
     write_scaffold_files(
@@ -2896,7 +3089,13 @@ def _run_five_stage_once(
         try:
             if only_skin:
                 rprompt = build_skin_tone_prompt(name, archetype, design_spec, final_bp, repair_error=miss_txt, compact=is_local)
-                rreply = _invoke_model_json(rep_model, SKIN_TONE_SYSTEM, rprompt, is_local_cpu=is_local)
+                rbp, _rstatus, _ = _invoke_blueprint_with_rescue(
+                    rep_model, SKIN_TONE_SYSTEM, rprompt,
+                    name=name, archetype=archetype,
+                    formatter_models=ordered_attempts,
+                    context_label=f"stage5_skin:{slug}",
+                    is_local_cpu=is_local,
+                )
             else:
                 rprompt = build_mesh_cover_prompt(
                     name, archetype, design_spec, approved_skeleton,
@@ -2904,8 +3103,13 @@ def _run_five_stage_once(
                     previous_yaml=yaml.safe_dump(final_bp, sort_keys=False, allow_unicode=True),
                     repair_error=miss_txt, compact=is_local,
                 )
-                rreply = _invoke_model_json(rep_model, MESH_COVER_SYSTEM, rprompt, is_local_cpu=is_local)
-            rbp, _rstatus = parse_blueprint_yaml(rreply, name=name, archetype=archetype)
+                rbp, _rstatus, _ = _invoke_blueprint_with_rescue(
+                    rep_model, MESH_COVER_SYSTEM, rprompt,
+                    name=name, archetype=archetype,
+                    formatter_models=ordered_attempts,
+                    context_label=f"stage5_mesh:{slug}",
+                    is_local_cpu=is_local,
+                )
             if rbp is not None:
                 cand_bp = apply_skin_tone_with_geometry_guard(final_bp, rbp, name=name, archetype=archetype)[0] if only_skin else rbp
                 write_scaffold_files(

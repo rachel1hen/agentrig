@@ -1439,12 +1439,18 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
             last_mid = model.model
             _log(verbose, f"[{manifest.get('id')}] proposing LLM {kind} rewrite {i + 1}/{n_tries} via {model.model}...")
             if edit_mesh and mesh_text is not None:
-                proposer = rw.propose_blueprint if is_blueprint else rw.propose_mesh
-                script, why = proposer(
-                    mesh_text, base_text, manifest, failures, model,
-                    defects=defects, notes=notes, skill_lessons=skill_lessons,
-                    part_directive=part_directive,
-                )
+                if is_blueprint:
+                    script, why = rw.propose_blueprint(
+                        mesh_text, base_text, manifest, failures, model,
+                        defects=defects, notes=notes, skill_lessons=skill_lessons,
+                        part_directive=part_directive, rescue_models=models,
+                    )
+                else:
+                    script, why = rw.propose_mesh(
+                        mesh_text, base_text, manifest, failures, model,
+                        defects=defects, notes=notes, skill_lessons=skill_lessons,
+                        part_directive=part_directive,
+                    )
                 if script is not None:
                     return i, model.model, "mesh", script, why
             else:
@@ -1535,11 +1541,19 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
         proposer = rw.propose_blueprint if is_blueprint else rw.propose_mesh
         for i in range(len(models)):
             model = models[i % len(models)]
-            code, why = proposer(
-                offending_mesh, pack_text, manifest, failures, model,
-                defects=defects, notes=notes, repair_error=rejected.detail,
-                skill_lessons=skill_lessons, part_directive=part_directive,
-            )
+            if is_blueprint:
+                code, why = rw.propose_blueprint(
+                    offending_mesh, pack_text, manifest, failures, model,
+                    defects=defects, notes=notes, repair_error=rejected.detail,
+                    skill_lessons=skill_lessons, part_directive=part_directive,
+                    rescue_models=models,
+                )
+            else:
+                code, why = proposer(
+                    offending_mesh, pack_text, manifest, failures, model,
+                    defects=defects, notes=notes, repair_error=rejected.detail,
+                    skill_lessons=skill_lessons, part_directive=part_directive,
+                )
             if code is None:
                 continue
             changes = [f"mesh repair of {rejected.name} by {model.model}"]

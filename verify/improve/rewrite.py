@@ -577,7 +577,8 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
                       notes: list[str] | None = None,
                       repair_error: str | None = None,
                       skill_lessons: str = "",
-                      part_directive: str = "") -> tuple[str | None, str]:
+                      part_directive: str = "",
+                      rescue_models: list[TextModel] | None = None) -> tuple[str | None, str]:
     """Propose one `agentrig-kit` YAML/JSON blueprint improvement; validates schema strictly."""
     import judge_vision as _jv
     is_local_cpu = bool(
@@ -597,27 +598,59 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
         {"role": "system", "content": BLUEPRINT_SYSTEM},
         {"role": "user", "content": user_prompt},
     ]
+    import json as _json
+    import yaml
+    import providers as _prov
+
+    _bp_hint = (
+        'Valid agentrig-kit Blueprint JSON object with "asset" ({name, category, units: "m", up: "Z", forward: "+X"}), '
+        '"materials" (dict of PBR materials), and non-empty "parts" list.'
+    )
+    _fmt_pool = list(rescue_models) if rescue_models else [model]
+    reply = ""
     try:
         try:
             reply = model.complete(msgs, max_tokens=eff_tokens, response_format={"type": "json_object"})
         except TypeError:
             reply = model.complete(msgs, max_tokens=min(eff_tokens, 8192))
     except ProviderError as e:
-        return None, f"model unreachable: {e}"
-    raw_bp = parse_blueprint(reply)
-    is_json_text = raw_bp.lstrip().startswith("{")
-    if not raw_bp or (not is_json_text and len(raw_bp.splitlines()) < 6) or len(raw_bp) < 40:
-        return None, f"reply too short to be a blueprint ({len(raw_bp.splitlines())} lines)"
-    try:
-        import json as _json
-        import yaml
-        parsed = _json.loads(raw_bp) if is_json_text else yaml.safe_load(raw_bp)
-    except Exception as e:  # noqa: BLE001
-        return None, f"invalid YAML/JSON blueprint: {e}"
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("parts"), list) or not parsed.get("parts"):
-        return None, "blueprint must be an object with a non-empty `parts` list"
-    if not isinstance(parsed.get("asset"), dict):
-        return None, "blueprint must declare an `asset` object"
+        partial = (getattr(e, "partial_text", "") or "").strip()
+        if len(partial) >= 60:
+            rescued, _rsrc = _prov.rescue_and_format_json(
+                partial, schema_hint=_bp_hint, models=_fmt_pool, exclude_model=model,
+                context_label=f"rewrite:{manifest.get('id', 'asset')}:timeout_rescue",
+            )
+            if rescued:
+                reply = rescued
+        if not reply:
+            return None, f"model unreachable: {e}"
+
+    def _try_parse_bp(txt: str) -> tuple[dict | None, str, str]:
+        rb = parse_blueprint(txt)
+        is_j = rb.lstrip().startswith("{")
+        if not rb or (not is_j and len(rb.splitlines()) < 6) or len(rb) < 40:
+            return None, rb, f"reply too short to be a blueprint ({len(rb.splitlines())} lines)"
+        try:
+            obj = _json.loads(rb) if is_j else yaml.safe_load(rb)
+        except Exception as pe:  # noqa: BLE001
+            return None, rb, f"invalid YAML/JSON blueprint: {pe}"
+        if not isinstance(obj, dict) or not isinstance(obj.get("parts"), list) or not obj.get("parts"):
+            return None, rb, "blueprint must be an object with a non-empty `parts` list"
+        if not isinstance(obj.get("asset"), dict):
+            return None, rb, "blueprint must declare an `asset` object"
+        return obj, rb, "ok"
+
+    parsed, raw_bp, perr = _try_parse_bp(reply)
+    if parsed is None and len((reply or "").strip()) >= 40:
+        rescued, _rsrc = _prov.rescue_and_format_json(
+            reply, schema_hint=_bp_hint, models=_fmt_pool, exclude_model=model,
+            context_label=f"rewrite:{manifest.get('id', 'asset')}:format_rescue",
+        )
+        if rescued:
+            parsed, raw_bp, perr = _try_parse_bp(rescued)
+    if parsed is None:
+        return None, perr
+
     try:
         import blueprint_scaffold
         asset_name = str((parsed.get("asset") or {}).get("name") or manifest.get("id") or "asset")
