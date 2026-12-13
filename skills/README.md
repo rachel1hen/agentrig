@@ -1,6 +1,6 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 18
+- **Run:** 19
 - **Last stage:** promote
 - **Benchmark attempts:** 0 (best score: 0/100)
 
@@ -11,6 +11,7 @@
 - `biped/v5`: `cape_width-0.9` (score `7`)
 - `biped/v6`: `base` (score `7`)
 - `cat/v1`: `base` (score `4`)
+- `dog/v1`: `base` (score `6`)
 - `dragon/v1`: `llm_r1_nemotron-3-ultra-550b-a5_0` (score `5`)
 - `dragon/v2`: `base` (score `5`)
 - `orc/v1`: `base` (score `3`)
@@ -26,7 +27,7 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **18** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **19** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -35,7 +36,7 @@
 | `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v2`, `biped/v4`, `biped/v5` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters.; Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
 | `prop_creature` | skinned | 1 | 92.6/100 | 0/24 | `dragon/v1`, `dragon/v2` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `quadruped` | skinned | 5 | 94.6/100 | 0/24 | `cat/v1`, `quadruped/v2`, `quadruped/v3` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters.; Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `quadruped` | skinned | 5 | 94.6/100 | 0/24 | `cat/v1`, `dog/v1`, `quadruped/v2` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters.; Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
@@ -59,11 +60,11 @@
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
   - Floating/disconnected part 'shield' is 0.742m away from nearest body part 'thigh_L'. -> Translate 'shield' by [+0.000, +0.000, -0.742]m (or bridge it with a connector) to attach to 'thigh_L'
 - **Materials, PBR Contrast & Surface Detail:**
-  - Mesh 'back_leg_lower_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - Mesh 'back_leg_lower_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - Mesh 'back_paw_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - Mesh 'back_paw_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - Mesh 'chest_fluff' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
+  - Proactively include: Mesh 'eye_L_L' has 96 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
+  - Proactively include: Mesh 'eye_L_R' has 96 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
+  - Mesh 'nose_pad' has 96 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
+  - Mesh 'eye_L_L' has 96 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
+  - Mesh 'eye_L_R' has 96 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
 - **General Multi-Part Geometry:**
   - Floating/disconnected part 'back_paw_R' is 0.067m away from nearest body part 'belly_fluff'. -> Translate 'back_paw_R' by [+0.059, +0.032, +0.000]m (or bridge it with a connector) to attach to 'belly_fluff'
   - Floating/disconnected part 'back_claw_L' is 0.082m away from nearest body part 'belly_fluff'. -> Translate 'back_claw_L' by [+0.064, -0.051, +0.000]m (or bridge it with a connector) to attach to 'belly_fluff'

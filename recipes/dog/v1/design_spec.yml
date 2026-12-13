@@ -1,0 +1,245 @@
+version: 1
+subject:
+  name: Dog
+  slug: dog
+  archetype: quadruped
+  brief: ''
+  space: Z-up meters, +X forward, +Y left, -Y right, Z=0.0 ground
+visual_understanding:
+  summary: A medium-sized quadruped with horizontal spine oriented along +X, distinct
+    withers at shoulder transition, deep chest tapering to tucked abdomen, level topline
+    from withers to croup, moderately angulated rear, and sickle-carried tail. Head
+    carried forward of shoulders on arched neck. Silhouette shows clear separation
+    of neck, chest, loin, and rear assembly f
+  silhouette_cues:
+  - Horizontal rectangular torso block with deeper chest (front) than loin (rear)
+  - Arched neck rising from withers to head carried above backline
+  - Four distinct vertical limb columns with visible shoulder/hock angles
+  - Sickle tail carried above horizontal but not curled over back
+  - Head wedge shape with muzzle length roughly equal to skull length
+  posture_and_spine: horizontal_quadruped + level topline from withers (highest point)
+    to croup, neck arched upward from withers, head carried forward of vertical shoulder
+    line, moderate rear angulatio
+  focal_landmarks:
+  - Withers (scapula tops) as highest dorsal point
+  - Point of shoulder and point of buttock defining body length
+  - Skull/muzzle wedge with visible stop
+  - Hock joints and pastern angles
+  - Ear set (prick or drop) on skull crown
+bounds_target:
+  length_x: 0.75
+  width_y: 0.35
+  height_z: 0.55
+  torso_bottom_z: 0.18
+skeleton_landmarks:
+- part: spine_core
+  role: primary
+  parent: ground
+  extends_along: +X
+  primitive: loft
+  rot_deg:
+  - 0.0
+  - 90.0
+  - 0.0
+  mirror_y: false
+  world_span: x=0.05..0.70 y=-0.06..0.06 z=0.18..0.42
+- part: neck
+  role: primary
+  parent: spine_core
+  extends_along: +X
+  primitive: loft
+  rot_deg:
+  - 0.0
+  - 90.0
+  - 0.0
+  mirror_y: false
+  world_span: x=0.60..0.95 y=-0.05..0.05 z=0.35..0.50
+- part: head
+  role: primary
+  parent: neck
+  extends_along: +X
+  primitive: loft
+  rot_deg:
+  - 0.0
+  - 90.0
+  - 0.0
+  mirror_y: false
+  world_span: x=0.90..1.10 y=-0.07..0.07 z=0.40..0.55
+- part: tail
+  role: primary
+  parent: spine_core
+  extends_along: -X
+  primitive: loft
+  rot_deg:
+  - 0.0
+  - -90.0
+  - 0.0
+  mirror_y: false
+  world_span: x=-0.05..0.10 y=-0.03..0.03 z=0.35..0.50
+- part: scapula_L
+  role: primary
+  parent: spine_core
+  extends_along: -Z
+  primitive: capsule
+  rot_deg:
+  - 0.0
+  - 180.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.55..0.65 y=0.06..0.18 z=0.18..0.45
+- part: upper_arm_L
+  role: primary
+  parent: scapula_L
+  extends_along: -Z
+  primitive: capsule
+  rot_deg:
+  - 0.0
+  - 180.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.55..0.65 y=0.08..0.20 z=0.05..0.25
+- part: forearm_L
+  role: primary
+  parent: upper_arm_L
+  extends_along: -Z
+  primitive: capsule
+  rot_deg:
+  - 0.0
+  - 180.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.55..0.65 y=0.08..0.18 z=0.00..0.12
+- part: front_paw_L
+  role: primary
+  parent: forearm_L
+  extends_along: -Z
+  primitive: beveled_box
+  rot_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.53..0.67 y=0.07..0.19 z=-0.02..0.03
+- part: pelvis_L
+  role: primary
+  parent: spine_core
+  extends_along: -Z
+  primitive: capsule
+  rot_deg:
+  - 0.0
+  - 180.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.10..0.25 y=0.06..0.16 z=0.18..0.40
+- part: thigh_L
+  role: primary
+  parent: pelvis_L
+  extends_along: -Z
+  primitive: capsule
+  rot_deg:
+  - 0.0
+  - 180.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.05..0.20 y=0.08..0.18 z=0.05..0.28
+- part: shank_L
+  role: primary
+  parent: thigh_L
+  extends_along: -Z
+  primitive: capsule
+  rot_deg:
+  - 0.0
+  - 180.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.05..0.15 y=0.08..0.16 z=0.00..0.15
+- part: rear_paw_L
+  role: primary
+  parent: shank_L
+  extends_along: -Z
+  primitive: beveled_box
+  rot_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.03..0.17 y=0.07..0.17 z=-0.02..0.03
+- part: ear_L
+  role: secondary
+  parent: head
+  extends_along: +Z
+  primitive: extrude_poly
+  rot_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  mirror_y: true
+  world_span: x=0.95..1.05 y=0.05..0.12 z=0.50..0.60
+skin_and_tone:
+  primary_skin:
+    material: fur_coat
+    preset: fur_coat
+    rgb:
+    - 0.45
+    - 0.38
+    - 0.32
+    roughness: 0.85
+    note: Short dense double coat, warm mid-tone brown
+  secondary_surfaces:
+  - material: skin_or_hide
+    preset: skin_warm
+    rgb:
+    - 0.15
+    - 0.1
+    - 0.08
+    roughness: 0.45
+    metallic: 0.0
+    note: Nose leather, paw pads, inner ears
+  accents:
+  - material: eyes_or_trim
+    preset: emissive_accent
+    rgb:
+    - 0.25
+    - 0.18
+    - 0.12
+    note: Dark brown iris with subtle catchlight
+  contrast_notes: Matte warm brown fur coat contrasts with glossy black nose leather/paw
+    pads and dark glossy eyes; minimal specular on fur except guard-hair highlights.
+anti_patterns:
+- Barrel/chest depth not visibly deeper than loin depth from side view
+- Topline sloping downward from withers to croup (roach back or sway back)
+- Legs appearing as single straight columns without visible shoulder/hock angles
+- Tail carried vertically upright or curled tightly over back (spitz type unless specified)
+- Head carried low/level with backline (no neck arch), or muzzle shorter than skull
+  (brachycephalic unless specified)
+saved_points:
+- id: cp_1
+  category: silhouette
+  view: three_quarter
+  q: Does the outline show a clear horizontal torso block with deeper chest at front
+    tapering to narrower loin, an arched neck rising from distinct withers to a wedge-shaped
+    head carried forward of the shoulders, four separated limb columns with visible
+    joint angle
+  want: 'yes'
+- id: cp_2
+  category: skeleton
+  view: side_profile
+  q: Is the topline level from withers (highest point) to croup, neck arched upward
+    at ~25-30 degrees from horizontal, scapula laid back ~30 degrees from vertical,
+    rear pasterns vertical with hocks well let down (~30% rear leg height), and belly
+    line tucked up from
+  want: 'yes'
+- id: cp_3
+  category: mesh
+  view: front
+  q: Does the front view show chest width narrower than shoulder width (scapulae),
+    front legs vertical and parallel with elbows close to ribs, distinct pastern joints,
+    and head wedge centered with ears set on skull crown (not sides)?
+  want: 'yes'
+- id: cp_4
+  category: skin_tone
+  view: three_quarter
+  q: Is the fur rendered as matte warm brown (RGB ~0.45/0.38/0.32, roughness ~0.85)
+    with nose leather and paw pads as glossy near-black (RGB ~0.15/0.10/0.08, roughness
+    ~0.45), and eyes dark brown with subtle specular catchlight?
+  want: 'yes'
