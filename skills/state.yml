@@ -258,6 +258,7 @@ skeleton_archetypes:
     - biped/v5
     - biped/v6
     - orc/v1
+    - witch/v1
   cat:
     best_quality: null
     best_score: null

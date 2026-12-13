@@ -17,6 +17,7 @@
 - `orc/v1`: `base` (score `3`)
 - `quadruped/v2`: `llm_r2_nemotron-3.5-lightning-3_1` (score `7`)
 - `quadruped/v3`: `base` (score `6`)
+- `witch/v1`: `base` (score `2`)
 
 ## Proven Sweep Axes
 - `greatsword_scale=0.85`
