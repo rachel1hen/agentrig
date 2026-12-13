@@ -3,6 +3,7 @@ axes_proven:
 - cape_width=0.58
 - cape_width=0.9
 - mesh rewrite by nvidia/nemotron-3-ultra-550b-a55b
+- mesh rewrite by minimaxai/minimax-m3.1-flash
 castle:
   attempts: 13
   best_score: 0
@@ -156,39 +157,47 @@ lessons:
 - '[dragon/v1] promoted llm_r1_nemotron-3-ultra-550b-a5_0 (quality 92.58): mesh rewrite
   by nvidia/nemotron-3-ultra-550b-a55b'
 - 'engine rejected the script: eval failed rc=1: error: part_cyl() requires r'
+- '[biped/v6] promoted cape_width-0.9 (quality 86.05): cape_width=0.9'
+- '[biped/v6 helmet_visor] missing for 100/100: recessed eye slit depth; visor reads
+  as flat slab lacking eye slit depth -> carve recessed eye slit and bevel lower edge'
+- '[biped/v6 cuirass_keel] missing for 100/100: pronounced center ridge extrusion;
+  center keel is too subtle to read from front/side -> extrude keel ridge and sharpen
+  adjacent bevels'
+- '[biped/v6 tabard_back] missing for 100/100: center back split and drape folds;
+  back hem hangs straight without side split or fold variation -> add center-back
+  split and subtle drape folds'
+- '[biped/v6 helmet_visor] visor reads as a flat dark band rather than articulated
+  geometry -> add slight bevel or separate visor plate'
+- '[biped/v6 tabard_back] back tabard lacks visible seam or split detail -> add center
+  back seam or slight fold'
+- '[biped/v6 cuirass_keel] keel ridge is subtle and could read stronger -> extrude
+  center keel slightly more'
+- '[cat/v1] promoted llm_r2_minimax-m3.1-flash_1 (quality 60.41): mesh rewrite by
+  minimaxai/minimax-m3.1-flash'
+- '[dragon/v2] promoted llm_r1_nemotron-3-ultra-550b-a5_1 (quality 61.22): mesh rewrite
+  by nvidia/nemotron-3-ultra-550b-a55b'
 part_craft_rules:
   general_geometry:
-  - Floating/disconnected part 'back_leg_lower_L' is 0.071m away from nearest body
-    part 'belly_fluff'. -> Translate 'back_leg_lower_L' by [+0.062, -0.034, +0.000]m
-    (or bridge it with a connector) to attach to 'belly_fluff'
-  - Floating/disconnected part 'back_leg_lower_R' is 0.071m away from nearest body
-    part 'belly_fluff'. -> Translate 'back_leg_lower_R' by [+0.062, +0.034, +0.000]m
-    (or bridge it with a connector) to attach to 'belly_fluff'
-  - Floating/disconnected part 'back_paw_L' is 0.067m away from nearest body part
-    'belly_fluff'. -> Translate 'back_paw_L' by [+0.059, -0.032, +0.000]m (or bridge
-    it with a connector) to attach to 'belly_fluff'
-  - Floating/disconnected part 'back_paw_R' is 0.067m away from nearest body part
-    'belly_fluff'. -> Translate 'back_paw_R' by [+0.059, +0.032, +0.000]m (or bridge
-    it with a connector) to attach to 'belly_fluff'
-  - Floating/disconnected part 'back_claw_L' is 0.082m away from nearest body part
-    'belly_fluff'. -> Translate 'back_claw_L' by [+0.064, -0.051, +0.000]m (or bridge
-    it with a connector) to attach to 'belly_fluff'
-  - Floating/disconnected part 'back_claw_R' is 0.082m away from nearest body part
-    'belly_fluff'. -> Translate 'back_claw_R' by [+0.064, +0.051, +0.000]m (or bridge
-    it with a connector) to attach to 'belly_fluff'
-  - Floating/disconnected part 'tail_loft' is 0.087m away from nearest body part 'belly_fluff'.
-    -> Translate 'tail_loft' by [+0.087, +0.000, +0.000]m (or bridge it with a connector)
-    to attach to 'belly_fluff'
-  - Floating/disconnected part 'tabby_stripe_4' is 0.050m away from nearest body part
-    'belly_fluff'. -> Translate 'tabby_stripe_4' by [+0.049, +0.000, -0.008]m (or
-    bridge it with a connector) to attach to 'belly_fluff'
+  - Mesh 'eye_R' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate loft/lathe
+    rings at the same Z or zero radii
+  - Mesh 'pupil_L' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate loft/lathe
+    rings at the same Z or zero radii
+  - Mesh 'pupil_R' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate loft/lathe
+    rings at the same Z or zero radii
+  - Mesh 'whisker_pad_L' has 96/1728 (5.6%) zero-area triangles. -> Avoid duplicate
+    loft/lathe rings at the same Z or zero radii
+  - Mesh 'whisker_pad_R' has 96/1728 (5.6%) zero-area triangles. -> Avoid duplicate
+    loft/lathe rings at the same Z or zero radii
+  - Floating/disconnected part 'tail_tip' is 0.165m away from nearest body part 'haunch_loft'.
+    -> Translate 'tail_tip' by [+0.165, +0.000, +0.000]m (or bridge it with a connector)
+    to attach to 'haunch_loft'
+  - 'Proactively include: Floating/disconnected part ''tail_spade'' is 0.254m away
+    from nearest body part ''torso_loft''. -> Translate ''tail_spade'' by [-0.254,
+    +0.000, +0'
+  - Floating/disconnected part 'tail_spade' is 0.254m away from nearest body part
+    'torso_loft'. -> Translate 'tail_spade' by [-0.254, +0.000, +0.000]m (or bridge
+    it with a connector) to attach to 'torso_loft'
   head_and_crown:
-  - '(head-type part) Proactively include: Run agentrig-kit graft or generate UVs
-    in blueprint/mesh script'
-  - Mesh 'head' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in
-    blueprint/mesh script
-  - '(head-type part) Proactively include: Facial feature definition beneath the helmet
-    opening'
   - '(helmet_crest-type part) Proactively include: Defined mount socket and base plate
     geometry; Crest base attachment looks like a simple cylinder without a defined
     mount or socket detail. -> Model a small crest holder or ri'
@@ -201,12 +210,21 @@ part_craft_rules:
   - (helmet_crest-type part) Avoid Crest base attachment looks like a simple cylinder
     without a defined mount or socket detail. — Model a small crest holder or riveted
     base plate where the plume meets the helmet
+  - '(head-type part) Proactively include: facial structure under helmet and chin
+    contour'
+  - '(helmet_crest-type part) Proactively include: crest base integration into skull'
+  - '(helmet_visor-type part) Proactively include: recessed eye slit depth; visor
+    reads as flat slab lacking eye slit depth -> carve recessed eye slit and bevel
+    lower edge'
+  - (helmet_visor-type part) Avoid visor reads as a flat dark band rather than articulated
+    geometry — add slight bevel or separate visor plate
   held_props_and_attachments:
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
   - Floating/disconnected part 'shield' is 0.742m away from nearest body part 'thigh_L'.
     -> Translate 'shield' by [+0.000, +0.000, -0.742]m (or bridge it with a connector)
     to attach to 'thigh_L'
+  - '(helmet_nasal-type part) Proactively include: rounded nose guard tip'
   limbs_and_footwear:
   - Asset lowest Z is -0.220m, expected ground_z=0.000m (off by -0.220m). -> Shift
     the asset/feet up by 0.220m along Z so min_z rests flush on ground_z=0.000m
@@ -216,35 +234,32 @@ part_craft_rules:
     Z by +0.012m'
   - Asset lowest Z is -0.131m, expected ground_z=0.000m (off by -0.131m). -> Shift
     the asset/feet up by 0.131m along Z so min_z rests flush on ground_z=0.000m
+  - '(knight-type part) Proactively include: tighter ankle-to-greave closure and subtle
+    weight shift in idle'
+  - '(torso_mail-type part) Proactively include: mail link micro-detail under arm
+    openings'
   materials_and_surface:
-  - Mesh 'front_paw_R' has 112 degenerate triangles. -> Check bevel or cap rings for
-    collapsed vertices
-  - Mesh 'back_leg_upper_L' has 112 degenerate triangles. -> Check bevel or cap rings
+  - 'Proactively include: Mesh ''front_paw_L'' has 112 degenerate triangles. -> Check
+    bevel or cap rings for collapsed vertices.; Mesh ''front_paw_R'' has 112 degenerate
+    triangles. -> Check bevel or cap rings for collapsed vertic'
+  - 'Proactively include: Mesh ''back_leg_upper_L'' has 112 degenerate triangles.
+    -> Check bevel or cap rings for collapsed vertices.; Mesh ''back_leg_upper_R''
+    has 112 degenerate triangles. -> Check bevel or cap rings for collap'
+  - 'Proactively include: Mesh ''back_leg_lower_L'' has 112 degenerate triangles.
+    -> Check bevel or cap rings for collapsed vertices.; Mesh ''back_leg_lower_R''
+    has 112 degenerate triangles. -> Check bevel or cap rings for collap'
+  - 'Proactively include: Mesh ''back_paw_L'' has 112 degenerate triangles. -> Check
+    bevel or cap rings for collapsed vertices.; Mesh ''back_paw_R'' has 112 degenerate
+    triangles. -> Check bevel or cap rings for collapsed vertices'
+  - Mesh 'head_cranium' has 592 degenerate triangles. -> Check bevel or cap rings
     for collapsed vertices
-  - Mesh 'back_leg_upper_R' has 112 degenerate triangles. -> Check bevel or cap rings
-    for collapsed vertices
-  - Mesh 'back_leg_lower_L' has 112 degenerate triangles. -> Check bevel or cap rings
-    for collapsed vertices
-  - Mesh 'back_leg_lower_R' has 112 degenerate triangles. -> Check bevel or cap rings
-    for collapsed vertices
-  - Mesh 'back_paw_L' has 112 degenerate triangles. -> Check bevel or cap rings for
+  - Mesh 'whisker_L' has 48 degenerate triangles. -> Check bevel or cap rings for
     collapsed vertices
-  - Mesh 'back_paw_R' has 112 degenerate triangles. -> Check bevel or cap rings for
+  - Mesh 'whisker_R' has 48 degenerate triangles. -> Check bevel or cap rings for
     collapsed vertices
-  - Mesh 'chest_fluff' has 112 degenerate triangles. -> Check bevel or cap rings for
-    collapsed vertices
+  - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt
+    via agentrig-kit or graft baked PBR maps from mesh.glb
   torso_and_outerwear:
-  - Mesh 'belt' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in
-    blueprint/mesh script
-  - '(cuirass_shell-type part) Proactively include: Edge wear, scratch maps, and panel
-    line depth; Shoulder pauldrons clip slightly into the upper arm geometry during
-    arm-raised poses. -> Add corrective blendshapes or reduce'
-  - '(neck_col-type part) Proactively include: Defined collar thickness and leather
-    strap separation'
-  - '(tabard_back-type part) Proactively include: Back hem drape and fold variation'
-  - '(tabard_front-type part) Proactively include: Fabric weave, fold displacement,
-    and hem contact with legs; Tabard hem floats slightly above the leg armor in several
-    views rather than resting on the thigh plates. -> Lower'
   - '(torso_mail-type part) Proactively include: Chainmail link micro-detail and subsurface
     occlusion under the cuirass'
   - (tabard_front-type part) Avoid Tabard hem floats slightly above the leg armor
@@ -253,6 +268,15 @@ part_craft_rules:
   - (cuirass_shell-type part) Avoid Shoulder pauldrons clip slightly into the upper
     arm geometry during arm-raised poses. — Add corrective blendshapes or reduce pauldron
     inner radius to prevent interpenetration
+  - '(gorget_ring-type part) Proactively include: overlap contact with neck collar'
+  - '(neck_col-type part) Proactively include: defined collar thickness where neck
+    meets gorget'
+  - '(tabard_back-type part) Proactively include: center back split and drape folds;
+    back hem hangs straight without side split or fold variation -> add center-back
+    split and subtle drape folds'
+  - '(waist_belt-type part) Proactively include: belt thickness and punch holes'
+  - (tabard_back-type part) Avoid back tabard lacks visible seam or split detail —
+    add center back seam or slight fold
 recipes:
   biped/v2:
     score: null
@@ -284,11 +308,11 @@ recipes:
   quadruped/v3:
     score: 6
     winner: base
-run: 17
+run: 18
 skeleton_archetypes:
   biped:
     best_quality: 94.62
-    best_score: 3/10
+    best_score: 6/7
     clips_count: 8
     locked_parts: 0
     rig_mode: skinned
@@ -306,7 +330,7 @@ skeleton_archetypes:
     - orc/v1
   prop_creature:
     best_quality: 92.58
-    best_score: 5/5
+    best_score: 3/5
     clips_count: 1
     locked_parts: 0
     rig_mode: skinned
@@ -319,10 +343,10 @@ skeleton_archetypes:
     - dragon/v2
   quadruped:
     best_quality: 86.05
-    best_score: 4/7
+    best_score: 6/7
     clips_count: 5
     locked_parts: 0
-    rig_mode: skinned
+    rig_mode: rigid
     skeleton_rules:
     - Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
@@ -333,5 +357,5 @@ skeleton_archetypes:
     - cat/v1
     - quadruped/v2
     - quadruped/v3
-stage: castle
+stage: packs
 version: 2
