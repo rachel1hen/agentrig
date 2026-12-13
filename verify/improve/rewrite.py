@@ -389,14 +389,18 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
         return None, "reply is identical to current mesh.py"
     return code, "ok"
 
-BLUEPRINT_SYSTEM = """You are a 3D asset director improving a compact YAML/JSON blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
-Reply with ONLY the complete updated YAML (or JSON) blueprint — no prose, no explanation.
+BLUEPRINT_SYSTEM = """You are a 3D asset director improving a strict JSON blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
+STRICT OUTPUT FORMAT:
+- Reply with ONLY one valid raw JSON object: {"version":1,"asset":{...},"materials":{...},"parts":[...]}.
+- NO markdown fences (no ```), NO prose, NO commentary, NO comments, NO extra symbols before { or after }.
+- Use double quotes on every JSON key and string; no trailing commas; numeric arrays only for vectors (e.g. [0.0, 0.0, 0.25]).
 Rules:
 - Keep `version: 1`, `asset`, `materials`, and `parts` valid according to the `agentrig-kit` schema.
 - Build rich multi-part silhouettes using `loft` (with `flute_count`/`flute_amp` and `squareness`), `lathe`, `beveled_box`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus`, `mirror_y: true`, and `attach_to` anchors.
-- Layer Primary -> Secondary -> Detail parts with contrasting PBR material presets (`forged_steel`, `gilded_gold`, `stitched_leather`, `woven_cloth`, `brushed_titanium`, `emissive_accent`, etc.) and `crease_deg` for crisp hard-surface chamfers vs smooth curves.
-- Every part must seat solidly into its parent (no floating gaps), and the lowest foot/base must rest flush on `asset.ground_z`.
-- Use `subdiv_levels: 1..2` and `smooth_passes: 2..6` on organic or curved parts that look faceted, and fix EVERY reported `[kit_critic]`, `[score_hint]`, and `[visual]` defect and `FIX:` hint decisively — each directly raises the score."""
+- LOFT ORIENTATION: `loft` sweeps along local Z. For horizontal bodies/torsos/muzzles along +X, set `rot: [0.0, 90.0, 0.0]` and give EVERY station both `rx > 0` and `ry > 0` (never 0).
+- Layer Primary -> Secondary -> Detail parts with contrasting PBR material presets (`fur_coat`, `scales_chitin`, `foliage_leaf`, `bone_horn`, `brick_masonry`, `roof_slate`, `forged_steel`, `gilded_gold`, `stitched_leather`, `woven_cloth`, `emissive_accent`, etc.) and `crease_deg`.
+- Every part must physically overlap its parent by >= 0.02 m (zero floating gaps), and the lowest foot/paw/base must rest flush on `asset.ground_z` (0.0).
+- Use `subdiv_levels: 1..2` and `smooth_passes: 2..6` on organic curved parts, and fix EVERY reported `[kit_critic]`, `[score_hint]`, and `[visual]` defect decisively."""
 
 
 def kit_schema_context() -> str:
@@ -429,18 +433,63 @@ def kit_schema_context() -> str:
     )
 
 
+def _extract_strict_json_blueprint(text: str) -> dict | None:
+    """Scan `text` for the largest balanced JSON object representing a blueprint."""
+    import json
+    cleaned = re.sub(r"<\|?thought\|?>.*?<\|?/?thought\|?>", " ", text, flags=re.S | re.I)
+    cleaned = re.sub(r"<think>.*?</think>", " ", cleaned, flags=re.S | re.I)
+    candidates: list[dict] = []
+    for src in (cleaned.strip(), re.sub(r",\s*([}\]])", r"\1", cleaned.strip())):
+        if not src or "{" not in src:
+            continue
+        dec = json.JSONDecoder()
+        pos = 0
+        while True:
+            idx = src.find("{", pos)
+            if idx < 0:
+                break
+            try:
+                obj, end = dec.raw_decode(src, idx)
+                if isinstance(obj, dict) and ("parts" in obj or "asset" in obj):
+                    candidates.append(obj)
+                pos = max(idx + 1, end)
+            except Exception:  # noqa: BLE001
+                pos = idx + 1
+        if candidates:
+            break
+    if not candidates:
+        return None
+    candidates.sort(key=lambda d: (
+        int(isinstance(d.get("parts"), list) and len(d.get("parts") or []) > 0),
+        int(isinstance(d.get("asset"), dict)),
+        len(d.get("parts") or []) if isinstance(d.get("parts"), list) else 0,
+        len(d),
+    ), reverse=True)
+    return candidates[0]
+
+
 def parse_blueprint(text: str) -> str:
-    """Extract YAML or JSON blueprint from an LLM reply, stripping markdown fences."""
+    """Extract strict JSON (or legacy YAML) blueprint from an LLM reply, stripping prose/fences/thoughts."""
+    import json
     raw = (text or "").strip()
-    blocks = re.findall(r"```(?:ya?ml|json)?\n(.*?)```", raw, re.S)
+    raw_clean = re.sub(r"<\|?thought\|?>.*?<\|?/?thought\|?>", " ", raw, flags=re.S | re.I)
+    raw_clean = re.sub(r"<think>.*?</think>", " ", raw_clean, flags=re.S | re.I).strip()
+    blocks = re.findall(r"```(?:json|ya?ml)?\s*\n(.*?)```", raw_clean, re.S | re.I)
+    for blk in sorted(blocks, key=len, reverse=True):
+        obj = _extract_strict_json_blueprint(blk)
+        if obj is not None:
+            return json.dumps(obj, indent=2)
+    obj = _extract_strict_json_blueprint(raw_clean)
+    if obj is not None:
+        return json.dumps(obj, indent=2)
     if blocks:
         return max(blocks, key=len).strip()
-    lines = raw.splitlines()
+    lines = raw_clean.splitlines()
     for i, line in enumerate(lines):
         ls = line.lstrip()
         if ls.startswith(("version:", "{", "asset:")):
             return "\n".join(lines[i:]).strip()
-    return raw
+    return raw_clean
 
 
 def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
@@ -449,15 +498,22 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
                            repair_error: str | None = None,
                            skill_lessons: str = "",
                            part_directive: str = "") -> str:
+    import json as _json
+    bp_display = blueprint_text
+    try:
+        import yaml as _yaml
+        _bp_obj = _yaml.safe_load(blueprint_text)
+        if isinstance(_bp_obj, dict):
+            bp_display = _json.dumps(_bp_obj, indent=2)
+    except Exception:  # noqa: BLE001
+        pass
     parts = [
-        f"Recipe: {manifest.get('id')} (`agentrig-kit` blueprint).",
+        f"Recipe: {manifest.get('id')} (`agentrig-kit` strict JSON blueprint).",
         "Compact blueprint schema reference:",
         kit_schema_context(),
         "",
-        "Current blueprint:",
-        "```yaml",
-        blueprint_text,
-        "```",
+        "Current blueprint (strict JSON — reply with ONLY the updated raw JSON object, no markdown fences or prose):",
+        bp_display,
         "",
         "Companion BoneDry .bd script (read-only context for bone & socket coordinates):",
         "```",
@@ -479,6 +535,15 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
     return "\n".join(parts)
 
 
+LOCAL_CPU_COMPACT_NOTE = (
+    "LOCAL CPU COMPACT MODE (keep output short, fast, AND visually detailed): "
+    "Output MINIFIED single-line JSON (no indentation or extra whitespace). "
+    "Use 10-14 high-impact sculpted parts with `mirror_y: true` on all left/right pairs "
+    "(giving 16-22 effective silhouette parts in half the tokens), 3-4 contrasting PBR materials, "
+    "and 3-4 stations per loft. Keep every part overlapped >=0.02m and grounded at Z=0.0."
+)
+
+
 def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failures: list[dict],
                       model: TextModel, *, defects: list[dict] | None = None,
                       notes: list[str] | None = None,
@@ -486,22 +551,38 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
                       skill_lessons: str = "",
                       part_directive: str = "") -> tuple[str | None, str]:
     """Propose one `agentrig-kit` YAML/JSON blueprint improvement; validates schema strictly."""
+    import judge_vision as _jv
+    is_local_cpu = bool(
+        getattr(model, "provider", None)
+        and not _jv.is_remote_endpoint(model.provider.base_url)
+    )
+    user_prompt = build_blueprint_prompt(
+        blueprint_text, pack_text, manifest, failures,
+        defects=defects, notes=notes, repair_error=repair_error,
+        skill_lessons=skill_lessons, part_directive=part_directive,
+    )
+    if is_local_cpu:
+        user_prompt = user_prompt + "\n\n" + LOCAL_CPU_COMPACT_NOTE
+    eff_tokens = 2048 if is_local_cpu else 12288
+    msgs = [
+        {"role": "system", "content": BLUEPRINT_SYSTEM},
+        {"role": "user", "content": user_prompt},
+    ]
     try:
-        reply = model.complete([
-            {"role": "system", "content": BLUEPRINT_SYSTEM},
-            {"role": "user", "content": build_blueprint_prompt(
-                blueprint_text, pack_text, manifest, failures,
-                defects=defects, notes=notes, repair_error=repair_error,
-                skill_lessons=skill_lessons, part_directive=part_directive)},
-        ], max_tokens=8192)
+        try:
+            reply = model.complete(msgs, max_tokens=eff_tokens, response_format={"type": "json_object"})
+        except TypeError:
+            reply = model.complete(msgs, max_tokens=min(eff_tokens, 8192))
     except ProviderError as e:
         return None, f"model unreachable: {e}"
     raw_bp = parse_blueprint(reply)
-    if len(raw_bp.splitlines()) < 6:
+    is_json_text = raw_bp.lstrip().startswith("{")
+    if not raw_bp or (not is_json_text and len(raw_bp.splitlines()) < 6) or len(raw_bp) < 40:
         return None, f"reply too short to be a blueprint ({len(raw_bp.splitlines())} lines)"
     try:
+        import json as _json
         import yaml
-        parsed = yaml.safe_load(raw_bp)
+        parsed = _json.loads(raw_bp) if is_json_text else yaml.safe_load(raw_bp)
     except Exception as e:  # noqa: BLE001
         return None, f"invalid YAML/JSON blueprint: {e}"
     if not isinstance(parsed, dict) or not isinstance(parsed.get("parts"), list) or not parsed.get("parts"):

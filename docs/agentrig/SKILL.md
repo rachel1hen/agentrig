@@ -103,6 +103,7 @@ pack = pack_clips([idle]) | lint(swept_collision=false)
 ---
 
 ### C. Golden `blueprint.yml` Sculpting Laws (1B–1T Safe, Rust `agentrig-kit`)
+- **Strict raw JSON output (zero extra symbols):** When generating or editing blueprints via an LLM, emit **ONLY one raw JSON object** (`{"version":1,"asset":{...},"materials":{...},"parts":[...]}`) with double quotes, no markdown fences, no comments, and no prose before `{` or after `}` — `agentrig-kit` parses JSON natively and CI normalizes it into canonical `blueprint.yml`.
 
 When authoring any new 3D asset via `mesh_blueprint: blueprint.yml`:
 1. **`loft` local-Z orientation law:** `loft` sweeps its `stations` along **local `Z`**. For vertical legs, necks, or towers keep `rot: [0, 0, 0]`; for **horizontal torsos, bodies, snouts, or tails running along `+X`**, you MUST set **`rot: [0.0, 90.0, 0.0]`** and set **BOTH `rx > 0` and `ry > 0`** on every station (never omit `ry` or leave it near zero!).
@@ -265,13 +266,14 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **14** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **15** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
 | `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v2`, `biped/v4`, `biped/v5` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `prop_creature` | skinned | 1 | 92.6/100 | 0/23 | `dragon/v1` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `quadruped` | skinned | 5 | 86.0/100 | 0/24 | `cat/v1`, `quadruped/v2`, `quadruped/v3` | Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters.; Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
@@ -309,7 +311,6 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
   - Floating/disconnected part 'tabby_stripe_4' is 0.050m away from nearest body part 'belly_fluff'. -> Translate 'tabby_stripe_4' by [+0.049, +0.000, -0.008]m (or bridge it with a connector) to attach to 'belly_fluff'
 
 ### Latest Distilled Field Lessons
-- [biped/v5 helmet_crest] missing for 100/100: Defined mount socket and base plate geometry; Crest base attachment looks like a simple cylinder without a defined mount or socket detail. -> Model a small crest holder or riv
 - [biped/v5 helmet_visor] missing for 100/100: Clean flush contact with helmet shell and slit depth; Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment
 - [biped/v5 helmet_visor] Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment or add a thin connecting flange to seal the seam.
 - [biped/v5 tabard_front] Tabard hem floats slightly above the leg armor in several views rather than resting on the thigh plates. -> Lower the tabard bottom edge or add a contact fold/deformation at the thigh interface.
@@ -319,4 +320,5 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 - [biped/v6 helmet_crest] missing for 100/100: Defined mount socket and base plate geometry; Crest base attachment looks like a simple cylinder without a defined mount or socket detail. -> Model a small crest holder or riv
 - [biped/v6 helmet_visor] missing for 100/100: Clean flush contact with helmet shell and slit depth; Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment
 - [cat/v1 haunch_loft] missing for 100/100: Floating/disconnected part 'haunch_loft' is 0.050m away from nearest body part 'torso_loft'. -> Translate 'haunch_loft' by [+0.050, +0.000,
+- [dragon/v1] promoted llm_r1_nemotron-3-ultra-550b-a5_0 (quality 92.58): mesh rewrite by nvidia/nemotron-3-ultra-550b-a55b
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

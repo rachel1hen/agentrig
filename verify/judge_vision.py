@@ -242,6 +242,104 @@ def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
         raise JudgeError(f"non-JSON response: {stdout[:200]}") from e
 
 
+_REAL_CURL_JSON = _curl_json
+
+
+def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
+                      max_time: int = 360, endpoint: str = ENDPOINT) -> dict:
+    """POST an OpenAI chat-completions request with SSE streaming (`stream: true`).
+
+    Uses curl `--speed-limit 1 --speed-time <idle_timeout>` so long streamed outputs
+    (e.g. Step 5 reasoning or CPU-only Gemma JSON) never time out while tokens arrive,
+    while truly hung 0-byte endpoints fail cleanly after `idle_timeout` seconds.
+    Also parses plain non-SSE JSON replies transparently for mocks/proxies.
+    """
+    acquire_rate_limit(endpoint)
+    req_payload = dict(payload, stream=True)
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as fh:
+        json.dump(req_payload, fh)
+        body_path = fh.name
+    proc = None
+    try:
+        cmd = [
+            "curl", "-sSN", "--no-buffer",
+            "--speed-limit", "1", "--speed-time", str(max(15, int(idle_timeout))),
+            "--max-time", str(max(int(max_time), int(idle_timeout))),
+            "-X", "POST", endpoint,
+            "-H", f"Authorization: Bearer {api_key}",
+            "-H", "Content-Type: application/json",
+            "-H", "Accept: text/event-stream, application/json",
+            "--data-binary", f"@{body_path}",
+        ]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        stdout, stderr = proc.communicate()
+    except BaseException:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:  # noqa: BLE001
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+        raise
+    finally:
+        try:
+            os.unlink(body_path)
+        except OSError:
+            pass
+    if proc.returncode != 0:
+        raise JudgeError(f"curl exited {proc.returncode}: {stderr.strip()[:200]}")
+    raw = (stdout or "").strip()
+    if not raw:
+        raise JudgeError("empty streaming response")
+    # Transparently handle non-SSE plain JSON (e.g. error JSON or non-streaming server/mock)
+    if raw.startswith("{"):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            pass
+    content_parts: list[str] = []
+    reasoning_parts: list[str] = []
+    saw_event = False
+    for line in raw.splitlines():
+        ls = line.strip()
+        if not ls or ls.startswith(":"):
+            continue
+        if ls.startswith("data:"):
+            data_str = ls[5:].strip()
+            if data_str == "[DONE]":
+                saw_event = True
+                break
+            try:
+                evt = json.loads(data_str)
+            except json.JSONDecodeError:
+                continue
+            saw_event = True
+            if isinstance(evt, dict) and (evt.get("error") or evt.get("detail")):
+                return evt
+            choices = evt.get("choices") if isinstance(evt, dict) else None
+            if isinstance(choices, list) and choices:
+                ch0 = choices[0] or {}
+                delta = ch0.get("delta") or ch0.get("message") or {}
+                if isinstance(delta, dict):
+                    if delta.get("content"):
+                        content_parts.append(str(delta["content"]))
+                    if delta.get("reasoning_content"):
+                        reasoning_parts.append(str(delta["reasoning_content"]))
+    if not saw_event:
+        raise JudgeError(f"non-JSON streaming response: {raw[:200]}")
+    return {
+        "choices": [{
+            "message": {
+                "content": "".join(content_parts),
+                "reasoning_content": "".join(reasoning_parts),
+            }
+        }]
+    }
+
+
 def _format_instruction(want) -> str:
     """Tailor the answer-format instruction to the expected answer.
 
@@ -317,7 +415,8 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     resp: dict = {}
     for attempt in range(retries + 1):
         try:
-            resp = _curl_json(payload, api_key, timeout, endpoint)
+            eff_req_timeout = max(timeout, 240) if local_ep else timeout
+            resp = _curl_json(payload, api_key, eff_req_timeout, endpoint)
         except JudgeError as e:
             if _is_capacity(str(e)) and attempt < retries:
                 time.sleep(min(20, 5 * (attempt + 1)))
@@ -533,7 +632,7 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         )
     )
     local_ep = not is_remote_endpoint(endpoint)
-    crit_timeout = max(timeout, 120) if local_ep else timeout
+    crit_timeout = max(timeout, 300) if local_ep else timeout
     crit_tokens = (450 if part_names else 320) if local_ep else (900 if part_names else 550)
     try:
         raw = ask_image(

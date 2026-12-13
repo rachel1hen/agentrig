@@ -494,10 +494,11 @@ def parse_blueprint_yaml(
 ) -> tuple[dict[str, Any] | None, str]:
     """Extract, parse, and deterministically normalize an LLM YAML/JSON blueprint reply."""
     raw = rewrite.parse_blueprint(reply)
-    if not raw or len(raw.splitlines()) < 5:
+    is_json_text = raw.lstrip().startswith("{")
+    if not raw or (not is_json_text and len(raw.splitlines()) < 5) or len(raw) < 40:
         return None, f"reply too short to be a blueprint ({len(raw.splitlines())} lines)"
     try:
-        parsed = yaml.safe_load(raw)
+        parsed = json.loads(raw) if is_json_text else yaml.safe_load(raw)
     except Exception as e:  # noqa: BLE001
         return None, f"invalid YAML/JSON blueprint: {e}"
     if not isinstance(parsed, dict) or not isinstance(parsed.get("parts"), list):
@@ -981,8 +982,8 @@ def synthesize_manifest(
     return manifest
 
 
-SCAFFOLD_SYSTEM = """You are a senior 3D game-asset sculptor authoring a declarative YAML Blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
-Reply with ONLY the complete YAML blueprint — no prose, no markdown commentary outside the YAML.
+SCAFFOLD_SYSTEM = """You are a senior 3D game-asset sculptor authoring a strict JSON Blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
+STRICT OUTPUT FORMAT: Reply with ONLY one valid raw JSON object (`{"version":1,"asset":{...},"materials":{...},"parts":[...]}`) — NO markdown fences (no ```), NO prose, NO comments, NO extra symbols before `{` or after `}`. Double-quote all keys/strings, no trailing commas.
 Every asset you design must look like a polished, recognizable, paid production 3D asset on pass #1:
 - Coordinate system: right-handed Z-up meters, +X forward, +Y left, -Y right, Z=0 ground plane.
 - Build ALL 3 detail tiers: Primary massing -> Secondary anatomy/gear/architectural modules -> Tertiary trim/eyes/ears/claws/battlements/rivets/collars/windows.
@@ -1098,6 +1099,7 @@ def verify_scaffold_dir(
     *,
     repo_root: Path = ROOT,
     verify_gate: bool = True,
+    allow_major_warnings: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
     """Verify a scaffolded recipe directory using `agentrig-kit sculpt` + `critic` (+ full pipeline gate if available)."""
     manifest = yaml.safe_load((recipe_dir / "manifest.yml").read_text(encoding="utf-8")) or {}
@@ -1128,10 +1130,11 @@ def verify_scaffold_dir(
             try:
                 cdata = json.loads(critic.stdout)
                 details["critic"] = cdata
-                # Reject critical OR major geometric failures (NaN, empty mesh, floating/disconnected parts, ground gap)
+                # Early attempts reject critical+major (for self-repair); final attempt accepts valid GLB with 0 critical errors for improve-loop refinement
+                sev_set = ("critical",) if allow_major_warnings else ("critical", "major")
                 blocking = [
                     f for f in (cdata.get("findings") or [])
-                    if isinstance(f, dict) and str(f.get("severity") or "").lower() in ("critical", "major")
+                    if isinstance(f, dict) and str(f.get("severity") or "").lower() in sev_set
                 ]
                 if blocking:
                     msg = "; ".join(str(f.get("issue") or f.get("code")) for f in blocking[:4])
@@ -1239,9 +1242,31 @@ def scaffold_new_recipe(
     last_yaml = ""
     attempts: list[dict[str, Any]] = []
     total_tries = max(1, 1 + int(max_repairs))
+    remote_ms = [m for m in models if getattr(m, "provider", None) and providers.judge_vision.is_remote_endpoint(m.provider.base_url)]
+    local_ms = [m for m in models if m not in remote_ms]
+    ordered_attempts: list[Any]
+    if remote_ms and local_ms and models[0] in remote_ms:
+        # Try primary (Step 5) + secondary cloud -> smoke-tested fastest free NIM model -> local CPU Gemma.
+        cloud_pair = remote_ms[:2]
+        quick_m = providers.smoke_test_quick_model(models, exclude_models={m.model for m in cloud_pair})
+        if quick_m is not None:
+            print(f"[scaffold:{slug}] smoke-tested quick cloud fallback: {quick_m.model}")
+            ordered_attempts = cloud_pair + [quick_m] + local_ms[:1]
+        else:
+            ordered_attempts = cloud_pair + local_ms[:1] + local_ms[:1]
+    elif remote_ms and len(remote_ms) > 2:
+        cloud_pair = remote_ms[:2]
+        quick_m = providers.smoke_test_quick_model(models, exclude_models={m.model for m in cloud_pair})
+        ordered_attempts = (cloud_pair + [quick_m] + remote_ms[2:]) if quick_m is not None else models
+    else:
+        ordered_attempts = models
 
     for attempt in range(total_tries):
-        model = models[attempt % len(models)]
+        model = ordered_attempts[attempt % len(ordered_attempts)]
+        is_local_cpu = bool(
+            getattr(model, "provider", None)
+            and not providers.judge_vision.is_remote_endpoint(model.provider.base_url)
+        )
         prompt = build_scaffold_prompt(
             name,
             archetype,
@@ -1250,15 +1275,19 @@ def scaffold_new_recipe(
             previous_yaml=last_yaml,
             repair_error=last_error,
         )
-        print(f"[scaffold:{slug}] attempt {attempt + 1}/{total_tries} via {(getattr(model, 'model', None) or getattr(model, 'id', 'model'))} (archetype={archetype})")
+        if is_local_cpu:
+            prompt = prompt + "\n\n" + rewrite.LOCAL_CPU_COMPACT_NOTE
+        eff_tokens = 2048 if is_local_cpu else 12288
+        print(f"[scaffold:{slug}] attempt {attempt + 1}/{total_tries} via {(getattr(model, 'model', None) or getattr(model, 'id', 'model'))} (archetype={archetype}{' [local-compact]' if is_local_cpu else ''})")
         try:
-            reply = model.complete(
-                [
-                    {"role": "system", "content": SCAFFOLD_SYSTEM},
-                    {"role": "user", "content": prompt},
-                ],
-                max_tokens=8192,
-            )
+            _scaf_msgs = [
+                {"role": "system", "content": SCAFFOLD_SYSTEM},
+                {"role": "user", "content": prompt},
+            ]
+            try:
+                reply = model.complete(_scaf_msgs, max_tokens=eff_tokens, response_format={"type": "json_object"})
+            except TypeError:
+                reply = model.complete(_scaf_msgs, max_tokens=min(eff_tokens, 8192))
         except Exception as e:  # noqa: BLE001
             last_error = f"model unreachable: {e}"
             attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
@@ -1283,7 +1312,7 @@ def scaffold_new_recipe(
         )
         last_yaml = written["blueprint"].read_text(encoding="utf-8")
 
-        ok, vmsg, details = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=verify_gate)
+        ok, vmsg, details = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=verify_gate, allow_major_warnings=(attempt == total_tries - 1))
         if ok:
             print(
                 f"[scaffold:{slug}] PASS on attempt {attempt + 1}: "

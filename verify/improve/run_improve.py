@@ -688,7 +688,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     base_critique = {"defects": [], "aesthetic_score": None, "summary": "", "part_scores": {}}
     if provider is not None and imgs:
         crit_to = (
-            min(judge_timeout, 120)
+            max(judge_timeout, 300)
             if not judge_vision.is_remote_endpoint(provider.base_url)
             else min(judge_timeout, 60)
         )
@@ -1200,7 +1200,7 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
         rec["score_suggestions"] = _score_suggestions(verdict)
         if (base_has_craft or part_names) and imgs and (variant.origin == "llm" or (passed is not None and passed >= base_sc)):
             crit_to = (
-                min(judge_timeout, 120)
+                max(judge_timeout, 300)
                 if not judge_vision.is_remote_endpoint(provider.base_url)
                 else min(judge_timeout, 60)
             )
@@ -1337,11 +1337,22 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         # Blueprint recipes put all geometry in blueprint.yml; focus LLM slots there unless a socket/rig defect exists.
         edit_mesh = bool(mesh_text and ((is_blueprint and not has_rig_or_socket_defect) or (i % 2 == 1)))
         kind = ("blueprint" if is_blueprint else "mesh.py") if edit_mesh else ".bd"
-        max_fallbacks = min(len(models), 3)
-        last_mid = models[i % len(models)].model
+        remote_ms = [m for m in models if getattr(m, "provider", None) and prov.judge_vision.is_remote_endpoint(m.provider.base_url)]
+        local_ms = [m for m in models if getattr(m, "provider", None) and not prov.judge_vision.is_remote_endpoint(m.provider.base_url)]
+        if local_ms and (not remote_ms or models[0] in local_ms):
+            # Already in local-only mode or cloud-timeout circuit breaker promoted local first
+            slot_models = local_ms[:1] + remote_ms[:1]
+        elif remote_ms and local_ms:
+            # Try up to 2 primary cloud models -> smoke-tested fastest free cloud model -> local CPU Gemma (short & detailed)
+            r_start = i % len(remote_ms)
+            r_pair = [remote_ms[(r_start + off) % len(remote_ms)] for off in range(min(len(remote_ms), 2))]
+            quick_m = prov.smoke_test_quick_model(models, exclude_models={m.model for m in r_pair})
+            slot_models = r_pair + ([quick_m] if quick_m is not None else []) + [local_ms[0]]
+        else:
+            slot_models = [models[(i + off) % len(models)] for off in range(min(len(models), 3))]
+        last_mid = slot_models[0].model
         last_why = "no models available"
-        for offset in range(max_fallbacks):
-            model = models[(i + offset) % len(models)]
+        for model in slot_models:
             last_mid = model.model
             _log(verbose, f"[{manifest.get('id')}] proposing LLM {kind} rewrite {i + 1}/{n_tries} via {model.model}...")
             if edit_mesh and mesh_text is not None:
@@ -1362,9 +1373,18 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                 if script is not None:
                     return i, model.model, "bd", script, why
             last_why = why
-            if "model unreachable" not in str(why).lower():
+            low_why = str(why).lower()
+            retriable_decline = any(k in low_why for k in (
+                "model unreachable",
+                "invalid yaml/json",
+                "reply too short",
+                "must be an object",
+                "empty content",
+                "still reasoning",
+            ))
+            if not retriable_decline:
                 break
-            _log(verbose, f"[{manifest.get('id')}] {model.model} unreachable ({why}); rotating to next fallback model...")
+            _log(verbose, f"[{manifest.get('id')}] {model.model} failed ({why}); rotating to next fallback model...")
         return i, last_mid, ("mesh" if edit_mesh else "bd"), None, last_why
 
     pool_size = min(max(1, int(workers)), n_tries)

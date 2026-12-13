@@ -2,6 +2,7 @@ axes_proven:
 - greatsword_scale=0.85
 - cape_width=0.58
 - cape_width=0.9
+- mesh rewrite by nvidia/nemotron-3-ultra-550b-a55b
 castle:
   attempts: 10
   best_score: 0
@@ -135,6 +136,8 @@ lessons:
 - '[cat/v1 haunch_loft] missing for 100/100: Floating/disconnected part ''haunch_loft''
   is 0.050m away from nearest body part ''torso_loft''. -> Translate ''haunch_loft''
   by [+0.050, +0.000,'
+- '[dragon/v1] promoted llm_r1_nemotron-3-ultra-550b-a5_0 (quality 92.58): mesh rewrite
+  by nvidia/nemotron-3-ultra-550b-a55b'
 part_craft_rules:
   general_geometry:
   - Floating/disconnected part 'back_leg_lower_L' is 0.071m away from nearest body
@@ -248,13 +251,16 @@ recipes:
   cat/v1:
     score: 4
     winner: base
+  dragon/v1:
+    score: 5
+    winner: llm_r1_nemotron-3-ultra-550b-a5_0
   quadruped/v2:
     score: 6
     winner: base
   quadruped/v3:
     score: 6
     winner: base
-run: 14
+run: 15
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -271,6 +277,18 @@ skeleton_archetypes:
     - biped/v4
     - biped/v5
     - biped/v6
+  prop_creature:
+    best_quality: 92.58
+    best_score: 5/5
+    clips_count: 1
+    locked_parts: 0
+    rig_mode: skinned
+    skeleton_rules:
+    - Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and
+      swap only modular outer parts for new characters.
+    total_parts: 23
+    verified_recipes:
+    - dragon/v1
   quadruped:
     best_quality: 86.05
     best_score: 4/7
@@ -287,5 +305,5 @@ skeleton_archetypes:
     - cat/v1
     - quadruped/v2
     - quadruped/v3
-stage: castle
+stage: packs
 version: 2
