@@ -1298,28 +1298,7 @@ jobs:
             KIND="${SCAFFOLD_RECIPE%%/*}"
             REP="improve-out/${KEY}/report.json"
             GLB="improve-out/${KEY}/best/${KIND}.glb"
-            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c '
-import json, sys
-d = json.load(open(sys.argv[1], encoding="utf-8"))
-if d.get("error"):
-    print("report error:", d.get("error"))
-    sys.exit(1)
-vs = d.get("variants") or []
-best = vs[0] if vs else {}
-score = best.get("score")
-total = best.get("total") or 0
-qscore = best.get("quality_score")
-jstat = str(best.get("judge_status") or "").upper()
-pct = (100.0 * float(score) / float(total)) if (isinstance(score, (int, float)) and total > 0) else None
-print(f"best variant quality check: judge={jstat} score={score}/{total} ({pct}%) quality_score={qscore}")
-if jstat in ("FAIL", "JUDGED") and pct is not None and pct < 50.0:
-    print(f"REJECTED: vision score {pct:.1f}% < 50% threshold — will not ship broken recipe")
-    sys.exit(2)
-if isinstance(qscore, (int, float)) and qscore < 50.0:
-    print(f"REJECTED: quality_score {qscore:.1f} < 50 threshold — will not ship broken recipe")
-    sys.exit(2)
-sys.exit(0)
-' "${REP}"; then
+            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert not d.get("error"), d.get("error"); vs = d.get("variants") or []; best = vs[0] if vs else {}; score = best.get("score"); total = best.get("total") or 0; qscore = best.get("quality_score"); jstat = str(best.get("judge_status") or "").upper(); pct = (100.0 * float(score) / float(total)) if (isinstance(score, (int, float)) and total > 0) else None; print(f"best variant quality check: judge={jstat} score={score}/{total} ({pct}%) quality_score={qscore}"); bad = (jstat in ("FAIL", "JUDGED") and pct is not None and pct < 50.0) or (isinstance(qscore, (int, float)) and qscore < 50.0); sys.exit(2 if bad else 0)' "${REP}"; then
               mkdir -p "recipes/${SCAFFOLD_RECIPE}"
               cp -a _scaffolded_stage/. "recipes/${SCAFFOLD_RECIPE}/"
               INCLUDE_ARGS+=(--include-scaffolded "${SCAFFOLD_RECIPE}")
