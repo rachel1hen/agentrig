@@ -52,8 +52,10 @@ def registry_constraints(path: Path | None = None) -> str:
 
 MICRO_CRAFT_CARD = """Compact craft & syntax card (1B-1T safe):
 - Syntax: pipe `|` only, leading zeros (`0.5`), lowercase `true`/`false`, `//` comments.
-- Space: Z-up meters, `+X` forward, `+Y` left, `Z = 0` ground, positive `+Z_local` limb sockets.
-- Craft: 3 detail layers (Primary silhouette -> Secondary attachments/joints -> Tertiary trims/bevels) + contrasting PBR materials."""
+- Space: Z-up meters, `+X` forward, `+Y` left, `-Y` right, `Z = 0` ground, positive `+Z_local` limb sockets.
+- Euler XYZ (`R=Rz*Ry*Rx`) for local `+Z` (`loft`/`cone`/`capsule`/`lathe`): UP `+Z`=[0,0,0], DOWN `-Z`=[0,180,0], FORWARD `+X`=[0,90,0], BACKWARD `-X`=[0,-90,0] (tails/exhausts!), OUTWARD LEFT `+Y`=[-90,0,0] (wings/arms/fins!).
+- Skeleton first: lift legged torsos off ground (`torso_bottom_z >= 0.25*H`), never bury legs in an egg belly, use `extrude_poly`/`beveled_box` for flat membranes/fins (NEVER `lathe`), and set `mirror_y: true` ONLY on left (`+Y`) parts (no duplicate `_R` with `mirror_y: true`).
+- Craft: 3 detail layers (Primary skeleton/silhouette -> Secondary anatomy/joints -> Tertiary trims/bevels) + contrasting PBR materials."""
 
 
 def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None = None,
@@ -67,12 +69,13 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
     if sdoc.exists():
         txt = sdoc.read_text(encoding="utf-8", errors="replace")
         marker = "## Authoring Paid-Asset Quality 3D Models"
-        end_marker = "## Recipe Contract"
         if marker in txt:
             section = txt.split(marker, 1)[1]
-            if end_marker in section:
-                section = section.split(end_marker, 1)[0]
-            chunks.append("3D craft & modeling contract (from SKILL.md):\n" + section.strip()[:2400])
+            for end_marker in ("## Rust Companion", "## Recipe Contract"):
+                if end_marker in section:
+                    section = section.split(end_marker, 1)[0]
+                    break
+            chunks.append("3D craft & modeling contract (from SKILL.md):\n" + section.strip()[:7500])
         evolved = sk.extract_evolved_section(txt)
         if evolved:
             chunks.append("Evolved cross-asset field knowledge (from SKILL.md):\n" + evolved[:2000])
@@ -348,7 +351,7 @@ def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
     if part_directive:
         parts += ["", part_directive]
     if notes:
-        parts += ["", "Decision model observations:"] + [f"- {n}" for n in notes]
+        parts += ["", "Technical Director / Decision Model Structural Guidance (apply EVERY directive below):"] + [f"- {n}" for n in notes]
     if repair_error:
         parts += ["", "Previous mesh.py failed with this error — fix it cleanly:", repair_error]
     craft = skill_craft_context(extra_lessons=skill_lessons, rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]))
@@ -397,10 +400,17 @@ STRICT OUTPUT FORMAT:
 Rules:
 - Keep `version: 1`, `asset`, `materials`, and `parts` valid according to the `agentrig-kit` schema.
 - Build rich multi-part silhouettes using `loft` (with `flute_count`/`flute_amp` and `squareness`), `lathe`, `beveled_box`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus`, `mirror_y: true`, and `attach_to` anchors.
-- LOFT ORIENTATION: `loft` sweeps along local Z. For horizontal bodies/torsos/muzzles along +X, set `rot: [0.0, 90.0, 0.0]` and give EVERY station both `rx > 0` and `ry > 0` (never 0).
+- SKELETON-FIRST SILHOUETTE: Fix broken anatomy/proportions BEFORE adding trim. Lift legged torsos clearly off the ground (`torso_bottom_z >= 0.25 * total_height`) with articulated legs spanning down to `Z=0.0` — NEVER bury legs inside a giant round egg belly.
+- EXACT EULER XYZ TABLE (`R = Rz * Ry * Rx`, local `+Z` of `loft`/`cone`/`capsule`/`lathe`):
+  * UP `+Z`: `[0.0, 0.0, 0.0]` | DOWN `-Z`: `[0.0, 180.0, 0.0]`
+  * FORWARD `+X` (torso/prow/snout): `[0.0, 90.0, 0.0]` | UP-FORWARD neck: `[0.0, 55.0, 0.0]`
+  * BACKWARD `-X` (tail/exhaust/rudder): `[0.0, -90.0, 0.0]` — NEVER `[0, 90, 0]` on a tail (that shoots it forward into the torso!).
+  * OUTWARD LEFT `+Y` (wings/arms/fins/booms): `[-90.0, 0.0, 0.0]` (swept back: `[-90.0, 0.0, -20.0]`) — NEVER Z-only yaw `[0, 0, angle]`!
+  * Every `loft` station MUST have BOTH `rx > 0` AND `ry > 0` (never 0).
+- PRIMITIVE-TO-FORM & SYMMETRY: Use `extrude_poly` or thin `beveled_box` for flat wing membranes, fins, blades, sails, capes (NEVER `lathe` — `lathe` is a 360-deg revolved cup!). Use upper+lower jaw `loft`s for non-bird snouts (never a yellow cone beak). Put `mirror_y: true` ONLY on left (`+Y`) parts — NEVER author both `_L` and `_R` with `mirror_y: true`.
 - Layer Primary -> Secondary -> Detail parts with contrasting PBR material presets (`fur_coat`, `scales_chitin`, `foliage_leaf`, `bone_horn`, `brick_masonry`, `roof_slate`, `forged_steel`, `gilded_gold`, `stitched_leather`, `woven_cloth`, `emissive_accent`, etc.) and `crease_deg`.
 - Every part must physically overlap its parent by >= 0.02 m (zero floating gaps), and the lowest foot/paw/base must rest flush on `asset.ground_z` (0.0).
-- Use `subdiv_levels: 1..2` and `smooth_passes: 2..6` on organic curved parts, and fix EVERY reported `[kit_critic]`, `[score_hint]`, and `[visual]` defect decisively."""
+- Use `subdiv_levels: 1..2` and `smooth_passes: 2..6` on organic curved parts, and fix EVERY reported `[blueprint_audit]`, `[kit_critic]`, `[score_hint]`, `[visual]`, and Technical Director directive decisively."""
 
 
 def kit_schema_context() -> str:

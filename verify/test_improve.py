@@ -3290,6 +3290,162 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     print("OK  Gemma local + Nemotron VL + Step 5 routing, loft ry preservation, auto-grounding, and fallback rotation")
 
 
+
+
+def test_skeleton_first_thinking_structural_audit_and_detailed_decider_guidance(tmp: Path) -> None:
+    """Verify upgraded SKILL.md laws, Stage-1 skeleton planning, universal structural audit,
+    double-mirror normalization, subject-specific multi-view judge questions, and detailed decider guidance.
+    """
+    import blueprint_scaffold as bsc
+    import decide as dec_mod
+    import judge_vision as jv_mod
+    import rewrite as rw_mod
+    import run_improve as ri_mod
+
+    # 1. SKILL.md & rewrite.skill_craft_context include exact Euler XYZ direction laws & anti-blob rules
+    craft = rw_mod.skill_craft_context()
+    assert "Skeleton-First Structural Blocking" in craft, "missing Law 6 in skill_craft_context"
+    assert "[0.0, -90.0, 0.0]" in craft and "[-90.0, 0.0, 0.0]" in craft, "missing Euler direction table"
+    assert (ROOT / "docs/agentrig/SKILL.md").read_text(encoding="utf-8") == (ROOT / ".claude/skills/agentrig/SKILL.md").read_text(encoding="utf-8")
+
+    # 2. Double-mirror sanitizer drops redundant _R when _L has mirror_y=true and fixes midline mirror_y
+    raw_mir = {
+        "asset": {"name": "griffin", "ground_z": 0.0},
+        "materials": {"body": {"preset": "fur_coat"}},
+        "parts": [
+            {"name": "torso", "primitive": "sphere", "material": "body", "at": [0.0, 0.0, 0.8], "r": 0.25, "mirror_y": True},
+            {"name": "wing_spar_L", "primitive": "capsule", "material": "body", "at": [0.1, 0.3, 0.9], "rot": [-90, 0, 0], "mirror_y": True, "r": 0.04, "len": 0.8},
+            {"name": "wing_spar_R", "primitive": "capsule", "material": "body", "at": [0.1, -0.3, 0.9], "rot": [90, 0, 0], "mirror_y": True, "r": 0.04, "len": 0.8},
+            {"name": "claw_R", "primitive": "cone", "material": "body", "at": [0.2, -0.18, 0.05], "mirror_y": True, "r_bottom": 0.03, "h": 0.1},
+        ],
+    }
+    norm_mir = bsc.normalize_blueprint_dict(raw_mir, name="griffin", archetype="prop_creature")
+    names = [p["name"] for p in norm_mir["parts"]]
+    assert "wing_spar_L" in names and "wing_spar_R" not in names, f"double-mirror _R not dropped: {names}"
+    torso_p = next(p for p in norm_mir["parts"] if p["name"] == "torso")
+    assert torso_p["mirror_y"] is False, "midline part should not stay mirror_y=True"
+    claw_p = next(p for p in norm_mir["parts"] if p["name"] == "claw_R")
+    assert claw_p["at"][1] > 0.0, f"negative-Y mirrored part should flip to +Y: {claw_p}"
+
+    # 3. Universal audit catches every 'chicken-blob' failure mode (forward tail, lathe wing, vertical wing, buried legs, bloated egg, detached neck)
+    broken_bp = {
+        "version": 1,
+        "asset": {"name": "broken_beast", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "scales_chitin"}},
+        "parts": [
+            {"name": "spine_guard", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.0, 0.0, 0.52], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.45, "rx": 0.45, "ry": 0.65}, {"z": 0.45, "rx": 0.45, "ry": 0.65}]},
+            {"name": "neck_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [1.0, 0.0, 0.9], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.12}, {"z": 0.4, "rx": 0.10, "ry": 0.10}]},
+            {"name": "tail_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [-0.45, 0.0, 0.5], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.12}, {"z": 1.4, "rx": 0.04, "ry": 0.04}]},
+            {"name": "wing_membrane_L", "tier": "secondary", "primitive": "lathe", "material": "m", "at": [0.0, 0.65, 0.7], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "profile": [[0.02, 0.0], [0.25, 0.5]]},
+            {"name": "wing_finger_1_L", "tier": "secondary", "primitive": "loft", "material": "m", "at": [0.1, 0.6, 0.7], "rot": [0.0, 0.0, -25.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.03, "ry": 0.03}, {"z": 0.65, "rx": 0.02, "ry": 0.02}]},
+            {"name": "hind_leg_L", "tier": "primary", "primitive": "loft", "material": "m", "at": [-0.3, 0.2, 0.0], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.08}, {"z": 0.55, "rx": 0.10, "ry": 0.10}]},
+        ],
+    }
+    codes = {f["code"] for f in bsc.audit_blueprint_structure(broken_bp)}
+    for expected in ("LATHE_PLANAR_PART", "TAIL_SWEEPS_FORWARD", "WING_VERTICAL_STICKS", "BURIED_LEGS", "BLOATED_BLOB_TORSO", "DETACHED_PRIMARY_PART"):
+        assert expected in codes, f"audit missed {expected}; got {codes}"
+
+    # 4. Clean skeleton-first articulated blueprint passes audit with 0 findings
+    clean_bp = {
+        "version": 1,
+        "asset": {"name": "clean_griffin", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "scales_chitin"}},
+        "parts": [
+            {"name": "torso_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.0, 0.0, 0.85], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.55, "rx": 0.22, "ry": 0.24}, {"z": 0.0, "rx": 0.26, "ry": 0.28}, {"z": 0.55, "rx": 0.24, "ry": 0.26}]},
+            {"name": "neck_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.48, 0.0, 0.95], "rot": [0.0, 55.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.14, "ry": 0.14}, {"z": 0.55, "rx": 0.11, "ry": 0.11}]},
+            {"name": "head_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.90, 0.0, 1.24], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.10, "rx": 0.12, "ry": 0.13}, {"z": 0.28, "rx": 0.08, "ry": 0.09}]},
+            {"name": "tail_loft", "tier": "primary", "primitive": "loft", "material": "m", "at": [-0.50, 0.0, 0.82], "rot": [0.0, -90.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.14, "ry": 0.14}, {"z": 1.30, "rx": 0.04, "ry": 0.04}]},
+            {"name": "wing_spar_L", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.15, 0.22, 0.98], "rot": [-90.0, 0.0, -15.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.05, "ry": 0.05}, {"z": 1.40, "rx": 0.03, "ry": 0.03}]},
+            {"name": "wing_membrane_L", "tier": "secondary", "primitive": "extrude_poly", "material": "m", "at": [0.10, 0.22, 0.96], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "points": [[0.15, 0.0], [-0.45, 1.35], [-0.55, 0.10]], "depth": 0.025, "bevel": 0.005},
+            {"name": "front_leg_L", "tier": "primary", "primitive": "loft", "material": "m", "at": [0.32, 0.20, 0.0], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.07, "ry": 0.08}, {"z": 0.72, "rx": 0.10, "ry": 0.10}]},
+            {"name": "hind_leg_L", "tier": "primary", "primitive": "loft", "material": "m", "at": [-0.36, 0.22, 0.0], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.09}, {"z": 0.74, "rx": 0.12, "ry": 0.12}]},
+        ],
+    }
+    clean_findings = bsc.audit_blueprint_structure(clean_bp)
+    assert clean_findings == [], f"clean articulated skeleton should pass audit cleanly, got: {clean_findings}"
+
+    # 5. Stage-1 skeleton planner enforces Euler consistency & feeds tailored multi-view questions into manifest.yml
+    class _PlanModel:
+        id = "planner_mock"
+        def complete(self, messages: list[dict], max_tokens: int = 2048, response_format=None) -> str:
+            return json.dumps({
+                "skeleton_summary": "Four-legged winged gryphon with raised torso, trailing rear tail, and wide swept wings.",
+                "bounds_m": {"length_x": 2.6, "width_y": 3.0, "height_z": 1.5, "torso_bottom_z": 0.55},
+                "structural_parts": [
+                    {"part": "tail_loft", "role": "trailing", "extends_along": "-X", "primitive": "loft", "rot_deg": [0, 90, 0], "mirror_y": False, "world_span": "x:-0.5..-1.9"},
+                    {"part": "wing_membrane_L", "role": "planar", "extends_along": "+Y", "primitive": "lathe", "rot_deg": [0, 0, 0], "mirror_y": True, "world_span": "y:0.25..1.5"},
+                ],
+                "anti_patterns": ["Never bury legs inside a low egg torso"],
+                "judge_questions": [
+                    {"id": "wide_wings", "view": "three_quarter", "q": "Do wide swept wings extend outward from both flanks beyond the torso width?", "want": "yes"},
+                    {"id": "trailing_tail", "view": "side_profile", "q": "Does a visible tapered tail extend cleanly backward behind the hindquarters?", "want": "yes"},
+                ],
+            })
+
+    plan = bsc.plan_asset_skeleton("Gryphon", "prop_creature", _PlanModel())
+    assert plan is not None
+    # Planner auto-corrects contradictory tail rot [0,90,0] -> [0,-90,0] and lathe wing_membrane -> extrude_poly!
+    tail_sp = next(sp for sp in plan["structural_parts"] if sp["part"] == "tail_loft")
+    assert tail_sp["rot_deg"] == [0.0, -90.0, 0.0], tail_sp
+    wing_sp = next(sp for sp in plan["structural_parts"] if sp["part"] == "wing_membrane_L")
+    assert wing_sp["primitive"] == "extrude_poly", wing_sp
+
+    man = bsc.synthesize_manifest("Gryphon", "gryphon", "prop_creature", ["idle"], None, custom_questions=plan["judge_questions"])
+    qids = [q["id"] for q in man["judge_questions"]]
+    qviews = {q["view"] for q in man["judge_questions"]}
+    assert "wide_wings" in qids and "trailing_tail" in qids and "side_profile_layout" in qids, qids
+    assert {"three_quarter", "side_profile", "front", "beauty"}.issubset(qviews), qviews
+
+    # 6. Detailed diagnostics reach decide.triage AND penalize broken silhouettes in quality_score
+    captured_triage: list[str] = []
+    class _DeciderMock:
+        model = "decider_mock"
+        def complete(self, messages: list[dict], max_tokens: int = 1600) -> str:
+            captured_triage.append(messages[-1]["content"])
+            return json.dumps({
+                "keep": ["base"],
+                "changes": ["Flip tail_loft rot to [0,-90,0]", "Raise torso Z to 0.65m"],
+                "continue": True,
+                "rationale": "Silhouette looks like a chicken due to forward tail and buried legs.",
+            })
+
+    tri = dec_mod.triage([{
+        "name": "base", "score": 3, "total": 7, "quality_score": 61.0,
+        "perceived_subject": "plump brown chicken with yellow beak",
+        "silhouette_match": 32,
+        "failures": [{"id": "trailing_tail", "q": "Does a visible tapered tail extend cleanly backward?", "got": "no"}],
+        "visual_defects": [{"source": "blueprint_audit", "severity": "major", "part": "tail_loft", "issue": "Tail sweeps forward", "fix_hint": "Use rot [0,-90,0]"}],
+        "vision_guidance": ["Replace cone beak with upper+lower jaw lofts"],
+    }], _DeciderMock(), round_no=1, max_rounds=4)
+    assert tri["continue"] is True and len(tri["changes"]) >= 2
+    assert "plump brown chicken" in captured_triage[0] and "silhouette_match=32/100" in captured_triage[0]
+    assert "blueprint_audit" in captured_triage[0] and "vision_guidance" in captured_triage[0]
+    assert "strict, skeptical" in jv_mod._format_instruction("yes").lower()
+
+    q_clean = ri_mod.quality_score({"status": "PASS", "glb": {"meshes": 20}}, 5, 5, craftsmanship_score=90, defects=[], silhouette_match=90)
+    q_chicken = ri_mod.quality_score(
+        {"status": "PASS", "glb": {"meshes": 20}}, 5, 5, craftsmanship_score=90,
+        defects=[{"source": "blueprint_audit", "severity": "major", "part": "tail_loft", "issue": "forward"}],
+        silhouette_match=35,
+    )
+    assert q_clean - q_chicken >= 15.0, f"expected steep structural+silhouette penalty: clean={q_clean}, chicken={q_chicken}"
+    print("OK  skeleton-first thinking, universal structural audit, and detailed decider guidance")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -3373,6 +3529,8 @@ def main() -> int:
              test_flow_a_auto_scaffold_and_skill_evolution, (tmp,)),
             ("Gemma local + Nemotron VL + Step 5 routing, loft ry preservation, and fallback rotation",
              test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding, (tmp,)),
+            ("Skeleton-first thinking, universal structural audit, and detailed decider guidance",
+             test_skeleton_first_thinking_structural_audit_and_detailed_decider_guidance, (tmp,)),
         ]:
             try:
                 fn(*args)

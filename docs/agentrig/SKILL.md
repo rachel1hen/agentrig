@@ -192,6 +192,25 @@ Read `recipes/registry.yml` and [MESHKIT.md](MESHKIT.md) before writing geometry
      `opposite_three_quarter.png`, `pose_action.png`, and `beauty.contact.png` for zero
      floating parts, outward-facing plates, grounded contact (`Z = 0`), and strong contrast.
 
+6. **Skeleton-First Structural Blocking (Mandatory Before Any Trim/Details):**
+   - For **every** complex asset (creatures, winged beasts, multi-legged walkers, vehicles, mechs, ships, architecture), build an unmistakable, well-proportioned **primary structural skeleton** BEFORE adding spikes, scales, or ornaments. A clean readable skeleton always beats an over-decorated egg/blob.
+   - **Ground Clearance & Leg Ratio (Anti-Chicken / Anti-Blob Law):** On any legged creature, mech, or walker, raise the torso cleanly above the ground (`torso_bottom_z >= 0.25 * total_height`) so articulated upper + lower legs visibly span from `Z = 0.0` up into hip/shoulder sockets. NEVER bury legs >70% inside a low, oversized belly, and NEVER wrap an articulated creature's body in a sphere/oval wider than its length (`width_y <= 0.85 * torso_length_x`).
+   - **Exact Euler XYZ Direction Table (`R = Rz * Ry * Rx`) for Local `+Z` (`loft`, `cone`, `capsule(axis="z")`, `lathe`):**
+     - **UP (`+Z`):** `rot: [0.0, 0.0, 0.0]` (vertical legs sweeping upward from `at.z`, towers, spines)
+     - **DOWN (`-Z`):** `rot: [0.0, 180.0, 0.0]` (hanging legs/stalactites sweeping downward from a hip/ceiling)
+     - **FORWARD (`+X`):** `rot: [0.0, 90.0, 0.0]` (horizontal torso, forward prow, snout/jaw, barrel; angled up-forward neck: `[0.0, 50.0..70.0, 0.0]`)
+     - **BACKWARD (`-X`):** `rot: [0.0, -90.0, 0.0]` (tails, exhausts, rear rudders, trailing capes — **NEVER `[0, 90, 0]` on a tail**, which sweeps the tail FORWARD inside the torso!)
+     - **OUTWARD LEFT (`+Y`):** `rot: [-90.0, 0.0, 0.0]` (wings, lateral arms, fins, propellers, outriggers; swept back: `[-90.0, 0.0, -20.0]` — **NEVER Z-only yaw `[0, 0, angle]`**, which leaves a loft pointing straight UP vertically!)
+     - **OUTWARD RIGHT (`-Y`):** generated automatically by setting `mirror_y: true` on the left (`+Y`) part!
+   - **Primitive-to-Form Law (Match Primitive to Geometry):**
+     - `loft` (with BOTH `rx > 0` AND `ry > 0` on every station): tapered torsos, necks, articulated upper/lower jaws, muscular thighs/shins, curved tails, tapered spars/booms.
+     - `extrude_poly` or thin `beveled_box`: **all flat/planar surfaces** — wing membranes/webs, dorsal fins, blades, sails, shields, armor plates, solar panels. **NEVER use `lathe` for a wing, membrane, fin, or blade** (`lathe` revolves 360° into a vertical cup/vase!).
+     - `lathe`: strictly radially symmetric turned parts (towers, domes, thruster nozzles, wheels, goblets, helmets).
+     - `cone`: strictly horns, claws, fangs, spikes, spire roofs — **NEVER use a bright yellow/tan cone as a creature's snout unless sculpting a bird beak** (sculpt reptilian/mammalian snouts from upper + lower tapered `loft` or `beveled_box` jaws).
+   - **Zero Double-Mirroring & Seamless Attachment:**
+     - Author ONLY the left (`+Y`, `at[1] > 0`) side with `mirror_y: true` — **NEVER** author both `foo_L` and `foo_R` with `mirror_y: true`.
+     - Every attached module (neck↔torso, head↔neck, limbs↔torso, wings↔shoulders, tail↔pelvis) MUST physically overlap its parent by `>= 0.02 m` (zero detached floating gaps).
+
 ---
 
 ## Rust Companion (`agentrig-kit`) — Blueprint-First Workflow (1B / 8B / 1T)

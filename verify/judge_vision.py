@@ -350,7 +350,11 @@ def _format_instruction(want) -> str:
         want = "yes" if want else "no"
     want_s = str(want).strip().lower()
     if want_s in ("yes", "no"):
-        return "Answer with exactly one word: yes or no. No explanation."
+        return (
+            "Be a strict, skeptical 3D art director: answer 'no' if key silhouette or anatomical features "
+            "are missing, stubby, backward, buried, disconnected, or resemble the wrong creature/object. "
+            "Answer with exactly one word: yes or no. No explanation."
+        )
     if want_s in ("left or right", "left/right"):
         return "Answer with exactly one word: left or right. No explanation."
     if want_s == "json":
@@ -600,6 +604,7 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
                           part_names: list[str] | None = None) -> dict:
     """Open-ended multi-view VLM defect + per-part craftsmanship inspection (zero hardcoded parts)."""
     empty = {"defects": [], "aesthetic_score": None, "craftsmanship_score": None,
+             "silhouette_match": None, "perceived_subject": "", "guidance": [],
              "part_scores": {}, "summary": "", "image": None}
     if not image_paths:
         return empty
@@ -613,22 +618,35 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
     rig_hint = str(manifest.get("rig") or "").strip()
     ctx = f" ({desc})" if desc else (f" (rig={rig_hint})" if rig_hint else "")
     q = (
-        f"Critique the 3D quality and visual fidelity of this `{rid}`{ctx} asset across all visible views. "
-        "Inspect specifically for concrete spatial, geometric, attachment, or material defects:\n"
-        "1. Floating, detached, or mis-socketed parts/accessories/props not anchored cleanly to their parent joint or mount\n"
-        "2. Backwards, inside-out, or misaligned facing features (front emblems/surfaces/panels oriented inward or hidden behind limbs/mounts)\n"
-        "3. Flat/primitive silhouette, missing secondary & tertiary surface details, weak PBR material/color contrast, interpenetrating/clipping parts, or contacts floating off the ground plane (`Z = 0`)\n"
-        "Score overall craftsmanship on a 0-100 scale (0-55 broken/blocky, 56-75 basic, 76-88 solid game-ready, 89-95 studio layered silhouette/PBR, 96-99 near-flawless minute detail and clean seams).\n"
+        f"Act as a brutally honest Lead 3D Art Director critiquing this `{rid}`{ctx} asset across all visible views "
+        "so a decision model can guide exact geometric fixes.\n"
+        "Answer these detailed diagnostic questions in your JSON:\n"
+        "1. BLIND SILHOUETTE CHECK (`perceived_subject` & `silhouette_match` 0-100): Looking ONLY at the render without assuming the label, "
+        "what does this 3D model ACTUALLY resemble at first glance (e.g. if a dragon looks like a plump chicken/egg with a beak, say so explicitly)? "
+        "Score `silhouette_match` below 65 if it reads as the wrong creature/object, a round blob, or is missing iconic appendages.\n"
+        "2. APPENDAGE DIRECTION, PROPORTIONS & CLEARANCE: Check whether every major appendage extends in the right 3D direction — "
+        "(a) rear/tail extends visibly backward (-X) rather than missing or folded forward inside the torso, "
+        "(b) wings/arms/fins fan outward laterally (+-Y) with flat planar membranes/blades rather than vertical sticks or revolved cups, "
+        "(c) legs/supports visibly lift the body off the ground plane (`Z=0`) rather than stubby feet buried under a fat ground-scraping belly, "
+        "(d) head/snout/focal front has accurate sculpted geometry (no cone beak unless a bird).\n"
+        "3. SEAMS, ATTACHMENT & FACING: Flag any detached/floating necks, heads, limbs, or props, backwards/hidden features, or interpenetrating overlaps.\n"
+        "4. SURFACE CRAFT & PBR CONTRAST: Flag oversized bloated ovals, raw blocks, or noisy clashing textures; score overall `craftsmanship_score` 0-100 "
+        "(0-55 broken/wrong silhouette, 56-75 basic blockout, 76-88 solid game-ready, 89-95 studio layered silhouette/PBR, 96-99 near-flawless).\n"
+        "5. ACTIONABLE DIRECTOR GUIDANCE (`guidance`): Give 2-3 concise, concrete structural/rotation/proportion directives to fix the biggest defects first.\n"
         + (
             "\nAlso score each discovered asset part individually (0-100) and state concisely what is missing "
             "for that part to reach 100 (leave missing empty if 98-100): "
             + ", ".join(part_names[:18]) + "\n"
-            'Respond with JSON: {"defects": [{"part": "...", "severity": "major"|"minor", '
-            '"issue": "...", "fix_hint": "..."}], "aesthetic_score": <1-10 int>, "craftsmanship_score": <0-100 int>, '
+            'Respond with JSON: {"perceived_subject": "what it genuinely looks like", "silhouette_match": <0-100 int>, '
+            '"defects": [{"part": "...", "severity": "major"|"minor", "issue": "...", "fix_hint": "..."}], '
+            '"guidance": ["concrete structural directive 1", "concrete directive 2"], '
+            '"aesthetic_score": <1-10 int>, "craftsmanship_score": <0-100 int>, '
             '"part_scores": {"<part_name>": {"score": <0-100 int>, "missing": "..."}}, "summary": "one sentence"}'
             if part_names else
-            'Respond with JSON: {"defects": [{"part": "...", "severity": "major"|"minor", '
-            '"issue": "...", "fix_hint": "..."}], "aesthetic_score": <1-10 int>, "craftsmanship_score": <0-100 int>, "summary": "one sentence"}'
+            'Respond with JSON: {"perceived_subject": "what it genuinely looks like", "silhouette_match": <0-100 int>, '
+            '"defects": [{"part": "...", "severity": "major"|"minor", "issue": "...", "fix_hint": "..."}], '
+            '"guidance": ["concrete structural directive 1", "concrete directive 2"], '
+            '"aesthetic_score": <1-10 int>, "craftsmanship_score": <0-100 int>, "summary": "one sentence"}'
         )
     )
     local_ep = not is_remote_endpoint(endpoint)
@@ -690,10 +708,23 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
                     part_scores[key] = {"score": max(0, min(100, int(round(float(pval))))), "missing": ""}
                 except (TypeError, ValueError):
                     pass
+    sil = data.get("silhouette_match")
+    try:
+        sil_val = max(0, min(100, int(round(float(sil))))) if sil is not None else None
+    except (TypeError, ValueError):
+        sil_val = None
+    perceived = str(data.get("perceived_subject") or "").strip()[:160]
+    raw_guid = data.get("guidance")
+    if isinstance(raw_guid, str):
+        raw_guid = [raw_guid]
+    guidance = [str(g).strip()[:220] for g in (raw_guid or []) if str(g).strip()][:4]
     return {
         "defects": defects,
         "aesthetic_score": aes_val,
         "craftsmanship_score": craft_val,
+        "silhouette_match": sil_val,
+        "perceived_subject": perceived,
+        "guidance": guidance,
         "part_scores": part_scores,
         "summary": str(data.get("summary") or "").strip()[:240],
         "image": target.name,

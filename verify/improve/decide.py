@@ -57,15 +57,33 @@ def _rows(variants: list[dict], limit: int = 10) -> str:
             disagree = [s["id"] for s in v["second_opinion"] if s.get("ok")]
             if disagree:
                 parts.append(f"2nd_vlm_passed=[{','.join(disagree)}]")
+        if v.get("perceived_subject"):
+            parts.append(f"looks_like={v['perceived_subject']!r}")
+        if v.get("silhouette_match") is not None:
+            parts.append(f"silhouette_match={v['silhouette_match']}/100")
         if v.get("kit_critic_score") is not None:
             parts.append(f"kit_critic={v['kit_critic_score']}/100")
         if v.get("aesthetic_score") is not None:
             parts.append(f"aesthetic={v['aesthetic_score']}/10")
+        if v.get("failures"):
+            qsum = "; ".join(
+                f"{f.get('id')}: {str(f.get('q') or f.get('question') or '')[:90]} (got={f.get('got') or f.get('answer')})"
+                for f in (v.get("failures") or [])[:4]
+                if isinstance(f, dict)
+            )
+            if qsum:
+                parts.append(f"failed_checks=[{qsum}]")
         if v.get("visual_defects"):
-            dsum = ", ".join(
-                f"{d.get('part')}:{d.get('issue', '')[:45]}" for d in v["visual_defects"][:3]
+            dsum = " | ".join(
+                f"[{d.get('source', 'visual')}/{d.get('severity', 'minor')}] {d.get('part')}: "
+                f"{str(d.get('issue') or '')[:110]}"
+                + (f" -> {str(d.get('fix_hint'))[:100]}" if d.get("fix_hint") else "")
+                for d in v["visual_defects"][:5]
+                if isinstance(d, dict)
             )
             parts.append(f"defects=[{dsum}]")
+        if v.get("vision_guidance"):
+            parts.append("vision_guidance=[" + " | ".join(str(g)[:110] for g in (v.get("vision_guidance") or [])[:3]) + "]")
         rows.append(f"- {v.get('name')}: " + "; ".join(p for p in parts if p))
     return "\n".join(rows) or "(nothing judged yet)"
 
@@ -77,17 +95,21 @@ def triage(variants: list[dict], model: TextModel, *, round_no: int,
         f"\nAvailable sweep parameters in this recipe: {', '.join(axes)}"
         if axes else ""
     )
-    prompt = f"""You are triaging automated variants of a 3D game-asset rig. Round {round_no} of {max_rounds}.
+    prompt = f"""You are the Lead 3D Technical Director triaging automated variants of a 3D asset and guiding the next blueprint/rig rewrite. Round {round_no} of {max_rounds}.
 {axes_line}
-Variants and their results:
+Variants and detailed visual/geometric diagnostics:
 {_rows(variants)}
+
+Guide the sculptor LLM with concrete, actionable structural fixes:
+- Inspect `looks_like`, `silhouette_match`, `failed_checks`, `defects` (including `[blueprint_audit]` and `[kit_critic]` findings), and `vision_guidance`.
+- Give 2-4 SPECIFIC, actionable directives in `changes` naming exact parts, Euler `rot` fixes (`+X` forward=[0,90,0], `-X` backward tail=[0,-90,0], `+Y` outward left wing/arm=[-90,0,0]), primitive swaps (flat `extrude_poly`/`beveled_box` for membranes/fins instead of `lathe`), torso Z ground-clearance raises, and proportion/attachment fixes.
+- NEVER set `continue=false` if `silhouette_match < 80`, if `looks_like` disagrees with the intended asset, if any `major` visual/audit defect remains, or if any check still fails. Only set `continue=false` when checks are full AND silhouette_match >= 85 AND zero major defects remain.
 
 Answer with JSON only, no prose:
 {{"keep": ["1-2 top variant names worth building on next round"],
- "changes": ["1-2 concrete .bd or parameter changes to try next"],
+ "changes": ["concrete structural/blueprint/rotation/proportion directive 1", "directive 2", "directive 3"],
  "continue": true or false,
- "rationale": "one concrete sentence explaining what worked, what failed, and why"}}
-Set continue=false if top score is already full and all plausible high-value variations are exhausted."""
+ "rationale": "one concrete sentence explaining what worked, what still fails, and the top structural priority"}}"""
     return _run(prompt, model)
 
 

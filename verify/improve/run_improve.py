@@ -251,6 +251,33 @@ def _socket_warnings(verdict: dict) -> list[str]:
     return [str(w) for w in (glb.get("socket_warnings") or []) if w]
 
 
+def _blueprint_audit_defects(recipe_dir: Path | None, manifest: dict | None = None) -> list[dict]:
+    """Run universal subject-agnostic structural audit on a recipe's blueprint.yml (if present)."""
+    if recipe_dir is None:
+        return []
+    bp_rel = str((manifest or {}).get("mesh_blueprint") or "").strip()
+    bp_path = (recipe_dir / bp_rel) if bp_rel else (recipe_dir / "blueprint.yml")
+    if not bp_path.is_file():
+        return []
+    try:
+        import blueprint_scaffold as _bsc
+        bp_doc = yaml.safe_load(bp_path.read_text(encoding="utf-8")) or {}
+        findings = _bsc.audit_blueprint_structure(bp_doc)
+    except Exception:  # noqa: BLE001
+        return []
+    out: list[dict] = []
+    for f in findings:
+        out.append({
+            "part": str(f.get("part") or "asset"),
+            "severity": str(f.get("severity") or "major"),
+            "issue": str(f.get("issue") or ""),
+            "fix_hint": str(f.get("fix_hint") or ""),
+            "code": str(f.get("code") or ""),
+            "source": "blueprint_audit",
+        })
+    return out
+
+
 def _score_suggestions(verdict: dict) -> list[dict]:
     """Extract every deterministic score-affecting suggestion from a gate verdict.
 
@@ -344,7 +371,8 @@ def _merge_defects(*groups: list[dict]) -> list[dict]:
 def quality_score(verdict: dict, passed: int | None, total: int | None,
                   ab_wins: int = 0,
                   craftsmanship_score: float | None = None,
-                  defects: list[dict] | None = None) -> float:
+                  defects: list[dict] | None = None,
+                  silhouette_match: float | None = None) -> float:
     """Continuous 0..100 score supporting incremental hill-climbing up to 99-100."""
     j_frac = (passed / total) if (passed is not None and total) else 0.0
     gate_ok = verdict.get("status") == "PASS"
@@ -365,14 +393,20 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
     )
     ab_pts = 5.0 if ab_wins > 0 else 0.0
     sock_penalty = min(10.0, 5.0 * len(_socket_warnings(verdict)))
+    audit_majors = sum(
+        1 for d in (defects or [])
+        if isinstance(d, dict) and d.get("source") == "blueprint_audit" and d.get("severity") == "major"
+    )
+    audit_penalty = min(18.0, 6.0 * audit_majors)
+    sil_penalty = 0.0
+    if silhouette_match is not None and float(silhouette_match) < 75.0:
+        sil_penalty = min(18.0, (75.0 - float(silhouette_match)) * 0.30)
 
     if craftsmanship_score is not None:
         craft_frac = max(0.0, min(1.0, float(craftsmanship_score) / 100.0))
-        # Only penalize visual-judge defects here; kit_critic, socket, and
-        # richness hints are already scored via critic_frac, sock_penalty, and rich_frac.
         vis_defects = [
             d for d in (defects or [])
-            if d.get("source") not in ("kit_critic", "score_hint", "socket")
+            if d.get("source") not in ("kit_critic", "score_hint", "socket", "blueprint_audit")
         ]
         major_defects = sum(1 for d in vis_defects if d.get("severity") == "major")
         minor_defects = sum(1 for d in vis_defects if d.get("severity") == "minor")
@@ -385,13 +419,15 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
             + ab_pts
             - sock_penalty
             - defect_penalty
+            - audit_penalty
+            - sil_penalty
         )
         return round(max(0.0, min(100.0, raw)), 2)
 
     j_pts = 60.0 * j_frac
     gate_pts = 20.0 if gate_ok else 0.0
     rich_pts = 15.0 * (0.5 * critic_frac + 0.5 * rich_frac if kit_critic else rich_frac)
-    return round(max(0.0, min(100.0, j_pts + gate_pts + rich_pts + ab_pts - sock_penalty)), 2)
+    return round(max(0.0, min(100.0, j_pts + gate_pts + rich_pts + ab_pts - sock_penalty - audit_penalty - sil_penalty)), 2)
 
 
 def _read_png_rgb(path: Path) -> np.ndarray | None:
@@ -698,9 +734,10 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         )
         if base_critique.get("image"):
             result["judge"]["spend"] += 1
-    base_suggestions = _score_suggestions(verdict)
+    base_suggestions = _merge_defects(_score_suggestions(verdict), _blueprint_audit_defects(rdir, manifest))
     base_defects = _merge_defects(base_suggestions, list(base_critique.get("defects") or []))
     base_craft = base_critique.get("craftsmanship_score")
+    base_sil = base_critique.get("silhouette_match")
     base_ledger = part_climb.update_ledger(
         prior_ledger, discovered_parts, base_critique, verdict,
         lock_threshold=part_lock_threshold,
@@ -715,12 +752,16 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             "score_suggestions": base_suggestions,
             "aesthetic_score": base_critique.get("aesthetic_score"),
             "craftsmanship_score": base_craft,
+            "silhouette_match": base_sil,
+            "perceived_subject": base_critique.get("perceived_subject") or "",
+            "vision_guidance": list(base_critique.get("guidance") or []),
             "part_scores": base_critique.get("part_scores") or {},
             "part_ledger": base_ledger,
             "ab_wins": 0,
             "quality_score": quality_score(
                 verdict, passed, total,
                 craftsmanship_score=base_craft, defects=base_defects,
+                silhouette_match=base_sil,
             ),
             "judge_status": base_judge.get("status"), "exports": [p.name for p in variant_exports(base_out)],
             "structural": _structural(verdict)}
@@ -761,7 +802,10 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     best_quality = float(base.get("quality_score") or 0.0)
     best_name = "base"
     active_ledger = base_ledger
-    round_notes: list[str] = []
+    round_notes: list[str] = list(base.get("vision_guidance") or [])
+    for _ad in base_suggestions:
+        if _ad.get("source") == "blueprint_audit" and _ad.get("fix_hint"):
+            round_notes.append(f"[{_ad['part']}] {_ad['issue']} -> {_ad['fix_hint']}")
     state_lock = threading.Lock()
     decider_model = None
     for round_no in range(1, rounds + 1):
@@ -1110,6 +1154,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     )
     beats_base = bool(
         top and top["name"] != "base" and not _locked_regressed(top)
+        and not _lost_ab_unanimously(top)
         and (base.get("total") or 0) > 0 and (
             (top.get("score") or 0) > (base.get("score") or 0)
             or int(top.get("ab_wins") or 0) > 0
@@ -1197,7 +1242,12 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
         base_sc = (base_rec or {}).get("score") or 0
         cand_craft = None
         cand_defects: list[dict] = []
-        rec["score_suggestions"] = _score_suggestions(verdict)
+        cand_suggestions = _merge_defects(
+            _score_suggestions(verdict),
+            _blueprint_audit_defects(variant.recipe_dir, manifest),
+        )
+        rec["score_suggestions"] = cand_suggestions
+        cand_sil = None
         if (base_has_craft or part_names) and imgs and (variant.origin == "llm" or (passed is not None and passed >= base_sc)):
             crit_to = (
                 max(judge_timeout, 300)
@@ -1211,10 +1261,14 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
             if crit.get("image"):
                 spend_delta += 1
             cand_craft = crit.get("craftsmanship_score")
+            cand_sil = crit.get("silhouette_match")
             cand_defects = list(crit.get("defects") or [])
             rec["visual_defects"] = cand_defects
             rec["aesthetic_score"] = crit.get("aesthetic_score")
             rec["craftsmanship_score"] = cand_craft
+            rec["silhouette_match"] = cand_sil
+            rec["perceived_subject"] = crit.get("perceived_subject") or ""
+            rec["vision_guidance"] = list(crit.get("guidance") or [])
             rec["part_scores"] = crit.get("part_scores") or {}
             if part_names or base_ledger:
                 cand_ledger = part_climb.update_ledger(
@@ -1227,7 +1281,9 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
                 )
         rec["quality_score"] = quality_score(
             verdict, passed, total,
-            craftsmanship_score=cand_craft, defects=cand_defects,
+            craftsmanship_score=cand_craft,
+            defects=_merge_defects(cand_suggestions, cand_defects),
+            silhouette_match=cand_sil,
         )
     if lock is not None:
         with lock:
@@ -1538,6 +1594,9 @@ def _decider_view(v: dict) -> dict:
         "second_opinion": v.get("second_opinion") or [],
         "visual_defects": merged_defects,
         "aesthetic_score": v.get("aesthetic_score"),
+        "silhouette_match": v.get("silhouette_match"),
+        "perceived_subject": v.get("perceived_subject") or "",
+        "vision_guidance": list(v.get("vision_guidance") or []),
     }
 
 
