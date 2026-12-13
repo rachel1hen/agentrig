@@ -30,6 +30,8 @@ Every new asset — regardless of complexity or subject (Orc, Dragon, Cat, Mech,
      - **Saved visual checkpoints (`saved_points`)**: 5–8 falsifiable yes/no visual checks tagged by camera view and category (`silhouette`, `skeleton`, `mesh`, `skin_tone`), plus explicit subject-specific `anti_patterns`.
    - Distill reusable archetype proportions and anti-patterns into `skills/state.yml` and this `SKILL.md` so every future asset starts smarter.
 2. **Stage 2 — Bare Skeleton Build & End-to-End Review Gate (`skeleton_blueprint.yml`)**:
+   - **Connected Joint-Graph Authoring (inspired by MIT `cpp-3d-styles` `athlete.hpp`):** Prefer defining a hierarchical `joints` map (`at`, `parent`+`offset`, or 2-bone IK `ik_from`/`ik_to`/`bend`/`len_a`/`len_b`) and connecting limbs with `from_joint -> to_joint` + tapered `rings`, smooth Bezier `wire` curves, and `anchor_joint` props. `verify/improve/rig_styles.py` compiles this deterministically into exact local-zero `agentrig-kit` `loft` geometry with guaranteed joint overlap, eliminating floating limbs and upside-down legs by construction.
+   - Inspect pure form in neutral clay/plaster before painting materials, and verify rigid bone lengths across poses with `audit_bone_length_drift` (ported from `check_bones.cpp`).
    - Build a clean neutral-toned **bare skeleton** first (pelvis, spine/ribcage frame, neck/skull block, articulated limbs, tail/wing spars, ground contact pads) matching every Stage 1 landmark and axis.
    - Run the **full 4-check skeleton review gate** BEFORE adding any mesh volume or skin:
      1. `agentrig-kit sculpt` + exact auto-reground to `Z = 0.0`.
@@ -296,7 +298,7 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **20** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **21** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 

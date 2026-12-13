@@ -40,6 +40,7 @@ if str(HERE) not in sys.path:
 
 import providers  # noqa: E402
 import rewrite  # noqa: E402
+import rig_styles  # noqa: E402
 import skill_state  # noqa: E402
 
 CANONICAL_PRESETS: tuple[str, ...] = (
@@ -215,6 +216,8 @@ def normalize_blueprint_dict(
     archetype: str = "prop_creature",
 ) -> dict[str, Any]:
     """Deterministically normalize an LLM-authored Blueprint YAML dict so agentrig-kit accepts it cleanly."""
+    if isinstance(doc, dict):
+        doc, _compiled_joints = rig_styles.compile_joint_blueprint(doc)
     slug = slugify_asset(name)
     asset_in = doc.get("asset") if isinstance(doc.get("asset"), dict) else {}
     cat_map = {
@@ -393,6 +396,11 @@ def normalize_blueprint_dict(
                     "squareness": round(max(1.2, min(8.0, _as_float(st.get("squareness"), 2.0))), 3),
                 })
             if len(stations) >= 2:
+                # Guarantee strictly increasing z (>= 3mm step) so agentrig-kit never emits zero-area loft bands
+                stations.sort(key=lambda s: s["z"])
+                for si in range(1, len(stations)):
+                    if stations[si]["z"] <= stations[si - 1]["z"] + 0.0025:
+                        stations[si]["z"] = round(stations[si - 1]["z"] + 0.004, 5)
                 part_out["primitive"] = "loft"
                 part_out["stations"] = stations
                 part_out["segments"] = int(max(8, min(48, round(_as_float(p.get("segments"), 20)))))
@@ -430,7 +438,26 @@ def normalize_blueprint_dict(
             pts: list[list[float]] = []
             for pt in raw_pts:
                 if isinstance(pt, (list, tuple)) and len(pt) >= 2:
-                    pts.append([round(_as_float(pt[0], 0.0), 5), round(_as_float(pt[1], 0.0), 5)])
+                    px, py = round(_as_float(pt[0], 0.0), 5), round(_as_float(pt[1], 0.0), 5)
+                    # Deduplicate consecutive identical/near-identical vertices (prevents zero-area side quads)
+                    if not pts or math.hypot(px - pts[-1][0], py - pts[-1][1]) >= 0.002:
+                        pts.append([px, py])
+            # Strip duplicate closing vertex matching first vertex
+            while len(pts) >= 2 and math.hypot(pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1]) < 0.002:
+                pts.pop()
+            # Drop strictly collinear intermediate vertices so ear-clipping triangulation has zero degenerate tris
+            if len(pts) >= 4:
+                clean_pts: list[list[float]] = []
+                n_p = len(pts)
+                for idx_p in range(n_p):
+                    a = pts[(idx_p - 1) % n_p]
+                    b = pts[idx_p]
+                    c = pts[(idx_p + 1) % n_p]
+                    cross2 = abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+                    if cross2 >= 1e-6:
+                        clean_pts.append(b)
+                if len(clean_pts) >= 3:
+                    pts = clean_pts
             if len(pts) >= 3:
                 depth = max(0.006, abs(_as_float(p.get("depth", p.get("h", 0.04)), 0.04)))
                 bevel = max(0.0, min(depth * 0.4, _as_float(p.get("bevel"), 0.006)))
@@ -778,7 +805,7 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
     torso_max_z = max((b[1][2] for b in torso_boxes), default=all_hi[2])
 
     asset_cat_top = str((bp.get("asset") or {}).get("category") or "").strip().lower()
-    is_upright_biped = (asset_cat_top == "biped") or (not has_tail and total_z > 1.15 * total_x)
+    is_upright_biped = (asset_cat_top == "biped") or (asset_cat_top != "quadruped" and not has_tail and total_z > 1.15 * total_x)
 
     findings: list[dict[str, str]] = []
 
@@ -1086,6 +1113,24 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
             cz = 0.5 * (lo[2] + hi[2])
             if re.search(r"(?:paw|hoof|foot)", nm, re.I):
                 if lo[2] > 0.055:
+                    # Check if another leg capsule/loft protrudes below the paw (which makes auto-reground lift the paw!)
+                    protruders: list[str] = []
+                    for op, opboxes in boxes_by_part:
+                        onm = str(op.get("name") or "")
+                        if onm == nm or re.search(r"(?:paw|hoof|foot)", onm, re.I):
+                            continue
+                        if opboxes[0][0][2] < lo[2] - 0.015:
+                            protruders.append(f"'{onm}' (bottom Z={opboxes[0][0][2]:.3f}m)")
+                    if protruders:
+                        fix_txt = (
+                            f"Part(s) {', '.join(protruders[:3])} extend BELOW `{nm}`, causing auto-grounding to lift `{nm}` off the floor! "
+                            f"Remember `capsule` is CENTERED at `at[2]` (bottom = at[2] - len/2 - r). "
+                            f"Raise those leg segments by +{lo[2] + 0.02:.3f}m (or use `joints` + `from_joint -> to_joint`!) so `{nm}` is the lowest part resting at Z=0.0."
+                        )
+                    else:
+                        fix_txt = (
+                            f"Seat `{nm}` cleanly on the ground at Z=0.0 (`at[2] = height/2`, compact size ~0.09x0.07x0.04m) below the ankle."
+                        )
                     findings.append({
                         "code": "MISPLACED_PAW",
                         "severity": "major",
@@ -1093,9 +1138,7 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                         "issue": (
                             f"Paw/foot '{nm}' sits floating at mid-leg (bottom Z={lo[2]:.3f}m, top Z={hi[2]:.3f}m) instead of resting on the ground Z=0.0."
                         ),
-                        "fix_hint": (
-                            f"Seat `{nm}` cleanly on the ground at Z=0.0 (`at[2] = height/2`, compact size ~0.09x0.07x0.04m) below the ankle."
-                        ),
+                        "fix_hint": fix_txt,
                     })
             elif re.search(r"(?:upper_?arm|thigh|humerus|femur)", nm, re.I):
                 upper_leg_cz.append((nm, cz))
@@ -2510,6 +2553,7 @@ def build_design_spec(
         "bounds_target": dict(plan.get("bounds_m") or {}),
         "skeleton_landmarks": list(plan.get("structural_parts") or []),
         "skin_and_tone": dict(plan.get("skin_and_tone") or {}),
+        "look_dev_style": rig_styles.select_look_dev_style(name, archetype, brief),
         "anti_patterns": list(plan.get("anti_patterns") or []),
         "saved_points": saved_points,
     }
@@ -2757,6 +2801,8 @@ def build_skeleton_prompt(
         parts += ["", plan_txt[:1500] if compact else plan_txt]
     parts += [
         "",
+        rig_styles.format_joint_schema_guide(),
+        "",
         "Compact `agentrig-kit` Blueprint schema:",
         rewrite.kit_schema_context(),
     ]
@@ -2806,6 +2852,8 @@ def build_mesh_cover_prompt(
         "Approved Stage-2 Skeleton Blueprint (preserve its joint anchors, height, clearance, and Euler directions):",
         skel_json[: (2400 if compact else 5500)],
         "",
+        rig_styles.format_joint_schema_guide(),
+        "",
         "Compact `agentrig-kit` Blueprint schema:",
         rewrite.kit_schema_context(),
     ]
@@ -2843,6 +2891,11 @@ def build_skin_tone_prompt(
 ) -> str:
     """Build Stage-4 dedicated Skin, Tone & PBR Material Polish prompt."""
     skin_plan = json.dumps(design_spec.get("skin_and_tone") or {}, separators=(",", ":") if compact else None, indent=None if compact else 2)
+    style_ref = design_spec.get("look_dev_style") or rig_styles.select_look_dev_style(name, archetype)
+    style_json = json.dumps(
+        {"style": style_ref.get("label"), "materials": style_ref.get("materials"), "rules": style_ref.get("look_dev_rules")},
+        separators=(",", ":") if compact else None, indent=None if compact else 2,
+    )
     bp_json = json.dumps(stage3_bp, separators=(",", ":") if compact else None, indent=None if compact else 2)
     parts = [
         f"STAGE 4 — SKIN, TONE & PBR MATERIAL POLISH for: **{name}** (archetype: {archetype}).",
@@ -2851,6 +2904,9 @@ def build_skin_tone_prompt(
         "",
         "Stage-1 Target Skin & Tone Palette:",
         skin_plan,
+        "",
+        "Curated 3D Look-Dev Material Harmony Reference (adapt tints & roughness contrast to this subject):",
+        style_json,
         "",
         "Verified Stage-3 Mesh Blueprint (preserve all part names and geometry):",
         bp_json[: (3200 if compact else 7500)],
@@ -2949,11 +3005,19 @@ def review_skeleton_end_to_end(
         if judge_provider is None:
             judge_provider = pick_scaffold_vision_judge(name, archetype, skel_imgs[0], providers_path=providers_path)
         if judge_provider is not None:
-            skel_qs = [
+            # Prioritize structural `skeleton` checks (only fall back to silhouette if no skeleton checkpoints exist)
+            skel_only_qs = [
                 {"id": sp["id"], "view": sp.get("view", "three_quarter"), "q": sp["q"], "want": sp.get("want", "yes")}
                 for sp in (design_spec.get("saved_points") or [])
-                if isinstance(sp, dict) and sp.get("category") in ("skeleton", "silhouette")
-            ][:3]
+                if isinstance(sp, dict) and sp.get("category") == "skeleton"
+            ][:2]
+            skel_qs = list(skel_only_qs)
+            if not skel_qs:
+                skel_qs = [
+                    {"id": sp["id"], "view": sp.get("view", "three_quarter"), "q": sp["q"], "want": sp.get("want", "yes")}
+                    for sp in (design_spec.get("saved_points") or [])
+                    if isinstance(sp, dict) and sp.get("category") == "silhouette"
+                ][:2]
             if not skel_qs:
                 skel_qs = [{
                     "id": "skeleton_read",
@@ -2961,9 +3025,10 @@ def review_skeleton_end_to_end(
                     "q": f"Does this bare 3D structural skeleton show the correct overall posture, limb proportions, and ground stance for a {name}?",
                     "want": "yes",
                 }]
+            q_by_id = {str(q["id"]): str(q["q"]) for q in skel_qs}
             skel_manifest = {
                 "id": f"{slugify_asset(name)}/skeleton",
-                "kind": f"bare structural skeleton of {name}",
+                "kind": f"bare neutral structural skeleton (Stage 2 pre-mesh) of {name}",
                 "judge_questions": skel_qs,
             }
             try:
@@ -2972,7 +3037,19 @@ def review_skeleton_end_to_end(
                 checks = jrep.get("checks") or []
                 failed_checks = [c for c in checks if isinstance(c, dict) and not c.get("ok")]
                 if jrep.get("status") != "INCONCLUSIVE" and failed_checks and not allow_major_warnings:
-                    fmsg = "; ".join(f"{c.get('id')}: {c.get('question')} (got {c.get('got')})" for c in failed_checks[:3])
+                    parts_fmsg = []
+                    for c in failed_checks[:3]:
+                        cid = str(c.get("id") or "")
+                        qtxt = str(c.get("question") or c.get("q") or q_by_id.get(cid) or cid)
+                        parts_fmsg.append(f"{cid}: {qtxt} (got {c.get('got')})")
+                    crit = jrep.get("critique") if isinstance(jrep.get("critique"), dict) else {}
+                    perc = str(crit.get("perceived_subject") or "").strip()
+                    glist = [str(g).strip() for g in (crit.get("guidance") or []) if str(g).strip()][:2]
+                    fmsg = "; ".join(parts_fmsg)
+                    if perc:
+                        fmsg += f" | Vision perceived: {perc}"
+                    if glist:
+                        fmsg += " | Vision guidance: " + "; ".join(glist)
                     return False, f"stage-2 skeleton vision review failed: {fmsg}", details, judge_provider
             except Exception as e:  # noqa: BLE001
                 details["skeleton_vision_note"] = f"advisory skip ({type(e).__name__}: {str(e)[:120]})"

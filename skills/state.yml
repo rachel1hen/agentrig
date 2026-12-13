@@ -353,11 +353,14 @@ recipes:
   quadruped/v3:
     score: 6
     winner: base
-run: 20
+  witch/v1:
+    score: 2
+    winner: base
+run: 21
 skeleton_archetypes:
   biped:
     best_quality: 94.62
-    best_score: 6/7
+    best_score: 2/10
     clips_count: 8
     locked_parts: 0
     rig_mode: skinned
@@ -373,6 +376,7 @@ skeleton_archetypes:
     - biped/v5
     - biped/v6
     - orc/v1
+    - witch/v1
   prop_creature:
     best_quality: 92.58
     best_score: 2/5
@@ -403,5 +407,5 @@ skeleton_archetypes:
     - dog/v1
     - quadruped/v2
     - quadruped/v3
-stage: castle
+stage: packs
 version: 2

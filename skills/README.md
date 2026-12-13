@@ -1,7 +1,7 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 20
-- **Last stage:** castle
+- **Run:** 21
+- **Last stage:** packs
 - **Benchmark attempts:** 16 (best score: 0/100)
 
 ## Proven Recipe Winners
@@ -16,6 +16,7 @@
 - `orc/v1`: `base` (score `3`)
 - `quadruped/v2`: `base` (score `6`)
 - `quadruped/v3`: `base` (score `6`)
+- `witch/v1`: `base` (score `2`)
 
 ## Proven Sweep Axes
 - `greatsword_scale=0.85`
@@ -28,7 +29,7 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **20** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **21** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
