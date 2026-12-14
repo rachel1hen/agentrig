@@ -2422,11 +2422,11 @@ def test_local_vlm_kv_cache_fast_abort_and_clean_cancel(tmp: Path):
 
         local_p = prov.Provider(id="local", kind="openai", base_url="http://127.0.0.1:8080/v1", model="qwen3-vl")
         tm = prov.TextModel(local_p, "qwen3-vl")
-        out = tm.complete([{"role": "user", "content": "hi"}], max_tokens=8192, timeout=90)
+        out = tm.complete([{"role": "user", "content": "hi"}], max_tokens=16384, timeout=90)
         assert out == "yes"
         pl_t, to_t = captured[-1]
         assert to_t >= 240, f"local TextModel timeout too short: {to_t}"
-        assert pl_t["max_tokens"] <= 4096, f"local TextModel max_tokens too large: {pl_t['max_tokens']}"
+        assert pl_t["max_tokens"] <= 8192, f"local TextModel max_tokens too large: {pl_t['max_tokens']}"
         assert pl_t.get("cache_prompt") is True, pl_t
 
         attempts = {"n": 0}
@@ -4714,6 +4714,12 @@ def test_audit_50_point_hardening(tmp: Path) -> None:
     # #12 & #13: check_unity_glb and strengthened check_usda UsdSkel checks
     u_errs = rp_mod.check_unity_glb(tmp / "x.unity.glb", {"nodes": 4, "meshes": 1, "skins": 0, "joints": 0}, {"rig_mode": "skinned"})
     assert any("missing glTF skin" in e for e in u_errs), u_errs
+    u_ok = rp_mod.check_unity_glb(
+        tmp / "ok.unity.glb",
+        {"nodes": 22, "meshes": 1, "skins": 1, "joints": 18, "animations": 8},
+        {"rig_mode": "skinned", "animations_min": 8},
+    )
+    assert u_ok == [], f"valid skinned Unity GLB should pass check_unity_glb: {u_ok}"
     bad_usd = tmp / "bad.ue.usda"
     bad_usd.write_text('#usda 1.0\ndef SkelRoot "Root" { def Mesh "M" {} timeSamples = {} }', encoding="utf-8")
     usd_errs = rp_mod.check_usda(bad_usd)

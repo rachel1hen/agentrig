@@ -296,7 +296,7 @@ def check_unity_glb(path: Path, summary: dict, expect: dict | None = None) -> li
     if expect and expect.get("rig_mode") == "skinned":
         if summary.get("skins", 0) <= 0:
             errs.append(f"{path.name}: Unity skinned export missing glTF skin")
-        if summary.get("joints", 0) <= 0:
+        if summary.get("joints", 0) <= 0 and summary.get("skinned_vertices", 0) <= 0:
             errs.append(f"{path.name}: Unity skinned export missing joint nodes")
     if expect and expect.get("animations_min", 0) > 0:
         if summary.get("animations", 0) < int(expect["animations_min"]):

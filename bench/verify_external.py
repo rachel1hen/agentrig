@@ -563,10 +563,14 @@ def main() -> int:
             ]
             rp_proc = subprocess.run(rcmd, cwd=ROOT, capture_output=True, text=True)
             if rp_proc.returncode != 0:
-                failures.append(
-                    f"recipe {rkey}: run_pipeline failed (rc={rp_proc.returncode}): "
-                    f"{(rp_proc.stderr or rp_proc.stdout).strip()[:200]}"
-                )
+                detail = (rp_proc.stderr or rp_proc.stdout).strip()[:240]
+                try:
+                    rj = json.loads(rp_proc.stdout)
+                    probs = rj.get("problems") or [rj.get("reason") or rj.get("status")]
+                    detail = f"status={rj.get('status')} problems={probs}"[:300]
+                except Exception:  # noqa: BLE001
+                    pass
+                failures.append(f"recipe {rkey}: run_pipeline failed (rc={rp_proc.returncode}): {detail}")
                 continue
             recipes_pass += 1
             for g in sorted(rout.glob("*.glb")):
