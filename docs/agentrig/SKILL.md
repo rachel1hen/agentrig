@@ -351,7 +351,6 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
   - (tail_2-type part) Proactively include: tapered end and natural curve
 
 ### Latest Distilled Field Lessons
-- [dragon/v3 wing_arm_L] missing for 100/100: lateral wing arm bones, proper shoulder attachment; wings are tiny vertical nubs, not lateral membranes -> extend wing arms laterally and add membrane planes
 - [dragon/v3 torso_loft] overly round, egg-like body lacking dragon mass -> flatten belly and add chest volume
 - [dragon/v3 tail_loft] tail tapers too thin and lacks spade -> widen tail base and add tail spade geometry
 - [dragon/v3 head_loft] head reads as bird beak, not dragon snout -> reshape snout into blunt dragon muzzle
@@ -361,4 +360,5 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 - [quadruped/v4 neck] missing for 100/100: natural curve, taper, and muscle definition; thick segmented column lacking natural curve and taper -> reshape neck into smooth curved cylinder tapering from chest to head
 - [quadruped/v4 legs] uniform cylindrical stick legs with no joint definition, muscle mass, or hoof geometry -> add distinct thigh/shin segments with joint bends and modeled hooves
 - [quadruped/v4 tail] thin wire-like tail lacking volume or hair mass -> give tail tapered volume with hair-like geometry
+- engine rejected the script: eval failed rc=1: error: expected ']'
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

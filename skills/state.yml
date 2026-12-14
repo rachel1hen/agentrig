@@ -8,7 +8,7 @@ axes_proven:
 - idle_breathe=0.3
 - idle_breathe=0.4
 castle:
-  attempts: 18
+  attempts: 19
   best_score: 0
   history:
   - lessons: []
@@ -122,6 +122,13 @@ castle:
     run: 22
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: expected '']'''
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 23
+    score: 0
+    target: castle
 lessons:
 - '[biped/v4 cloth_cape] missing for 100/100: Run agentrig-kit graft or generate UVs
   in blueprint/mesh script.'
@@ -227,6 +234,7 @@ lessons:
   modeled hooves'
 - '[quadruped/v4 tail] thin wire-like tail lacking volume or hair mass -> give tail
   tapered volume with hair-like geometry'
+- 'engine rejected the script: eval failed rc=1: error: expected '']'''
 part_craft_rules:
   general_geometry:
   - Mesh 'chest_fluff' has 464/8960 (5.2%) zero-area triangles. -> Avoid duplicate
@@ -429,5 +437,5 @@ skeleton_archetypes:
     - quadruped/v2
     - quadruped/v3
     - quadruped/v4
-stage: packs
+stage: castle
 version: 2
