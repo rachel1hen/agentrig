@@ -13,6 +13,9 @@
 | **Multi-Engine Import Oracles** | Single-engine manual export | **Automated headless Blender + Godot 4.4 + Three.js** + 8-view turntable | **3-engine parity on every run** |
 | **Iterative Self-Improvement** | One-shot generation; manual edits | **Part-by-part `0–100` hill-climbing**, auto-lock `>=98/100` (`parts_state.json`), & cross-asset skill evolution | **Locked parts never regress** |
 | **Cloud & Local VLM Execution** | External API only | **1-VM-per-recipe parallel CI**, `<40 req/min` pacing, + pre-baked **`Qwen3-VL-4B/8B` GGUF** fallback | **Zero-key local CPU & 429-safe cloud** |
+| **Local GPU/CPU 3D, PBR/LOD & Auto-Rig** | Manual scripting or paid cloud 3D APIs | **100% local GPU/CPU** (`local_gen3d.py`: TRELLIS.2/Hunyuan3D/Step1X/TripoSR + `blender_asset_pipeline.py` UV/PBR/LOD0–LOD2/Mixamo & quadruped auto-rig + MCP bridge) | **Zero hosted 3D APIs; GPU + CPU native** |
+| **Spec, Pixel & Reward Verification** | Visual eyeballing only | **Programmatic pre-check + Khronos `glTF-Validator` + SSIM/PSNR/ΔE/IoU** + Cosmos Reason & local GPU HPSv2 rewards | **Deterministic gates + anti-inflation scoring** |
+| **Skill Self-Evolution & Evals** | Unverified prompt edits | **Open Agent Skills `evals/evals.json`**, A/B regression detection + automatic retraction, Pareto frontier, & `/hillclimb` CLI | **Zero silent skill regressions** |
 
 ---
 
@@ -20,10 +23,10 @@
 
 AgentRig turns procedural 3D character and prop authoring into a closed, automated engineering loop:
 
-1. **Author & Sculpt** — Compact declarative blueprints (`blueprint.yml` / `blueprint.json`) or procedural mesh scripts compiled by the isolated pure-Rust companion **[`kit/agentrig-kit`](kit/agentrig-kit/)** (`sculpt`, `graft`, `critic`, `schema`) with watertight primitives, Mikktspace tangents, and procedural PBR textures baked directly into `.glb`.
-2. **Verify Across Real Engines** — Every export passes a deterministic structural validator (`verify/glb_validate.py`), a sub-10 ms Rust geometry & rigging critic (`agentrig-kit critic`), headless **Blender 4/5**, **Godot 4**, and **Three.js** import harnesses, plus a canary-guarded multi-view Vision-Language Judge.
-3. **Hill-Climb Continuously (Part-by-Part) Toward 99/100** — On every scheduled or manual CI run, `improve-loop` fans out **one dedicated GitHub Actions VM per recipe in parallel**, dynamically discovers every part of any asset, scores each part 0–100 to pinpoint what is missing, **automatically locks perfected parts (>= 98/100)** with mechanical AST/YAML/BD revert protection, and promotes verified improvements (plus `parts_state.json`) back to `recipes/` and the live showcase below.
-4. **Auto-Evolve the Claude Code Skill** — Every CI cycle distills proven skeleton archetypes (`biped`, `quadruped`, etc.) and theme-agnostic part-craft checklists directly into [`docs/agentrig/SKILL.md`](docs/agentrig/SKILL.md) and [`.claude/skills/agentrig/SKILL.md`](.claude/skills/agentrig/SKILL.md) on `main` (plus `skill/auto`), so running `/agentrig` in Claude Code on any new concept (e.g., a cowboy, samurai, or mech) immediately inherits everything learned from prior runs.
+1. **Author, Generate & Bake Locally (GPU or CPU)** — Auto-detects local CUDA/MPS/CPU compute (`verify/improve/local_gen3d.py`) to run locally installed open-weight 3D generators (`TRELLIS.2`, `Hunyuan3D 2.1`, `Step1X-3D`, `InstantMesh`, `TripoSR` + `MeshAnything` retopology) on GPU or fall back cleanly to headless Blender + BoneDry + **[`kit/agentrig-kit`](kit/agentrig-kit/)** on CPU, with headless Blender PBR baking, LOD0–LOD2 triangle budgets, Mixamo/quadruped auto-rigging (`verify/blender_asset_pipeline.py`), and a sandboxed local MCP bridge (`verify/blender_mcp_bridge.py`).
+2. **Converge Skeletons & Verify Across Real Engines** — New-asset Stage-2 blueprints use a **surgical repair loop** (`verify/improve/surgical_repair.py`) that converges failed proportions/contacts instead of regenerating from scratch. Every export then passes deterministic pre-checks (`verify/scene_precheck.py`), official **Khronos `glTF-Validator`**, `verify/glb_validate.py`, `<10 ms` `agentrig-kit critic`, headless **Blender 4/5**, **Godot 4**, and **Three.js** import + SSIM/PSNR/ΔE/IoU pixel regression checks (`verify/image_metrics.py`), plus multi-signal vision & reward judging.
+3. **Hill-Climb Continuously (Part-by-Part) With Anti-Inflation Scoring** — `improve-loop` fans out **one dedicated VM per recipe in parallel**, dynamically discovers every part, scores UV coverage + triangle-budget compliance (preventing raw part-count bloat), **automatically locks perfected parts (>= 98/100)** with mechanical AST/YAML/BD revert protection, and opens PRs with verified promotions (`recipes/` + live showcase below).
+4. **Evaluate & Auto-Evolve the Open Agent Skill** — Pairs [`docs/agentrig/SKILL.md`](docs/agentrig/SKILL.md) (mirrored to [`.claude/skills/agentrig/SKILL.md`](.claude/skills/agentrig/SKILL.md)) with an Open Agent Skills benchmark ([`docs/agentrig/evals/evals.json`](docs/agentrig/evals/evals.json)) and `verify/improve/skill_eval.py` for isolated eval runs, baseline-vs-candidate A/B regression detection with automatic retraction, Pareto frontier tracking, and a `/hillclimb` CLI.
 
 ---
 
@@ -74,9 +77,9 @@ Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`do
 
 Every recipe in [`recipes/`](recipes/) (`biped/v1–v4`, `quadruped/v1–v2`) declares its own manifest, checks, and visual judge questions (including a **canary question** whose expected answer is `no`, catching rubber-stamping vision models as `INCONCLUSIVE`):
 
-- **Structural Gate:** `verify/glb_validate.py` + `agentrig-kit critic`
-- **Engine Import Oracles:** Headless **Blender 4/5** (`verify/run_local_import.py`), **Godot 4** (`verify/godot/`), and **Three.js** (`verify/web/run_web_import.mjs`)
-- **Studio Render + VLM Critique:** 8-angle studio turntable (`verify/web/render_shots.mjs`) graded by a canary-verified vision judge (`verify/judge_vision.py`) emitting binary pass/fail + continuous `0–100` `craftsmanship_score` and actionable `defects[]`
+- **Zero-LLM Pre-Check & Spec Gate:** `verify/scene_precheck.py` (bounds, grounding, UV coverage, triangle budgets, before/after scene diffs), official **Khronos `glTF-Validator`**, `verify/glb_validate.py`, and `<10 ms` `agentrig-kit critic`
+- **Engine Import & Pixel Regression Oracles:** Headless **Blender 4/5** (`verify/run_local_import.py`), **Godot 4** (`verify/godot/`), and **Three.js** (`verify/web/run_web_import.mjs`) plus deterministic SSIM / PSNR / CIE Lab ΔE / silhouette IoU regression checks (`verify/image_metrics.py`)
+- **Multi-Signal Studio Render + Reward Critique:** 8-angle studio turntable (`verify/web/render_shots.mjs`) graded by a canary-verified vision judge (`verify/judge_vision.py`) alongside NVIDIA NIM **Cosmos Reason** binary visual-physics rubrics and optional local GPU **HPSv2** rewards (`verify/improve/reward_models.py`)
 
 ### 3. Continuous Hill-Climbing Self-Improvement (`improve-loop`)
 
@@ -84,10 +87,11 @@ To keep improving past `7/7` binary checks toward `98–99/100` craftsmanship, A
 
 - **45 pts** — Canary-verified vision judge questions
 - **10 pts** — Structural + multi-engine gate pass
-- **10 pts** — Deterministic `agentrig-kit critic` geometry/rigging score & mesh richness
-- **30 pts** — Continuous multi-view VLM `craftsmanship_score` (proportion, silhouette, armor/anatomy detail, shading, surface quality)
+- **10 pts** — Deterministic `agentrig-kit critic` geometry/rigging score & anti-inflation UV coverage + triangle-budget efficiency (penalizing raw part-count bloat instead of rewarding unbounded mesh spam)
+- **30 pts** — Continuous multi-view VLM `craftsmanship_score` blended with optional Cosmos Reason / local GPU HPSv2 reward signals
 - **5 pts** — Position-debiased pairwise A/B visual comparison (always includes the top LLM rewrite)
-- **Penalties** — Automatic deductions for floating/detached sockets and major visual defects
+- **Penalties** — Automatic deductions for floating/detached sockets, programmatic pre-check or Khronos `glTF-Validator` failures, blueprint audit findings, and major visual defects
+- **Surgical Stage-2 Scaffold Convergence (`verify/improve/surgical_repair.py`)** — When scaffolding new assets, failed Stage-2 skeleton audits apply targeted surgical parameter/station repairs so geometry converges reliably instead of discarding work and regenerating from scratch
 
 Any candidate that maintains `score >= base`, adds no major defects, is not beaten in A/B, and improves the continuous quality score by `>= +0.5` is promoted immediately — so each run climbs step-by-step instead of plateauing.
 
@@ -111,6 +115,22 @@ Three `provider_mode` options are supported via `workflow_dispatch`:
 - **Zero-Syscall Tensor Arena & VirtIO-Blk DMA:** Claims >98% of VM RAM as a single contiguous 64-byte-aligned Tensor Arena (`2011 MiB` on a `2G` VM) and streams raw CRC32-verified `AGENTOS1` GGUF volumes directly via a bare-metal PCI VirtIO-Blk driver.
 - **In-Kernel Pure-Rust GGUF v3 Engine (`agentos-ai`):** Zero-copy GGUF parser + `Q4_0`/`Q8_0`/`F32` AVX2+FMA matmul + Llama/Qwen transformer forward pass (`RMSNorm`, `RoPE`, GQA attention, SwiGLU) with structured JSON-lines telemetry over `COM1`.
 - **Host Runner Reclamation (`os/scripts/debloat_runner.sh`):** Reclaims ~30–35 GB of unused preinstalled SDKs on free `ubuntu-latest` runners for larger local GGUF models.
+
+### 6. Local-First GPU/CPU 3D Pipeline, Blender PBR/LOD/Auto-Rig & MCP Bridge
+
+AgentRig keeps 3D asset generation, baking, decimation, and rigging **100% local on your GPU or CPU** (no paid hosted 3D API keys):
+
+- **Local Compute Probe & Open-Weight 3D Generators (`verify/improve/local_gen3d.py`):** Auto-detects CUDA, Apple Silicon MPS, CPU cores, Blender, Khronos `glTF-Validator`, and locally installed open-weight 3D models (`TRELLIS.2`, `Hunyuan3D 2.1`, `Step1X-3D`, `InstantMesh`, `TripoSR`) plus local `MeshAnything` retopology; falls back cleanly to local headless Blender + BoneDry on CPU. Supports `--reference-image` for both local GPU image-to-3D and CPU Stage-5 SSIM/IoU comparison.
+- **Headless Blender PBR Bake, LOD0–LOD2 & Local Auto-Rigging (`verify/blender_asset_pipeline.py`):** Runs alongside BoneDry to Smart-UV unwrap meshes, bake Cycles PBR maps (GPU/CPU), decimate LOD0/LOD1/LOD2 within target triangle budgets, and auto-rig arbitrary unrigged meshes to Mixamo-compatible humanoid or BoneDry-compatible quadruped armatures (with local skin-weight binding and BVH / idle animation support).
+- **Sandboxed Local MCP Server (`verify/blender_mcp_bridge.py`):** Standards-aligned MCP JSON-RPC 2.0 stdio server exposing `detect_local_compute`, `get_scene_info`, `process_asset_pbr_lod`, `auto_rig_mesh`, and AST-sandboxed `execute_blender_code`.
+
+### 7. Open Agent Skills Evals, Pareto Frontier & `/hillclimb` CLI
+
+[`docs/agentrig/evals/evals.json`](docs/agentrig/evals/evals.json) (mirrored to `.claude/skills/agentrig/evals/evals.json`) and [`verify/improve/skill_eval.py`](verify/improve/skill_eval.py) upgrade skill evolution from append-only lessons to a measured benchmark loop:
+
+- **Isolated Case Evaluation:** Executes every skill eval case in an isolated workspace tracking pass rate, mean score (0–100), defect count, latency, and token estimate.
+- **A/B Regression Guard & Auto-Retraction:** Compares baseline vs. candidate `SKILL.md` edits and automatically retracts regressive changes while maintaining a non-dominated GEPA-style Pareto frontier in `skills/state.yml`.
+- **Clean CI Job Boundaries:** `agentrig-kit` runs only Rust tests/builds/uploads, while `verifier-tests` runs `test_glb_validate.py`, `check_log.py --self-test`, `skill_eval.py --self-test`, `local_gen3d.py --probe`, `test_improve.py`, and `test_surgical_repair.py`.
 
 ---
 
@@ -178,6 +198,29 @@ python3 os/scripts/pack_and_run.py \
   --mode selftest --ram 2G --cpus 4
 ```
 
+### Probe Local GPU/CPU 3D Capabilities & Run Blender PBR / LOD / Auto-Rig
+
+```bash
+# Inspect local CUDA/MPS/CPU compute, Blender, Khronos validator & local open-weight 3D models
+python3 verify/improve/local_gen3d.py --probe
+
+# Headless Blender Smart-UV, Cycles PBR bake, LOD0-LOD2 decimation & local humanoid auto-rig
+python3 verify/blender_asset_pipeline.py \
+  --in out/raw.glb --out out/hero_game_ready.glb \
+  --tri-budget 12000 --bake-pbr --lods --auto-rig humanoid
+
+# Start the sandboxed local Blender MCP JSON-RPC 2.0 bridge (stdio)
+python3 verify/blender_mcp_bridge.py
+```
+
+### Run Open Agent Skills Evals & `/hillclimb`
+
+```bash
+python3 verify/improve/skill_eval.py --self-test
+python3 verify/improve/skill_eval.py eval --skill docs/agentrig/SKILL.md --evals docs/agentrig/evals/evals.json
+python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --evals docs/agentrig/evals/evals.json --dry-run
+```
+
 ### Trigger Manually on GitHub Actions
 
 Open **Actions → AgentRig → Run workflow** and choose:
@@ -195,9 +238,9 @@ Open **Actions → AgentRig → Run workflow** and choose:
 | `kit/agentrig-kit/` | Isolated pure-Rust sculptor, PBR grafter, `<10 ms` critic, and schema generator |
 | `os/` | Isolated pure-Rust `no_std` bare-metal **AgentOS** x86_64 AI unikernel, GGUF engine, QEMU/KVM runner & disk debloater |
 | `recipes/` | Versioned character/creature packs (`manifest.yml`, `pack.bd`, `mesh.py` / `blueprint.yml`, `improve.yml`) and `registry.yml` |
-| `verify/` | Pipeline orchestrator (`run_pipeline.py`), `glb_validate.py`, `judge_vision.py`, Blender/Godot/Three.js import & studio render harnesses |
-| `verify/improve/` | Parallel sweep & LLM rewrite engine (`run_improve.py`, `providers.py`, `rewrite.py`, `sweep.py`, `sync_readme_assets.py`, `setup_llamacpp.sh`) |
-| `docs/agentrig/SKILL.md` | Distilled universal authoring guide (1B–1T models) updated by `skill-loop` |
+| `verify/` | Pipeline orchestrator (`run_pipeline.py`), `glb_validate.py`, `scene_precheck.py` (pre-check + Khronos `glTF-Validator`), `image_metrics.py` (SSIM/PSNR/ΔE/IoU), `blender_asset_pipeline.py` (PBR/LOD/auto-rig), `blender_mcp_bridge.py`, `judge_vision.py`, `test_improve.py`, `test_surgical_repair.py` |
+| `verify/improve/` | Local GPU/CPU 3D routing (`local_gen3d.py`), surgical Stage-2 repair (`surgical_repair.py`), multi-signal rewards (`reward_models.py`), Open Agent Skills eval & `/hillclimb` (`skill_eval.py`), and parallel sweep/rewrite engine (`run_improve.py`, `blueprint_scaffold.py`, `providers.py`, `rewrite.py`) |
+| `docs/agentrig/` | Distilled authoring skill (`SKILL.md`, mirrored to `.claude/skills/agentrig/SKILL.md`) and Open Agent Skills benchmark suite (`evals/evals.json`) |
 | `docs/assets/` | CI-rendered showcase PNGs and promoted animated `.glb` models |
 | `.github/workflows/agentrig.yml` | Build, multi-engine verification, parallel per-recipe `improve-loop`, PR-based `improve-promote`, and `skill-loop` |
 | `CLAUDE.md` | Engineering handoff and architectural invariants for contributors and coding agents |
