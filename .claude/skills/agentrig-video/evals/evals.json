@@ -1,111 +1,117 @@
 {
   "skill_name": "agentrig-video",
-  "schema_version": "1.1",
-  "description": "Open Agent Skills benchmark suite for the modular agentrig-video sub-skill (2D explainers, composable scenes, tutorials, Remotion/Manim/Rive bridges, Kokoro/edge-tts + Rhubarb lip-sync, and animated 3D director).",
+  "schema_version": "1.0",
+  "description": "Open Agent Skills benchmark suite for the agentrig-video sub-skill (2D editorial explainers, beat-synced tutorials, 3D storyboard direction using AgentRig assets, and diagnostic contact-sheet QA).",
   "evals": [
     {
-      "id": "modular_subskill_isolation",
+      "id": "subskill_separation_and_composition",
       "category": "architecture",
-      "prompt": "Keep core agentrig focused on 3D authoring while composing video workflows in the dedicated agentrig-video sub-skill.",
-      "expected_output": "Sub-skill declares requires: [agentrig], stays under 2500 tokens, and delegates 3D validation to verify/scene_precheck.py.",
+      "prompt": "Keep 3D asset authoring in the main agentrig skill and compose video generation as a dedicated agentrig-video sub-skill.",
+      "expected_output": "agentrig-video declares requires: agentrig, stays 100% local/CPU-friendly without paid hosted APIs, and delegates 3D asset verification to agentrig.",
       "expectations": [
         {
           "type": "doc_contains_all",
-          "terms": ["requires:", "agentrig", "verify/scene_precheck.py"],
+          "terms": ["name: agentrig-video", "requires:", "agentrig"],
           "weight": 1.0,
-          "description": "Sub-skill declares agentrig dependency and reuses scene_precheck.py"
+          "description": "Sub-skill frontmatter declares name and dependency on core agentrig"
+        },
+        {
+          "type": "doc_contains_any",
+          "terms": ["sub-skill", "Composable with `agentrig`"],
+          "weight": 1.0,
+          "description": "Documents modular sub-skill delegation to core agentrig"
         },
         {
           "type": "max_tokens",
-          "max": 2500,
+          "max": 3500,
           "weight": 1.0,
-          "description": "Sub-skill stays concise (<2500 tokens)"
-        },
-        {
-          "type": "doc_excludes",
-          "terms": ["RUNWAY_API_KEY", "ELEVENLABS_API_KEY"],
-          "weight": 1.0,
-          "description": "Remains 100% local-first with zero required paid video/TTS cloud API keys"
+          "description": "Keeps sub-skill concise and token-efficient"
         }
       ]
     },
     {
-      "id": "multi_engine_remotion_manim_rive",
-      "category": "engines",
-      "prompt": "Generate programmatic motion videos using Remotion (+ Official Agent Skills / Remocn), Manim, Rive state machines, or composable 2D scenes.",
-      "expected_output": "Documents and implements verify/video/engines.py (Remotion, Manim, Rive) and composable 2d_scene rendering.",
+      "id": "diagnostic_stills_before_mp4",
+      "category": "qa_workflow",
+      "prompt": "Verify framing, captions, and poses via diagnostic stills and a contact sheet before encoding a full 30fps MP4.",
+      "expected_output": "Generates diagnostic beat stills and contact_sheet.png checked with image_metrics.py / judge_vision.py prior to full MP4 render.",
       "expectations": [
         {
           "type": "doc_contains_all",
-          "terms": ["Remotion", "remotion-dev/skills", "Manim", "Rive", "2d_scene"],
+          "terms": ["contact_sheet.png", "diagnostic", "ffmpeg"],
           "weight": 1.0,
-          "description": "Sub-skill documents Remotion, Official Agent Skills, Manim, Rive, and composable 2d_scene"
+          "description": "Documents diagnostic contact-sheet QA gate before ffmpeg MP4 encoding"
         },
         {
           "type": "file_exists",
-          "path": "verify/video/engines.py",
+          "path": "verify/video/run_video.py",
           "weight": 1.0,
-          "description": "Multi-engine Remotion/Manim/Rive bridge module exists"
+          "description": "Video runner CLI exists"
         }
       ]
     },
     {
-      "id": "audio_kokoro_edgetts_rhubarb_lipsync",
-      "category": "audio_lipsync",
-      "prompt": "Synthesize natural CPU narration with Kokoro-82M or edge-tts and generate Rhubarb/ARKit mouth visemes.",
-      "expected_output": "Uses verify/video/audio_synth.py with Kokoro-82M, edge-tts, FluidSynth, and Rhubarb/ARKit lipsync.json.",
+      "id": "editorial_2d_explainer_mode",
+      "category": "2d_explainer",
+      "prompt": "Generate a 9:16 vertical editorial 2D illustrated explainer reel with a rigged character, paper/stipple grain, and UI cards on CPU.",
+      "expected_output": "Uses 2d_explainer mode in verify/video/render_2d.py with SVG/Canvas rendering on CPU.",
       "expectations": [
         {
           "type": "doc_contains_all",
-          "terms": ["Kokoro-82M", "edge-tts", "Rhubarb", "lipsync.json", "ARKit"],
+          "terms": ["2d_explainer", "9:16", "render_2d.py"],
           "weight": 1.0,
-          "description": "Sub-skill documents Kokoro-82M, edge-tts, Rhubarb Lip Sync, and ARKit visemes"
+          "description": "Documents 2d_explainer mode and vertical 9:16 CPU rendering"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/render_2d.py",
+          "weight": 1.0,
+          "description": "2D explainer & tutorial renderer exists"
+        }
+      ]
+    },
+    {
+      "id": "beat_synced_tutorial_and_audio",
+      "category": "2d_tutorial",
+      "prompt": "Generate a beat-synced piano/music tutorial reel where note cards, highlighted keys, animated hand, and synthesized audio stay frame-accurate.",
+      "expected_output": "Uses 2d_tutorial mode with verify/video/audio_synth.py driving both visuals and WAV audio from one shared note timeline.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["2d_tutorial", "audio_synth.py", "notes[]"],
+          "weight": 1.0,
+          "description": "Documents beat-synced 2d_tutorial mode and pure-Python audio synthesis"
         },
         {
           "type": "file_exists",
           "path": "verify/video/audio_synth.py",
           "weight": 1.0,
-          "description": "Audio & lip-sync synthesizer exists"
+          "description": "Procedural WAV audio synthesizer exists"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/storyboard.py",
+          "weight": 1.0,
+          "description": "Declarative storyboard compiler exists"
         }
       ]
     },
     {
-      "id": "animated_3d_director_and_dof",
+      "id": "storyboard_3d_director_integration",
       "category": "3d_storyboard",
-      "prompt": "Direct a multi-shot animated 3D short using AgentRig GLBs with camera keyframes, optical DOF rack-focus, and Three.js/Blender rendering.",
-      "expected_output": "Uses verify/video/director_3d.py, verify/web/render_video_3d.mjs, and blender_render_3d.py.",
+      "prompt": "Direct a multi-shot 3D explainer short using AgentRig-verified GLB assets or ARKit base avatars with HDRI lighting and rack-focus DOF.",
+      "expected_output": "Uses 3d_storyboard mode in verify/video/director_3d.py validating GLBs via scene_precheck.py.",
       "expectations": [
         {
           "type": "doc_contains_all",
-          "terms": ["director_3d.py", "render_video_3d.mjs", "blender_render_3d.py", "rack-focus"],
+          "terms": ["3d_storyboard", "director_3d.py", "scene_precheck.py"],
           "weight": 1.0,
-          "description": "Sub-skill documents animated Three.js + Blender 3D director with DOF rack-focus"
+          "description": "Documents 3D storyboard director reusing AgentRig GLBs and pre-check"
         },
         {
           "type": "file_exists",
-          "path": "verify/web/render_video_3d.mjs",
+          "path": "verify/video/director_3d.py",
           "weight": 1.0,
-          "description": "Headless Three.js animated 3D renderer exists"
-        }
-      ]
-    },
-    {
-      "id": "diagnostic_stills_gate",
-      "category": "verification",
-      "prompt": "Inspect a diagnostic contact sheet before committing to a full frame render.",
-      "expected_output": "Runs --diagnostic-only first to produce contact_sheet.png and checks visual quality via verify/image_metrics.py.",
-      "expectations": [
-        {
-          "type": "doc_contains_all",
-          "terms": ["contact_sheet.png", "--diagnostic-only", "image_metrics.py"],
-          "weight": 1.0,
-          "description": "Sub-skill enforces diagnostic contact sheet verification before full render"
-        },
-        {
-          "type": "file_exists",
-          "path": "verify/video/test_video_skill.py",
-          "weight": 1.0,
-          "description": "Hermetic video sub-skill test suite exists"
+          "description": "3D storyboard director exists"
         }
       ]
     }

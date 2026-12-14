@@ -109,192 +109,6 @@ def fit_skeleton_to_bounds(
     ]
 
 
-WINGED_BIPED_TEMPLATE: list[tuple[str, str | None, tuple[float, float, float], tuple[float, float, float]]] = [
-    ("pelvis", None, (0.0, 0.0, 0.44), (0.0, 0.0, 0.54)),
-    ("spine", "pelvis", (0.0, 0.0, 0.54), (0.0, 0.0, 0.68)),
-    ("chest", "spine", (0.0, 0.0, 0.68), (0.0, 0.0, 0.80)),
-    ("neck", "chest", (0.0, 0.0, 0.80), (0.0, -0.05, 0.90)),
-    ("head", "neck", (0.0, -0.05, 0.90), (0.0, -0.10, 0.98)),
-    ("tail_1", "pelvis", (0.0, 0.06, 0.44), (0.0, 0.24, 0.36)),
-    ("tail_2", "tail_1", (0.0, 0.24, 0.36), (0.0, 0.44, 0.26)),
-    ("wing_root_L", "chest", (0.08, 0.04, 0.76), (0.28, 0.08, 0.84)),
-    ("wing_mid_L", "wing_root_L", (0.28, 0.08, 0.84), (0.48, 0.10, 0.78)),
-    ("wing_root_R", "chest", (-0.08, 0.04, 0.76), (-0.28, 0.08, 0.84)),
-    ("wing_mid_R", "wing_root_R", (-0.28, 0.08, 0.84), (-0.48, 0.10, 0.78)),
-    ("thigh_L", "pelvis", (0.12, 0.0, 0.44), (0.14, 0.0, 0.22)),
-    ("shin_L", "thigh_L", (0.14, 0.0, 0.22), (0.14, -0.02, 0.03)),
-    ("thigh_R", "pelvis", (-0.12, 0.0, 0.44), (-0.14, 0.0, 0.22)),
-    ("shin_R", "thigh_R", (-0.14, 0.0, 0.22), (-0.14, -0.02, 0.03)),
-]
-
-MECHANICAL_PROP_TEMPLATE: list[tuple[str, str | None, tuple[float, float, float], tuple[float, float, float]]] = [
-    ("root", None, (0.0, 0.0, 0.05), (0.0, 0.0, 0.35)),
-    ("chassis", "root", (0.0, 0.0, 0.35), (0.0, 0.0, 0.65)),
-    ("articulation_A", "chassis", (0.0, 0.0, 0.65), (0.0, 0.0, 0.92)),
-    ("mount_L", "chassis", (0.24, 0.0, 0.50), (0.42, 0.0, 0.50)),
-    ("mount_R", "chassis", (-0.24, 0.0, 0.50), (-0.42, 0.0, 0.50)),
-]
-
-
-def detect_unirig() -> dict[str, Any]:
-    """Detect local open-source UniRig (SIGGRAPH 2025) template-free neural auto-rigger."""
-    env_dir = os.environ.get("AGENTRIG_UNIRIG_DIR") or os.environ.get("UNIRIG_DIR") or ""
-    cli = shutil.which("unirig") or shutil.which("unirig-predict")
-    repo_script = Path(env_dir) / "launch" / "inference" / "generate_skeleton.sh" if env_dir else None
-    has_repo = bool(repo_script and repo_script.is_file())
-    return {
-        "available": bool(cli or has_repo),
-        "cli": cli,
-        "repo_dir": env_dir if has_repo else None,
-        "method": "unirig_neural" if (cli or has_repo) else "morphology_medial_fallback",
-    }
-
-
-def run_unirig_autorig(in_mesh: Path, out_glb: Path, *, timeout_s: int = 300) -> dict[str, Any]:
-    """Invoke local UniRig neural auto-rigging when installed (GPU/Colab), else return SKIPPED."""
-    info = detect_unirig()
-    if not info["available"]:
-        return {"status": "SKIPPED", "reason": "UniRig not installed locally; using topology/morphology fallback."}
-    if info["cli"]:
-        proc = subprocess.run(
-            [info["cli"], "--input", str(in_mesh), "--output", str(out_glb)],
-            capture_output=True, text=True, timeout=timeout_s,
-        )
-        if proc.returncode == 0 and Path(out_glb).is_file():
-            return {"status": "PASS", "engine": "unirig_neural", "out_glb": str(out_glb)}
-        return {"status": "FAIL", "engine": "unirig_neural", "reason": (proc.stderr or proc.stdout)[-300:]}
-    return {"status": "SKIPPED", "reason": "UniRig repo detected without CLI entrypoint; run via Colab launch script."}
-
-
-def detect_morphology_archetype(
-    vertices: list[tuple[float, float, float]],
-    *,
-    hint: str = "auto",
-) -> str:
-    """Classify mesh morphology into humanoid, quadruped, winged_biped, or mechanical_prop."""
-    h = str(hint or "auto").strip().lower()
-    if h in ("humanoid", "quadruped", "winged_biped", "mechanical_prop"):
-        return h
-    if not vertices:
-        return "humanoid"
-    xs = [v[0] for v in vertices]
-    ys = [v[1] for v in vertices]
-    zs = [v[2] for v in vertices]
-    sx = max(1e-4, max(xs) - min(xs))
-    sy = max(1e-4, max(ys) - min(ys))
-    sz = max(1e-4, max(zs) - min(zs))
-    min_z = min(zs)
-
-    # Measure lateral span in the upper chest band (60%..85% height) vs lower leg band (10%..35%)
-    upper_x = [abs(v[0] - 0.5 * (min(xs) + max(xs))) for v in vertices if min_z + 0.60 * sz <= v[2] <= min_z + 0.88 * sz]
-    lower_x = [abs(v[0] - 0.5 * (min(xs) + max(xs))) for v in vertices if min_z + 0.08 * sz <= v[2] <= min_z + 0.35 * sz]
-    upper_span = max(upper_x, default=0.0) * 2.0
-    lower_span = max(lower_x, default=0.0) * 2.0
-
-    # Wide upper wingspan relative to height -> winged_biped
-    if upper_span > sz * 1.15 and upper_span > lower_span * 2.1:
-        return "winged_biped"
-    # Long horizontal body along Y or X vs height -> quadruped
-    if sy > sz * 1.15:
-        return "quadruped"
-    # Very narrow cylindrical/planar silhouette (e.g., guitar, sword, staff) -> mechanical_prop
-    if sx < sz * 0.24 and sy < sz * 0.24:
-        return "mechanical_prop"
-    return "humanoid"
-
-
-def fit_skeleton_to_mesh_vertices(
-    archetype: str,
-    vertices: list[tuple[float, float, float]],
-) -> dict[str, Any]:
-    """Topology & morphology-aware skeleton fitting from actual 3D mesh vertices.
-
-    Improves on naive bounding-box placement by:
-      1. Auto-classifying morphology (`humanoid`, `quadruped`, `winged_biped`, `mechanical_prop`).
-      2. Computing medial-axis spine centroids across vertical/longitudinal vertex slices.
-      3. Measuring actual upper-limb elevation (`T-pose` vs. `A-pose` vs. `relaxed`) so
-         shoulder->elbow->hand bones track the true mesh arms instead of cutting through empty air.
-    """
-    if not vertices:
-        return {
-            "archetype": "humanoid",
-            "pose_detected": "t_pose",
-            "method": "bounds_fallback",
-            "joints": fit_skeleton_to_bounds("humanoid", (-0.3, -0.2, 0.0), (0.3, 0.2, 1.8)),
-        }
-
-    xs = [v[0] for v in vertices]
-    ys = [v[1] for v in vertices]
-    zs = [v[2] for v in vertices]
-    bmin = (min(xs), min(ys), min(zs))
-    bmax = (max(xs), max(ys), max(zs))
-    arch = detect_morphology_archetype(vertices, hint=archetype)
-
-    tpl_map = {
-        "humanoid": HUMANOID_MIXAMO_TEMPLATE,
-        "quadruped": QUADRUPED_TEMPLATE,
-        "winged_biped": WINGED_BIPED_TEMPLATE,
-        "mechanical_prop": MECHANICAL_PROP_TEMPLATE,
-    }
-    tpl = tpl_map.get(arch, HUMANOID_MIXAMO_TEMPLATE)
-    cx = 0.5 * (bmin[0] + bmax[0])
-    cy = 0.5 * (bmin[1] + bmax[1])
-    sx = max(0.05, bmax[0] - bmin[0])
-    sy = max(0.05, bmax[1] - bmin[1])
-    sz = max(0.05, bmax[2] - bmin[2])
-
-    # Compute 10 vertical slices for medial-axis spine centering
-    slices: list[tuple[float, float]] = []
-    for si in range(10):
-        z0 = bmin[2] + (si / 10.0) * sz
-        z1 = bmin[2] + ((si + 1) / 10.0) * sz
-        band = [v for v in vertices if z0 <= v[2] <= z1 and abs(v[0] - cx) <= sx * 0.28]
-        if band:
-            slices.append((sum(v[0] for v in band) / len(band), sum(v[1] for v in band) / len(band)))
-        else:
-            slices.append((cx, cy))
-
-    # Detect T-pose vs A-pose vs relaxed arm drop from outer-limb vertices (|x - cx| > 0.28*sx)
-    outer_pts = [v for v in vertices if abs(v[0] - cx) >= sx * 0.32 and v[2] >= bmin[2] + 0.38 * sz]
-    pose_detected = "t_pose"
-    hand_z_ratio = 0.78
-    if outer_pts and arch == "humanoid":
-        mean_outer_z = (sum(v[2] for v in outer_pts) / len(outer_pts) - bmin[2]) / sz
-        if mean_outer_z < 0.62:
-            pose_detected = "relaxed_arms"
-            hand_z_ratio = max(0.46, mean_outer_z)
-        elif mean_outer_z < 0.74:
-            pose_detected = "a_pose"
-            hand_z_ratio = mean_outer_z
-
-    def _slice_center(z_norm: float) -> tuple[float, float]:
-        idx = max(0, min(9, int(z_norm * 9.99)))
-        return slices[idx]
-
-    def _map_pt(name: str, pt: tuple[float, float, float]) -> list[float]:
-        scx, scy = _slice_center(pt[2])
-        x_val = (scx if abs(pt[0]) < 0.05 else cx) + pt[0] * sx
-        y_val = (scy if abs(pt[0]) < 0.05 else cy) + pt[1] * sy
-        z_norm = pt[2]
-        if arch == "humanoid" and pose_detected != "t_pose" and ("Arm" in name or "Hand" in name):
-            if "ForeArm" in name:
-                z_norm = 0.5 * (0.81 + hand_z_ratio)
-            elif "Hand" in name:
-                z_norm = hand_z_ratio
-        return [round(x_val, 5), round(y_val, 5), round(bmin[2] + z_norm * sz, 5)]
-
-    joints = [
-        {"name": name, "parent": parent, "head": _map_pt(name, h), "tail": _map_pt(name, t)}
-        for name, parent, h, t in tpl
-    ]
-    return {
-        "archetype": arch,
-        "pose_detected": pose_detected,
-        "method": "morphology_medial_axis",
-        "joints": joints,
-    }
-
-
 def find_blender_bin() -> str | None:
     env = os.environ.get("BONEDRY_BLENDER") or os.environ.get("AGENTRIG_BLENDER")
     if env:
@@ -532,14 +346,16 @@ def _inside_blender_main(argv: list[str]) -> int:
     # 4. Local Auto-Rigging for imported / unrigged meshes (Mixamo humanoid or quadruped)
     auto_rig_info: dict[str, Any] = {"applied": False}
     if args.auto_rig != "none" and not armatures:
-        world_verts = [
-            tuple(obj.matrix_world @ v.co)
-            for obj in meshes
-            for v in obj.data.vertices
-        ]
-        fit_info = fit_skeleton_to_mesh_vertices(args.auto_rig, world_verts)
-        archetype = fit_info["archetype"]
-        joints = fit_info["joints"]
+        cur = _scene_stats()
+        bmin = tuple(cur["bounds_min"])
+        bmax = tuple(cur["bounds_max"])
+        archetype = args.auto_rig
+        if archetype == "auto":
+            sx = bmax[0] - bmin[0]
+            sy = bmax[1] - bmin[1]
+            sz = bmax[2] - bmin[2]
+            archetype = "quadruped" if max(sx, sy) > sz * 1.15 else "humanoid"
+        joints = fit_skeleton_to_bounds(archetype, bmin, bmax)
         arm_data = bpy.data.armatures.new("AgentRig_AutoArmature")
         arm_obj = bpy.data.objects.new("AgentRig_AutoArmature", arm_data)
         bpy.context.scene.collection.objects.link(arm_obj)

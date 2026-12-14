@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Hermetic CPU test suite for the `agentrig-video` sub-skill (zero GPU / zero API keys)."""
+
 from __future__ import annotations
 
 import json
@@ -15,8 +16,6 @@ for _p in (str(HERE), str(VERIFY_DIR), str(VERIFY_DIR / "improve")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import audio_synth  # noqa: E402
-import engines  # noqa: E402
 import image_metrics  # noqa: E402
 import run_video  # noqa: E402
 import skill_eval  # noqa: E402
@@ -34,6 +33,7 @@ def main() -> int:
     v_rep = skill_eval.evaluate_skill(v_skill, v_evals, repo_root=ROOT)
     assert v_rep["total"] >= 5 and v_rep["pass_rate"] == 1.0, f"agentrig-video eval failed: {v_rep}"
 
+    # Verify core `agentrig` skill remains 100% passing and unbloated
     core_rep = skill_eval.evaluate_skill(
         ROOT / "docs" / "agentrig" / "SKILL.md",
         ROOT / "docs" / "agentrig" / "evals" / "evals.json",
@@ -41,72 +41,45 @@ def main() -> int:
     )
     assert core_rep["pass_rate"] == 1.0, f"core agentrig eval regressed: {core_rep}"
 
-    # 2. Verify backend probes return clean structured dicts on CPU
-    aud_info = audio_synth.detect_audio_backends()
-    eng_info = engines.detect_video_engines()
-    assert "kokoro" in aud_info and "edge_tts" in aud_info and "rhubarb" in aud_info, aud_info
-    assert "remotion_ready" in eng_info and "manim" in eng_info and "rive_web_ready" in eng_info, eng_info
-
     with tempfile.TemporaryDirectory(prefix="agentrig_video_test_") as td:
         tmp = Path(td)
 
-        # 3. Verify A/B regression guard retracts a broken sub-skill edit
+        # 2. Verify A/B regression guard retracts a broken sub-skill edit
         base_copy = tmp / "VIDEO_SKILL.md"
         bad_copy = tmp / "VIDEO_SKILL_bad.md"
         base_txt = v_skill.read_text(encoding="utf-8")
         base_copy.write_text(base_txt, encoding="utf-8")
-        bad_copy.write_text("# Broken video skill\nRender blindly with RUNWAY_API_KEY.\n", encoding="utf-8")
+        bad_copy.write_text("# Broken video skill\nRender blindly.\n", encoding="utf-8")
         st: dict = {}
         hc = skill_eval.run_hillclimb(base_copy, v_evals, candidate_paths=[bad_copy], state=st, repo_root=ROOT)
         assert not hc["promoted_any"] and hc["rounds"][0]["comparison"]["regression_detected"] is True
         assert hc["rounds"][0]["retracted"] is True and base_copy.read_text(encoding="utf-8") == base_txt
 
-        # 4. Verify ALL 7 modes end-to-end on CPU (WAV + Rhubarb/PCM lipsync + SRT + contact_sheet + engine scaffolds)
-        all_modes = ("2d_explainer", "2d_tutorial", "2d_scene", "3d_storyboard", "remotion", "manim", "rive")
-        for mode in all_modes:
+        # 3. Verify all 3 modes end-to-end on CPU (diagnostic contact sheets + WAV + SRT + GLB pre-check)
+        for mode in ("2d_explainer", "2d_tutorial", "3d_storyboard"):
             spec = sb.demo_storyboard(mode)
             ok, errs, _ = sb.validate_storyboard(spec)
             assert ok and not errs, f"{mode} validation failed: {errs}"
-
             out_dir = tmp / f"out_{mode}"
             rep = run_video.run_video_pipeline(spec, out_dir, diagnostic_only=True, repo_root=ROOT)
             assert rep["status"] == "PASS", f"{mode} pipeline failed: {rep}"
             assert Path(rep["srt_path"]).is_file(), f"{mode} missing captions.srt"
-
             wav_p = Path(rep["audio"]["wav_path"])
             assert wav_p.is_file() and rep["audio"]["peak"] > 0.05, f"{mode} silent/missing WAV: {rep['audio']}"
             with wave.open(str(wav_p), "rb") as wf:
                 assert wf.getnchannels() == 1 and wf.getnframes() > 1000
-
-            lip_p = Path(rep["lipsync"]["json_path"])
-            assert lip_p.is_file() and rep["lipsync"]["cue_count"] >= 1, f"{mode} missing lipsync.json"
-            lip_data = json.loads(lip_p.read_text(encoding="utf-8"))
-            assert "arkit" in lip_data["mouthCues"][0] and "jawOpen" in lip_data["mouthCues"][0]["arkit"]
-
             sheet_p = Path(rep["render"]["contact_sheet"])
             assert sheet_p.is_file() and sheet_p.stat().st_size > 200, f"{mode} missing contact_sheet.png"
+
+            # Verify deterministic self-consistency via AgentRig's image_metrics
             preg = image_metrics.check_pixel_regression(sheet_p, sheet_p)
             assert preg["status"] == "PASS" and preg["metrics"]["ssim"] >= 0.999, preg
 
             if mode == "3d_storyboard":
                 av = rep["render"]["asset_validation"]
                 assert av["status"] == "PASS" and av["assets"][0]["triangles"] > 1000, av
-                b_py = Path(rep["render"]["blender_script"])
-                assert b_py.is_file() and "dof.use_dof = True" in b_py.read_text(encoding="utf-8")
-                plan_data = json.loads(Path(rep["render"]["shot_plan"]).read_text(encoding="utf-8"))
-                assert "camera_end" in plan_data["shots"][0] and "dof_focus_end_m" in plan_data["shots"][0]
-            elif mode == "remotion":
-                rem_dir = Path(rep["engine_bridge"]["project_dir"])
-                assert (rem_dir / "package.json").is_file() and (rem_dir / "src" / "Composition.tsx").is_file()
-                assert "remotion-dev/skills" in (rem_dir / "package.json").read_text(encoding="utf-8")
-            elif mode == "manim":
-                m_py = Path(rep["engine_bridge"]["scene_py"])
-                assert m_py.is_file() and "class AgentRigManimScene(Scene):" in m_py.read_text(encoding="utf-8")
-            elif mode == "rive":
-                r_html = Path(rep["engine_bridge"]["stage_html"])
-                assert r_html.is_file() and "__RIVE_STAGE__" in r_html.read_text(encoding="utf-8")
 
-        # 5. Verify invalid storyboard is cleanly rejected
+        # 4. Verify invalid storyboard is cleanly rejected
         bad_rep = run_video.run_video_pipeline({"mode": "2d_tutorial", "notes": []}, tmp / "out_bad", diagnostic_only=True)
         assert bad_rep["status"] == "FAIL" and bad_rep["errors"]
 
@@ -114,7 +87,7 @@ def main() -> int:
         "test_video_skill": "PASS",
         "video_eval_cases": v_rep["total"],
         "video_skill_tokens": v_rep["token_estimate"],
-        "modes_verified": list(all_modes),
+        "modes_verified": ["2d_explainer", "2d_tutorial", "3d_storyboard"],
     }, indent=2))
     return 0
 
