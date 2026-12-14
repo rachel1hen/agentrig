@@ -50,10 +50,10 @@ Every image and animated `.glb` below was generated, verified, and rendered in h
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `biped/v8` | `base` | shipped (`base`) | 6/7 | 86.0 | n/a |
-| `cat/v3 -> cat/v4` | `llm_r1_step-5-preview_0` | **promoted** | 5/7 | 67.7 | n/a |
-| `dragon/v4` | `base` | shipped (`base`) | 3/5 | 59.0 | n/a |
-| `quadruped/v5 -> quadruped/v6` | `mane_length-0.46` | **promoted** | 6/7 | 86.0 | n/a |
+| `biped/v9 -> biped/v10` | `hair_length-0.4` | **promoted** | 6/7 | 86.0 | n/a |
+| `cat/v4` | `base` | shipped (`base`) | 5/7 | 67.7 | n/a |
+| `dragon/v5 -> dragon/v6` | `llm_r2_minimax-m3.1-flash_1` | **promoted** | 4/5 | 57.5 | n/a |
+| `quadruped/v6 -> quadruped/v7` | `mane_length-0.35` | **promoted** | 6/7 | 86.0 | n/a |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`docs/assets/models/`](docs/assets/models/) and are updated automatically whenever `improve-promote` promotes a stronger variant.
