@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
 - **Run:** 24
-- **Last stage:** packs
-- **Benchmark attempts:** 19 (best score: 0/100)
+- **Last stage:** castle
+- **Benchmark attempts:** 20 (best score: 0/100)
 
 ## Proven Recipe Winners
 - `biped/v2`: `base` (score `None`)
@@ -90,7 +90,6 @@
   - Floating/disconnected part 'wing_finger_1_loft' is 0.247m away from nearest body part 'wing_membrane_2'. -> Translate 'wing_finger_1_loft' by [+0.247, +0.000, +0.000]m (or bridge it with a connector) to attach to 'wing_membrane_2'
 
 ### Latest Distilled Field Lessons
-- [quadruped/v4 neck] missing for 100/100: natural curve, taper, and muscle definition; thick segmented column lacking natural curve and taper -> reshape neck into smooth curved cylinder tapering from chest to head
 - [quadruped/v4 legs] uniform cylindrical stick legs with no joint definition, muscle mass, or hoof geometry -> add distinct thigh/shin segments with joint bends and modeled hooves
 - [quadruped/v4 tail] thin wire-like tail lacking volume or hair mass -> give tail tapered volume with hair-like geometry
 - engine rejected the script: eval failed rc=1: error: expected ']'
@@ -100,3 +99,4 @@
 - [biped/v7 tabard_back] back tabard lacks cross emblem detail present on front -> add faint cross or keep plain for back consistency
 - [biped/v7 cuirass_keel] keel ridge is soft and under-defined -> sharpen center keel edge on chest plate
 - [biped/v7 sword] blade is a flat white slab with no hilt crossguard detail -> add crossguard and slight blade taper
+- engine rejected the script: eval failed rc=1: error: undefined variable 'part_tower1_shaft'

@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 19
+  attempts: 20
   best_score: 0
   history:
   - lessons: []
@@ -129,6 +129,13 @@ castle:
     - godot measurement produced nothing — check the glb exports
     parts: []
     run: 23
+    score: 0
+    target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: undefined variable ''part_tower1_shaft'''
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 24
     score: 0
     target: castle
 lessons:
@@ -251,6 +258,7 @@ lessons:
   keel edge on chest plate'
 - '[biped/v7 sword] blade is a flat white slab with no hilt crossguard detail -> add
   crossguard and slight blade taper'
+- 'engine rejected the script: eval failed rc=1: error: undefined variable ''part_tower1_shaft'''
 part_craft_rules:
   general_geometry:
   - 'Proactively include: Floating/disconnected part ''back_claw_L'' is 0.082m away
@@ -471,5 +479,5 @@ skeleton_archetypes:
     - quadruped/v2
     - quadruped/v3
     - quadruped/v4
-stage: packs
+stage: castle
 version: 2
