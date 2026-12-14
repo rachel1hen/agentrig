@@ -13,6 +13,8 @@ axes_proven:
 - mane_length=0.46
 - hair_length=0.4
 - mane_length=0.35
+- mesh rewrite by mistralai/mistral-large-4-1t-a52b
+- tuft_length=0.3
 castle:
   attempts: 0
   best_score: 0
@@ -82,17 +84,17 @@ lessons:
   slit or grill. -> Add recessed slit geometry or alpha-masked grill detail.'
 - '[biped/v7 tabard_front] Cross emblem is a flat decal with no embroidery or relief.
   -> Add slight bevel or normal-map detail to the cross.'
-- '[dragon/v5 nostril_L] missing for 100/100: defined nostril openings'
-- '[dragon/v5 tail_spade] missing for 100/100: distinct spade shape; tail tip is not
+- '[dragon/v6 nostril_L] missing for 100/100: defined nostril openings'
+- '[dragon/v6 tail_spade] missing for 100/100: distinct spade shape; tail tip is not
   clearly defined as a spade -> sculpt a distinct spade shape at tail end'
-- '[dragon/v5 eye_L] missing for 100/100: pupil and reflection'
-- '[biped/v9 helmet_visor] missing for 100/100: extruded depth and dark eye cavity;
+- '[dragon/v6 eye_L] missing for 100/100: pupil and reflection'
+- '[biped/v10 helmet_visor] missing for 100/100: extruded depth and dark eye cavity;
   visor reads as a flat slit with no depth or eye recess -> extrude visor plate and
   add dark eye cavity'
-- '[biped/v9 tabard_back] missing for 100/100: hem fold, side split, and cloth drape;
+- '[biped/v10 tabard_back] missing for 100/100: hem fold, side split, and cloth drape;
   back tabard hangs as a flat pink rectangle with no hem fold or side split -> add
   bottom hem edge and slight side split for cloth drape'
-- '[biped/v9 cuirass_keel] missing for 100/100: sharp center ridge and flanking plate
+- '[biped/v10 cuirass_keel] missing for 100/100: sharp center ridge and flanking plate
   seams; center keel is a subtle ridge lacking defined plate separation -> sharpen
   keel edge and add flanking plate seams'
 - '[biped/v9 helmet_visor] visor reads as a flat slit with no depth or articulation
@@ -106,8 +108,9 @@ lessons:
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
-  - Mesh 'nostril_L_R' has 118/2240 (5.3%) zero-area triangles. -> Avoid duplicate
-    loft/lathe rings at the same Z or zero radii
+  - 'Proactively include: Floating/disconnected part ''haunch_loft'' is 0.050m away
+    from nearest body part ''torso_loft''. -> Translate ''haunch_loft'' by [+0.050,
+    +0.000,'
   - '(horn_main_L-type part) Proactively include: sharper tip and base detail'
   - '(nostril_L-type part) Proactively include: defined nostril openings'
   - '(snout_loft-type part) Proactively include: nostril detail'
@@ -118,8 +121,6 @@ part_craft_rules:
     part 'front_elbow_L_R'. -> Translate 'front_claw_3_L_R' by [-0.021, +0.000, +0.240]m
     (or bridge it with a connector) to attach to 'front_elbow_L_R'
   head_and_crown:
-  - '(head-type part) Proactively include: sculpted facial features beneath helmet
-    or deeper eye sockets'
   - '(helmet_brow_band-type part) Proactively include: beveled edge and slight overhang
     over visor'
   - '(helmet_crest-type part) Proactively include: tapered volume and flared base
@@ -134,6 +135,10 @@ part_craft_rules:
     plume — replace with layered feather/plume geometry
   - '(horn_brow_L-type part) Proactively include: better integration with head'
   - '(neck_loft-type part) Proactively include: smoother transition to head'
+  - 'Proactively include: Mesh ''ear_L_L'' has 466 degenerate triangles. -> Check
+    bevel or cap rings for collapsed vertices.; Mesh ''ear_L_R'' has 466 degenerate
+    triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh ''ear_inner_L_L''
+    has 466 degenerate tria'
   held_props_and_attachments:
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
@@ -155,14 +160,6 @@ part_craft_rules:
   - '(wing_membrane_L-type part) Proactively include: texture and thickness; membrane
     appears thin and lacks detailed texture -> add texture and thickness to wing membrane'
   materials_and_surface:
-  - Mesh 'mouth_line' has 118 degenerate triangles. -> Check bevel or cap rings for
-    collapsed vertices
-  - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt
-    via agentrig-kit or graft baked PBR maps from mesh.glb
-  - '(cuirass_shell-type part) Proactively include: panel lines and rivet detail across
-    breastplate'
-  - '(helmet_bevor-type part) Proactively include: defined chin plate seam and throat
-    overlap'
   - (cuirass_shell-type part) Avoid breastplate is a smooth block lacking defined
     plate edges or rivet seams — add plate border loops and subtle bevels
   - Mesh 'back_leg_lower_L_R' has 464 degenerate triangles. -> Check bevel or cap
@@ -171,6 +168,17 @@ part_craft_rules:
     collapsed vertices
   - Mesh 'ear_inner_L_R' has 466 degenerate triangles. -> Check bevel or cap rings
     for collapsed vertices
+  - 'Proactively include: Mesh ''front_leg_upper_L_L'' has 464 degenerate triangles.
+    -> Check bevel or cap rings for collapsed vertices.; Mesh ''front_leg_upper_L_R''
+    has 464 degenerate triangles. -> Check bevel or cap rings for collapsed vertices'
+  - 'Proactively include: Mesh ''whisker_pad_L_L'' has 464 degenerate triangles. ->
+    Check bevel or cap rings for collapsed vertices.; Mesh ''whisker_pad_L_R'' has
+    464 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.;
+    Mesh ''whisker_L_L'' has 132 d'
+  - '(neck_loft-type part) Proactively include: Mesh ''neck'' has 453 degenerate triangles.
+    -> Check bevel or cap rings for collapsed vertices'
+  - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt
+    via agentrig-kit or graft baked PBR maps from mesh.glb
   rig_and_grounding:
   - '(knight-type part) Proactively include: tighter joint gaps and secondary armor
     overlap'
@@ -209,10 +217,19 @@ promotion_log:
 - '[dragon/v5] promoted llm_r2_minimax-m3.1-flash_1 (quality 57.5): mesh rewrite by
   minimaxai/minimax-m3.1-flash'
 - '[quadruped/v6] promoted mane_length-0.35 (quality 86.05): mane_length=0.35'
+- '[biped/v10] promoted greatsword_scale-0.85 (quality 86.05): greatsword_scale=0.85'
+- '[cat/v4] promoted llm_r1_mistral-large-4-1t-a52b_1 (quality 69.29): mesh rewrite
+  by mistralai/mistral-large-4-1t-a52b'
+- '[quadruped/v7] promoted tuft_length-0.3 (quality 86.05): tuft_length=0.3'
 recipes:
   Cat:
     score: null
     winner: base
+  biped/v10:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 6
+    winner: greatsword_scale-0.85
   biped/v2:
     score: null
     winner: base
@@ -282,6 +299,11 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 4
     winner: llm_r2_minimax-m3.1-flash_1
+  dragon/v6:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 3
+    winner: base
   orc/v1:
     score: 3
     winner: base
@@ -306,7 +328,12 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 6
     winner: mane_length-0.35
-run: 24
+  quadruped/v7:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 6
+    winner: tuft_length-0.3
+run: 25
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -319,6 +346,7 @@ skeleton_archetypes:
       swap only modular outer parts for new characters.
     total_parts: 24
     verified_recipes:
+    - biped/v10
     - biped/v2
     - biped/v4
     - biped/v5
@@ -340,7 +368,7 @@ skeleton_archetypes:
     - Cat
   prop_creature:
     best_quality: 92.58
-    best_score: 4/5
+    best_score: 3/5
     clips_count: 1
     locked_parts: 0
     rig_mode: skinned
@@ -354,6 +382,7 @@ skeleton_archetypes:
     - dragon/v3
     - dragon/v4
     - dragon/v5
+    - dragon/v6
   quadruped:
     best_quality: 94.62
     best_score: 6/7
@@ -375,5 +404,6 @@ skeleton_archetypes:
     - quadruped/v4
     - quadruped/v5
     - quadruped/v6
+    - quadruped/v7
 stage: promote
 version: 2

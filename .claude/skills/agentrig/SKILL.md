@@ -70,19 +70,44 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Distilled across self-improvement runs. Full archive: [references/evolved_field_log.md](references/evolved_field_log.md).
+> Auto-distilled across **25** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `biped` | skinned (`cor`) | 5 | baseline | — | `biped/v8`, `biped/v4` | Z=0 grounded, +X forward, positive +Z limb sockets (`at.z > 0`), 5 locomotion/idle clips |
-| `quadruped` | rigid / articulated | 4 | baseline | — | `quadruped/v5`, `quadruped/v2` | Exact quadruped link names (`pelvis`..`shin_BR`), grounded hooves at Z=0 |
+| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v10`, `biped/v2`, `biped/v4` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
+| `prop_creature` | skinned | 1 | 92.6/100 | 0/40 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `quadruped` | rigid | 5 | 94.6/100 | 0/54 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
-- **Head, Headwear & Crown:** Seat helmets/hats/hoods over cranium with sculpted rims, visors, and swept plume flow.
-- **Torso, Outerwear & Layering:** Give armor, coats, tabards, and belts real shell thickness, waist breaks, and zero pauldron clipping.
-- **Limbs, Joints & Footwear:** Keep joints articulated with grounded soles at `Z = 0` and clean claw/boot cuffs.
-- **Held Props, Sockets & Attachments:** Mount shields and handheld gear at limb sockets with zero floating gaps and clean `TEXCOORD_0` UVs.
-- **Materials, PBR Contrast & Surface Detail:** Combine >= 3 contrasting PBR material classes with clean beveled creases and zero degenerate cap rings.
+- **Head, Headwear & Crown:**
+  - (horn_brow_L-type part) Proactively include: better integration with head
+  - (neck_loft-type part) Proactively include: smoother transition to head
+- **Torso, Outerwear & Layering:**
+  - (waist_belt-type part) Proactively include: belt thickness and punch holes
+  - (tabard_front-type part) Avoid tabard hangs as a flat rectangular plane with no fold or hem weight — add vertical center fold and bottom hem thickness
+- **Limbs, Joints & Footwear:**
+  - (tail_spade-type part) Proactively include: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
+  - (wing_membrane_L-type part) Proactively include: texture and thickness; membrane appears thin and lacks detailed texture -> add texture and thickness to wing membrane
+- **Held Props, Sockets & Attachments:**
+  - (helmet_bevor-type part) Proactively include: Clear chin/neck guard separation
+  - (helmet_nasal-type part) Proactively include: Defined nasal guard protrusion
+- **Materials, PBR Contrast & Surface Detail:**
+  - (cuirass_shell-type part) Avoid breastplate is a smooth block lacking defined plate edges or rivet seams — add plate border loops and subtle bevels
+  - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt via agentrig-kit or graft baked PBR maps from mesh.glb
+- **Rigging, Grounding & Silhouette Hygiene:**
+  - (wing_arm_L-type part) Proactively include: joint definition
+  - (knight-type part) Proactively include: tighter joint weighting at elbows and knees for cleaner deformation
+- **General Multi-Part Geometry:**
+  - (torso_loft-type part) Proactively include: more defined muscle structure
+  - (wing_finger_4_L-type part) Proactively include: segment detail
+
+### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
+- [biped/v10 cuirass_keel] missing for 100/100: sharp center ridge and flanking plate seams; center keel is a subtle ridge lacking defined plate separation -> sharpen keel edge and
+- [biped/v9 helmet_visor] visor reads as a flat slit with no depth or articulation -> extrude visor plate and add hinge detail
+- [biped/v9 tabard_front] tabard hangs as a flat rectangular plane with no fold or hem weight -> add vertical center fold and bottom hem thickness
+- [biped/v9 cuirass_shell] breastplate is a smooth block lacking defined plate edges or rivet seams -> add plate border loops and subtle bevels
+- [biped/v9 helmet_crest] red crest is a thin spike rather than a volumetric plume -> replace with layered feather/plume geometry
 <!-- AGENTRIG_SKILL_EVOLVED:END -->
