@@ -33,7 +33,7 @@
 - `idle_breathe=0.3`
 
 ## Skill Evals
-- **Cases:** 9/11 pass (82%)
+- **Cases:** 13/14 pass (93%)
 - **Last verdict:** `keep`
 - **Test set:** `skills/evals/evals.json` (run `python verify/improve/skill_eval.py --state skills/state.yml`)
 
@@ -58,16 +58,17 @@
   - (helmet_visor-type part) Avoid visor reads as flat slab lacking eye slit depth — carve recessed slit geometry into visor
   - (helmet_plume-type part) Avoid plume is a simple red block rather than feathery tuft — replace block with layered feather cards or tapered cone
 - **Torso, Outerwear & Layering:**
-  - (torso_mail-type part) Proactively include: Chainmail link micro-detail and subsurface occlusion under the cuirass
   - (tabard_front-type part) Avoid Tabard hem floats slightly above the leg armor in several views rather than resting on the thigh plates. — Lower the tabard bottom edge or add a contact fold/deformation at the thigh interf
   - (cuirass_shell-type part) Avoid Shoulder pauldrons clip slightly into the upper arm geometry during arm-raised poses. — Add corrective blendshapes or reduce pauldron inner radius to prevent interpenetration
   - (tabard_back-type part) Proactively include: hem edge and drape folds; back tabard hangs flat without fold or hem detail -> add bottom hem edge and subtle drape folds
   - (tabard_back-type part) Avoid back tabard hangs flat without fold or hem detail — add bottom hem edge and subtle drape folds
+  - (saddle-type part) Proactively include: pad, pommel, cantle, flaps, girth strap around the barrel, stirrup straps that reach the rider boot, and the blanket under the pad
 - **Limbs, Joints & Footwear:**
   - Asset lowest Z is -0.220m, expected ground_z=0.000m (off by -0.220m). -> Shift the asset/feet up by 0.220m along Z so min_z rests flush on ground_z=0.000m
   - Asset slightly off ground: min_z=-0.013m vs ground_z=0.000m. -> Adjust foot/base Z by +0.013m
   - Asset slightly off ground: min_z=-0.012m vs ground_z=0.000m. -> Adjust foot/base Z by +0.012m
   - Asset lowest Z is -0.131m, expected ground_z=0.000m (off by -0.131m). -> Shift the asset/feet up by 0.131m along Z so min_z rests flush on ground_z=0.000m
+  - (hoof-type part) Avoid: hooves that float or sink — set every hoof sole flush to ground_z so all four hooves share min_z = 0.000m
 - **Held Props, Sockets & Attachments:**
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
   - Floating/disconnected part 'shield' is 0.742m away from nearest body part 'thigh_L'. -> Translate 'shield' by [+0.000, +0.000, -0.742]m (or bridge it with a connector) to attach to 'thigh_L'
@@ -79,6 +80,8 @@
   - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt via agentrig-kit or graft baked PBR maps from mesh.glb
 - **Rigging, Grounding & Silhouette Hygiene:**
   - (knight-type part) Proactively include: tighter joint gaps and secondary armor overlap
+  - (imported mesh-type rig) Imported GLB rigging: load("build/knight_mesh.glb") brings the mesh only, so rebuild the tagged skeleton() + bone(...) on the mesh joints and bind the loaded assembly with bind_skin(mesh=hero_body, res=32, mode="cor"). The engine does not auto-fit joints or weights from the mesh, so place every bone by hand before you bind.
+  - (mocap clip-type rig) External mocap: load_bvh("walk.bvh", scale=0.01, up="y") gives the source rig and clip, clean_mocap(denoise=2, foot_lock=true) removes jitter and foot slide, then dst_rig | retarget(walk, foot_lock=true) maps the clip by bone role (pelvis, spine, chest, thigh_FL, shin_BR). Mixamo BVH is centimetres and Y-up, so keep scale=0.01 and up="y".
 - **General Multi-Part Geometry:**
   - (helmet_crest-type part) Proactively include: stronger base attachment
   - Mesh 'front_toe_pad_R' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
@@ -98,4 +101,4 @@
 - [cat/v2 back_leg_lower] missing for 100/100: Mesh 'back_leg_lower_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_lower_R' has 112 degenerate triangles. -> Check bevel
 - [cat/v2 back_leg_upper] missing for 100/100: Mesh 'back_leg_upper_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_upper_R' has 112 degenerate triangles. -> Check bevel
 
-**Eval status:** 9/11 cases pass (`skills/evals/evals.json`, verdict `keep`).
+**Eval status:** 13/14 cases pass (`skills/evals/evals.json`, verdict `keep`).

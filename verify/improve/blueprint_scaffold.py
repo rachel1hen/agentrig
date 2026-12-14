@@ -2158,7 +2158,9 @@ def build_scaffold_prompt(
         "Compact `agentrig-kit` Blueprint schema:",
         rewrite.kit_schema_context(),
     ]
-    craft = rewrite.skill_craft_context(rig_family=archetype, compact=compact)
+    craft = rewrite.skill_craft_context(
+        rig_family=archetype, compact=compact, query=f"{name} {archetype}",
+    )
     if craft:
         parts += ["", "Distilled AgentRig SKILL.md mastery rules:", craft]
     if skill_lessons.strip():
@@ -2879,7 +2881,9 @@ def build_mesh_cover_prompt(
         "Compact `agentrig-kit` Blueprint schema:",
         rewrite.kit_schema_context(),
     ]
-    craft = rewrite.skill_craft_context(rig_family=archetype, compact=compact)
+    craft = rewrite.skill_craft_context(
+        rig_family=archetype, compact=compact, query=f"{name} {archetype}",
+    )
     if craft:
         parts += ["", craft]
     if skill_lessons.strip():

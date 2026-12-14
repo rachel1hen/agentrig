@@ -78,7 +78,9 @@ def build_context(state: dict[str, Any], case: dict[str, Any]) -> str:
     """The prompt context an authoring run sees for this case."""
     fam = str(case.get("rig_family") or "").strip().lower()
     chunks: list[str] = []
-    structured = skill_state.format_prompt_knowledge(state, rig_family=fam)
+    structured = skill_state.format_prompt_knowledge(
+        state, rig_family=fam, query=str(case.get("prompt") or ""),
+    )
     if structured:
         chunks.append(structured)
     lessons = skill_state.lessons_text(state, limit=int(case.get("lesson_limit") or 40))

@@ -18,6 +18,11 @@ The scorer renders the same context `rewrite.py` and `castle.py` build
 (`skill_state.format_prompt_knowledge` + `lessons_text`), so a case fails only
 when the skill really stops telling the authoring model that fact.
 
+The scorer also passes the case prompt to `format_prompt_knowledge` as `query`.
+Authoring runs do the same with the manifest id, brief and judge questions, so
+the craft rules shown are the ones that match the asset and not just the newest
+rules in the torso zone.
+
 ## Run it
 
 ```bash

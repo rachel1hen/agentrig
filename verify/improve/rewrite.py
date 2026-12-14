@@ -60,7 +60,7 @@ MICRO_CRAFT_CARD = """Compact craft & 5-stage workflow card (1B-1T safe):
 
 def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None = None,
                         extra_lessons: str = "", rig_family: str = "",
-                        compact: bool = False) -> str:
+                        compact: bool = False, query: str = "") -> str:
     """Compact generic craft rules (SKILL.md) + evolved cross-asset archetypes/part rules (skills/state.yml).
 
     When ``compact=True`` (used for local CPU GGUF models), trims verbose prose so prompts stay
@@ -104,7 +104,7 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
             st = {}
             lessons = []
     if st and not compact:
-        structured = sk.format_prompt_knowledge(st, rig_family=rig_family)
+        structured = sk.format_prompt_knowledge(st, rig_family=rig_family, query=query)
         if structured:
             chunks.append(structured)
     if extra_lessons:
@@ -117,6 +117,18 @@ def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None 
         chunks.append("Proven craft lessons learned across prior assets:\n"
                       + "\n".join(f"- {l}" for l in lessons[-max_l:]))
     return "\n\n".join(chunks)
+
+
+def manifest_query(manifest: dict) -> str:
+    """What this asset is about, for craft-rule ranking: id, brief and judge questions."""
+    parts = [str(manifest.get("id") or ""), str(manifest.get("rig") or "")]
+    for key in ("brief", "asset_brief", "description"):
+        if manifest.get(key):
+            parts.append(str(manifest[key]))
+    for chk in (manifest.get("checks") or manifest.get("judge") or []):
+        if isinstance(chk, dict) and chk.get("q"):
+            parts.append(str(chk["q"]))
+    return " ".join(p for p in parts if p.strip())
 
 
 def required_tokens(manifest: dict, base_text: str = "") -> list[str]:
@@ -367,7 +379,11 @@ def build_prompt(pack_text: str, manifest: dict, failures: list[dict],
     if repair_error:
         parts += ["", "Your previous reply was rejected by the engine with this error. "
                       "Fix exactly that and re-emit the whole script:", repair_error]
-    craft = skill_craft_context(extra_lessons=skill_lessons, rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]))
+    craft = skill_craft_context(
+        extra_lessons=skill_lessons,
+        rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]),
+        query=manifest_query(manifest),
+    )
     if craft:
         parts += ["", craft]
     parts += ["", "Engine constraints that hold for this repo (each cost a failed run):",
@@ -754,6 +770,7 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
         extra_lessons=skill_lessons,
         rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]),
         compact=compact,
+        query=manifest_query(manifest),
     )
     if craft:
         parts += ["", craft]

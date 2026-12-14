@@ -629,8 +629,84 @@ def extract_evolved_section(skill_doc_text: str) -> str:
     return ""
 
 
-def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "") -> str:
-    """Compact cross-asset prompt block for rewrite.py / castle.py filtered by skeleton family."""
+def _query_hits(rule: str, q_tokens: frozenset[str]) -> int:
+    """How many request words a rule speaks about (shared 4-letter prefix counts)."""
+    r_tokens = _rule_tokens(rule)
+    if not r_tokens or not q_tokens:
+        return 0
+    hits = 0
+    for q in q_tokens:
+        if len(q) < 4:
+            continue
+        for t in r_tokens:
+            if len(t) >= 4 and q[:4] == t[:4]:
+                hits += 1
+                break
+    return hits
+
+
+def _rank_zone_rules(
+    part_rules: dict[str, Any], *, query: str = "", limit: int = 12,
+) -> list[str]:
+    """Pick the craft rules that matter for this asset, best first.
+
+    Without a query the block is capped in zone order, so a fat zone can push
+    every later zone out. With a query the rules whose words match the request
+    win, the freshest rules fill the free slots, and every zone keeps at least
+    one rule so no kind of defect is ever unreachable.
+    """
+    zone_of_rule: list[tuple[int, str, str, str]] = []  # (index, zone, label, rule)
+    idx = 0
+    for zone in ZONE_LABELS:
+        label = ZONE_LABELS[zone]
+        for rule in (part_rules.get(zone) or []):
+            zone_of_rule.append((idx, zone, str(label), str(rule)))
+            idx += 1
+    if not zone_of_rule:
+        return []
+    q_tokens = _rule_tokens(query)
+    if not q_tokens:
+        tail: list[tuple[int, str, str, str]] = []
+        for zone in ZONE_LABELS:
+            for rule in (part_rules.get(zone) or [])[-2:]:
+                tail.append((0, zone, str(ZONE_LABELS[zone]), str(rule)))
+        return [f"- [{label}] {rule}" for _i, _z, label, rule in tail[:10]]
+
+    scored = [(_query_hits(rule, q_tokens), index, zone, label, rule)
+              for index, zone, label, rule in zone_of_rule]
+    scored.sort(key=lambda s: (s[0], s[1]), reverse=True)
+    picked = scored[:limit]
+    # Keep the zone coverage the block always had: the newest two rules of every
+    # zone, so a request that names no defect of that zone still sees it.
+    for zone in ZONE_LABELS:
+        wanted = sorted((s for s in scored if s[2] == zone), key=lambda s: s[1])[-2:]
+        for rule in wanted:
+            if rule in picked:
+                continue
+            counts: dict[str, int] = {}
+            for p in picked:
+                counts[p[2]] = counts.get(p[2], 0) + 1
+            drop_at = next(
+                (i for i in range(len(picked) - 1, -1, -1) if counts[picked[i][2]] > 2),
+                next((i for i in range(len(picked) - 1, -1, -1) if counts[picked[i][2]] > 1), None),
+            )
+            if drop_at is None:
+                picked.append(rule)
+                continue
+            picked.pop(drop_at)
+            picked.append(rule)
+    picked.sort(key=lambda s: (s[0], s[1]), reverse=True)
+    return [f"- [{s[3]}] {s[4]}" for s in picked[:limit]]
+
+
+def format_prompt_knowledge(
+    state: dict[str, Any], *, rig_family: str = "", query: str = "",
+) -> str:
+    """Compact cross-asset prompt block for rewrite.py / castle.py filtered by skeleton family.
+
+    ``query`` is the authoring request (manifest id, brief or judge questions).
+    It only changes which craft rules are shown first; the block stays small.
+    """
     chunks: list[str] = []
     arches = state.get("skeleton_archetypes") or {}
     fam = (rig_family or "").strip().lower()
@@ -641,15 +717,10 @@ def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "") -> s
             f"Proven `{fam}` skeleton archetype (best quality={a.get('best_quality')}, "
             f"recipes={', '.join(a.get('verified_recipes') or [])}): {rules}"
         )
-    part_rules = state.get("part_craft_rules") or {}
-    rule_lines: list[str] = []
-    for zone, label in ZONE_LABELS.items():
-        zrules = (part_rules.get(zone) or [])[-2:]
-        for r in zrules:
-            rule_lines.append(f"- [{label}] {r}")
+    rule_lines = _rank_zone_rules(state.get("part_craft_rules") or {}, query=query)
     if rule_lines:
         chunks.append("Cross-asset part-craft checkpoints (apply to equivalent parts on this asset):\n"
-                      + "\n".join(rule_lines[:10]))
+                      + "\n".join(rule_lines))
     return "\n\n".join(chunks)
 
 
