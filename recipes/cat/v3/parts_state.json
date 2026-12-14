@@ -11,104 +11,84 @@
       "score": null
     },
     "back_leg_lower": {
-      "best_score": 66.0,
-      "history": [
-        66.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "Mesh 'back_leg_lower_L' has 80 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_lower_R' has 80 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 66.0
+      "missing": "Mesh 'back_leg_lower_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_lower_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Floating/disconnected part",
+      "score": null
     },
     "back_leg_upper": {
-      "best_score": 66.0,
-      "history": [
-        66.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "Mesh 'back_leg_upper_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_upper_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 66.0
+      "missing": "Mesh 'back_leg_upper_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_upper_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Floating/disconnected part",
+      "score": null
     },
     "back_paw": {
-      "best_score": 66.0,
-      "history": [
-        66.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "Mesh 'back_paw_L' has 52 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_paw_R' has 52 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 66.0
+      "missing": "Mesh 'back_paw_L' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.; Mesh 'back_paw_R' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zer",
+      "score": null
     },
     "bell": {
-      "best_score": 66.0,
-      "history": [
-        66.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "bell seam and clapper slot; Mesh 'bell' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'belly_fluff' has 48 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 66.0
+      "missing": "Mesh 'bell' has 112/960 (11.7%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.",
+      "score": null
     },
     "bell_clapper": {
-      "best_score": 60.0,
-      "history": [
-        60.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "visible clapper inside bell",
-      "score": 60.0
+      "missing": "",
+      "score": null
     },
     "cheek_loft": {
-      "best_score": 68.0,
-      "history": [
-        68.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "fuller cheek definition; Mesh 'cheek_loft' has 55 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 68.0
+      "missing": "",
+      "score": null
     },
     "collar_band": {
-      "best_score": 75.0,
-      "history": [
-        75.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "buckle or tag detail",
-      "score": 75.0
+      "missing": "",
+      "score": null
     },
     "ear": {
-      "best_score": 62.0,
-      "history": [
-        62.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "ear cartilage folds; Mesh 'ear_L' has 49 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'ear_R' has 49 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'ear_inner_L' has 28 deg",
-      "score": 62.0
+      "missing": "",
+      "score": null
     },
     "ear_inner": {
-      "best_score": 60.0,
-      "history": [
-        60.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "inner ear depth and shading",
-      "score": 60.0
+      "missing": "",
+      "score": null
     },
     "eye": {
-      "best_score": 71.0,
-      "history": [
-        71.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "eyelid and corneal depth; Mesh 'eye_L' has 16 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'eye_R' has 16 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 71.0
+      "missing": "Mesh 'eye_L' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.; Mesh 'eye_R' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.",
+      "score": null
     },
     "front_claw": {
       "best_score": null,
@@ -119,74 +99,60 @@
       "score": null
     },
     "front_leg_lower": {
-      "best_score": 66.0,
-      "history": [
-        66.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "Mesh 'front_leg_lower_L' has 80 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'front_leg_lower_R' has 80 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 66.0
+      "missing": "Mesh 'front_leg_lower_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'front_leg_lower_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
+      "score": null
     },
     "front_leg_upper": {
-      "best_score": 54.0,
-      "history": [
-        54.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "thigh volume and joint definition; legs are short blocky stumps with minimal joint definition -> add thigh/upper leg volume and clearer joint separation; Mesh 'front_leg_upper_L' has 80 degenerate triangles. -> Check bevel or cap rings for ",
-      "score": 54.0
+      "missing": "Mesh 'front_leg_upper_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'front_leg_upper_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
+      "score": null
     },
     "front_paw": {
-      "best_score": 66.0,
-      "history": [
-        66.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "Mesh 'front_paw_L' has 60 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'front_paw_R' has 60 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 66.0
+      "missing": "Mesh 'front_paw_L' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.; Mesh 'front_paw_R' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or z",
+      "score": null
     },
     "front_toe_pad": {
-      "best_score": 66.0,
-      "history": [
-        66.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "Mesh 'front_toe_pad_L' has 16 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'front_toe_pad_R' has 16 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 66.0
+      "missing": "Mesh 'front_toe_pad_L' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.; Mesh 'front_toe_pad_R' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same ",
+      "score": null
     },
     "haunch_loft": {
-      "best_score": 58.0,
-      "history": [
-        58.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "defined rear haunch muscle mass and backward tail extension; Mesh 'haunch_loft' has 80 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 58.0
+      "missing": "Floating/disconnected part 'haunch_loft' is 0.050m away from nearest body part 'torso_loft'. -> Translate 'haunch_loft' by [+0.050, +0.000, ",
+      "score": null
     },
     "head_cranium": {
-      "best_score": 61.0,
-      "history": [
-        61.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "rounded skull volume; head is blocky and lacks rounded cranium definition -> sculpt smoother rounded skull shape; Mesh 'head_cranium' has 464 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 61.0
+      "missing": "Mesh 'head_cranium' has 592 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
+      "score": null
     },
     "lower_jaw_loft": {
-      "best_score": 63.0,
-      "history": [
-        63.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "defined lower jaw separation; Mesh 'lower_jaw_loft' has 80 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 63.0
+      "missing": "",
+      "score": null
     },
     "muzzle_loft": {
       "best_score": null,
@@ -197,114 +163,92 @@
       "score": null
     },
     "neck_loft": {
-      "best_score": 68.0,
-      "history": [
-        68.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "smooth transition between head and torso; Mesh 'neck_loft' has 464 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 68.0
+      "missing": "",
+      "score": null
     },
     "nose_tip": {
-      "best_score": 78.0,
-      "history": [
-        78.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "nostril detail; Mesh 'nose_tip' has 16 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 78.0
+      "missing": "Mesh 'nose_tip' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.",
+      "score": null
     },
     "pupil": {
-      "best_score": 81.0,
-      "history": [
-        81.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "specular highlight; Mesh 'pupil_L' has 16 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'pupil_R' has 16 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 81.0
+      "missing": "Mesh 'pupil_L' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.; Mesh 'pupil_R' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.",
+      "score": null
     },
     "tabby_stripe_1": {
-      "best_score": 69.0,
-      "history": [
-        69.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "Mesh 'tabby_stripe_1' has 80 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 69.0
+      "missing": "",
+      "score": null
     },
     "tail_loft": {
-      "best_score": 66.0,
-      "history": [
-        66.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "tail is short and blocky, reads as a nub rather than a distinct appendage -> extend tail backward with tapered segments; Mesh 'tail_loft' has 56 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 66.0
+      "missing": "Floating/disconnected part 'tail_loft' is 0.087m away from nearest body part 'belly_fluff'. -> Translate 'tail_loft' by [+0.087, +0.000, +0.",
+      "score": null
     },
     "torso_loft": {
-      "best_score": 61.0,
-      "history": [
-        61.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "smooth organic loft instead of segmented cylinders; torso is overly segmented into cylindrical blocks rather than a smooth organic loft -> merge body segments into a single smooth elongated to; Mesh 'torso_loft' has 592 degenerate triangles",
-      "score": 61.0
+      "missing": "",
+      "score": null
     },
     "upper_jaw_loft": {
-      "best_score": 56.0,
-      "history": [
-        56.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "tapered muzzle geometry; snout is a blunt block rather than a tapered muzzle -> taper snout forward into a defined muzzle; Mesh 'upper_jaw_loft' has 80 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 56.0
+      "missing": "",
+      "score": null
     },
     "whisker": {
-      "best_score": 0.0,
-      "history": [
-        0.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "whiskers entirely absent",
-      "score": 0.0
+      "missing": "",
+      "score": null
     },
     "whisker_pad": {
-      "best_score": 50.0,
-      "history": [
-        50.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "whisker pad geometry entirely",
-      "score": 50.0
+      "missing": "",
+      "score": null
     },
     "whisker_pad_L": {
-      "best_score": 69.0,
-      "history": [
-        69.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "Mesh 'whisker_pad_L' has 32 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 69.0
+      "missing": "Mesh 'whisker_pad_L' has 96/1728 (5.6%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.",
+      "score": null
     },
     "whisker_pad_R": {
-      "best_score": 69.0,
-      "history": [
-        69.0
-      ],
+      "best_score": null,
+      "history": [],
       "locked": false,
       "major_defects": 0,
-      "missing": "Mesh 'whisker_pad_R' has 32 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.",
-      "score": 69.0
+      "missing": "Mesh 'whisker_pad_R' has 96/1728 (5.6%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii.",
+      "score": null
     }
   },
   "total_parts": 31,

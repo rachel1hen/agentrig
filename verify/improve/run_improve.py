@@ -402,11 +402,58 @@ def _merge_defects(*groups: list[dict]) -> list[dict]:
     return merged
 
 
+def _budget_and_uv_efficiency(verdict: dict, tri_budget: int | None = None) -> float | None:
+    """Return 0..1 anti-inflation asset-craft efficiency from scene_metrics/precheck.
+
+    Rewards UV coverage and triangle-budget compliance while penalizing raw
+    part-count / triangle bloat instead of rewarding unbounded mesh inflation.
+    Returns None when neither `scene_metrics` nor `precheck` is present so
+    legacy synthetic test dicts retain exact historical behavior.
+    """
+    pre = verdict.get("precheck") if isinstance(verdict.get("precheck"), dict) else None
+    sm = verdict.get("scene_metrics") if isinstance(verdict.get("scene_metrics"), dict) else None
+    if sm is None and pre and isinstance(pre.get("stats"), dict):
+        sm = pre["stats"]
+    if not sm:
+        return None
+
+    uv_frac = max(0.0, min(1.0, float(sm.get("uv_coverage_pct") or 0.0) / 100.0))
+    tris = int(sm.get("triangles") or 0)
+    meshes = int(sm.get("meshes") or 0)
+    budget = tri_budget or (pre.get("tri_budget") if pre else None)
+    if budget and int(budget) > 0:
+        ratio = tris / float(budget)
+        if tris <= 0:
+            budget_frac = 0.0
+        elif 0.15 <= ratio <= 1.0:
+            budget_frac = 1.0
+        elif ratio < 0.15:
+            budget_frac = max(0.25, ratio / 0.15)
+        else:
+            # Linear penalty above 1.0x budget, hitting 0.0 at 2.5x budget
+            budget_frac = max(0.0, 1.0 - (ratio - 1.0) / 1.5)
+    else:
+        if tris <= 0:
+            budget_frac = 0.0
+        elif tris <= 60_000:
+            budget_frac = min(1.0, 0.4 + 0.6 * min(tris / 2000.0, 1.0))
+        else:
+            # Penalize unbounded geometry bloat above 60k triangles
+            budget_frac = max(0.1, 1.0 - (tris - 60_000) / 140_000.0)
+
+    # Penalize untextured part-count spam (e.g., >100 raw meshes with zero UVs)
+    spam_penalty = 0.25 if (meshes > 100 and uv_frac < 0.1) else 0.0
+    pre_ok = 1.0 if (not pre or pre.get("status") != "FAIL") else 0.25
+    return max(0.0, min(1.0, 0.45 * uv_frac + 0.40 * budget_frac + 0.15 * pre_ok - spam_penalty))
+
+
 def quality_score(verdict: dict, passed: int | None, total: int | None,
                   ab_wins: int = 0,
                   craftsmanship_score: float | None = None,
                   defects: list[dict] | None = None,
-                  silhouette_match: float | None = None) -> float:
+                  silhouette_match: float | None = None,
+                  reward_score: float | None = None,
+                  tri_budget: int | None = None) -> float:
     """Continuous 0..100 score supporting incremental hill-climbing up to 99-100."""
     j_frac = (passed / total) if (passed is not None and total) else 0.0
     gate_ok = verdict.get("status") == "PASS"
@@ -414,11 +461,17 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
     meshes = int(glb.get("meshes") or 0)
     chans = int(glb.get("anim_channel_count") or 0)
     verts = sum(glb.get("prim_vertex_counts") or [0])
-    rich_frac = (
-        (1.0 / 3.0) * min(meshes / 30.0, 1.0)
-        + (1.0 / 3.0) * min(chans / 200.0, 1.0)
-        + (1.0 / 3.0) * min(verts / 2500.0, 1.0)
-    )
+
+    # Prefer anti-inflation UV + triangle-budget efficiency when scene_metrics/precheck exist
+    eff_frac = _budget_and_uv_efficiency(verdict, tri_budget=tri_budget)
+    if eff_frac is not None:
+        rich_frac = eff_frac
+    else:
+        rich_frac = (
+            (1.0 / 3.0) * min(meshes / 30.0, 1.0)
+            + (1.0 / 3.0) * min(chans / 200.0, 1.0)
+            + (1.0 / 3.0) * min(verts / 2500.0, 1.0)
+        )
     kit_critic = verdict.get("kit_critic") if isinstance(verdict.get("kit_critic"), dict) else None
     critic_frac = (
         max(0.0, min(1.0, float(kit_critic["score_0_100"]) / 100.0))
@@ -427,6 +480,10 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
     )
     ab_pts = 5.0 if ab_wins > 0 else 0.0
     sock_penalty = min(10.0, 5.0 * len(_socket_warnings(verdict)))
+    pre = verdict.get("precheck") if isinstance(verdict.get("precheck"), dict) else None
+    precheck_penalty = 12.0 if (pre and pre.get("status") == "FAIL") else 0.0
+    kv = verdict.get("khronos_validator") if isinstance(verdict.get("khronos_validator"), dict) else None
+    khronos_penalty = 4.0 if (kv and kv.get("status") == "FAIL") else 0.0
     audit_majors = sum(
         1 for d in (defects or [])
         if isinstance(d, dict) and d.get("source") == "blueprint_audit" and d.get("severity") == "major"
@@ -435,9 +492,13 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
     sil_penalty = 0.0
     if silhouette_match is not None and float(silhouette_match) < 75.0:
         sil_penalty = min(18.0, (75.0 - float(silhouette_match)) * 0.30)
+    total_penalty = sock_penalty + audit_penalty + sil_penalty + precheck_penalty + khronos_penalty
 
     if craftsmanship_score is not None:
         craft_frac = max(0.0, min(1.0, float(craftsmanship_score) / 100.0))
+        if reward_score is not None:
+            rew_frac = max(0.0, min(1.0, float(reward_score) / 100.0))
+            craft_frac = 0.80 * craft_frac + 0.20 * rew_frac
         vis_defects = [
             d for d in (defects or [])
             if d.get("source") not in ("kit_critic", "score_hint", "socket", "blueprint_audit")
@@ -451,17 +512,16 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
             + 10.0 * (0.85 * critic_frac + 0.15 * rich_frac)
             + 30.0 * craft_frac
             + ab_pts
-            - sock_penalty
             - defect_penalty
-            - audit_penalty
-            - sil_penalty
+            - total_penalty
         )
         return round(max(0.0, min(100.0, raw)), 2)
 
     j_pts = 60.0 * j_frac
     gate_pts = 20.0 if gate_ok else 0.0
     rich_pts = 15.0 * (0.5 * critic_frac + 0.5 * rich_frac if kit_critic else rich_frac)
-    return round(max(0.0, min(100.0, j_pts + gate_pts + rich_pts + ab_pts - sock_penalty - audit_penalty - sil_penalty)), 2)
+    rew_adj = ((float(reward_score) - 50.0) * 0.10) if reward_score is not None else 0.0
+    return round(max(0.0, min(100.0, j_pts + gate_pts + rich_pts + ab_pts + rew_adj - total_penalty)), 2)
 
 
 def _read_png_rgb(path: Path) -> np.ndarray | None:

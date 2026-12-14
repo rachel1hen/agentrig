@@ -16,7 +16,7 @@
 - `dog/v1`: `base` (score `6`)
 - `dragon/v1`: `llm_r1_nemotron-3-ultra-550b-a5_0` (score `5`)
 - `dragon/v2`: `base` (score `5`)
-- `dragon/v3`: `base` (score `2`)
+- `dragon/v3`: `llm_r2_nemotron-3-ultra-550b-a5_0` (score `3`)
 - `orc/v1`: `base` (score `3`)
 - `quadruped/v2`: `llm_r2_nemotron-3.5-lightning-3_1` (score `7`)
 - `quadruped/v3`: `base` (score `6`)
@@ -31,9 +31,9 @@
 - `mesh rewrite by minimaxai/minimax-m3.1-flash`
 - `mesh rewrite by nvidia/nemotron-3.5-lightning-30b-a3b`
 - `idle_breathe=0.3`
-- `hair_length=0.54`
+- `greatsword_scale=1.0`
 - `mesh rewrite by stepfun-ai/step-5-preview`
-- `idle_breathe=0.5`
+- `idle_breathe=0.4`
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
@@ -50,52 +50,52 @@
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
-  - Proactively include: ear cartilage folds; Mesh 'ear_L' has 49 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'ear_R' has 49 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'ear_inner_L' has 28 deg
-  - (ear_inner-type part) Proactively include: inner ear depth and shading
-  - Proactively include: rounded skull volume; head is blocky and lacks rounded cranium definition -> sculpt smoother rounded skull shape; Mesh 'head_cranium' has 464 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - Proactively include: smooth transition between head and torso; Mesh 'neck_loft' has 464 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - (head_cranium-type part) Avoid head is blocky and lacks rounded cranium definition — sculpt smoother rounded skull shape
+  - (helmet_plume-type part) Proactively include: Feather/hair strands and flow direction
+  - (helmet_visor-type part) Proactively include: Sculpted slit or grill geometry; Visor reads as a flat dark band rather than a sculpted slit or grill. -> Add recessed slit geometry or alpha-masked grill detail
+  - (neck_col-type part) Proactively include: Defined collar separation from helmet
+  - (horn_brow_L-type part) Proactively include: better integration with head
+  - (neck_loft-type part) Proactively include: smoother transition to head
 - **Torso, Outerwear & Layering:**
-  - (waist_belt-type part) Proactively include: belt hole and leather thickness
-  - (tabard_back-type part) Avoid back tabard lacks visible hem or side split detail — add bottom edge loop or slight rear flare
-  - (collar_band-type part) Proactively include: buckle or tag detail
-  - Proactively include: smooth organic loft instead of segmented cylinders; torso is overly segmented into cylindrical blocks rather than a smooth organic loft -> merge body segments into a single smooth elongated to; Mesh 'torso_loft' has 592 degenerate triangles
-  - (torso_loft-type part) Avoid torso is overly segmented into cylindrical blocks rather than a smooth organic loft — merge body segments into a single smooth elongated torso loft
+  - (torso_mail-type part) Proactively include: Chainmail link micro-detail and subsurface occlusion under the cuirass
+  - (tabard_front-type part) Avoid Tabard hem floats slightly above the leg armor in several views rather than resting on the thigh plates. — Lower the tabard bottom edge or add a contact fold/deformation at the thigh interf
+  - (cuirass_shell-type part) Avoid Shoulder pauldrons clip slightly into the upper arm geometry during arm-raised poses. — Add corrective blendshapes or reduce pauldron inner radius to prevent interpenetration
+  - (tabard_back-type part) Proactively include: hem edge and drape folds; back tabard hangs flat without fold or hem detail -> add bottom hem edge and subtle drape folds
+  - (cuirass_keel-type part) Proactively include: Stronger central ridge definition; Center keel ridge is too subtle to read as structural armor. -> Strengthen the vertical ridge line on the chest plate
 - **Limbs, Joints & Footwear:**
-  - Proactively include: thigh volume and joint definition; legs are short blocky stumps with minimal joint definition -> add thigh/upper leg volume and clearer joint separation; Mesh 'front_leg_upper_L' has 80 degenerate triangles. -> Check bevel or cap rings for
-  - Proactively include: defined rear haunch muscle mass and backward tail extension; Mesh 'haunch_loft' has 80 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - Proactively include: tail is short and blocky, reads as a nub rather than a distinct appendage -> extend tail backward with tapered segments; Mesh 'tail_loft' has 56 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - (front_leg_upper-type part) Avoid legs are short blocky stumps with minimal joint definition — add thigh/upper leg volume and clearer joint separation
-  - Avoid tail is short and blocky, reads as a nub rather than a distinct appendage — extend tail backward with tapered segments
+  - Asset slightly off ground: min_z=-0.012m vs ground_z=0.000m. -> Adjust foot/base Z by +0.012m
+  - (claw_front_L-type part) Proactively include: detailed claw geometry; claws are simple and lack detail -> add more defined claw geometry
+  - (haunch_loft-type part) Proactively include: more defined leg muscles
+  - (tail_spade-type part) Proactively include: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
+  - (wing_membrane_L-type part) Proactively include: texture and thickness; membrane appears thin and lacks detailed texture -> add texture and thickness to wing membrane
 - **Held Props, Sockets & Attachments:**
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs in blueprint/mesh script
   - Floating/disconnected part 'shield' is 0.742m away from nearest body part 'thigh_L'. -> Translate 'shield' by [+0.000, +0.000, -0.742]m (or bridge it with a connector) to attach to 'thigh_L'
-  - (helmet_bevor-type part) Proactively include: chin guard separation line
-  - (helmet_nasal-type part) Proactively include: slight nose guard protrusion
+  - (helmet_bevor-type part) Proactively include: Clear chin/neck guard separation
+  - (helmet_nasal-type part) Proactively include: Defined nasal guard protrusion
 - **Materials, PBR Contrast & Surface Detail:**
-  - Mesh 'ear_inner_R' has 28 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - Mesh 'front_toe_pad_R' has 16 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - Mesh 'tail_tip' has 16 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
-  - Mesh 'belly_fluff' has 48 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
+  - Proactively include: Mesh 'back_leg_upper_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_upper_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Floating/disconnected part
   - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt via agentrig-kit or graft baked PBR maps from mesh.glb
+  - (helmet_brow_band-type part) Proactively include: Rivet or bevel detail
+  - (tabard_front-type part) Proactively include: Embroidery relief on cross; Cross emblem is a flat decal with no embroidery or relief. -> Add slight bevel or normal-map detail to the cross
+  - Proactively include: Mesh 'front_leg_lower_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'front_leg_lower_R' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices
 - **Rigging, Grounding & Silhouette Hygiene:**
   - (knight-type part) Proactively include: tighter joint gaps and secondary armor overlap
-  - (knight-type part) Proactively include: tighter joint weighting at elbows and knees
+  - (wing_arm_L-type part) Proactively include: joint definition
 - **General Multi-Part Geometry:**
-  - (whisker_pad-type part) Proactively include: whisker pad geometry entirely
-  - Proactively include: whiskers entirely absent
-  - (upper_jaw_loft-type part) Avoid snout is a blunt block rather than a tapered muzzle — taper snout forward into a defined muzzle
-  - Proactively include: Floating/disconnected part 'tail_spade' is 0.254m away from nearest body part 'torso_loft'. -> Translate 'tail_spade' by [-0.254, +0.000, +0
-  - Floating/disconnected part 'tail_spade' is 0.254m away from nearest body part 'torso_loft'. -> Translate 'tail_spade' by [-0.254, +0.000, +0.000]m (or bridge it with a connector) to attach to 'torso_loft'
+  - (nostril_L-type part) Proactively include: defined nostril openings
+  - (snout_loft-type part) Proactively include: nostril detail
+  - (tail_loft-type part) Proactively include: tapered segments
+  - (torso_loft-type part) Proactively include: more defined muscle structure
+  - (wing_finger_4_L-type part) Proactively include: segment detail
 
 ### Latest Distilled Field Lessons
+- [cat/v2 back_claw] missing for 100/100: Floating/disconnected part 'back_claw_L' is 0.082m away from nearest body part 'belly_fluff'. -> Translate 'back_claw_L' by [+0.064, -0.051,; Floating/disconnected part 'back_claw_
 - [cat/v2 back_leg_upper] missing for 100/100: Mesh 'back_leg_upper_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_upper_R' has 112 degenerate triangles. -> Check bevel
-- [biped/v7 helmet_visor] missing for 100/100: extruded depth and eye slit cutout; visor reads as a flat dark band lacking depth and eye slit definition -> extrude visor geometry and add recessed eye slit
-- [biped/v7 cuirass_keel] missing for 100/100: pronounced central keel ridge; keel ridge is too subtle and blends into shell -> strengthen keel edge bevel for clearer armor read
-- [biped/v7 head] missing for 100/100: facial structure beneath helmet visor
-- [biped/v7 helmet_visor] visor reads as a flat dark band rather than articulated geometry -> add subtle bevel or slit depth to visor
-- [biped/v7 tabard_back] back tabard lacks visible hem or side split detail -> add bottom edge loop or slight rear flare
-- [biped/v7 cuirass_keel] center keel is too shallow to read from side -> extrude keel slightly more for silhouette punch
-- [cat/v2 whisker] missing for 100/100: whiskers entirely absent
-- [cat/v2 whisker_pad] missing for 100/100: whisker pad geometry entirely
-- [cat/v2 front_leg_upper] missing for 100/100: thigh volume and joint definition; legs are short blocky stumps with minimal joint definition -> add thigh/upper leg volume and clearer joint separation; Mesh 'front_leg_uppe
+- [biped/v7 helmet_plume] missing for 100/100: Feather/hair strands and flow direction
+- [biped/v7 helmet_crest] missing for 100/100: Volume and swept-back plume shape; Crest/plume is a small red stub with no volume or flow. -> Extrude into a tapered feather or horsehair plume with backward sweep.
+- [biped/v7 cuirass_keel] missing for 100/100: Stronger central ridge definition; Center keel ridge is too subtle to read as structural armor. -> Strengthen the vertical ridge line on the chest plate.
+- [biped/v7 helmet_visor] Visor reads as a flat dark band rather than a sculpted slit or grill. -> Add recessed slit geometry or alpha-masked grill detail.
+- [biped/v7 tabard_front] Cross emblem is a flat decal with no embroidery or relief. -> Add slight bevel or normal-map detail to the cross.
+- [dragon/v3 nostril_L] missing for 100/100: defined nostril openings
+- [dragon/v3 tail_spade] missing for 100/100: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
+- [dragon/v3 eye_L] missing for 100/100: pupil and reflection

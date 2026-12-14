@@ -3128,6 +3128,7 @@ def compare_final_against_spec(
     judge_provider: Any | None = None,
     critic_score: float = 100.0,
     min_overall_score: float = 50.0,
+    reference_image: Path | None = None,
 ) -> tuple[dict[str, Any], Any | None]:
     """Stage-5 Final Comparison Gate: render final GLB and compare against every Stage-1 saved_point."""
     glb_path = out_dir / "build" / "mesh.glb"
@@ -3153,6 +3154,14 @@ def compare_final_against_spec(
     if not imgs:
         report["note"] = "no turnaround renders available in this environment (advisory skip)"
         return report, judge_provider
+    if reference_image is not None and Path(reference_image).is_file():
+        try:
+            sys.path.insert(0, str(ROOT / "verify"))
+            import image_metrics
+
+            report["reference_metrics"] = image_metrics.compare_images(imgs[0], Path(reference_image))
+        except Exception as e:  # noqa: BLE001
+            report["reference_metrics_note"] = f"skipped: {type(e).__name__}: {e}"[:160]
     if judge_provider is None:
         judge_provider = pick_scaffold_vision_judge(name, archetype, imgs[0], providers_path=providers_path)
     if judge_provider is None:
@@ -3288,6 +3297,7 @@ def _run_five_stage_once(
     max_repairs: int,
     min_overall_score: float,
     judge_provider: Any | None = None,
+    reference_image: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], Any | None]:
     """Run one complete pass of Stages 1 -> 2 -> 3 -> 4 -> 5 (+ targeted Stage-5 repair)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -3615,6 +3625,7 @@ def _run_five_stage_once(
         out_dir, design_spec, name=name, archetype=archetype,
         repo_root=repo_root, providers_path=providers_path, judge_provider=judge_provider,
         critic_score=stage3_critic_score, min_overall_score=min_overall_score,
+        reference_image=reference_image,
     )
     repairs_run: list[dict[str, Any]] = []
     if comp_report.get("status") in ("partial", "fail_below_threshold") and comp_report.get("missed_points"):
@@ -3723,6 +3734,8 @@ def _run_five_stage_scaffold(
     sync_skill_doc: bool = False,
     min_overall_score: float = 50.0,
     max_generation_retries: int = 1,
+    reference_image: str | Path | None = None,
+    tri_budget: int | None = None,
 ) -> dict[str, Any]:
     """Execute the full 5-Stage Studio Asset Creation Pipeline with < 50 fail -> retry -> stop + learn."""
     total_generations = max(1, 1 + int(max_generation_retries))
@@ -3762,6 +3775,7 @@ def _run_five_stage_scaffold(
             max_repairs=max_repairs,
             min_overall_score=min_overall_score,
             judge_provider=judge_provider,
+            reference_image=Path(reference_image) if reference_image else None,
         )
         last_design_spec, last_final_bp, last_comp, last_stage_log = design_spec, final_bp, comp_report, stage_log
         ov = comp_report.get("overall_score")
@@ -3911,10 +3925,28 @@ def scaffold_new_recipe(
     sync_skill_doc: bool = False,
     min_overall_score: float = 50.0,
     max_generation_retries: int = 1,
+    reference_image: str | Path | None = None,
+    tri_budget: int | None = None,
 ) -> dict[str, Any]:
     """End-to-end LLM Blueprint authoring + normalization + gate verification with self-repair retries."""
     slug = slugify_asset(name)
     archetype = classify_archetype(name, brief)
+    ref_img_path: Path | None = None
+    local_gen_meta: dict[str, Any] | None = None
+    if reference_image:
+        try:
+            import local_gen3d
+
+            ref_img_path = local_gen3d.resolve_reference_image(str(reference_image))
+            if ref_img_path is not None:
+                local_gen_meta = local_gen3d.generate_local_mesh(
+                    prompt=f"{name}. {brief}".strip(),
+                    out_glb=out_dir / "build" / "local_gen3d_raw.glb",
+                    reference_image=ref_img_path,
+                    poly_budget=tri_budget,
+                )
+        except Exception as e:  # noqa: BLE001
+            local_gen_meta = {"status": "fallback_cpu_procedural", "note": f"{type(e).__name__}: {e}"[:160]}
 
     if models is None:
         models = providers.text_models("text", providers_path)
@@ -3966,6 +3998,8 @@ def scaffold_new_recipe(
             sync_skill_doc=sync_skill_doc,
             min_overall_score=min_overall_score,
             max_generation_retries=max_generation_retries,
+            reference_image=ref_img_path,
+            tri_budget=tri_budget,
         )
 
     skeleton_plan: dict[str, Any] | None = None
@@ -4167,6 +4201,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--sync-skill-doc", action="store_true", help="Distill Stage-1/Stage-5 knowledge into SKILL.md")
     ap.add_argument("--min-score", type=float, default=50.0, help="Minimum Stage-5 overall score (0-100); below this retries then stops")
     ap.add_argument("--max-generations", type=int, default=2, help="Max full 5-stage generations before stopping on score < min-score")
+    ap.add_argument("--reference-image", default=None, help="Optional local reference image (for local GPU image-to-3D and Stage-5 SSIM/IoU diff)")
+    ap.add_argument("--tri-budget", type=int, default=None, help="Optional target triangle budget for local mesh generation & pre-check")
     args = ap.parse_args(argv)
 
     slug = slugify_asset(args.name)
@@ -4183,6 +4219,8 @@ def main(argv: list[str]) -> int:
             sync_skill_doc=args.sync_skill_doc,
             min_overall_score=args.min_score,
             max_generation_retries=max(0, args.max_generations - 1),
+            reference_image=args.reference_image,
+            tri_budget=args.tri_budget,
         )
     except ScaffoldQualityError as qe:
         if args.report:

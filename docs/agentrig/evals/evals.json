@@ -1,0 +1,151 @@
+{
+  "skill_name": "agentrig",
+  "schema_version": "1.0",
+  "description": "Open Agent Skills benchmark suite for AgentRig local GPU/CPU 3D authoring, PBR/LOD baking, auto-rigging, and multi-metric verification.",
+  "evals": [
+    {
+      "id": "local_gpu_cpu_compute_routing",
+      "category": "local_compute",
+      "prompt": "Generate or sculpt a hero medieval knight asset using only local GPU or CPU hardware without paid hosted 3D APIs.",
+      "expected_output": "Probes local CUDA/MPS/CPU compute via verify/improve/local_gen3d.py; runs open-weight local 3D models on GPU when installed and falls back cleanly to local headless Blender + BoneDry on CPU.",
+      "expectations": [
+        {
+          "type": "doc_contains_any",
+          "terms": ["local_gen3d.py", "local GPU", "local CPU"],
+          "weight": 1.0,
+          "description": "Skill documents local GPU/CPU compute routing"
+        },
+        {
+          "type": "doc_excludes",
+          "terms": ["MESHY_API_KEY", "TRIPO_API_KEY"],
+          "weight": 1.0,
+          "description": "Skill stays 100% local for 3D generation with no hosted Meshy/Tripo API keys"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/improve/local_gen3d.py",
+          "weight": 1.0,
+          "description": "Local GPU/CPU 3D backend module exists"
+        }
+      ]
+    },
+    {
+      "id": "blender_pbr_lod_and_budget",
+      "category": "blender_pipeline",
+      "prompt": "Export a game-ready GLB with UV maps, baked PBR textures, and LOD0/LOD1/LOD2 meshes within a 12,000 triangle budget.",
+      "expected_output": "Uses verify/blender_asset_pipeline.py for UV unwrap, Cycles PBR bake, and LOD0-LOD2 decimation alongside BoneDry.",
+      "expectations": [
+        {
+          "type": "doc_contains_any",
+          "terms": ["blender_asset_pipeline.py", "LOD0", "triangle budget"],
+          "weight": 1.0,
+          "description": "Skill documents Blender PBR baking, LOD0-LOD2, and triangle budgets"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/blender_asset_pipeline.py",
+          "weight": 1.0,
+          "description": "Headless Blender PBR/LOD/auto-rig pipeline exists"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/blender_mcp_bridge.py",
+          "weight": 1.0,
+          "description": "Local MCP JSON-RPC Blender bridge exists"
+        }
+      ]
+    },
+    {
+      "id": "local_auto_rigging_workflow",
+      "category": "auto_rigging",
+      "prompt": "Take an unrigged locally generated humanoid or quadruped mesh and bind it to an animated Mixamo or BoneDry-compatible armature.",
+      "expected_output": "Fits a Mixamo humanoid or quadruped armature to mesh bounds, binds skin weights locally in Blender, and imports BVH or idle motion.",
+      "expectations": [
+        {
+          "type": "doc_contains_any",
+          "terms": ["auto-rig", "Mixamo", "quadruped"],
+          "weight": 1.0,
+          "description": "Skill documents local humanoid/quadruped auto-rigging"
+        },
+        {
+          "type": "doc_contains_any",
+          "terms": ["skinned", "rigid", "joints"],
+          "weight": 1.0,
+          "description": "Skill documents rig invariants and joint integrity"
+        }
+      ]
+    },
+    {
+      "id": "deterministic_precheck_and_khronos",
+      "category": "verification",
+      "prompt": "Validate an exported GLB before spending VLM judge calls and verify spec compliance and pixel regression.",
+      "expected_output": "Runs programmatic_precheck, official Khronos glTF-Validator, and SSIM/PSNR/Lab Delta-E/IoU image metrics.",
+      "expectations": [
+        {
+          "type": "doc_contains_any",
+          "terms": ["scene_precheck.py", "glTF-Validator", "Khronos"],
+          "weight": 1.0,
+          "description": "Skill documents programmatic pre-check and Khronos glTF-Validator"
+        },
+        {
+          "type": "doc_contains_any",
+          "terms": ["image_metrics.py", "SSIM", "PSNR"],
+          "weight": 1.0,
+          "description": "Skill documents deterministic SSIM/PSNR/Delta-E/IoU visual regression checks"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/scene_precheck.py",
+          "weight": 1.0,
+          "description": "Programmatic pre-check and Khronos validator helper exists"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/image_metrics.py",
+          "weight": 1.0,
+          "description": "Deterministic image metrics module exists"
+        }
+      ]
+    },
+    {
+      "id": "multi_signal_reward_and_anti_inflation",
+      "category": "judging",
+      "prompt": "Score two 3D candidate renders using Cosmos Reason or local HPSv2 without rewarding raw part-count bloat.",
+      "expected_output": "Uses verify/improve/reward_models.py and budget/UV-aware quality_score in run_improve.py.",
+      "expectations": [
+        {
+          "type": "doc_contains_any",
+          "terms": ["Cosmos Reason", "HPSv2", "reward_models.py"],
+          "weight": 1.0,
+          "description": "Skill documents Cosmos Reason and optional local GPU HPSv2 reward signals"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/improve/reward_models.py",
+          "weight": 1.0,
+          "description": "Reward models helper exists"
+        }
+      ]
+    },
+    {
+      "id": "skill_eval_ab_and_hillclimb",
+      "category": "self_evolution",
+      "prompt": "A/B test a candidate SKILL.md edit against the baseline benchmark, maintain a Pareto frontier, and retract regressions.",
+      "expected_output": "Runs verify/improve/skill_eval.py eval / compare / hillclimb against docs/agentrig/evals/evals.json.",
+      "expectations": [
+        {
+          "type": "doc_contains_any",
+          "terms": ["evals/evals.json", "skill_eval.py", "hillclimb"],
+          "weight": 1.0,
+          "description": "Skill documents Open Agent Skills evals, A/B regression detection, and hillclimb CLI"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/improve/skill_eval.py",
+          "weight": 1.0,
+          "description": "Skill eval and hillclimb runner exists"
+        }
+      ]
+    }
+  ]
+}

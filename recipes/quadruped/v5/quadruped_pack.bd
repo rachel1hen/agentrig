@@ -107,7 +107,7 @@ horse = horse_body
 
 idle = horse
   | animate(name="idle", duration=1.6, fps=30, loop=true)
-  | idle_breathe(amp=0.5)
+  | idle_breathe(amp=0.4)
   | look_at(target=(1.0, 0.5, 2.0), weight=1.0)
   | cloth_sim(wind=(-0.3, 0.0, 0.0), gust=0.2, substeps=6, iterations=5)
 
