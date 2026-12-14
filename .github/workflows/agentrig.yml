@@ -314,6 +314,10 @@ jobs:
           python3 verify/test_improve.py
       - name: Surgical Stage-2 blueprint repair loop converges
         run: python verify/test_surgical_repair.py
+      - name: AgentRig Video sub-skill evals & CPU pipeline self-test
+        run: |
+          python3 verify/improve/skill_eval.py eval --skill docs/agentrig-video/SKILL.md --evals docs/agentrig-video/evals/evals.json
+          python3 verify/video/test_video_skill.py
 
   # ------------------------------------------------------- recipe gate (parallel, latest per kind)
   recipe-gate:

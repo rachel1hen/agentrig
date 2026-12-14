@@ -243,6 +243,7 @@ Open **Actions → AgentRig → Run workflow** and choose:
 | `verify/` | Pipeline orchestrator (`run_pipeline.py`), `glb_validate.py`, `scene_precheck.py` (pre-check + Khronos `glTF-Validator`), `image_metrics.py` (SSIM/PSNR/ΔE/IoU), `blender_asset_pipeline.py` (PBR/LOD/auto-rig), `blender_mcp_bridge.py`, `judge_vision.py`, `test_improve.py`, `test_surgical_repair.py` |
 | `verify/improve/` | Local GPU/CPU 3D routing (`local_gen3d.py`), surgical Stage-2 repair (`surgical_repair.py`), multi-signal rewards (`reward_models.py`), Open Agent Skills eval & `/hillclimb` (`skill_eval.py`), and parallel sweep/rewrite engine (`run_improve.py`, `blueprint_scaffold.py`, `providers.py`, `rewrite.py`) |
 | `docs/agentrig/` | Distilled authoring skill (`SKILL.md`, mirrored to `.claude/skills/agentrig/SKILL.md`) and Open Agent Skills benchmark suite (`evals/evals.json`) |
+| `docs/agentrig-video/` & `verify/video/` | Modular **`agentrig-video`** sub-skill (`SKILL.md` + `evals/evals.json`) for CPU-first 2D editorial explainers, beat-synced tutorials, and 3D storyboard MP4 reels built on AgentRig |
 | `docs/assets/` | CI-rendered showcase PNGs and promoted animated `.glb` models |
 | `.github/workflows/agentrig.yml` | Build, multi-engine verification, parallel per-recipe `improve-loop`, PR-based `improve-promote`, and `skill-loop` |
 | `CLAUDE.md` | Engineering handoff and architectural invariants for contributors and coding agents |

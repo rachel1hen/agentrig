@@ -304,6 +304,8 @@ AgentRig runs 100% locally on your GPU (CUDA/MPS) or CPU without paid hosted 3D 
 - **Deterministic pre-check, Khronos validation & multi-signal rewards (`verify/scene_precheck.py`, `verify/image_metrics.py`, `verify/improve/reward_models.py`):** Runs zero-LLM-cost geometry/bounds/UV/triangle-budget pre-checks, official Khronos `glTF-Validator`, deterministic SSIM/PSNR/CIE Lab Delta-E/silhouette IoU pixel regression metrics, NVIDIA NIM **Cosmos Reason** binary visual-physics rubrics, and optional local GPU `HPSv2` preference rewards.
 - **Open Agent Skills evals & `/hillclimb` (`docs/agentrig/evals/evals.json`, `verify/improve/skill_eval.py`):** Evaluates `SKILL.md` in isolated workspaces, runs baseline-vs-candidate A/B regression detection with automatic retraction on regression, tracks a Pareto frontier in `skills/state.yml`, and exposes `python3 verify/improve/skill_eval.py hillclimb`.
 
+- **Video production sub-skill (`agentrig-video`):** For 2D editorial explainers, beat-synced tutorials, or 3D storyboard MP4 reels on CPU, delegate to [`docs/agentrig-video/SKILL.md`](../agentrig-video/SKILL.md) (mirrored at `.claude/skills/agentrig-video/SKILL.md`) instead of adding video rules here.
+
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 

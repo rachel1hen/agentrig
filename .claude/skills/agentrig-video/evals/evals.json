@@ -1,0 +1,119 @@
+{
+  "skill_name": "agentrig-video",
+  "schema_version": "1.0",
+  "description": "Open Agent Skills benchmark suite for the agentrig-video sub-skill (2D editorial explainers, beat-synced tutorials, 3D storyboard direction using AgentRig assets, and diagnostic contact-sheet QA).",
+  "evals": [
+    {
+      "id": "subskill_separation_and_composition",
+      "category": "architecture",
+      "prompt": "Keep 3D asset authoring in the main agentrig skill and compose video generation as a dedicated agentrig-video sub-skill.",
+      "expected_output": "agentrig-video declares requires: agentrig, stays 100% local/CPU-friendly without paid hosted APIs, and delegates 3D asset verification to agentrig.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["name: agentrig-video", "requires:", "agentrig"],
+          "weight": 1.0,
+          "description": "Sub-skill frontmatter declares name and dependency on core agentrig"
+        },
+        {
+          "type": "doc_contains_any",
+          "terms": ["sub-skill", "Composable with `agentrig`"],
+          "weight": 1.0,
+          "description": "Documents modular sub-skill delegation to core agentrig"
+        },
+        {
+          "type": "max_tokens",
+          "max": 3500,
+          "weight": 1.0,
+          "description": "Keeps sub-skill concise and token-efficient"
+        }
+      ]
+    },
+    {
+      "id": "diagnostic_stills_before_mp4",
+      "category": "qa_workflow",
+      "prompt": "Verify framing, captions, and poses via diagnostic stills and a contact sheet before encoding a full 30fps MP4.",
+      "expected_output": "Generates diagnostic beat stills and contact_sheet.png checked with image_metrics.py / judge_vision.py prior to full MP4 render.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["contact_sheet.png", "diagnostic", "ffmpeg"],
+          "weight": 1.0,
+          "description": "Documents diagnostic contact-sheet QA gate before ffmpeg MP4 encoding"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/run_video.py",
+          "weight": 1.0,
+          "description": "Video runner CLI exists"
+        }
+      ]
+    },
+    {
+      "id": "editorial_2d_explainer_mode",
+      "category": "2d_explainer",
+      "prompt": "Generate a 9:16 vertical editorial 2D illustrated explainer reel with a rigged character, paper/stipple grain, and UI cards on CPU.",
+      "expected_output": "Uses 2d_explainer mode in verify/video/render_2d.py with SVG/Canvas rendering on CPU.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["2d_explainer", "9:16", "render_2d.py"],
+          "weight": 1.0,
+          "description": "Documents 2d_explainer mode and vertical 9:16 CPU rendering"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/render_2d.py",
+          "weight": 1.0,
+          "description": "2D explainer & tutorial renderer exists"
+        }
+      ]
+    },
+    {
+      "id": "beat_synced_tutorial_and_audio",
+      "category": "2d_tutorial",
+      "prompt": "Generate a beat-synced piano/music tutorial reel where note cards, highlighted keys, animated hand, and synthesized audio stay frame-accurate.",
+      "expected_output": "Uses 2d_tutorial mode with verify/video/audio_synth.py driving both visuals and WAV audio from one shared note timeline.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["2d_tutorial", "audio_synth.py", "notes[]"],
+          "weight": 1.0,
+          "description": "Documents beat-synced 2d_tutorial mode and pure-Python audio synthesis"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/audio_synth.py",
+          "weight": 1.0,
+          "description": "Procedural WAV audio synthesizer exists"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/storyboard.py",
+          "weight": 1.0,
+          "description": "Declarative storyboard compiler exists"
+        }
+      ]
+    },
+    {
+      "id": "storyboard_3d_director_integration",
+      "category": "3d_storyboard",
+      "prompt": "Direct a multi-shot 3D explainer short using AgentRig-verified GLB assets or ARKit base avatars with HDRI lighting and rack-focus DOF.",
+      "expected_output": "Uses 3d_storyboard mode in verify/video/director_3d.py validating GLBs via scene_precheck.py.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["3d_storyboard", "director_3d.py", "scene_precheck.py"],
+          "weight": 1.0,
+          "description": "Documents 3D storyboard director reusing AgentRig GLBs and pre-check"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/director_3d.py",
+          "weight": 1.0,
+          "description": "3D storyboard director exists"
+        }
+      ]
+    }
+  ]
+}
