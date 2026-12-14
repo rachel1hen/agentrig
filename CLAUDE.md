@@ -142,6 +142,18 @@ session/model picking up `dev/agentrig-skill-loop` or `main` knows the live stat
   `persist_skill.sh` first-time branch creation + same-file `cp` guard, and
   `publish()` copying `out/*` into `best/`. `test_improve.py` closes server
   sockets cleanly and mocks `time.sleep` in capacity-retry tests.
+- **Surgical Stage-2 repair loop:** `verify/improve/surgical_repair.py` applies the
+  exact numeric fix that the deterministic audit (`audit_blueprint_structure`)
+  already computed to the flagged part and re-audits, instead of regenerating the
+  blueprint. It runs in the 5-Stage path (`_run_five_stage_once`) *before* the LLM
+  surgical repair, and in the legacy path (`scaffold_new_recipe`) after
+  `verify_scaffold_dir`. Repairs are local (only the flagged part or part group
+  moves), a round that does not reduce the weighted finding count - or that
+  introduces a new defect code - is rolled back, and findings that need authoring
+  judgement (e.g. `LATHE_PLANAR_PART`) are reported as `unresolved` so the caller
+  escalates to the LLM with the parts preserved. Covered by
+  `verify/test_surgical_repair.py` (hermetic, no API key) in the `verifier-tests`
+  job.
 - **3D Sculpt + PBR Texture Graft + Beauty Renders:** Added `verify/meshkit/`
   (pure-Python/NumPy beveled/lathed/lofted meshes + procedural albedo/MR/normal
   PNG textures), `verify/glb_graft.py` (restores `TEXCOORD_0`, native-space

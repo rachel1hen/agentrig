@@ -2491,6 +2491,7 @@ def _surgical_llm_repair_blueprint(
     formatter_models: list[Any],
     stage_label: str,
     critic_rep: dict[str, Any] | None = None,
+    audit_findings: list[dict[str, str]] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """Use a fast, capable cloud LLM to make a surgical JSON coordinate/rotation repair on an
     already-parsed blueprint instead of discarding all parts and starting over.
@@ -2505,6 +2506,17 @@ def _surgical_llm_repair_blueprint(
         f"Stage: {stage_label} for **{name}** (archetype: {archetype})\n"
         f"Exact errors to fix:\n{error_message}\n"
     )
+    if audit_findings:
+        # The deterministic auditor already computed the exact numeric fix for each
+        # finding. Hand the model that checklist instead of a prose blob so it applies
+        # the requested deltas verbatim instead of re-guessing them.
+        from surgical_repair import format_findings_for_llm
+        checklist = format_findings_for_llm(audit_findings)
+        if checklist:
+            user_prompt += (
+                "\nDeterministic structural audit findings - apply EVERY one of these exact fixes:\n"
+                f"{checklist}\n"
+            )
     if extra_hints:
         user_prompt += f"\nExact mesh-level translation deltas:\n{extra_hints}\n"
     user_prompt += (
@@ -3317,6 +3329,7 @@ def _run_five_stage_once(
     skel_last_err = ""
     skel_last_yaml = ""
     skel_attempts: list[dict[str, Any]] = []
+    repair_history: list[dict[str, Any]] = []
     consec_unreachable_s2 = 0
     for attempt in range(skel_tries):
         use_pool = local_pool if (consec_unreachable_s2 >= len(active_pool) and local_pool) else active_pool
@@ -3352,7 +3365,48 @@ def _run_five_stage_once(
         )
         if not ok:
             print(f"[scaffold:{slug}] stage-2 review failed: {vmsg}")
-            # Immediately ask a smart cloud LLM to apply ONLY the surgical fix to this blueprint!
+            audit_findings = list((sdet or {}).get("skeleton_audit") or [])
+            # 1) DETERMINISTIC SURGICAL REPAIR. The audit already computed the exact numeric
+            #    fix for each finding, so apply it to the flagged part and re-audit instead of
+            #    discarding a blueprint that is 99% right. Every approved part survives.
+            if audit_findings:
+                from surgical_repair import repair_blueprint, summarize_repair_log
+                det_bp, det_log, det_status = repair_blueprint(sbp, max_rounds=4)
+                det_log_text = summarize_repair_log(det_log)
+                repair_history.extend(det_log)
+                if det_status == "clean":
+                    ok_det, vmsg_det, sdet_det, judge_provider = review_skeleton_end_to_end(
+                        det_bp, out_dir, design_spec,
+                        name=name, archetype=archetype, repo_root=repo_root,
+                        providers_path=providers_path, judge_provider=judge_provider,
+                    )
+                    if ok_det:
+                        approved_skeleton = det_bp
+                        skel_attempts.append({
+                            "attempt": attempt + 1, "model": f"{mname}+deterministic-repair",
+                            "status": "ok", "details": sdet_det, "repair": det_log,
+                        })
+                        print(
+                            f"[scaffold:{slug}] stage-2 SKELETON APPROVED after deterministic surgical repair: "
+                            f"{len(det_bp.get('parts') or [])} structural block(s) [{det_log_text}]"
+                        )
+                        break
+                    print(
+                        f"[scaffold:{slug}] stage-2 deterministic repair cleared the audit but the full "
+                        f"review still failed: {vmsg_det}"
+                    )
+                    sbp, vmsg, sdet = det_bp, vmsg_det, sdet_det
+                    audit_findings = list((sdet or {}).get("skeleton_audit") or [])
+                else:
+                    # The deterministic repairs could not clear every finding, but the ones
+                    # that did work are kept: the LLM repair continues from this blueprint.
+                    print(
+                        f"[scaffold:{slug}] stage-2 deterministic surgical repair could not clear the "
+                        f"audit ({det_status}): {det_log_text} -> escalating to LLM repair"
+                    )
+                    sbp = det_bp
+                    audit_findings = list(audit_blueprint_structure(sbp))
+            # 2) LLM SURGICAL REPAIR: only for the findings that are still open.
             repair_order = [m for m in active_pool if m is not model] + [model]
             rep_bp, rep_note = _surgical_llm_repair_blueprint(
                 sbp, vmsg,
@@ -3361,6 +3415,7 @@ def _run_five_stage_once(
                 formatter_models=ordered_attempts,
                 stage_label="stage-2",
                 critic_rep=(sdet or {}).get("skeleton_critic"),
+                audit_findings=audit_findings,
             )
             if rep_bp is not None:
                 ok_rep, vmsg_rep, sdet_rep, judge_provider = review_skeleton_end_to_end(
@@ -3385,7 +3440,14 @@ def _run_five_stage_once(
         break
 
     if approved_skeleton is None:
-        raise RuntimeError(f"stage-2 bare skeleton failed review for '{name}' after {skel_tries} attempt(s): {skel_last_err}")
+        repair_note = ""
+        if repair_history:
+            from surgical_repair import summarize_repair_log
+            repair_note = f" | surgical repairs: {summarize_repair_log(repair_history)}"
+        raise RuntimeError(
+            f"stage-2 bare skeleton failed review for '{name}' after {skel_tries} attempt(s): "
+            f"{skel_last_err}{repair_note}"
+        )
     (out_dir / "skeleton_blueprint.yml").write_text(
         yaml.safe_dump(approved_skeleton, sort_keys=False, allow_unicode=True),
         encoding="utf-8",
@@ -3394,6 +3456,7 @@ def _run_five_stage_once(
         "status": "approved",
         "parts": len(approved_skeleton.get("parts") or []),
         "attempts": skel_attempts,
+        "surgical_repairs": repair_history,
     }
 
     # STAGE 3: Mesh Covering Pass Locked to Approved Skeleton
@@ -4025,8 +4088,65 @@ def scaffold_new_recipe(
                 "details": details,
             }
 
+        # Surgical repair: a deterministic structural-audit failure does not need a fresh
+        # blueprint. Apply the exact numeric fix the audit computed to the flagged part,
+        # rebuild the pack from the repaired blueprint, and re-verify.
+        audit_findings = list((details or {}).get("blueprint_audit") or [])
+        repaired_bp: dict[str, Any] | None = None
+        if audit_findings:
+            from surgical_repair import repair_blueprint, summarize_repair_log
+            fixed, rep_log, rep_status = repair_blueprint(bp, max_rounds=4)
+            rep_note = summarize_repair_log(rep_log)
+            if rep_status == "clean":
+                written = write_scaffold_files(
+                    out_dir,
+                    name=name,
+                    slug=slug,
+                    archetype=archetype,
+                    blueprint=fixed,
+                    brief=brief,
+                    custom_questions=custom_qs,
+                )
+                ok_rep, vmsg_rep, details_rep = verify_scaffold_dir(
+                    out_dir, repo_root=repo_root, verify_gate=verify_gate,
+                    allow_major_warnings=(attempt == total_tries - 1),
+                )
+                if ok_rep:
+                    print(
+                        f"[scaffold:{slug}] PASS on attempt {attempt + 1} after surgical repair: "
+                        f"{len(fixed['parts'])} parts, {len(fixed['materials'])} materials [{rep_note}]"
+                    )
+                    return {
+                        "status": "ok",
+                        "recipe": f"{slug}/v1",
+                        "name": name,
+                        "slug": slug,
+                        "archetype": archetype,
+                        "out_dir": str(out_dir),
+                        "parts": len(fixed["parts"]),
+                        "materials": len(fixed["materials"]),
+                        "attempts": attempts + [{
+                            "attempt": attempt + 1,
+                            "model": (getattr(model, "model", None) or getattr(model, "id", "?")),
+                            "status": "ok",
+                            "surgical_repair": rep_log,
+                        }],
+                        "details": details_rep,
+                    }
+                vmsg, details = vmsg_rep, details_rep
+            else:
+                print(
+                    f"[scaffold:{slug}] surgical repair could not clear the audit ({rep_status}): {rep_note}"
+                )
+            bp = fixed
+            repaired_bp = fixed
+
         if written["blueprint"].is_file():
             last_yaml = written["blueprint"].read_text(encoding="utf-8")
+        if repaired_bp is not None:
+            # Hand the partially repaired blueprint to the next generation so the work
+            # that did succeed is not thrown away.
+            last_yaml = yaml.safe_dump(repaired_bp, sort_keys=False, allow_unicode=True)
         last_error = vmsg
         attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
         print(f"[scaffold:{slug}] verify failed: {last_error}")

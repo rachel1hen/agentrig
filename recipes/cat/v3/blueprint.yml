@@ -1,0 +1,867 @@
+version: 1
+asset:
+  name: cat_v2
+  category: organic
+  ground_z: 0.0
+  scale: 1.0
+materials:
+  tabby_base:
+    preset: fur_coat
+    roughness: 0.35
+    metallic: 0.0
+  tabby_stripe:
+    preset: fur_coat
+    roughness: 0.2
+    metallic: 0.0
+  nose:
+    preset: matte_rubber
+    roughness: 0.8
+    metallic: 0.1
+  eye_white:
+    preset: ceramic_gloss
+    roughness: 0.1
+    metallic: 0.0
+  eye_iris:
+    preset: ceramic_gloss
+    roughness: 0.4
+    metallic: 0.0
+  paw_pad:
+    preset: matte_rubber
+    roughness: 0.5
+    metallic: 0.0
+  claw:
+    preset: bone_horn
+    roughness: 0.1
+    metallic: 0.8
+  bell_metal:
+    preset: gilded_gold
+    roughness: 0.4
+    metallic: 0.7
+parts:
+- name: torso_loft
+  tier: primary
+  material: tabby_base
+  at:
+  - 0.05
+  - 0.0
+  - 0.327
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 2
+  smooth_passes: 4
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 24
+  rings: 8
+- name: haunch_loft
+  tier: primary
+  material: tabby_base
+  at:
+  - -0.11
+  - 0.0
+  - 0.317
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 16
+  rings: 8
+- name: neck_loft
+  tier: primary
+  material: tabby_base
+  at:
+  - 0.25
+  - 0.0
+  - 0.347
+  rot:
+  - 0.0
+  - 55.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 2
+  smooth_passes: 4
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 20
+  rings: 8
+- name: head_cranium
+  tier: primary
+  material: tabby_base
+  at:
+  - 0.325
+  - 0.0
+  - 0.387
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 2
+  smooth_passes: 4
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 20
+  rings: 8
+- name: cheek_loft
+  tier: secondary
+  material: tabby_base
+  at:
+  - 0.325
+  - 0.0
+  - 0.382
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 12
+  rings: 8
+- name: upper_jaw_loft
+  tier: primary
+  material: tabby_base
+  at:
+  - 0.36
+  - 0.0
+  - 0.387
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 16
+  rings: 8
+- name: lower_jaw_loft
+  tier: primary
+  material: tabby_base
+  at:
+  - 0.355
+  - 0.0
+  - 0.367
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 16
+  rings: 8
+- name: nose_tip
+  tier: tertiary
+  material: nose
+  at:
+  - 0.4
+  - 0.0
+  - 0.39
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 8
+  rings: 8
+- name: eye
+  tier: tertiary
+  material: eye_white
+  at:
+  - 0.345
+  - 0.028
+  - 0.404
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 8
+  rings: 8
+- name: pupil
+  tier: tertiary
+  material: eye_iris
+  at:
+  - 0.352
+  - 0.034
+  - 0.404
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 8
+  rings: 8
+- name: ear
+  tier: secondary
+  material: tabby_base
+  at:
+  - 0.325
+  - 0.038
+  - 0.427
+  rot:
+  - -15.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 12
+  rings: 8
+- name: ear_inner
+  tier: tertiary
+  material: tabby_base
+  at:
+  - 0.33
+  - 0.038
+  - 0.432
+  rot:
+  - -15.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 8
+  rings: 8
+- name: whisker_pad
+  tier: tertiary
+  material: tabby_base
+  at:
+  - 0.37
+  - 0.022
+  - 0.377
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 10
+  rings: 8
+- name: whisker
+  tier: tertiary
+  material: tabby_base
+  at:
+  - 0.385
+  - 0.028
+  - 0.377
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: capsule
+  r: 0.004
+  len: 0.06
+  axis: z
+  segments: 20
+  rings: 8
+- name: collar_band
+  tier: secondary
+  material: tabby_base
+  at:
+  - 0.24
+  - 0.0
+  - 0.367
+  rot:
+  - 0.0
+  - 55.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: torus
+  major_r: 0.034
+  minor_r: 0.005
+  segments: 24
+  tube_segments: 12
+- name: bell
+  tier: tertiary
+  material: bell_metal
+  at:
+  - 0.25
+  - 0.0
+  - 0.347
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 20
+  rings: 8
+- name: bell_clapper
+  tier: tertiary
+  material: bell_metal
+  at:
+  - 0.25
+  - 0.0
+  - 0.34
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: capsule
+  r: 0.004
+  len: 0.01
+  axis: z
+  segments: 20
+  rings: 8
+- name: front_leg_upper
+  tier: primary
+  material: tabby_base
+  at:
+  - 0.167
+  - 0.043
+  - 0.31
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 16
+  rings: 8
+- name: front_leg_lower
+  tier: primary
+  material: tabby_base
+  at:
+  - 0.167
+  - 0.043
+  - 0.226
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 16
+  rings: 8
+- name: front_paw
+  tier: secondary
+  material: paw_pad
+  at:
+  - 0.167
+  - 0.043
+  - 0.154
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 12
+  rings: 8
+- name: front_toe_pad
+  tier: tertiary
+  material: paw_pad
+  at:
+  - 0.18
+  - 0.043
+  - 0.15
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 8
+  rings: 8
+- name: front_claw
+  tier: tertiary
+  material: claw
+  at:
+  - 0.185
+  - 0.043
+  - 0.15
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: cone
+  r_bottom: 0.08
+  r_top: 0.01
+  h: 0.16
+  segments: 20
+- name: back_leg_upper
+  tier: primary
+  material: tabby_base
+  at:
+  - -0.119
+  - 0.043
+  - 0.31
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 20
+  rings: 8
+- name: back_leg_lower
+  tier: primary
+  material: tabby_base
+  at:
+  - -0.119
+  - 0.043
+  - 0.226
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 16
+  rings: 8
+- name: back_paw
+  tier: secondary
+  material: paw_pad
+  at:
+  - -0.119
+  - 0.043
+  - 0.154
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 12
+  rings: 8
+- name: back_toe_pad
+  tier: tertiary
+  material: paw_pad
+  at:
+  - -0.106
+  - 0.043
+  - 0.15
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 8
+  rings: 8
+- name: back_claw
+  tier: tertiary
+  material: claw
+  at:
+  - -0.101
+  - 0.043
+  - 0.15
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  primitive: cone
+  r_bottom: 0.08
+  r_top: 0.01
+  h: 0.16
+  segments: 20
+- name: tail_loft
+  tier: primary
+  material: tabby_base
+  at:
+  - -0.14
+  - 0.0
+  - 0.317
+  rot:
+  - 0.0
+  - -90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 12
+  rings: 8
+- name: tail_tip
+  tier: secondary
+  material: tabby_base
+  at:
+  - -0.35
+  - 0.0
+  - 0.342
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 8
+  rings: 8
+- name: tabby_stripe_1
+  tier: tertiary
+  material: tabby_stripe
+  at:
+  - -0.07
+  - 0.0
+  - 0.327
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 16
+  rings: 8
+- name: tabby_stripe_2
+  tier: tertiary
+  material: tabby_stripe
+  at:
+  - 0.01
+  - 0.0
+  - 0.327
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 16
+  rings: 8
+- name: tabby_stripe_3
+  tier: tertiary
+  material: tabby_stripe
+  at:
+  - 0.09
+  - 0.0
+  - 0.327
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 16
+  rings: 8
+- name: tabby_stripe_4
+  tier: tertiary
+  material: tabby_stripe
+  at:
+  - 0.17
+  - 0.0
+  - 0.327
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 16
+  rings: 8
+- name: chest_fluff
+  tier: secondary
+  material: tabby_base
+  at:
+  - 0.15
+  - 0.0
+  - 0.342
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 12
+  rings: 8
+- name: belly_fluff
+  tier: secondary
+  material: tabby_base
+  at:
+  - -0.02
+  - 0.0
+  - 0.302
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 2
+  primitive: capsule
+  r: 0.06
+  len: 0.18
+  axis: z
+  segments: 12
+  rings: 8

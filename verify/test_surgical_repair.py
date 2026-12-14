@@ -1,0 +1,590 @@
+#!/usr/bin/env python3
+"""Regression tests for the surgical Stage-2 blueprint repair loop.
+
+The scaffold's deterministic geometric audit rejects a skeleton for a handful of *specific,
+measurable* reasons. Before `verify/improve/surgical_repair.py` the only responses were "ask
+an LLM to rewrite the whole blueprint" or "throw it away and generate a new one", so a
+blueprint that was 99% right with one bad coordinate could never converge.
+
+These tests prove the properties the loop has to have:
+
+* it **converges** on a real quadruped that the auditor rejects today,
+* it is **surgical** - it keeps every part and never moves the legs off the floor,
+* it **never regresses** - a repair round that makes the audit worse is rolled back,
+* it is **honest** - a finding that needs authoring judgement is reported as unresolved
+  instead of being faked, so the caller escalates instead of shipping a broken asset,
+* it is **wired in** - Stage 2 reaches the deterministic repair before the LLM repair.
+
+No API key and no engine binary are needed: the whole test is pure blueprint geometry.
+
+Run: python verify/test_surgical_repair.py
+Exit 0 = all tests pass.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "improve"))
+
+import yaml  # noqa: E402
+
+import blueprint_scaffold as bs  # noqa: E402
+import surgical_repair as sr  # noqa: E402
+
+FAILURES: list[str] = []
+
+
+def check(ok: bool, label: str, detail: str = "") -> bool:
+    if ok:
+        print(f"  ok  {label}")
+        return True
+    print(f"  BAD {label}: {detail}")
+    FAILURES.append(label)
+    return False
+
+
+# --------------------------------------------------------------------- fixtures
+
+
+def stubby_quadruped() -> dict:
+    """A quadruped whose belly hangs below its paws - the exact failure the audit rejects.
+
+    Mirrors the shape of the real `recipes/cat/v1` failure: a body mass that reaches down
+    past the ground contact, so the belly sits lower than the paws and the legs read as
+    "too short/stubby like a mouse or wheel".
+    """
+    return {
+        "version": 1,
+        "asset": {"name": "stubby_cat", "category": "quadruped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"fur": {"preset": "fur_coat"}},
+        "parts": [
+            {"name": "torso_loft", "tier": "primary", "primitive": "loft", "material": "fur",
+             "at": [0.0, 0.0, 0.12], "rot": [0.0, 0.0, 0.0],
+             "stations": [
+                 {"z": -0.22, "rx": 0.07, "ry": 0.06},
+                 {"z": 0.0, "rx": 0.09, "ry": 0.07},
+                 {"z": 0.18, "rx": 0.07, "ry": 0.06},
+             ]},
+            {"name": "belly_fluff", "tier": "primary", "primitive": "sphere", "r": 0.08, "material": "fur",
+             "at": [-0.02, 0.0, -0.04]},
+            {"name": "head_cranium", "tier": "primary", "primitive": "sphere", "r": 0.06, "material": "fur",
+             "at": [0.16, 0.0, 0.16]},
+            {"name": "ear_L", "tier": "secondary", "primitive": "cone", "r_bottom": 0.02, "r_top": 0.004,
+             "h": 0.05, "material": "fur", "at": [0.14, 0.03, 0.21], "rot": [-30.0, 0.0, 15.0], "mirror_y": True},
+            {"name": "front_leg_upper", "tier": "primary", "primitive": "capsule", "r": 0.025, "len": 0.09,
+             "axis": "z", "material": "fur", "at": [0.12, 0.055, 0.07], "mirror_y": True},
+            {"name": "front_leg_lower", "tier": "primary", "primitive": "capsule", "r": 0.02, "len": 0.08,
+             "axis": "z", "material": "fur", "at": [0.12, 0.055, -0.02], "mirror_y": True},
+            {"name": "front_paw", "tier": "primary", "primitive": "sphere", "r": 0.022, "material": "fur",
+             "at": [0.12, 0.055, -0.06], "mirror_y": True},
+            {"name": "back_leg_upper", "tier": "primary", "primitive": "capsule", "r": 0.03, "len": 0.10,
+             "axis": "z", "material": "fur", "at": [-0.18, 0.06, 0.07], "mirror_y": True},
+            {"name": "back_leg_lower", "tier": "primary", "primitive": "capsule", "r": 0.022, "len": 0.09,
+             "axis": "z", "material": "fur", "at": [-0.18, 0.06, -0.03], "mirror_y": True},
+            {"name": "back_paw", "tier": "primary", "primitive": "sphere", "r": 0.025, "material": "fur",
+             "at": [-0.18, 0.06, -0.06], "mirror_y": True},
+            {"name": "tail_loft", "tier": "secondary", "primitive": "loft", "material": "fur",
+             "at": [-0.26, 0.0, 0.10], "rot": [0.0, -90.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.03, "ry": 0.03}, {"z": -0.18, "rx": 0.02, "ry": 0.02}]},
+        ],
+    }
+
+
+def clean_articulated() -> dict:
+    """A quadruped that already satisfies the audit - the loop must leave it alone."""
+    return {
+        "version": 1,
+        "asset": {"name": "clean_dog", "category": "quadruped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"fur": {"preset": "fur_coat"}},
+        "parts": [
+            {"name": "torso_loft", "tier": "primary", "primitive": "loft", "material": "fur",
+             "at": [0.0, 0.0, 0.62], "rot": [0.0, 90.0, 0.0],
+             "stations": [
+                 {"z": -0.30, "rx": 0.11, "ry": 0.12},
+                 {"z": 0.0, "rx": 0.13, "ry": 0.14},
+                 {"z": 0.30, "rx": 0.11, "ry": 0.12},
+             ]},
+            {"name": "neck_loft", "tier": "primary", "primitive": "loft", "material": "fur",
+             "at": [0.30, 0.0, 0.68], "rot": [0.0, 60.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.07, "ry": 0.07}, {"z": 0.18, "rx": 0.06, "ry": 0.06}]},
+            {"name": "head_loft", "tier": "primary", "primitive": "sphere", "r": 0.08, "material": "fur",
+             "at": [0.50, 0.0, 0.80]},
+            {"name": "front_leg_upper", "tier": "primary", "primitive": "capsule", "r": 0.03, "len": 0.24,
+             "axis": "z", "material": "fur", "at": [0.22, 0.07, 0.30], "mirror_y": True},
+            {"name": "front_leg_lower", "tier": "primary", "primitive": "capsule", "r": 0.025, "len": 0.22,
+             "axis": "z", "material": "fur", "at": [0.22, 0.07, 0.07], "mirror_y": True},
+            {"name": "front_paw", "tier": "primary", "primitive": "sphere", "r": 0.035, "material": "fur",
+             "at": [0.22, 0.07, 0.03], "mirror_y": True},
+            {"name": "hind_leg_upper", "tier": "primary", "primitive": "capsule", "r": 0.035, "len": 0.24,
+             "axis": "z", "material": "fur", "at": [-0.22, 0.07, 0.30], "mirror_y": True},
+            {"name": "hind_leg_lower", "tier": "primary", "primitive": "capsule", "r": 0.028, "len": 0.22,
+             "axis": "z", "material": "fur", "at": [-0.22, 0.07, 0.07], "mirror_y": True},
+            {"name": "hind_paw", "tier": "primary", "primitive": "sphere", "r": 0.035, "material": "fur",
+             "at": [-0.22, 0.07, 0.03], "mirror_y": True},
+            {"name": "tail_loft", "tier": "secondary", "primitive": "loft", "material": "fur",
+             "at": [-0.32, 0.0, 0.62], "rot": [0.0, -90.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.04, "ry": 0.04}, {"z": -0.30, "rx": 0.02, "ry": 0.02}]},
+        ],
+    }
+
+
+def _load_recipe_blueprint(rel: str) -> dict | None:
+    path = ROOT / rel
+    if not path.is_file():
+        return None
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return doc if isinstance(doc, dict) else None
+
+
+def _leg_positions(bp: dict) -> dict[str, list[float]]:
+    out = {}
+    for p in bp.get("parts") or []:
+        nm = str(p.get("name") or "")
+        if "leg" in nm or "paw" in nm:
+            out[nm] = [float(v) for v in (p.get("at") or [0, 0, 0])]
+    return out
+
+
+def _relative_offsets(bp: dict, names: list[str]) -> dict[str, list[float]]:
+    """Each part's offset from the first named part - the shape of the group."""
+    base = None
+    out: dict[str, list[float]] = {}
+    for p in bp.get("parts") or []:
+        nm = str(p.get("name") or "")
+        if nm not in names:
+            continue
+        at = [float(v) for v in (p.get("at") or [0, 0, 0])]
+        if base is None:
+            base = at
+        out[nm] = [round(a - b, 6) for a, b in zip(at, base)]
+    return out
+
+
+# ------------------------------------------------------------------------ tests
+
+
+def test_quadruped_converges() -> None:
+    """The real failure: a quadruped whose belly hangs below its paws must reach a clean audit."""
+    print("quadruped convergence:")
+    bp = stubby_quadruped()
+    before = bs.audit_blueprint_structure(bp)
+    codes_before = sorted({f["code"] for f in before})
+    check(
+        "STUBBY_QUADRUPED_LEGS" in codes_before and "BURIED_LEGS" in codes_before,
+        "fixture reproduces the stubby/buried-leg failure",
+        f"got {codes_before}",
+    )
+    original = copy.deepcopy(bp)
+    fixed, log, status = sr.repair_blueprint(bp, max_rounds=4)
+    check(status == "clean" and fixed is not None, "repair loop reaches a clean audit", f"status={status}")
+    check(bp == original, "repair loop does not mutate the caller's blueprint", "input was modified")
+    if fixed is None:
+        return
+    check(
+        len(fixed.get("parts") or []) == len(original.get("parts") or []),
+        "every part is preserved",
+        f"{len(original.get('parts') or [])} -> {len(fixed.get('parts') or [])}",
+    )
+    check(
+        fixed.get("materials") == original.get("materials"),
+        "materials are untouched",
+        f"{original.get('materials')} -> {fixed.get('materials')}",
+    )
+    after = bs.audit_blueprint_structure(fixed)
+    check(not after, "repaired blueprint passes the audit", f"{[f['code'] for f in after]}")
+    leg_names = [n for n in _leg_positions(original)]
+    body_names = [
+        str(p.get("name") or "") for p in original.get("parts") or []
+        if str(p.get("name") or "") not in leg_names
+    ]
+    # The only leg segments that may move are the ones that hung below the paws: the
+    # auditor's own instruction is to raise those so the paw stays the lowest part.
+    orig_paw_bottom = min(
+        b[0][2] for p in original.get("parts") or []
+        if "paw" in str(p.get("name") or "")
+        for b in bs.part_world_boxes(p, 1.0)
+    )
+    may_move = {
+        str(p.get("name") or "") for p in original.get("parts") or []
+        if "leg" in str(p.get("name") or "")
+        and min(b[0][2] for b in bs.part_world_boxes(p, 1.0)) < orig_paw_bottom - 0.001
+    }
+    before_offsets = _relative_offsets(original, leg_names)
+    after_offsets = _relative_offsets(fixed, leg_names)
+    moved = {n for n in leg_names if before_offsets[n] != after_offsets[n]}
+    check(
+        moved <= may_move,
+        "the leg chain keeps its shape - only a shin hanging below the paw is corrected",
+        f"moved={sorted(moved)} allowed={sorted(may_move)}",
+    )
+    check(
+        _relative_offsets(original, body_names) == _relative_offsets(fixed, body_names),
+        "the body keeps its shape - it is lifted, not rebuilt",
+        f"{_relative_offsets(original, body_names)} -> {_relative_offsets(fixed, body_names)}",
+    )
+    lo, _hi = bs.estimate_blueprint_bounds(fixed)
+    check(lo[2] >= -0.002, "the stance ends up on the ground plane", f"min Z = {lo[2]:.4f}m")
+    paw_bottom = min(
+        b[0][2] for p in fixed.get("parts") or []
+        if "paw" in str(p.get("name") or "")
+        for b in bs.part_world_boxes(p, 1.0)
+    )
+    check(paw_bottom <= 0.055, "the paws rest on the floor", f"paw bottom = {paw_bottom:.4f}m")
+    check(bool(log), "the repair log records what was applied", "empty log")
+
+
+def test_idempotent() -> None:
+    """Running the loop on an already-repaired blueprint must change nothing."""
+    print("idempotence:")
+    bp = stubby_quadruped()
+    once, _log, status = sr.repair_blueprint(bp, max_rounds=4)
+    check(status == "clean", "first pass converges", f"status={status}")
+    twice, log2, status2 = sr.repair_blueprint(once, max_rounds=4)
+    check(status2 == "clean", "second pass still clean", f"status={status2}")
+    check(twice == once, "a second pass is a no-op", "blueprint changed on the second pass")
+    check(
+        not any(e.get("actions") for e in log2),
+        "a second pass applies no actions",
+        f"{[e.get('actions') for e in log2]}",
+    )
+
+
+def test_clean_blueprint_untouched() -> None:
+    """A blueprint that already passes must come back byte-identical."""
+    print("no-op on a clean blueprint:")
+    bp = clean_articulated()
+    before = bs.audit_blueprint_structure(bp)
+    check(not before, "fixture passes the audit to begin with", f"{[f['code'] for f in before]}")
+    original = copy.deepcopy(bp)
+    fixed, _log, status = sr.repair_blueprint(bp, max_rounds=4)
+    check(status == "clean" and fixed is not None, "loop reports clean", f"status={status}")
+    check(fixed == original, "a clean blueprint is returned unchanged", "coordinates changed")
+
+
+def test_regression_guard() -> None:
+    """A repair round that makes the audit worse must be rolled back, not shipped."""
+    print("no-regression guard:")
+    bp = stubby_quadruped()
+    original = copy.deepcopy(bp)
+
+    def harmful(bp_in, findings, **kwargs):  # noqa: ANN001
+        # "Fix" the buried legs by deleting the legs - that trades two findings for a
+        # pile of detached-part findings and must be rejected.
+        bp_in["parts"] = [p for p in bp_in["parts"] if "leg" not in str(p.get("name") or "")]
+        return [sr.RepairAction("BURIED_LEGS", "legs", "removed the legs (a bad idea)")]
+
+    original_apply = sr.apply_audit_repairs
+    sr.apply_audit_repairs = harmful
+    try:
+        fixed, log, status = sr.repair_blueprint(bp, max_rounds=3)
+    finally:
+        sr.apply_audit_repairs = original_apply
+    check(fixed == original, "a regressing repair is rolled back, not returned", "the loop kept the damage")
+    check(status in ("stalled", "unresolved"), "the loop reports the regression", f"status={status}")
+    check(bp == original, "the caller's blueprint is untouched by a rejected repair", "input was modified")
+    rolled = [e for e in log if e.get("status") == "rolled_back"]
+    check(bool(rolled), "the rejected round is recorded in the log", f"{log}")
+
+
+def test_local_operators() -> None:
+    """Each local operator must apply the exact fix the audit asked for."""
+    print("local operators:")
+
+    # MIDLINE_PART_OFF_CENTER
+    bp = {
+        "version": 1,
+        "asset": {"name": "sniffer", "category": "quadruped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "skin_warm"}},
+        "parts": [
+            {"name": "torso_loft", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 0.45], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.3, "rx": 0.10, "ry": 0.10}, {"z": 0.3, "rx": 0.10, "ry": 0.10}]},
+            {"name": "head", "tier": "primary", "primitive": "sphere", "r": 0.08, "material": "m",
+             "at": [0.42, 0.06, 0.50]},
+            {"name": "front_leg", "tier": "primary", "primitive": "capsule", "r": 0.03, "len": 0.3,
+             "axis": "z", "material": "m", "at": [0.22, 0.07, 0.16], "mirror_y": True},
+            {"name": "front_paw", "tier": "primary", "primitive": "sphere", "r": 0.035, "material": "m",
+             "at": [0.22, 0.07, 0.03], "mirror_y": True},
+        ],
+    }
+    findings = bs.audit_blueprint_structure(bp)
+    codes = {f["code"] for f in findings}
+    check("MIDLINE_PART_OFF_CENTER" in codes, "off-centre midline part is detected", f"{codes}")
+    fixed, _log, _status = sr.repair_blueprint(bp, max_rounds=3)
+    if fixed is not None:
+        head = next(p for p in fixed["parts"] if p["name"] == "head")
+        check(abs(float(head["at"][1])) < 1e-6, "the midline part is put back on Y=0", f"{head['at']}")
+
+    # TAIL_SWEEPS_FORWARD
+    bp2 = {
+        "version": 1,
+        "asset": {"name": "wagger", "category": "quadruped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "skin_warm"}},
+        "parts": [
+            {"name": "torso_loft", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 0.45], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.3, "rx": 0.10, "ry": 0.10}, {"z": 0.3, "rx": 0.10, "ry": 0.10}]},
+            {"name": "tail_loft", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [-0.30, 0.0, 0.45], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.05, "ry": 0.05}, {"z": 0.40, "rx": 0.02, "ry": 0.02}]},
+            {"name": "front_leg", "tier": "primary", "primitive": "capsule", "r": 0.03, "len": 0.3,
+             "axis": "z", "material": "m", "at": [0.22, 0.07, 0.16], "mirror_y": True},
+            {"name": "front_paw", "tier": "primary", "primitive": "sphere", "r": 0.035, "material": "m",
+             "at": [0.22, 0.07, 0.03], "mirror_y": True},
+        ],
+    }
+    codes2 = {f["code"] for f in bs.audit_blueprint_structure(bp2)}
+    check("TAIL_SWEEPS_FORWARD" in codes2, "forward-sweeping tail is detected", f"{codes2}")
+    fixed2, _log2, _status2 = sr.repair_blueprint(bp2, max_rounds=3)
+    if fixed2 is not None:
+        tail = next(p for p in fixed2["parts"] if p["name"] == "tail_loft")
+        check([float(v) for v in tail["rot"]] == [0.0, -90.0, 0.0],
+              "the tail is rotated to trail behind -X", f"{tail.get('rot')}")
+        lo, hi = bs.estimate_blueprint_bounds(fixed2)
+        check(lo[0] < -0.3, "the tail now extends behind the body", f"min X = {lo[0]:.3f}m")
+
+    # DETACHED_PRIMARY_PART
+    bp3 = {
+        "version": 1,
+        "asset": {"name": "floater", "category": "quadruped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "skin_warm"}},
+        "parts": [
+            {"name": "torso_loft", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 0.45], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.3, "rx": 0.10, "ry": 0.10}, {"z": 0.3, "rx": 0.10, "ry": 0.10}]},
+            {"name": "horn", "tier": "primary", "primitive": "cone", "r_bottom": 0.03, "r_top": 0.005,
+             "h": 0.12, "material": "m", "at": [0.80, 0.0, 0.60]},
+            {"name": "front_leg", "tier": "primary", "primitive": "capsule", "r": 0.03, "len": 0.3,
+             "axis": "z", "material": "m", "at": [0.22, 0.07, 0.16], "mirror_y": True},
+            {"name": "front_paw", "tier": "primary", "primitive": "sphere", "r": 0.035, "material": "m",
+             "at": [0.22, 0.07, 0.03], "mirror_y": True},
+        ],
+    }
+    codes3 = {f["code"] for f in bs.audit_blueprint_structure(bp3)}
+    check("DETACHED_PRIMARY_PART" in codes3, "a floating part is detected", f"{codes3}")
+    fixed3, _log3, _status3 = sr.repair_blueprint(bp3, max_rounds=3)
+    if fixed3 is not None:
+        horn = next(p for p in fixed3["parts"] if p["name"] == "horn")
+        check(float(horn["at"][0]) < 0.60, "the floating part is pulled back onto the body",
+              f"at = {horn['at']}")
+
+    # BLOATED_BLOB_TORSO - an upright ribcage that is wider AND deeper than the torso
+    # stack is tall: the "ball" silhouette the auditor rejects.
+    bp4 = {
+        "version": 1,
+        "asset": {"name": "brute", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "skin_warm"}},
+        "parts": [
+            {"name": "torso_ribcage", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 1.05], "rot": [0.0, 0.0, 0.0],
+             "stations": [{"z": -0.06, "rx": 0.17, "ry": 0.30}, {"z": 0.06, "rx": 0.17, "ry": 0.30}]},
+            {"name": "head", "tier": "primary", "primitive": "sphere", "r": 0.12, "material": "m",
+             "at": [0.0, 0.0, 1.19]},
+            {"name": "upper_arm_L", "tier": "primary", "primitive": "capsule", "r": 0.08, "len": 0.30,
+             "axis": "z", "material": "m", "at": [0.0, 0.32, 1.00], "mirror_y": True},
+            {"name": "thigh_L", "tier": "primary", "primitive": "capsule", "r": 0.09, "len": 0.36,
+             "axis": "z", "material": "m", "at": [0.0, 0.12, 0.80], "mirror_y": True},
+            {"name": "shin_L", "tier": "primary", "primitive": "capsule", "r": 0.07, "len": 0.36,
+             "axis": "z", "material": "m", "at": [0.0, 0.12, 0.44], "mirror_y": True},
+            {"name": "foot_L", "tier": "primary", "primitive": "beveled_box", "size": [0.16, 0.10, 0.08],
+             "material": "m", "at": [0.04, 0.12, 0.17], "mirror_y": True},
+        ],
+    }
+    codes4 = {f["code"] for f in bs.audit_blueprint_structure(bp4)}
+    check("BLOATED_BLOB_TORSO" in codes4, "a bloated ribcage is detected", f"{codes4}")
+    fixed4, _log4, status4 = sr.repair_blueprint(bp4, max_rounds=3)
+    if fixed4 is not None:
+        rib = next(p for p in fixed4["parts"] if p["name"] == "torso_ribcage")
+        rib_boxes = bs.part_world_boxes(rib, 1.0)
+        width = max(b[1][1] for b in rib_boxes) - min(b[0][1] for b in rib_boxes)
+        check(width < 0.58, "the bloated ribcage is squeezed narrower", f"lateral span {width:.3f}m")
+        check(
+            "BLOATED_BLOB_TORSO" not in {f["code"] for f in bs.audit_blueprint_structure(fixed4)},
+            "the squeezed ribcage clears the audit",
+            f"{[f['code'] for f in bs.audit_blueprint_structure(fixed4)]}",
+        )
+
+
+def test_unresolvable_is_reported() -> None:
+    """A finding that needs authoring judgement must be reported, not faked."""
+    print("honest escalation:")
+    bp = {
+        "version": 1,
+        "asset": {"name": "winged", "category": "quadruped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "scales_chitin"}},
+        "parts": [
+            {"name": "torso_loft", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 0.45], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.3, "rx": 0.10, "ry": 0.10}, {"z": 0.3, "rx": 0.10, "ry": 0.10}]},
+            {"name": "wing_membrane_L", "tier": "secondary", "primitive": "lathe", "material": "m",
+             "at": [0.0, 0.30, 0.55], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "profile": [[0.02, 0.0], [0.25, 0.5]]},
+            {"name": "front_leg", "tier": "primary", "primitive": "capsule", "r": 0.03, "len": 0.3,
+             "axis": "z", "material": "m", "at": [0.22, 0.07, 0.16], "mirror_y": True},
+            {"name": "front_paw", "tier": "primary", "primitive": "sphere", "r": 0.035, "material": "m",
+             "at": [0.22, 0.07, 0.03], "mirror_y": True},
+        ],
+    }
+    codes = {f["code"] for f in bs.audit_blueprint_structure(bp)}
+    check("LATHE_PLANAR_PART" in codes, "a lathe used as a flat membrane is detected", f"{codes}")
+    fixed, log, status = sr.repair_blueprint(bp, max_rounds=3)
+    check(status == "unresolved", "the loop reports 'unresolved' so the caller escalates", f"status={status}")
+    remaining = {f["code"] for f in bs.audit_blueprint_structure(fixed)}
+    check(
+        remaining == {"LATHE_PLANAR_PART"},
+        "only the finding that needs a new primitive is left open",
+        f"{sorted(remaining)}",
+    )
+    reported = [e for e in log if e.get("status") == "no_deterministic_fix"]
+    check(bool(reported), "the open findings are recorded for the escalation", f"{log}")
+
+
+def test_repo_blueprints() -> None:
+    """The real shipped recipes: the ones the auditor rejects today must converge."""
+    print("shipped recipes:")
+    for rel, expect_clean in (
+        ("recipes/cat/v1/blueprint.yml", True),
+        ("recipes/cat/v2/blueprint.yml", True),
+        ("recipes/dragon/v3/blueprint.yml", True),
+        ("recipes/dragon/v2/blueprint.yml", False),
+    ):
+        bp = _load_recipe_blueprint(rel)
+        if bp is None:
+            print(f"  skip {rel} (not in this checkout)")
+            continue
+        before = bs.audit_blueprint_structure(bp)
+        fixed, _log, status = sr.repair_blueprint(bp, max_rounds=5)
+        after = bs.audit_blueprint_structure(fixed)
+        if expect_clean:
+            check(
+                status == "clean" and not after,
+                f"{rel}: {len(before)} finding(s) -> clean",
+                f"status={status} remaining={[f['code'] for f in after]}",
+            )
+        else:
+            # dragon/v2 still carries a `lathe` wing: that needs a new primitive, so the
+            # loop must report it instead of pretending the asset is shippable.
+            remaining = {f["code"] for f in after}
+            check(
+                status == "unresolved" and remaining == {"LATHE_PLANAR_PART"},
+                f"{rel}: everything except the lathe wing is repaired",
+                f"status={status} remaining={sorted(remaining)}",
+            )
+        check(
+            len(fixed.get("parts") or []) == len(bp.get("parts") or []),
+            f"{rel}: part count preserved",
+            f"{len(bp.get('parts') or [])} -> {len(fixed.get('parts') or [])}",
+        )
+
+
+def test_stage2_uses_deterministic_repair() -> None:
+    """Stage 2 must reach the deterministic repair before the LLM repair."""
+    print("stage-2 wiring:")
+    calls: list[str] = []
+
+    class _FakeProvider:
+        id = "fake"
+        kind = "openai"
+        base_url = "https://fake.invalid/v1"
+
+    class _FakeModel:
+        id = "fake/model"
+        model = "fake/model"
+        provider = _FakeProvider()
+
+        def complete(self, *a, **k):  # pragma: no cover - never called
+            raise AssertionError("the test must not call the model")
+
+    class _StopAfterStage2(Exception):
+        pass
+
+    original_invoke = bs._invoke_blueprint_with_rescue
+    original_plan = bs.plan_asset_skeleton
+    original_llm_repair = bs._surgical_llm_repair_blueprint
+
+    def fake_invoke(model, system_prompt, user_prompt, **kwargs):  # noqa: ANN001
+        if system_prompt == bs.SKELETON_SYSTEM:
+            calls.append("stage2_generate")
+            return copy.deepcopy(stubby_quadruped()), "ok", ""
+        raise _StopAfterStage2()
+
+    def fake_plan(*a, **k):  # noqa: ANN001
+        return {"structural_parts": [], "judge_questions": []}
+
+    def fake_llm_repair(*a, **k):  # noqa: ANN001
+        calls.append("llm_repair")
+        return None, "should not be reached"
+
+    bs._invoke_blueprint_with_rescue = fake_invoke
+    bs.plan_asset_skeleton = fake_plan
+    bs._surgical_llm_repair_blueprint = fake_llm_repair
+    try:
+        with tempfile.TemporaryDirectory(prefix="agentrig_surgical_") as tmp:
+            out_dir = Path(tmp)
+            try:
+                bs._run_five_stage_once(
+                    "Stubby Cat", "stubby_cat", "quadruped", out_dir,
+                    brief="",
+                    ordered_attempts=[_FakeModel()],
+                    remote_ms=[_FakeModel()],
+                    skill_lessons="",
+                    providers_path=None,
+                    repo_root=ROOT,
+                    verify_gate=False,
+                    max_repairs=2,
+                    min_overall_score=50.0,
+                )
+            except _StopAfterStage2:
+                pass
+            except Exception as e:  # noqa: BLE001
+                print(f"  note: stage-2 flow raised {type(e).__name__}: {str(e)[:160]}")
+            skeleton_yaml = out_dir / "skeleton_blueprint.yml"
+            check(skeleton_yaml.is_file(), "stage 2 wrote an approved skeleton", "no skeleton blueprint")
+    finally:
+        bs._invoke_blueprint_with_rescue = original_invoke
+        bs.plan_asset_skeleton = original_plan
+        bs._surgical_llm_repair_blueprint = original_llm_repair
+
+    check("stage2_generate" in calls, "the skeleton was generated once", f"{calls}")
+    check("llm_repair" not in calls, "the LLM surgical repair was NOT needed", f"{calls}")
+    if skeleton_yaml.is_file():
+        approved = yaml.safe_load(skeleton_yaml.read_text(encoding="utf-8"))
+        findings = bs.audit_blueprint_structure(approved or {})
+        check(not findings, "the approved skeleton passes the audit", f"{[f['code'] for f in findings]}")
+        check(
+            len((approved or {}).get("parts") or []) == len(stubby_quadruped()["parts"]),
+            "the approved skeleton kept every part",
+            f"{len((approved or {}).get('parts') or [])}",
+        )
+
+
+def main() -> int:
+    print("surgical repair loop - Stage-2 blueprint convergence\n")
+    test_quadruped_converges()
+    test_idempotent()
+    test_clean_blueprint_untouched()
+    test_regression_guard()
+    test_local_operators()
+    test_unresolvable_is_reported()
+    test_repo_blueprints()
+    test_stage2_uses_deterministic_repair()
+    print()
+    if FAILURES:
+        print(f"{len(FAILURES)} TEST(S) FAILED:")
+        for f in FAILURES:
+            print(f"  - {f}")
+        return 1
+    print("ALL TESTS PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

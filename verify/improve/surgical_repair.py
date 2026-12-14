@@ -1,0 +1,873 @@
+#!/usr/bin/env python3
+"""Surgical repair loop for scaffold Stage-2 blueprint audit failures.
+
+The scaffold's deterministic geometric audit (`blueprint_scaffold.audit_blueprint_structure`)
+rejects a skeleton for a small number of *specific, measurable* reasons: a part off the
+midline, a tail sweeping forward through the body, a paw floating 11cm above the floor, a
+belly that hangs below the paws. Every one of those findings already carries the exact
+numeric fix it wants ("translate `at` by [+0.21, 0, 0]m", "raise the belly to Z >= 0.22m").
+
+Before this module the only two responses to an audit failure were "ask an LLM to rewrite
+the whole blueprint" or "throw the blueprint away and generate a new one". Neither converges:
+the LLM rewrites every part and usually breaks something else, and a fresh generation starts
+from zero and can fail on the same rule again. So a blueprint that was 99% right but had one
+bad coordinate could never be finished.
+
+This module applies the computed fix to the flagged part (or part group) and re-audits, in a
+loop:
+
+    audit -> repair -> audit -> repair -> ... until clean, stalled, or out of budget
+
+Design rules:
+
+* **Surgical.** A repair only ever touches the part(s) the audit flagged (plus the parts
+  that are rigidly attached to them). Every other part keeps its exact coordinates, so
+  already-approved work survives and the LLM's next prompt only has to fix what is left.
+* **Deterministic first.** The audit already computed the numbers, so the fix is applied
+  arithmetically instead of being re-guessed by a language model. This is free, fast and
+  reproducible.
+* **Never regress.** A round that does not strictly reduce the weighted finding count, or
+  that introduces a *new kind* of defect, is rolled back. The loop can only make the
+  blueprint better or leave it alone.
+* **Honest escalation.** Findings that need authoring judgement (replacing a primitive,
+  rebuilding a leg chain, rotating a torso that was authored on the wrong axis) are NOT
+  faked. The loop reports them as unresolved so the caller can escalate to the LLM surgical
+  repair - or, as a last resort, to a fresh generation - with the parts preserved.
+
+Nothing in this module touches `crates/` or the engine: it is a pure blueprint-coordinate
+transform built on the auditor's own geometry helpers.
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+# `blueprint_scaffold` is imported as a module (not `from ... import name`) on purpose:
+# `blueprint_scaffold` imports this module lazily from inside its functions, so a module
+# object binding keeps both import orders safe. All attribute access happens at call time.
+import blueprint_scaffold as bs  # noqa: E402
+
+# The auditor's own name patterns are the single source of truth for "which parts are the
+# torso / the legs", so a repair can never disagree with the audit about what it is fixing.
+_TORSO_RE = bs._TORSO_NAME_RE
+_LEG_RE = bs._LEG_NAME_RE
+_HEAD_NECK_RE = bs._HEAD_NECK_RE
+#: The ground-contact parts (what actually stands on the floor).
+_PAW_RE = re.compile(r"(?:^|_)(?:paw|hoof|foot)(?:_|$|\d)", re.I)
+
+#: Parts further apart than this (metres) are considered disconnected - the same threshold
+#: the auditor uses for `DETACHED_PRIMARY_PART`.
+CONNECT_GAP_M = 0.06
+#: Minimum solid overlap (metres) a repair aims for when re-seating a detached part.
+OVERLAP_M = 0.025
+#: Weight per finding severity, used to decide whether a repair round made things better.
+_SEVERITY_WEIGHT = {"critical": 3, "major": 2, "minor": 1}
+
+
+@dataclass(frozen=True)
+class RepairAction:
+    """One applied repair, recorded so CI logs and the scaffold report can show what moved."""
+
+    code: str
+    part: str
+    summary: str
+    detail: str = ""
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "code": self.code,
+            "part": self.part,
+            "summary": self.summary,
+            "detail": self.detail,
+        }
+
+
+@dataclass
+class _Ctx:
+    """Precomputed geometry for one blueprint, so operators never re-walk the part list."""
+
+    bp: dict[str, Any]
+    scale: float
+    ground_z: float
+    parts: list[dict[str, Any]] = field(default_factory=list)
+    boxes: list[list[tuple[list[float], list[float]]]] = field(default_factory=list)
+    names: list[str] = field(default_factory=list)
+    by_name: dict[str, dict[str, Any]] = field(default_factory=dict)
+    torso_idx: set[int] = field(default_factory=set)
+    leg_idx: set[int] = field(default_factory=set)
+    body_idx: set[int] = field(default_factory=set)
+    leg_group_idx: set[int] = field(default_factory=set)
+
+    def index_of(self, part: dict[str, Any]) -> int:
+        for i, p in enumerate(self.parts):
+            if p is part:
+                return i
+        return -1
+
+    def boxes_of(self, part: dict[str, Any]) -> list[tuple[list[float], list[float]]]:
+        idx = self.index_of(part)
+        return self.boxes[idx] if idx >= 0 else []
+
+    @property
+    def body_parts(self) -> list[dict[str, Any]]:
+        """The body group: torso, head, neck, tail and the props attached to them."""
+        return [p for i, p in enumerate(self.parts) if i in self.body_idx]
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def _name(part: dict[str, Any]) -> str:
+    return str(part.get("name") or "")
+
+
+def _as_float(val: Any, default: float) -> float:
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _vec3(val: Any, default: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> list[float]:
+    if isinstance(val, (list, tuple)) and len(val) >= 3:
+        return [_as_float(val[0], default[0]), _as_float(val[1], default[1]), _as_float(val[2], default[2])]
+    return list(default)
+
+
+def _shift(part: dict[str, Any], dx: float = 0.0, dy: float = 0.0, dz: float = 0.0) -> bool:
+    """Translate a part in *local* blueprint units. Returns False when `at` is unusable."""
+    at = part.get("at")
+    if not isinstance(at, (list, tuple)) or len(at) < 3:
+        return False
+    try:
+        part["at"] = [
+            round(float(at[0]) + dx, 5),
+            round(float(at[1]) + dy, 5),
+            round(float(at[2]) + dz, 5),
+        ]
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _gap(a_lo: list[float], a_hi: list[float], b_lo: list[float], b_hi: list[float]) -> tuple[float, list[float]]:
+    """Euclidean gap between two AABBs and the translation that closes it (mirrors the auditor)."""
+    return bs._aabb_gap(a_lo, a_hi, b_lo, b_hi)
+
+
+def _set_at(part: dict[str, Any], index: int, value: float) -> bool:
+    """Set one component of a part's `at` in local blueprint units."""
+    at = part.get("at")
+    if not isinstance(at, (list, tuple)) or len(at) <= index:
+        return False
+    try:
+        new_at = [float(v) for v in at]
+    except (TypeError, ValueError):
+        return False
+    new_at[index] = round(float(value), 5)
+    part["at"] = new_at
+    return True
+
+
+def _boxes_gap(a: list[tuple[list[float], list[float]]], b: list[tuple[list[float], list[float]]]) -> tuple[float, list[float]]:
+    """Smallest gap between two parts' AABB sets, with the direction that closes it."""
+    best_d = math.inf
+    best_vec = [0.0, 0.0, 0.0]
+    for a_lo, a_hi in a:
+        for b_lo, b_hi in b:
+            d, vec = _gap(a_lo, a_hi, b_lo, b_hi)
+            if d < best_d:
+                best_d, best_vec = d, vec
+    return best_d, best_vec
+
+
+def _build_ctx(bp: dict[str, Any]) -> _Ctx:
+    scale = max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0))
+    ground_z = _as_float((bp.get("asset") or {}).get("ground_z"), 0.0)
+    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
+    ctx = _Ctx(bp=bp, scale=scale, ground_z=ground_z, parts=parts)
+    for p in parts:
+        ctx.boxes.append(bs.part_world_boxes(p, scale))
+        ctx.names.append(_name(p))
+        ctx.by_name.setdefault(_name(p), p)
+    for i, p in enumerate(parts):
+        nm = _name(p)
+        if _TORSO_RE.search(nm):
+            ctx.torso_idx.add(i)
+        if _LEG_RE.search(nm):
+            ctx.leg_idx.add(i)
+    ctx.body_idx, ctx.leg_group_idx = _split_body_and_legs(ctx)
+    return ctx
+
+
+def _flat_boxes(ctx: _Ctx, indices: set[int] | list[int]) -> list[tuple[list[float], list[float]]]:
+    """Flatten the per-part AABB lists of the given part indices into one flat list."""
+    out: list[tuple[list[float], list[float]]] = []
+    for i in indices:
+        if 0 <= i < len(ctx.boxes):
+            out.extend(ctx.boxes[i])
+    return out
+
+
+def _split_body_and_legs(ctx: _Ctx) -> tuple[set[int], set[int]]:
+    """Split the parts into "body" and "everything else" using the contact graph.
+
+    The body is the connected component (gap <= CONNECT_GAP_M) that contains the torso,
+    computed with the leg parts removed first. Removing the legs is what keeps the two
+    apart: a hip joint physically touches both the belly and the upper leg, so a plain
+    "connected to the torso" rule would drag the whole creature into one group and leave
+    nothing that could be lifted independently.
+
+    Everything that is not body - the leg chains plus the claws and toes that hang off
+    them - stays with the floor and is never lifted.
+    """
+    n = len(ctx.parts)
+    parent = list(range(n))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(i: int, j: int) -> None:
+        ri, rj = find(i), find(j)
+        if ri != rj:
+            parent[max(ri, rj)] = min(ri, rj)
+
+    for i in range(n):
+        if i in ctx.leg_idx:
+            continue
+        for j in range(i + 1, n):
+            if j in ctx.leg_idx:
+                continue
+            d, _ = _boxes_gap(ctx.boxes[i], ctx.boxes[j])
+            if d <= CONNECT_GAP_M:
+                union(i, j)
+
+    body_roots = {find(i) for i in ctx.torso_idx}
+    body_idx = {i for i in range(n) if i not in ctx.leg_idx and find(i) in body_roots}
+    leg_group_idx = set(range(n)) - body_idx
+    return body_idx, leg_group_idx
+
+
+def _finding_weight(findings: list[dict[str, str]]) -> int:
+    return sum(_SEVERITY_WEIGHT.get(str(f.get("severity") or "").lower(), 1) for f in findings)
+
+
+# ------------------------------------------------------------------- global operators
+
+
+def ground_stance(bp: dict[str, Any], *, tolerance: float = 0.005) -> float:
+    """Put the creature's stance on the ground plane. Returns the applied world shift.
+
+    Every audit finding is a *difference* between parts, so the translation itself cannot
+    change any of them - but it does decide whether a paw counts as "resting on the ground
+    Z=0.0" (the auditor's `MISPLACED_PAW` check is the one absolute-Z test in the suite).
+    Models routinely author a whole creature below Z=0, so the first thing a repair does is
+    seat it on the floor, exactly like `agentrig-kit critic` does later in the pipeline.
+
+    Two steps, in this order:
+
+    1. No leg segment may hang below the paws. `agentrig-kit` auto-grounds the *mesh*, so a
+       shin that dips under the paw lifts the paw off the floor again - which is precisely
+       the `MISPLACED_PAW` defect the auditor warns about. The auditor's own fix hint says
+       to raise those segments, so this does the same.
+    2. Translate the whole blueprint so the paws rest exactly on `asset.ground_z`. The
+       contact height comes from the paws, not from the lowest point of the whole asset, so
+       a drooping tail cannot drag the body off the floor.
+    """
+    ctx = _build_ctx(bp)
+    if not ctx.parts:
+        return 0.0
+    paw_idx = {i for i, p in enumerate(ctx.parts) if _PAW_RE.search(_name(p))}
+    if paw_idx:
+        paw_bottom = min(lo[2] for i in paw_idx for lo, _hi in ctx.boxes[i])
+        for i in sorted(ctx.leg_idx - paw_idx):
+            o_bottom = min(lo[2] for lo, _hi in ctx.boxes[i])
+            if o_bottom < paw_bottom - 0.001:
+                _shift(ctx.parts[i], dz=(paw_bottom + 0.02 - o_bottom) / ctx.scale)
+    contact_idx = paw_idx or ctx.leg_group_idx
+    if not contact_idx:
+        lo, _hi = bs.estimate_blueprint_bounds(bp)
+        dz = ctx.ground_z - lo[2]
+        if abs(dz) <= tolerance:
+            return 0.0
+        for p in ctx.parts:
+            _shift(p, dz=dz / ctx.scale)
+        return dz
+    contact = min(lo[2] for i in contact_idx for lo, _hi in ctx.boxes[i])
+    dz = ctx.ground_z - contact
+    if abs(dz) <= tolerance:
+        return 0.0
+    local = dz / ctx.scale
+    for p in ctx.parts:
+        _shift(p, dz=local)
+    return dz
+
+
+# ------------------------------------------------------------------ local operators
+
+
+def _op_midline(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """MIDLINE_PART_OFF_CENTER: put an unpaired midline part back on the sagittal plane."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    at = part.get("at")
+    if not isinstance(at, (list, tuple)) or len(at) < 2:
+        return None
+    before = _as_float(at[1], 0.0)
+    if abs(before) < 1e-6:
+        return None
+    if not _set_at(part, 1, 0.0):
+        return None
+    return RepairAction(
+        "MIDLINE_PART_OFF_CENTER", f.get("part", ""),
+        "moved part back onto the midline",
+        f"at[1] {before:+.3f}m -> 0.000m",
+    )
+
+
+def _op_detached(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """DETACHED_PRIMARY_PART: translate a floating part until it overlaps its neighbour."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    idx = ctx.index_of(part)
+    own = ctx.boxes[idx]
+    if not own:
+        return None
+    best_d = math.inf
+    best_vec = [0.0, 0.0, 0.0]
+    best_other = ""
+    for j, other in enumerate(ctx.parts):
+        if j == idx:
+            continue
+        d, vec = _boxes_gap(own, ctx.boxes[j])
+        if d < best_d:
+            best_d, best_vec, best_other = d, vec, _name(other)
+    if not math.isfinite(best_d) or best_d <= 0.0:
+        return None
+    scale = (best_d + OVERLAP_M) / best_d
+    dx, dy, dz = best_vec[0] * scale, best_vec[1] * scale, best_vec[2] * scale
+    local = (dx / ctx.scale, dy / ctx.scale, dz / ctx.scale)
+    if not _shift(part, *local):
+        return None
+    return RepairAction(
+        "DETACHED_PRIMARY_PART", f.get("part", ""),
+        f"re-seated floating part onto '{best_other}'",
+        f"at += [{dx:+.3f}, {dy:+.3f}, {dz:+.3f}]m (gap {best_d:.3f}m -> 0.000m, {OVERLAP_M * 1000:.0f}mm overlap)",
+    )
+
+
+def _op_tail_forward(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """TAIL_SWEEPS_FORWARD: point the tail backwards (-X) and re-anchor it at the rear pelvis."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    torso_boxes = _flat_boxes(ctx, ctx.torso_idx)
+    if not torso_boxes:
+        return None
+    rear_x = min(lo[0] for lo, _hi in torso_boxes)
+    part["rot"] = [0.0, -90.0, 0.0]
+    _set_at(part, 0, rear_x / ctx.scale)
+    return RepairAction(
+        "TAIL_SWEEPS_FORWARD", f.get("part", ""),
+        "rotated the tail to trail behind -X and re-anchored it at the rear pelvis",
+        f"rot -> [0, -90, 0], at[0] -> {rear_x / ctx.scale:.3f}m (rear pelvis X)",
+    )
+
+
+def _op_wing_vertical(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """WING_VERTICAL_STICKS: lay a wing out laterally instead of pointing it at the sky."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    part["rot"] = [-90.0, 0.0, -15.0]
+    return RepairAction(
+        "WING_VERTICAL_STICKS", f.get("part", ""),
+        "rotated the wing to sweep outward along +Y",
+        "rot -> [-90, 0, -15]",
+    )
+
+
+def _op_torso_tilt(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """TORSO_SIDEWAYS_TILT: restore bilateral symmetry on a midline torso part."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    rot = _vec3(part.get("rot"))
+    if abs(rot[0]) < 1e-6 and abs(rot[2]) < 1e-6:
+        return None
+    part["rot"] = [rot[0] if abs(rot[0]) > 1e-6 else 0.0, rot[1], 0.0]
+    return RepairAction(
+        "TORSO_SIDEWAYS_TILT", f.get("part", ""),
+        "removed the sideways roll/twist from a midline torso part",
+        f"rot [{rot[0]:.1f}, {rot[1]:.1f}, {rot[2]:.1f}] -> [0.0, {rot[1]:.1f}, 0.0]",
+    )
+
+
+def _op_arm_collapsed(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """ARM_COLLAPSED_INWARD: push a paired arm back out to the shoulder line."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    torso_boxes = _flat_boxes(ctx, ctx.torso_idx)
+    if not torso_boxes:
+        return None
+    half_y = max(max(abs(lo[1]), abs(hi[1])) for lo, hi in torso_boxes)
+    target_center = half_y + 0.08
+    boxes = ctx.boxes_of(part)
+    if not boxes:
+        return None
+    center_y = 0.5 * (boxes[0][0][1] + boxes[0][1][1])
+    delta = target_center - center_y
+    if delta <= 1e-6:
+        return None
+    if not _shift(part, dy=delta / ctx.scale):
+        return None
+    return RepairAction(
+        "ARM_COLLAPSED_INWARD", f.get("part", ""),
+        "pushed the collapsed arm outward to the shoulder line",
+        f"at[1] += {delta / ctx.scale:+.3f}m (centre Y {center_y:.3f}m -> {target_center:.3f}m)",
+    )
+
+
+def _op_protruding_secondary(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """PROTRUDING_SECONDARY_BEFORE_FACE: pull a floating prop back behind the muzzle."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    head_front = None
+    for i, p in enumerate(ctx.parts):
+        if _HEAD_NECK_RE.search(_name(p)):
+            mx = max(b[1][0] for b in ctx.boxes[i])
+            head_front = mx if head_front is None else max(head_front, mx)
+    if head_front is None:
+        return None
+    boxes = ctx.boxes_of(part)
+    if not boxes:
+        return None
+    max_x = max(b[1][0] for b in boxes)
+    target = head_front - 0.15
+    delta = target - max_x
+    if delta >= 0.0:
+        return None
+    if not _shift(part, dx=delta / ctx.scale):
+        return None
+    return RepairAction(
+        "PROTRUDING_SECONDARY_BEFORE_FACE", f.get("part", ""),
+        "pulled the prop back behind the face",
+        f"at[0] += {delta / ctx.scale:+.3f}m (front X {max_x:.3f}m -> {target:.3f}m)",
+    )
+
+
+def _op_loft_double_offset(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """LOFT_STATION_DOUBLE_OFFSET: re-zero a loft's stations to local coordinates."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    stations = part.get("stations")
+    if not isinstance(stations, list) or not stations:
+        return None
+    zs = [_as_float(st.get("z"), 0.0) for st in stations if isinstance(st, dict)]
+    if not zs:
+        return None
+    z0 = min(zs)
+    if abs(z0) < 1e-6:
+        return None
+    rot = _vec3(part.get("rot"))
+    ux, uy, uz = bs._rot_xyz(0.0, 0.0, 1.0, rot[0], rot[1], rot[2])
+    for st in stations:
+        if isinstance(st, dict):
+            st["z"] = round(_as_float(st.get("z"), 0.0) - z0, 5)
+    # Keep the part exactly where it was: the local +Z axis moved by z0, so `at` moves back.
+    at = part.get("at")
+    if isinstance(at, (list, tuple)) and len(at) >= 3:
+        at[0] = round(_as_float(at[0], 0.0) + z0 * ux, 5)
+        at[1] = round(_as_float(at[1], 0.0) + z0 * uy, 5)
+        at[2] = round(_as_float(at[2], 0.0) + z0 * uz, 5)
+    return RepairAction(
+        "LOFT_STATION_DOUBLE_OFFSET", f.get("part", ""),
+        "re-zeroed loft stations to local Z and re-anchored the part",
+        f"stations.z -= {z0:.3f}m, at += [{z0 * ux:+.3f}, {z0 * uy:+.3f}, {z0 * uz:+.3f}]m",
+    )
+
+
+def _op_inverted_limb(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """INVERTED_VERTICAL_LIMB_LOFT: stand an upside-down limb upright, in place."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    stations = part.get("stations")
+    if not isinstance(stations, list) or not stations:
+        return None
+    zs = [_as_float(st.get("z"), 0.0) for st in stations if isinstance(st, dict)]
+    if not zs:
+        return None
+    z_lo, z_hi = min(zs), max(zs)
+    rot = _vec3(part.get("rot"))
+    _ux, _uy, uz = bs._rot_xyz(0.0, 0.0, 1.0, rot[0], rot[1], rot[2])
+    at = part.get("at")
+    if not isinstance(at, (list, tuple)) or len(at) < 3:
+        return None
+    world_bottom = _as_float(at[2], 0.0) + z_hi * uz
+    span = abs(z_hi - z_lo) * max(abs(uz), 0.2)
+    # Reverse the station order so the wide end stays at the bottom, and re-zero Z locally.
+    new_stations = []
+    for st in reversed(stations):
+        if not isinstance(st, dict):
+            continue
+        copy_st = dict(st)
+        copy_st["z"] = round((z_hi - _as_float(st.get("z"), 0.0)) * max(abs(uz), 0.2), 5)
+        new_stations.append(copy_st)
+    part["stations"] = new_stations
+    part["rot"] = [0.0, 0.0, 0.0]
+    part["at"] = [
+        _as_float(at[0], 0.0), _as_float(at[1], 0.0), round(world_bottom, 5),
+    ]
+    return RepairAction(
+        "INVERTED_VERTICAL_LIMB_LOFT", f.get("part", ""),
+        "stood the limb upright and re-zeroed its stations",
+        f"rot -> [0, 0, 0], stations.z -> 0..{span:.3f}m, at[2] -> {world_bottom:.3f}m",
+    )
+
+
+def _op_misplaced_paw(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """MISPLACED_PAW: drop a floating paw onto the ground plane.
+
+    The auditor flags a paw that sits above Z=0.055m, and warns that any leg segment
+    reaching below the paw will make the auto-grounding lift the paw off the floor again.
+    So the segments are raised first and the paw is dropped afterwards.
+    """
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    boxes = ctx.boxes_of(part)
+    if not boxes:
+        return None
+    bottom = min(b[0][2] for b in boxes)
+    if bottom <= 0.055 + 1e-6:
+        return None  # already resting on the floor
+    paw_idx = {ctx.index_of(part)}
+    raised: list[str] = []
+    for i in sorted(ctx.leg_idx - paw_idx):
+        o_bottom = min(lo[2] for lo, _hi in ctx.boxes[i])
+        if o_bottom < ctx.ground_z - 0.001:
+            if _shift(ctx.parts[i], dz=(ctx.ground_z + 0.02 - o_bottom) / ctx.scale):
+                raised.append(_name(ctx.parts[i]))
+    drop = ctx.ground_z - bottom
+    if drop <= 1e-4:
+        return None
+    if not _shift(part, dz=drop / ctx.scale):
+        return None
+    extra = f", raised {', '.join(raised)} so the paw stays the lowest part" if raised else ""
+    return RepairAction(
+        "MISPLACED_PAW", f.get("part", ""),
+        "dropped the paw onto the ground plane",
+        f"at[2] += {drop / ctx.scale:+.3f}m (bottom {bottom:.3f}m -> {ctx.ground_z:.3f}m){extra}",
+    )
+
+
+def _local_axis_for_world(rot: list[float], world_axis: int) -> int:
+    """Which local axis maps onto a world axis under this Euler rotation.
+
+    The part's `scale` vector is applied in LOCAL space, so squeezing "the world Y width"
+    of a loft rotated 90 degrees about Y means scaling local Z, not local Y.
+    """
+    best_axis, best_dot = 0, -2.0
+    for local in range(3):
+        v = [0.0, 0.0, 0.0]
+        v[local] = 1.0
+        rx, ry, rz = bs._rot_xyz(*v, rot[0], rot[1], rot[2])
+        dot = (rx, ry, rz)[world_axis]
+        if dot > best_dot:
+            best_axis, best_dot = local, dot
+    return best_axis
+
+
+def _op_bloated_torso(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """BLOATED_BLOB_TORSO: squash an over-wide torso back to a believable silhouette.
+
+    The auditor flags a torso that is wider laterally than the body is long (quadruped) or
+    wider than the torso stack is tall (upright). The offending axis is squeezed with the
+    part's own `scale` vector, and the result is verified - a rotated part can map its
+    local axes anywhere, so the squeeze is only kept if it actually narrowed the part.
+    """
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    boxes = ctx.boxes_of(part)
+    if not boxes:
+        return None
+    span_y = max(b[1][1] for b in boxes) - min(b[0][1] for b in boxes)
+    span_x = max(b[1][0] for b in boxes) - min(b[0][0] for b in boxes)
+    span_z = max(b[1][2] for b in boxes) - min(b[0][2] for b in boxes)
+    torso_boxes = _flat_boxes(ctx, ctx.torso_idx)
+    if not torso_boxes:
+        return None
+    torso_x = max(hi[0] for _lo, hi in torso_boxes) - min(lo[0] for lo, _hi in torso_boxes)
+    torso_z = max(hi[2] for _lo, hi in torso_boxes) - min(lo[2] for lo, _hi in torso_boxes)
+    all_lo, all_hi = bs.estimate_blueprint_bounds(ctx.bp)
+    total_x = max(0.05, all_hi[0] - all_lo[0])
+    upright = str((ctx.bp.get("asset") or {}).get("category") or "").strip().lower() == "biped"
+
+    if upright:
+        eff_z = max(span_z, torso_z, 0.25)
+        too_wide = span_y > 1.45 * eff_z
+        too_deep = span_x > 1.15 * max(span_y, 0.14) and span_x > 0.70 * eff_z
+        if too_wide:
+            axis, current, target = 1, span_y, 1.40 * eff_z
+        elif too_deep:
+            axis, current, target = 0, span_x, 0.65 * eff_z
+        else:
+            return None
+    else:
+        eff_x = max(span_x, torso_x, 0.18)
+        if not (span_y > 1.15 * eff_x and span_y > 0.42 * total_x):
+            return None
+        axis, current, target = 1, span_y, min(1.10 * eff_x, 0.40 * total_x)
+
+    if target >= current or current <= 1e-6:
+        return None
+    factor = max(0.35, min(0.95, target / current))
+    rot = _vec3(part.get("rot"))
+    local_axis = _local_axis_for_world(rot, axis)
+    before_scale = part.get("scale")
+    scale = _vec3(before_scale, (1.0, 1.0, 1.0))
+    scale[local_axis] = round(scale[local_axis] * factor, 5)
+    part["scale"] = scale
+    # Verify the squeeze actually took effect on the world axis we meant to narrow.
+    new_boxes = bs.part_world_boxes(part, ctx.scale)
+    new_lo = [min(b[0][k] for b in new_boxes) for k in range(3)]
+    new_hi = [max(b[1][k] for b in new_boxes) for k in range(3)]
+    new_span = new_hi[axis] - new_lo[axis]
+    if new_span > current * 0.98:
+        if before_scale is None:
+            part.pop("scale", None)
+        else:
+            part["scale"] = before_scale
+        return None
+    return RepairAction(
+        "BLOATED_BLOB_TORSO", f.get("part", ""),
+        "squeezed the bloated torso back to a believable silhouette",
+        f"{'XYZ'[axis]} span {current:.3f}m -> {new_span:.3f}m (target <= {target:.3f}m, "
+        f"local scale[{local_axis}] x{factor:.2f})",
+    )
+
+
+def _op_body_clearance(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """BURIED_LEGS / STUBBY_QUADRUPED_LEGS: lift the body so the belly clears the legs.
+
+    The legs define the floor; the body is raised until the auditor's own clearance rule
+    holds. The lift is solved as a fixed point (raising the body also raises the torso top,
+    which raises the required clearance) and is capped so the body can never float off the
+    leg chains - a body that detaches is worse than a body that is still too low.
+    """
+    torso_boxes = _flat_boxes(ctx, ctx.torso_idx)
+    leg_boxes = _flat_boxes(ctx, ctx.leg_idx)
+    if not torso_boxes or not leg_boxes:
+        return None
+    torso_min = min(lo[2] for lo, _hi in torso_boxes)
+    torso_max = max(hi[2] for _lo, hi in torso_boxes)
+    leg_min = min(lo[2] for lo, _hi in leg_boxes)
+    leg_max = max(hi[2] for _lo, hi in leg_boxes)
+    leg_span = max(0.05, leg_max - leg_min)
+    all_lo, all_hi = bs.estimate_blueprint_bounds(ctx.bp)
+    total_z = max(0.05, all_hi[2] - all_lo[2])
+
+    base_exposed = torso_min - leg_min            # may be negative (belly below the paws)
+    torso_top = max(0.20, torso_max - leg_min)
+
+    # Need base_exposed + d >= 0.24 * (torso_top + d)   ->  d >= (0.24*torso_top - base)/0.76
+    d_stubby = (0.24 * torso_top - base_exposed) / 0.76
+    # Need base_exposed + d >= 0.11 * (total_z + d)      ->  d >= (0.11*total_z - base)/0.89
+    d_buried = (0.11 * total_z - base_exposed) / 0.89
+    # Need base_exposed + d >= 0.25 * leg_span
+    d_legfrac = 0.25 * leg_span - base_exposed
+    need = max(d_stubby, d_buried, d_legfrac)
+    if need <= 0.002:
+        return None  # the clearance already holds - never nudge the body for nothing
+    lift = need * 1.05 + 0.005
+
+    # Never lift the body off its own legs.
+    cap = (leg_max + 0.02) - torso_min
+    if lift > cap:
+        lift = max(0.0, cap)
+    if lift <= 0.002:
+        return None
+
+    local = lift / ctx.scale
+    moved = 0
+    for p in ctx.body_parts:
+        if _shift(p, dz=local):
+            moved += 1
+    if not moved:
+        return None
+    return RepairAction(
+        f.get("code", "BURIED_LEGS"), f.get("part", "body"),
+        f"lifted the body so the belly clears the legs by {lift:.3f}m",
+        f"{moved} part(s) raised {local:+.3f}m (belly bottom {torso_min:.3f}m -> {torso_min + lift:.3f}m, "
+        f"legs span {leg_span:.3f}m)",
+    )
+
+
+#: Findings that need authoring judgement (a new primitive, a rebuilt limb, a reshaped
+#: torso). The deterministic loop reports them as unresolved instead of faking a fix.
+UNRESOLVABLE_CODES = frozenset({
+    "LATHE_PLANAR_PART",
+})
+
+
+def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx], RepairAction | None] | None:
+    return {
+        "MIDLINE_PART_OFF_CENTER": _op_midline,
+        "DETACHED_PRIMARY_PART": _op_detached,
+        "TAIL_SWEEPS_FORWARD": _op_tail_forward,
+        "WING_VERTICAL_STICKS": _op_wing_vertical,
+        "TORSO_SIDEWAYS_TILT": _op_torso_tilt,
+        "ARM_COLLAPSED_INWARD": _op_arm_collapsed,
+        "PROTRUDING_SECONDARY_BEFORE_FACE": _op_protruding_secondary,
+        "LOFT_STATION_DOUBLE_OFFSET": _op_loft_double_offset,
+        "INVERTED_VERTICAL_LIMB_LOFT": _op_inverted_limb,
+        "MISPLACED_PAW": _op_misplaced_paw,
+        "BLOATED_BLOB_TORSO": _op_bloated_torso,
+        "BURIED_LEGS": _op_body_clearance,
+        "STUBBY_QUADRUPED_LEGS": _op_body_clearance,
+    }.get(code)
+
+
+def apply_audit_repairs(
+    bp: dict[str, Any],
+    findings: list[dict[str, str]],
+    *,
+    max_actions: int = 12,
+) -> list[RepairAction]:
+    """Apply every deterministic repair the given audit findings allow. Mutates `bp`."""
+    ctx = _build_ctx(bp)
+    actions: list[RepairAction] = []
+    handled: set[tuple[str, str]] = set()
+    for finding in findings:
+        if len(actions) >= max_actions:
+            break
+        code = str(finding.get("code") or "")
+        if code in UNRESOLVABLE_CODES:
+            continue
+        handler = _operator_for(code)
+        if handler is None:
+            continue
+        key = (code, str(finding.get("part") or ""))
+        if key in handled:
+            continue
+        handled.add(key)
+        try:
+            action = handler(bp, finding, ctx)
+        except Exception:  # noqa: BLE001 - a broken operator must never kill the scaffold
+            action = None
+        if action is not None:
+            actions.append(action)
+            # Rebuild the geometry: the next finding must be judged against the blueprint
+            # as it is now, not against the geometry from before this repair.
+            ctx = _build_ctx(bp)
+    return actions
+
+
+def repair_blueprint(
+    bp: dict[str, Any],
+    *,
+    max_rounds: int = 4,
+    max_actions_per_round: int = 12,
+) -> tuple[dict[str, Any], list[dict[str, Any]], str]:
+    """Run the surgical repair loop on a blueprint.
+
+    Returns ``(blueprint, action_log, status)``:
+
+    * ``"clean"`` - the audit passes; the returned blueprint is the fixed one.
+    * ``"unresolved"`` - findings remain that deterministic repairs cannot fix. The returned
+      blueprint still carries every repair that *did* work, so the caller can hand it to the
+      LLM surgical repair instead of throwing the parts away.
+    * ``"stalled"`` - a repair round regressed the audit and was rolled back; the returned
+      blueprint is the last state that was known to be no worse than the input.
+
+    The input blueprint is never mutated.
+    """
+    working = copy.deepcopy(bp)
+    log: list[dict[str, Any]] = []
+    status = "unresolved"
+
+    for round_no in range(1, max(1, int(max_rounds)) + 1):
+        findings = bs.audit_blueprint_structure(working)
+        if not findings:
+            status = "clean"
+            break
+        before_weight = _finding_weight(findings)
+        before_codes = {str(f.get("code") or "") for f in findings}
+        candidate = copy.deepcopy(working)
+        # Seat the stance first, then judge the blueprint in the pose it will actually ship.
+        ground_stance(candidate)
+        live_findings = bs.audit_blueprint_structure(candidate)
+        actions = apply_audit_repairs(candidate, live_findings, max_actions=max_actions_per_round)
+        after = bs.audit_blueprint_structure(candidate)
+        after_codes = {str(f.get("code") or "") for f in after}
+        after_weight = _finding_weight(after)
+        introduced = sorted(after_codes - before_codes)
+        improved = after_weight < before_weight and not introduced
+        log.append({
+            "round": round_no,
+            "status": "applied" if improved else "rolled_back",
+            "actions": [a.as_dict() for a in actions],
+            "findings_before": sorted(before_codes),
+            "findings_after": sorted(after_codes),
+            "weight_before": before_weight,
+            "weight_after": after_weight,
+        })
+        if not improved:
+            if not actions:
+                log[-1]["status"] = "no_deterministic_fix"
+            status = "stalled" if actions else "unresolved"
+            break
+        working = candidate
+    else:
+        status = "unresolved"
+
+    if status != "clean" and not bs.audit_blueprint_structure(working):
+        status = "clean"
+    return working, log, status
+
+
+def summarize_repair_log(log: list[dict[str, Any]]) -> str:
+    """One-line-per-round human summary for CI logs."""
+    lines: list[str] = []
+    for entry in log:
+        actions = entry.get("actions") or []
+        if actions:
+            detail = "; ".join(f"{a['code']}->{a['part']}" for a in actions)
+        else:
+            detail = ", ".join(entry.get("findings") or [])
+        lines.append(f"round {entry.get('round')} [{entry.get('status')}] {detail}")
+    return " | ".join(lines)
+
+
+def format_findings_for_llm(findings: list[dict[str, str]]) -> str:
+    """Render audit findings as a numbered, machine-readable checklist for the LLM repair."""
+    if not findings:
+        return ""
+    lines = []
+    for i, f in enumerate(findings, 1):
+        lines.append(
+            f"{i}. [{f.get('code', '')}] part='{f.get('part', '')}'\n"
+            f"   problem: {f.get('issue', '')}\n"
+            f"   required fix: {f.get('fix_hint', '')}"
+        )
+    return "\n".join(lines)
