@@ -320,22 +320,54 @@ def ground_stance(bp: dict[str, Any], *, tolerance: float = 0.005) -> float:
 
 
 def _op_midline(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
-    """MIDLINE_PART_OFF_CENTER: put an unpaired midline part back on the sagittal plane."""
+    """MIDLINE_PART_OFF_CENTER: restore bilateral symmetry on an unpaired midline part.
+
+    The auditor measures the part's world AABB centre, not its `at[1]`. For a part that is
+    rolled sideways about Z (a tail swept to one side) `at[1]` can already be 0.0 while the
+    AABB centre sits off the midline - zeroing `at[1]` would then be a no-op and the repair
+    would never converge. So the sideways roll is removed first ("unpaired midline parts
+    MUST have rot[0] = 0 and rot[2] = 0 - use Y pitch only, NEVER tilt sideways"), and only
+    a part that is still off-centre after that gets translated.
+    """
     part = ctx.by_name.get(f.get("part", ""))
     if part is None:
         return None
-    at = part.get("at")
-    if not isinstance(at, (list, tuple)) or len(at) < 2:
+    boxes = ctx.boxes_of(part)
+    if not boxes:
         return None
-    before = _as_float(at[1], 0.0)
-    if abs(before) < 1e-6:
+
+    def _centre_y() -> float:
+        lo, hi = boxes[0]
+        return 0.5 * (lo[1] + hi[1])
+
+    cy = _centre_y()
+    if abs(cy) <= 0.025:
         return None
-    if not _set_at(part, 1, 0.0):
+    rot = _vec3(part.get("rot"))
+    if abs(rot[0]) > 1e-6 or abs(rot[2]) > 1e-6:
+        # Un-roll the part: the roll is what pushed its AABB off the midline.
+        part["rot"] = [0.0, rot[1], 0.0]
+        new_boxes = bs.part_world_boxes(part, ctx.scale)
+        if new_boxes:
+            lo, hi = new_boxes[0]
+            new_cy = 0.5 * (lo[1] + hi[1])
+            if abs(new_cy) <= 0.025:
+                return RepairAction(
+                    "MIDLINE_PART_OFF_CENTER", f.get("part", ""),
+                    "removed the sideways roll that pushed the part off the midline",
+                    f"rot [{rot[0]:.1f}, {rot[1]:.1f}, {rot[2]:.1f}] -> [0.0, {rot[1]:.1f}, 0.0], "
+                    f"AABB centre Y {cy:+.3f}m -> {new_cy:+.3f}m",
+                )
+            cy = new_cy
+    delta = -cy
+    if abs(delta) <= 1e-6:
+        return None
+    if not _shift(part, dy=delta / ctx.scale):
         return None
     return RepairAction(
         "MIDLINE_PART_OFF_CENTER", f.get("part", ""),
         "moved part back onto the midline",
-        f"at[1] {before:+.3f}m -> 0.000m",
+        f"at[1] += {delta / ctx.scale:+.3f}m (AABB centre Y {cy:+.3f}m -> 0.000m)",
     )
 
 

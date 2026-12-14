@@ -376,6 +376,51 @@ def test_local_operators() -> None:
         check(float(horn["at"][0]) < 0.60, "the floating part is pulled back onto the body",
               f"at = {horn['at']}")
 
+    # MIDLINE_PART_OFF_CENTER on a part that is ROLLED sideways: `at[1]` is already 0.0 but
+    # the world AABB centre is off the midline. This is the exact shape the Red Fox
+    # scaffold produced in CI (tail: at[1]=0.0, rot=[0,-90,15]).
+    bp5 = {
+        "version": 1,
+        "asset": {"name": "rolled", "category": "quadruped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "fur_coat"}},
+        "parts": [
+            {"name": "torso_loft", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 0.45], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.3, "rx": 0.10, "ry": 0.10}, {"z": 0.3, "rx": 0.10, "ry": 0.10}]},
+            {"name": "tail", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 0.42], "rot": [0.0, -90.0, 15.0],
+             "stations": [
+                 {"z": 0.0, "rx": 0.07, "ry": 0.07, "ox": 0.0, "oy": 0.0},
+                 {"z": 0.1, "rx": 0.09, "ry": 0.09, "ox": 0.0, "oy": 0.0},
+                 {"z": 0.2, "rx": 0.11, "ry": 0.11, "ox": 0.0, "oy": 0.0},
+                 {"z": 0.3, "rx": 0.10, "ry": 0.10, "ox": 0.0, "oy": 0.0},
+             ]},
+            {"name": "front_leg", "tier": "primary", "primitive": "capsule", "r": 0.03, "len": 0.3,
+             "axis": "z", "material": "m", "at": [0.22, 0.07, 0.16], "mirror_y": True},
+            {"name": "front_paw", "tier": "primary", "primitive": "sphere", "r": 0.035, "material": "m",
+             "at": [0.22, 0.07, 0.03], "mirror_y": True},
+        ],
+    }
+    codes5 = {f["code"] for f in bs.audit_blueprint_structure(bp5)}
+    check("MIDLINE_PART_OFF_CENTER" in codes5, "a rolled midline part is detected", f"{codes5}")
+    tail_boxes = bs.part_world_boxes(bp5["parts"][1], 1.0)
+    centre_before = 0.5 * (tail_boxes[0][0][1] + tail_boxes[0][1][1])
+    fixed5, _log5, status5 = sr.repair_blueprint(bp5, max_rounds=3)
+    if fixed5 is not None:
+        tail = next(p for p in fixed5["parts"] if p["name"] == "tail")
+        tail_boxes = bs.part_world_boxes(tail, 1.0)
+        centre_after = 0.5 * (tail_boxes[0][0][1] + tail_boxes[0][1][1])
+        check(
+            abs(centre_after) <= 0.025,
+            "the rolled tail is brought back onto the midline",
+            f"AABB centre Y {centre_before:+.3f}m -> {centre_after:+.3f}m",
+        )
+        check(
+            "MIDLINE_PART_OFF_CENTER" not in {f["code"] for f in bs.audit_blueprint_structure(fixed5)},
+            "the un-rolled tail clears the audit",
+            f"{[f['code'] for f in bs.audit_blueprint_structure(fixed5)]}",
+        )
+
     # BLOATED_BLOB_TORSO - an upright ribcage that is wider AND deeper than the torso
     # stack is tall: the "ball" silhouette the auditor rejects.
     bp4 = {
