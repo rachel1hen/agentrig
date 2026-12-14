@@ -248,10 +248,183 @@ def render_tutorial_svg(spec: dict[str, Any], t: float, width: int = 540, height
 </svg>"""
 
 
-def render_frame_svg(spec: dict[str, Any], t: float, width: int = 540, height: int = 960) -> str:
+def _spring_ease(x: float) -> float:
+    """Critically underdamped spring curve for snappy editorial pop-ins."""
+    u = max(0.0, min(1.0, float(x)))
+    return 1.0 - math.exp(-7.0 * u) * math.cos(10.5 * u)
+
+
+def _sample_jaw_open(lipsync: dict[str, Any] | None, t: float) -> float:
+    if not isinstance(lipsync, dict):
+        return 0.18
+    for c in lipsync.get("mouthCues") or []:
+        if float(c.get("start", 0.0)) <= t <= float(c.get("end", 0.0)):
+            ark = c.get("arkit") if isinstance(c.get("arkit"), dict) else {}
+            return float(ark.get("jawOpen", 0.18))
+    return 0.08
+
+
+def render_scene_svg(
+    spec: dict[str, Any],
+    t: float,
+    width: int = 540,
+    height: int = 960,
+    *,
+    lipsync: dict[str, Any] | None = None,
+) -> str:
+    """General composable 2D scene-graph SVG renderer supporting arbitrary layered elements."""
+    theme = spec.get("theme") or {}
+    bg = str(theme.get("bg") or "#F3EFE8")
+    ink = str(theme.get("ink") or "#181818")
+    accent = str(theme.get("accent") or "#E86A33")
+    shot = _active_shot(spec, t)
+    local_t = max(0.0, t - float(shot.get("start", 0.0)))
+    caption = _active_caption(spec, t)
+    jaw = _sample_jaw_open(lipsync, t)
+
+    elements = shot.get("elements") if isinstance(shot.get("elements"), list) else []
+    if not elements:
+        elements = [
+            {"type": "headline", "text": shot.get("headline") or spec.get("title", ""), "emphasis": shot.get("emphasis", ""), "y": 0.18},
+            {"type": "ui_card", "title": shot.get("manim_formula") or shot.get("card_title") or spec.get("title", ""), "progress": shot.get("card_progress", 0.65), "skip_cta": bool(shot.get("skip_cta", False)), "y": 0.44},
+            {"type": "character_2d", "gesture": shot.get("gesture", "point_up"), "y": 0.80},
+        ]
+
+    layers: list[str] = []
+    for idx, el in enumerate(elements):
+        if not isinstance(el, dict):
+            continue
+        etype = str(el.get("type") or "").strip().lower()
+        ey = float(el.get("y", 0.35)) * height
+        ex = float(el.get("x", 0.50)) * width
+        stagger = _spring_ease(min(1.0, max(0.0, local_t - idx * 0.07) / 0.42))
+
+        if etype == "callout_badge":
+            txt_b = html.escape(str(el.get("text") or "LOCAL CPU"))
+            bw = max(140, min(width - 60, len(txt_b) * 11 + 36))
+            layers.append(
+                f'<g transform="translate({ex:.1f},{ey:.1f}) scale({0.85 + 0.15 * stagger:.3f})">'
+                f'<rect x="{-bw / 2:.1f}" y="-18" width="{bw:.1f}" height="36" rx="18" fill="{accent}"/>'
+                f'<text x="0" y="6" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="14" font-weight="800" fill="#FFFFFF">{txt_b}</text>'
+                f"</g>"
+            )
+        elif etype == "headline":
+            main_t = html.escape(str(el.get("text") or ""))
+            emph_t = html.escape(str(el.get("emphasis") or ""))
+            dy = (1.0 - stagger) * 18.0
+            layers.append(
+                f'<text x="{width * 0.5:.1f}" y="{ey + dy:.1f}" text-anchor="middle" '
+                f'font-family="Inter,Helvetica,Arial,sans-serif" font-size="{int(width * 0.068)}" font-weight="800" fill="{ink}">'
+                f'{main_t} <tspan font-family="Georgia,serif" font-style="italic" font-weight="600" fill="{accent}">{emph_t}</tspan></text>'
+            )
+        elif etype == "diagram_bars":
+            bars = el.get("bars") if isinstance(el.get("bars"), list) else []
+            card_w = width * 0.82
+            card_x = (width - card_w) * 0.5
+            card_h = max(130, 56 + len(bars) * 44)
+            title_b = html.escape(str(el.get("title") or "Metrics"))
+            parts = [
+                f'<rect x="{card_x:.1f}" y="{ey:.1f}" width="{card_w:.1f}" height="{card_h:.1f}" rx="20" fill="#FFFFFF" stroke="{ink}" stroke-width="2.5"/>',
+                f'<text x="{card_x + 20:.1f}" y="{ey + 32:.1f}" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="800" fill="{ink}">{title_b}</text>',
+            ]
+            for bi, b in enumerate(bars[:5]):
+                lbl = html.escape(str(b.get("label") or f"Item {bi + 1}"))
+                val = max(0.05, min(1.0, float(b.get("value", 0.5)))) * stagger
+                col = str(b.get("color") or accent)
+                by = ey + 52 + bi * 42
+                max_bw = card_w - 130
+                parts.append(
+                    f'<text x="{card_x + 20:.1f}" y="{by + 18:.1f}" font-family="Inter,Arial,sans-serif" font-size="13" font-weight="700" fill="{ink}">{lbl}</text>'
+                    f'<rect x="{card_x + 108:.1f}" y="{by + 4:.1f}" width="{max_bw:.1f}" height="18" rx="9" fill="#E8E4DC"/>'
+                    f'<rect x="{card_x + 108:.1f}" y="{by + 4:.1f}" width="{max_bw * val:.1f}" height="18" rx="9" fill="{col}"/>'
+                )
+            layers.append("".join(parts))
+        elif etype == "diagram_nodes":
+            nodes = el.get("nodes") if isinstance(el.get("nodes"), list) else []
+            n_cnt = max(1, min(5, len(nodes)))
+            step_y = 62
+            nw = width * 0.68
+            nx = (width - nw) * 0.5
+            parts = []
+            for ni, nlabel in enumerate(nodes[:5]):
+                ny = ey + ni * step_y
+                fill_n = accent if ni == n_cnt - 1 else "#FFFFFF"
+                txt_c = "#FFFFFF" if ni == n_cnt - 1 else ink
+                parts.append(
+                    f'<rect x="{nx:.1f}" y="{ny:.1f}" width="{nw:.1f}" height="42" rx="14" fill="{fill_n}" stroke="{ink}" stroke-width="2.4"/>'
+                    f'<text x="{width * 0.5:.1f}" y="{ny + 26:.1f}" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="15" font-weight="700" fill="{txt_c}">{html.escape(str(nlabel))}</text>'
+                )
+                if ni < n_cnt - 1:
+                    parts.append(
+                        f'<line x1="{width * 0.5:.1f}" y1="{ny + 42:.1f}" x2="{width * 0.5:.1f}" y2="{ny + step_y:.1f}" stroke="{ink}" stroke-width="2.4"/>'
+                    )
+            layers.append("".join(parts))
+        elif etype == "ui_card":
+            cw = width * 0.80
+            ch = height * 0.19
+            cx = (width - cw) * 0.5
+            prog = max(0.05, min(1.0, float(el.get("progress", 0.5)) * stagger))
+            title_c = html.escape(str(el.get("title") or spec.get("title", "")))
+            layers.append(
+                f'<rect x="{cx:.1f}" y="{ey:.1f}" width="{cw:.1f}" height="{ch:.1f}" rx="22" fill="#1C1E22" stroke="#FFFFFF" stroke-width="3"/>'
+                f'<text x="{cx + 22:.1f}" y="{ey + 40:.1f}" font-family="Inter,Arial,sans-serif" font-size="18" font-weight="700" fill="#FFFFFF">{title_c}</text>'
+                f'<rect x="{cx + 22:.1f}" y="{ey + ch - 30:.1f}" width="{cw - 44:.1f}" height="10" rx="5" fill="#3B3E46"/>'
+                f'<rect x="{cx + 22:.1f}" y="{ey + ch - 30:.1f}" width="{(cw - 44) * prog:.1f}" height="10" rx="5" fill="{accent}"/>'
+            )
+        elif etype == "character_2d":
+            cx = ex
+            cy = ey
+            head_r = width * 0.115
+            mouth_h = max(4.0, 4.0 + jaw * 16.0)
+            arm_angle = -26.0 + 10.0 * math.sin(t * 6.0)
+            layers.append(
+                f'<g transform="translate({cx:.1f},{cy:.1f})">'
+                f'<path d="M {-head_r * 1.3:.1f} {head_r * 0.7:.1f} Q 0 {head_r * 0.4:.1f} {head_r * 1.3:.1f} {head_r * 0.7:.1f} L {head_r * 1.4:.1f} {head_r * 2.2:.1f} L {-head_r * 1.4:.1f} {head_r * 2.2:.1f} Z" fill="#D9D5CD" stroke="{ink}" stroke-width="3"/>'
+                f'<g transform="translate({head_r * 1.15:.1f},{head_r * 0.9:.1f}) rotate({arm_angle:.1f})">'
+                f'<rect x="-12" y="-76" width="24" height="82" rx="12" fill="#D9D5CD" stroke="{ink}" stroke-width="3"/>'
+                f'<circle cx="0" cy="-84" r="13" fill="#FAF6F0" stroke="{ink}" stroke-width="3"/>'
+                f"</g>"
+                f'<circle cx="0" cy="0" r="{head_r:.1f}" fill="#FAF6F0" stroke="{ink}" stroke-width="3"/>'
+                f'<path d="M {-head_r * 1.05:.1f} {-head_r * 0.28:.1f} C {-head_r * 0.95:.1f} {-head_r * 1.35:.1f}, {head_r * 0.95:.1f} {-head_r * 1.35:.1f}, {head_r * 1.05:.1f} {-head_r * 0.28:.1f} Z" fill="{accent}" stroke="{ink}" stroke-width="3"/>'
+                f'<circle cx="{-head_r * 0.34:.1f}" cy="{-head_r * 0.05:.1f}" r="5.5" fill="{ink}"/>'
+                f'<circle cx="{head_r * 0.34:.1f}" cy="{-head_r * 0.05:.1f}" r="5.5" fill="{ink}"/>'
+                f'<ellipse cx="0" cy="{head_r * 0.36:.1f}" rx="{head_r * 0.26:.1f}" ry="{mouth_h:.1f}" fill="#D9534F" stroke="{ink}" stroke-width="2.5"/>'
+                f"</g>"
+            )
+        elif etype == "custom_svg":
+            raw_svg = str(el.get("svg") or "")
+            if "<script" not in raw_svg.lower() and "onload" not in raw_svg.lower():
+                layers.append(f'<g transform="translate({ex:.1f},{ey:.1f})">{raw_svg}</g>')
+
+    cap_svg = ""
+    if caption:
+        cap_svg = (
+            f'<rect x="{width * 0.06:.1f}" y="{height - 76:.1f}" width="{width * 0.88:.1f}" height="52" rx="14" fill="rgba(24,24,24,0.88)"/>'
+            f'<text x="{width * 0.5:.1f}" y="{height - 44:.1f}" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="600" fill="#FFFFFF">{html.escape(caption[:60])}</text>'
+        )
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
+        f'<rect width="{width}" height="{height}" fill="{bg}"/>'
+        + "".join(layers)
+        + cap_svg
+        + "</svg>"
+    )
+
+
+def render_frame_svg(
+    spec: dict[str, Any],
+    t: float,
+    width: int = 540,
+    height: int = 960,
+    *,
+    lipsync: dict[str, Any] | None = None,
+) -> str:
     mode = str(spec.get("mode") or "2d_explainer")
     if mode == "2d_tutorial":
         return render_tutorial_svg(spec, t, width=width, height=height)
+    if mode in ("2d_scene", "remotion", "manim", "rive"):
+        return render_scene_svg(spec, t, width=width, height=height, lipsync=lipsync)
     return render_explainer_svg(spec, t, width=width, height=height)
 
 
@@ -476,6 +649,7 @@ def render_2d_storyboard(
     diagnostic_only: bool = True,
     diagnostic_count: int = 6,
     scale: float = 0.5,
+    lipsync: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Render diagnostic stills + contact_sheet.png (and optionally full frame sequence) on CPU."""
     from storyboard import resolve_resolution, sample_diagnostic_times
@@ -491,7 +665,7 @@ def render_2d_storyboard(
     for idx, t in enumerate(diag_times, start=1):
         svg_p = stills_dir / f"diag_{idx:02d}.svg"
         png_p = stills_dir / f"diag_{idx:02d}.png"
-        svg_p.write_text(render_frame_svg(spec, t, width=w, height=h), encoding="utf-8")
+        svg_p.write_text(render_frame_svg(spec, t, width=w, height=h, lipsync=lipsync), encoding="utf-8")
         svg_png_pairs.append((svg_p, png_p))
         diag_pngs.append(png_p)
 
@@ -515,7 +689,7 @@ def render_2d_storyboard(
             t = fi / float(fps)
             sp = fdir / f"f_{fi + 1:04d}.svg"
             pp = fdir / f"f_{fi + 1:04d}.png"
-            sp.write_text(render_frame_svg(spec, t, width=w, height=h), encoding="utf-8")
+            sp.write_text(render_frame_svg(spec, t, width=w, height=h, lipsync=lipsync), encoding="utf-8")
             full_pairs.append((sp, pp))
             full_frames.append(pp)
         if not _render_svgs_with_playwright(full_pairs, w, h):
