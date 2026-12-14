@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "description": "Fixed test set for the AgentRig skill. Each case is an authoring prompt plus the facts the skill must supply in the prompt context. A skill edit is kept only if it does not regress a case that already passed.",
+  "scoring": "A case passes when every must_include term appears (case-insensitive), one term from must_include_any appears, and no must_exclude term appears.",
+  "cases": [
+    {
+      "id": "biped-props-positive-socket",
+      "prompt": "Build a knight that holds a greatsword in the right hand and a shield on the left forearm.",
+      "rig_family": "biped",
+      "tags": ["biped", "sockets"],
+      "must_include": ["socket", "positive"]
+    },
+    {
+      "id": "biped-grounding",
+      "prompt": "Build a grounded biped with both soles flat on the floor.",
+      "rig_family": "biped",
+      "tags": ["biped", "grounding"],
+      "must_include": ["ground", "min_z"],
+      "must_exclude": ["floating feet"]
+    },
+    {
+      "id": "biped-visor-and-plume",
+      "prompt": "Build an armored knight with a plumed helm and a recessed visor.",
+      "rig_family": "biped",
+      "tags": ["biped", "head"],
+      "must_include": ["visor", "plume"]
+    },
+    {
+      "id": "biped-uv-and-pbr",
+      "prompt": "Build a PBR-textured knight that imports with textures in three.js.",
+      "rig_family": "biped",
+      "tags": ["biped", "materials"],
+      "must_include": ["texcoord_0", "pbr"]
+    },
+    {
+      "id": "biped-mesh-hygiene",
+      "prompt": "Build a knight whose mesh has no broken triangles.",
+      "rig_family": "biped",
+      "tags": ["biped", "geometry"],
+      "must_include": ["degenerate"]
+    },
+    {
+      "id": "biped-attached-props",
+      "prompt": "Build a knight whose shield is attached to the body, not floating.",
+      "rig_family": "biped",
+      "tags": ["biped", "attachments"],
+      "must_include": ["floating"]
+    },
+    {
+      "id": "biped-archetype-reuse",
+      "prompt": "Build a samurai on the proven rig, swapping only the outer parts.",
+      "rig_family": "biped",
+      "tags": ["biped", "archetype"],
+      "must_include": ["biped", "skeleton archetype"]
+    },
+    {
+      "id": "quadruped-archetype-reuse",
+      "prompt": "Build a horse that reuses the proven quadruped rig.",
+      "rig_family": "quadruped",
+      "tags": ["quadruped", "archetype"],
+      "must_include": ["quadruped", "rig"]
+    },
+    {
+      "id": "prop-creature-archetype",
+      "prompt": "Build a dragon with a skinned, animated rig.",
+      "rig_family": "prop_creature",
+      "tags": ["prop_creature", "archetype"],
+      "must_include": ["prop_creature", "archetype"]
+    },
+    {
+      "id": "biped-chainmail-layer",
+      "prompt": "Build a knight with chainmail under the cuirass.",
+      "rig_family": "biped",
+      "tags": ["biped", "cover"],
+      "known_gap": true,
+      "must_include": ["chainmail", "cuirass"]
+    },
+    {
+      "id": "quadruped-saddle-and-hooves",
+      "prompt": "Build a horse with a saddle and grounded hooves.",
+      "rig_family": "quadruped",
+      "tags": ["quadruped", "cover"],
+      "known_gap": true,
+      "must_include_any": ["saddle", "hoof", "hooves"]
+    }
+  ]
+}

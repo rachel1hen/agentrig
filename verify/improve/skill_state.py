@@ -436,6 +436,7 @@ def merge(
     new_lessons: list[str] | None = None,
     castle: dict[str, Any] | None = None,
     knowledge: dict[str, Any] | None = None,
+    eval_summary: dict[str, Any] | None = None,
     bump_run: bool = True,
 ) -> dict[str, Any]:
     """Fold one run's results and cross-asset knowledge in so the skill evolves."""
@@ -515,6 +516,26 @@ def merge(
                     continue
                 p_cur[zone] = _dedupe_rules(list(p_cur.get(zone) or []) + rules, MAX_RULES_PER_ZONE)
 
+    if isinstance(eval_summary, dict):
+        ev = state.setdefault("evals", {})
+        ev["pass_rate"] = eval_summary.get("pass_rate")
+        ev["passed"] = eval_summary.get("passed")
+        ev["total"] = eval_summary.get("total")
+        ev["verdict"] = eval_summary.get("verdict", "keep")
+        ev["baseline_pass_rate"] = eval_summary.get("baseline_pass_rate")
+        ev["regressions"] = list(eval_summary.get("regressions") or [])[:10]
+        history = list(ev.get("history") or [])
+        history.append({
+            "run": int(state.get("run") or 0),
+            "verdict": ev["verdict"],
+            "pass_rate": ev["pass_rate"],
+            "baseline_pass_rate": ev["baseline_pass_rate"],
+            "regressions": ev["regressions"],
+            "gains": list(eval_summary.get("gains") or [])[:10],
+            "restored": list(eval_summary.get("restored") or [])[:10],
+        })
+        ev["history"] = history[-40:]
+
     if castle is not None:
         c = state.setdefault("castle", {"attempts": 0, "best_score": 0, "history": []})
         c["attempts"] = int(c.get("attempts", 0)) + 1
@@ -588,6 +609,14 @@ def render_evolved_skill_section(state: dict[str, Any]) -> str:
         lines += ["", "### Latest Distilled Field Lessons"]
         for item in craft_lessons[-10:]:
             lines.append(f"- {item}")
+
+    ev = state.get("evals") or {}
+    if ev.get("total"):
+        lines += [
+            "",
+            f"**Eval status:** {ev.get('passed')}/{ev.get('total')} cases pass "
+            f"(`skills/evals/evals.json`, verdict `{ev.get('verdict')}`).",
+        ]
 
     return "\n".join(lines).strip()
 
@@ -775,6 +804,18 @@ def render_summary(state: dict[str, Any]) -> str:
         lines.append(f"- `{ax}`")
     if not state.get("axes_proven"):
         lines.append("- (none yet)")
+    ev = state.get("evals") or {}
+    if ev.get("total"):
+        rate = float(ev.get("pass_rate") or 0.0)
+        lines += [
+            "",
+            "## Skill Evals",
+            f"- **Cases:** {ev.get('passed')}/{ev.get('total')} pass ({rate:.0%})",
+            f"- **Last verdict:** `{ev.get('verdict')}`",
+            f"- **Test set:** `skills/evals/evals.json` (run `python verify/improve/skill_eval.py --state skills/state.yml`)",
+        ]
+        if ev.get("regressions"):
+            lines.append(f"- **Regressions:** {', '.join(ev['regressions'])}")
     lines += ["", render_evolved_skill_section(state), ""]
     return "\n".join(lines)
 
@@ -871,6 +912,7 @@ def evolve_from_improve_dir(
 ) -> dict[str, Any]:
     """Fold all `improve_dir/*/report.json` reports into `skills/state.yml` and evolve SKILL.md."""
     state = load(state_path)
+    baseline_state = json.loads(json.dumps(state))
     extra_merged = 0
     for mp in (merge_state_paths or []):
         if mp and Path(mp).is_file():
@@ -921,13 +963,33 @@ def evolve_from_improve_dir(
                 spec_count += 1
             except Exception:  # noqa: BLE001
                 continue
+    eval_summary: dict[str, Any] | None = None
     if merged_count > 0 or spec_count > 0 or extra_merged > 0:
         if merged_count > 0:
             state["run"] = int(state.get("run", 0)) + 1
             state["stage"] = "promote"
+        evals_path = repo_root / "skills" / "evals" / "evals.json"
+        if evals_path.is_file():
+            try:
+                import skill_eval  # local import: skill_eval imports this module
+                cases = skill_eval.load_cases(evals_path)
+                state, record = skill_eval.gate(baseline_state, state, cases)
+                skill_eval.record_evals(state, record)
+                eval_summary = {
+                    "pass_rate": (record.get("candidate") or {}).get("pass_rate"),
+                    "verdict": record.get("verdict"),
+                    "regressions": list(record.get("regressions") or []),
+                }
+            except Exception as exc:  # noqa: BLE001
+                print(f"skill evals skipped: {exc}")
         save(state_path, state)
     doc_changed = sync_skill_doc(state, repo_root=repo_root) if (sync_doc and (merged_count > 0 or spec_count > 0 or extra_merged > 0 or not (repo_root / CLAUDE_SKILL_REL).exists())) else False
-    return {"reports_merged": merged_count, "doc_changed": doc_changed, "run": state.get("run", 0)}
+    return {
+        "reports_merged": merged_count,
+        "doc_changed": doc_changed,
+        "run": state.get("run", 0),
+        "evals": eval_summary,
+    }
 
 
 def main(argv: list[str]) -> int:

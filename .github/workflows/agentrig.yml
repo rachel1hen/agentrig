@@ -223,6 +223,7 @@ jobs:
         run: |
           python3 -c "import numpy, yaml" 2>/dev/null || python3 -m pip install --quiet numpy pyyaml
           python3 verify/test_improve.py
+          python3 verify/test_skill_eval.py
       - uses: actions/upload-artifact@v6
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu

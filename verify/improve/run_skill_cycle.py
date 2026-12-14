@@ -13,6 +13,7 @@ at the end of the job.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import subprocess
 import sys
@@ -23,6 +24,7 @@ ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 
 import run_improve  # noqa: E402
+import skill_eval  # noqa: E402
 import skill_state  # noqa: E402
 
 DEFAULT_PACKS = ("biped/v2", "quadruped/v2", "biped/v4")
@@ -70,6 +72,28 @@ def _winner_score(result: dict, winner: str | None) -> tuple[int | None, list[st
     return None, []
 
 
+def _eval_gate(args, baseline: dict, candidate: dict) -> tuple[dict, dict | None]:
+    """Keep a skill edit only if the eval set shows no regression against the baseline."""
+    if getattr(args, "no_eval_gate", False):
+        return candidate, None
+    evals_path = Path(getattr(args, "evals", ""))
+    if not evals_path.is_file():
+        print(f"skill evals: no test set at {evals_path}, gate skipped")
+        return candidate, None
+    cases = skill_eval.load_cases(evals_path)
+    accepted, record = skill_eval.gate(baseline, candidate, cases)
+    cand = record.get("candidate") or {}
+    print(
+        f"skill evals: {cand.get('passed')}/{cand.get('total')} "
+        f"({float(cand.get('pass_rate') or 0.0):.0%}) verdict={record.get('verdict')}"
+    )
+    for case_id in record.get("regressions") or []:
+        print(f"  regression: {case_id}")
+    for item in record.get("restored") or []:
+        print(f"  restored {item.get('kind')} [{item.get('zone')}]: {str(item.get('text'))[:90]}")
+    return accepted, record
+
+
 def _checkpoint(state_path: Path, message: str, enabled: bool) -> None:
     if not enabled:
         return
@@ -106,6 +130,10 @@ def main(argv: list[str]) -> int:
                     help="commit skills/ state after packs and benchmark stages via persist_skill.sh")
     ap.add_argument("--sync-skill-doc", action="store_true",
                     help="sync evolved cross-asset knowledge into docs/agentrig/SKILL.md and .claude/skills/agentrig/SKILL.md")
+    ap.add_argument("--evals", default=str(ROOT / "skills" / "evals" / "evals.json"),
+                    help="eval set that gates every skill edit (baseline vs candidate)")
+    ap.add_argument("--no-eval-gate", action="store_true",
+                    help="accept skill edits without running the eval set")
     args = ap.parse_args(argv)
 
     for stream in (sys.stdout, sys.stderr):
@@ -117,9 +145,11 @@ def main(argv: list[str]) -> int:
     state_path = Path(args.state)
     state = skill_state.load(state_path)
     state["run"] = int(state.get("run", 0)) + 1
+    eval_record: dict | None = None
     print(f"resuming at run {state['run']}, stage {state.get('stage')}")
 
     state["stage"] = "packs"
+    skill_eval_baseline = copy.deepcopy(state)
     skill_state.save(state_path, state)
     Path(args.lessons).write_text(skill_state.lessons_text(state), encoding="utf-8")
 
@@ -173,6 +203,9 @@ def main(argv: list[str]) -> int:
     do_checkpoint = bool(args.checkpoint and not args.dry_run)
     do_sync_doc = bool((args.sync_skill_doc or do_checkpoint) and not args.dry_run)
     if packs_merged > 0:
+        state, eval_record = _eval_gate(args, skill_eval_baseline, state)
+        if eval_record:
+            skill_eval.record_evals(state, eval_record)
         skill_state.save(state_path, state)
         if do_sync_doc:
             skill_state.sync_skill_doc(state, repo_root=ROOT)
@@ -201,11 +234,16 @@ def main(argv: list[str]) -> int:
             castle_ran_ok = (castle_rc == 0) or (int(castle.get("score") or 0) > 0)
 
     if castle_ran_ok or (args.skip_castle and packs_merged > 0):
+        castle_baseline = copy.deepcopy(state)
         state = skill_state.merge(
             state, stage="castle" if not args.skip_castle else "packs",
             new_lessons=castle.get("lessons") or [],
             castle=castle if castle_ran_ok else None, bump_run=False,
         )
+        state, castle_eval = _eval_gate(args, castle_baseline, state)
+        if castle_eval:
+            eval_record = castle_eval
+            skill_eval.record_evals(state, castle_eval)
         skill_state.save(state_path, state)
         if do_sync_doc:
             skill_state.sync_skill_doc(state, repo_root=ROOT)
@@ -224,6 +262,11 @@ def main(argv: list[str]) -> int:
         "castle_best": state["castle"]["best_score"],
         "castle_this_run": castle.get("score", 0),
         "lessons": len(state["lessons"]),
+        "evals": {
+            "pass_rate": (state.get("evals") or {}).get("pass_rate"),
+            "verdict": (state.get("evals") or {}).get("verdict"),
+            "regressions": list((eval_record or {}).get("regressions") or []),
+        },
         "status": "failed" if cycle_failed else "ok",
     }, indent=2))
     return 1 if cycle_failed else 0

@@ -1,0 +1,129 @@
+{
+  "evals": "/workspace/chats/3525c3390fac3a659324be8e/skills/evals/evals.json",
+  "cases": 11,
+  "baseline": {
+    "pass_rate": 0.8182,
+    "passed": 9,
+    "total": 11,
+    "context_chars": 8337,
+    "by_tag": {
+      "biped": {
+        "passed": 7,
+        "total": 8
+      },
+      "sockets": {
+        "passed": 1,
+        "total": 1
+      },
+      "grounding": {
+        "passed": 1,
+        "total": 1
+      },
+      "head": {
+        "passed": 1,
+        "total": 1
+      },
+      "materials": {
+        "passed": 1,
+        "total": 1
+      },
+      "geometry": {
+        "passed": 1,
+        "total": 1
+      },
+      "attachments": {
+        "passed": 1,
+        "total": 1
+      },
+      "archetype": {
+        "passed": 3,
+        "total": 3
+      },
+      "quadruped": {
+        "passed": 1,
+        "total": 2
+      },
+      "prop_creature": {
+        "passed": 1,
+        "total": 1
+      },
+      "cover": {
+        "passed": 0,
+        "total": 2
+      }
+    },
+    "failures": [
+      "biped-chainmail-layer",
+      "quadruped-saddle-and-hooves"
+    ],
+    "known_gaps": [
+      "biped-chainmail-layer",
+      "quadruped-saddle-and-hooves"
+    ]
+  },
+  "candidates": [],
+  "accepted": {
+    "pass_rate": 0.8182,
+    "passed": 9,
+    "total": 11,
+    "context_chars": 8337,
+    "by_tag": {
+      "biped": {
+        "passed": 7,
+        "total": 8
+      },
+      "sockets": {
+        "passed": 1,
+        "total": 1
+      },
+      "grounding": {
+        "passed": 1,
+        "total": 1
+      },
+      "head": {
+        "passed": 1,
+        "total": 1
+      },
+      "materials": {
+        "passed": 1,
+        "total": 1
+      },
+      "geometry": {
+        "passed": 1,
+        "total": 1
+      },
+      "attachments": {
+        "passed": 1,
+        "total": 1
+      },
+      "archetype": {
+        "passed": 3,
+        "total": 3
+      },
+      "quadruped": {
+        "passed": 1,
+        "total": 2
+      },
+      "prop_creature": {
+        "passed": 1,
+        "total": 1
+      },
+      "cover": {
+        "passed": 0,
+        "total": 2
+      }
+    },
+    "failures": [
+      "biped-chainmail-layer",
+      "quadruped-saddle-and-hooves"
+    ],
+    "known_gaps": [
+      "biped-chainmail-layer",
+      "quadruped-saddle-and-hooves"
+    ]
+  },
+  "verdict": "keep",
+  "pareto_frontier": [],
+  "regressions": [],
+  "restored": []
+}
