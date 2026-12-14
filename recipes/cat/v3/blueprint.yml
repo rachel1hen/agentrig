@@ -1,0 +1,1428 @@
+version: 1
+asset:
+  name: cat
+  category: character
+  ground_z: 0.0
+  scale: 1.0
+materials:
+  orange_fur:
+    preset: fur_coat
+    roughness: 0.6
+    metallic: 0.0
+  cream_fur:
+    preset: fur_coat
+    roughness: 0.7
+    metallic: 0.0
+  dark_stripe:
+    preset: fur_coat
+    roughness: 0.8
+    metallic: 0.0
+  nose_pink:
+    preset: matte_rubber
+    roughness: 0.9
+    metallic: 0.0
+  emerald_eye:
+    preset: ceramic_gloss
+    roughness: 0.4
+    metallic: 0.1
+    emissive:
+    - 0.05
+    - 0.2
+    - 0.05
+parts:
+- name: torso_loft
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.03
+  - 0.0
+  - 0.3
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 2
+  smooth_passes: 4
+  primitive: loft
+  stations:
+  - z: -0.18
+    rx: 0.07
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.09
+    rx: 0.085
+    ry: 0.07
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.095
+    ry: 0.075
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.09
+    rx: 0.1
+    ry: 0.078
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.18
+    rx: 0.09
+    ry: 0.07
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.24
+    rx: 0.07
+    ry: 0.058
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 24
+- name: haunch_loft
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.14
+  - 0.0
+  - 0.3
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 2
+  smooth_passes: 4
+  primitive: loft
+  stations:
+  - z: -0.05
+    rx: 0.078
+    ry: 0.07
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.082
+    ry: 0.075
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.05
+    rx: 0.078
+    ry: 0.07
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 24
+- name: neck_loft
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.22
+  - 0.0
+  - 0.36
+  rot:
+  - 0.0
+  - 55.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 2
+  smooth_passes: 4
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.055
+    ry: 0.05
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.06
+    rx: 0.048
+    ry: 0.043
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.12
+    rx: 0.042
+    ry: 0.038
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: head_cranium
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.31
+  - 0.0
+  - 0.44
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 2
+  smooth_passes: 4
+  primitive: loft
+  stations:
+  - z: -0.04
+    rx: 0.042
+    ry: 0.042
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.02
+    rx: 0.052
+    ry: 0.052
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.055
+    ry: 0.055
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.052
+    ry: 0.052
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.04
+    rx: 0.042
+    ry: 0.042
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: upper_jaw_loft
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.35
+  - 0.0
+  - 0.425
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.02
+    rx: 0.03
+    ry: 0.026
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.024
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.06
+    rx: 0.02
+    ry: 0.016
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 18
+- name: lower_jaw_loft
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.348
+  - 0.0
+  - 0.405
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.02
+    rx: 0.026
+    ry: 0.022
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.03
+    rx: 0.02
+    ry: 0.016
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.05
+    rx: 0.016
+    ry: 0.012
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 18
+- name: front_leg_upper
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.16
+  - 0.043
+  - 0.26
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.09
+    rx: 0.028
+    ry: 0.028
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.02
+    rx: 0.034
+    ry: 0.034
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.05
+    rx: 0.03
+    ry: 0.03
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: front_leg_lower
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.16
+  - 0.043
+  - 0.15
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.08
+    rx: 0.02
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.026
+    ry: 0.026
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.04
+    rx: 0.024
+    ry: 0.024
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: back_leg_upper
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.12
+  - 0.043
+  - 0.26
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.09
+    rx: 0.03
+    ry: 0.03
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.02
+    rx: 0.036
+    ry: 0.036
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.05
+    rx: 0.034
+    ry: 0.034
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: back_leg_lower
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.12
+  - 0.043
+  - 0.15
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.08
+    rx: 0.022
+    ry: 0.022
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.028
+    ry: 0.028
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.04
+    rx: 0.026
+    ry: 0.026
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: tail_loft
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.16
+  - 0.0
+  - 0.32
+  rot:
+  - 0.0
+  - -90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 2
+  smooth_passes: 4
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.04
+    ry: 0.04
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.06
+    rx: 0.036
+    ry: 0.036
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.12
+    rx: 0.032
+    ry: 0.032
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.18
+    rx: 0.028
+    ry: 0.028
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.24
+    rx: 0.02
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.28
+    rx: 0.012
+    ry: 0.012
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 24
+- name: front_paw
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.16
+  - 0.043
+  - 0.028
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.02
+    rx: 0.02
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.005
+    rx: 0.026
+    ry: 0.026
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.028
+    ry: 0.028
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.005
+    rx: 0.026
+    ry: 0.026
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.02
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 18
+- name: back_paw
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.12
+  - 0.043
+  - 0.029
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.02
+    rx: 0.02
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.005
+    rx: 0.026
+    ry: 0.026
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.028
+    ry: 0.028
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.005
+    rx: 0.026
+    ry: 0.026
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.02
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 18
+- name: collar_band
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.24
+  - 0.0
+  - 0.38
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: torus
+  major_r: 0.048
+  minor_r: 0.006
+  segments: 32
+  tube_segments: 12
+- name: bell
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.25
+  - 0.0
+  - 0.385
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.008
+    rx: 0.01
+    ry: 0.01
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.016
+    rx: 0.014
+    ry: 0.014
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.024
+    rx: 0.012
+    ry: 0.012
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.032
+    rx: 0.008
+    ry: 0.008
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.04
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 16
+- name: chest_fluff
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.14
+  - 0.0
+  - 0.33
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.04
+    rx: 0.045
+    ry: 0.05
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.055
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.04
+    rx: 0.045
+    ry: 0.05
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: belly_fluff
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.02
+  - 0.0
+  - 0.26
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.05
+    rx: 0.045
+    ry: 0.055
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.058
+    ry: 0.065
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.03
+    rx: 0.045
+    ry: 0.055
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: nose_tip
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.395
+  - 0.0
+  - 0.415
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.008
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.004
+    rx: 0.009
+    ry: 0.009
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.01
+    ry: 0.01
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.004
+    rx: 0.009
+    ry: 0.009
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.008
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 12
+- name: eye
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.315
+  - 0.03
+  - 0.455
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.01
+    rx: 0.008
+    ry: 0.008
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.005
+    rx: 0.013
+    ry: 0.013
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.015
+    ry: 0.015
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.005
+    rx: 0.013
+    ry: 0.013
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.01
+    rx: 0.008
+    ry: 0.008
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 16
+- name: pupil
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.328
+  - 0.038
+  - 0.455
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.004
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.004
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.008
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.012
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 12
+- name: ear
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.305
+  - 0.035
+  - 0.475
+  rot:
+  - -15.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.022
+    ry: 0.008
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.018
+    ry: 0.008
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.04
+    rx: 0.014
+    ry: 0.014
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.06
+    rx: 0.008
+    ry: 0.008
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 14
+- name: ear_inner
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.312
+  - 0.035
+  - 0.482
+  rot:
+  - -15.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.01
+    rx: 0.014
+    ry: 0.014
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.03
+    rx: 0.01
+    ry: 0.01
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.05
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 12
+- name: whisker_pad
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.365
+  - 0.025
+  - 0.405
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.008
+    rx: 0.008
+    ry: 0.008
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.004
+    rx: 0.012
+    ry: 0.012
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.014
+    ry: 0.014
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.004
+    rx: 0.012
+    ry: 0.012
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.008
+    rx: 0.008
+    ry: 0.008
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 14
+- name: whisker
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.385
+  - 0.03
+  - 0.4
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: capsule
+  r: 0.004
+  len: 0.075
+  axis: z
+  segments: 12
+  rings: 8
+- name: front_toe_pad
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.175
+  - 0.043
+  - 0.018
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.006
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.003
+    rx: 0.01
+    ry: 0.01
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.012
+    ry: 0.012
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.003
+    rx: 0.01
+    ry: 0.01
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.006
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 14
+- name: front_claw
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.185
+  - 0.043
+  - 0.02
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: cone
+  r_bottom: 0.005
+  r_top: 0.001
+  h: 0.018
+  segments: 12
+- name: back_toe_pad
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.105
+  - 0.043
+  - 0.019
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.006
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.003
+    rx: 0.01
+    ry: 0.01
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.012
+    ry: 0.012
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.003
+    rx: 0.01
+    ry: 0.01
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.006
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 14
+- name: back_claw
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.095
+  - 0.043
+  - 0.021
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  primitive: cone
+  r_bottom: 0.005
+  r_top: 0.001
+  h: 0.018
+  segments: 12
+- name: tail_tip
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.43
+  - 0.0
+  - 0.32
+  rot:
+  - 0.0
+  - -90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.008
+    rx: 0.008
+    ry: 0.008
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: -0.004
+    rx: 0.012
+    ry: 0.012
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.014
+    ry: 0.014
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.004
+    rx: 0.012
+    ry: 0.012
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.008
+    rx: 0.008
+    ry: 0.008
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 12
+- name: tabby_stripe_1
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.03
+  - 0.0
+  - 0.42
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.02
+    rx: 0.015
+    ry: 0.015
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.02
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.015
+    ry: 0.015
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 12
+- name: tabby_stripe_2
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.03
+  - 0.0
+  - 0.38
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.02
+    rx: 0.015
+    ry: 0.015
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.02
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.015
+    ry: 0.015
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 12
+- name: tabby_stripe_3
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.03
+  - 0.0
+  - 0.34
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.02
+    rx: 0.015
+    ry: 0.015
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.02
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.015
+    ry: 0.015
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 12
+- name: tabby_stripe_4
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.03
+  - 0.0
+  - 0.3
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: -0.02
+    rx: 0.015
+    ry: 0.015
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.02
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.02
+    rx: 0.015
+    ry: 0.015
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 12

@@ -47,13 +47,10 @@ Every image and animated `.glb` below was generated, verified, and rendered in h
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `biped/v5` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `biped/v6 -> biped/v7` | `cape_width-0.58` | **promoted** | 6/7 | 86.0 | n/a |
-| `cat/v1 -> cat/v2` | `llm_r1_minimax-m3.1-flash_0` | **promoted** | 4/7 | 60.4 | n/a |
-| `dragon/v1` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `dragon/v2 -> dragon/v3` | `llm_r1_nemotron-3.5-lightning-3_0` | **promoted** | 2/5 | 43.2 | n/a |
-| `quadruped/v2` | `base` | shipped (`base`) | n/a | n/a | n/a |
-| `quadruped/v3 -> quadruped/v4` | `idle_breathe-0.3` | **promoted** | 6/7 | 86.0 | n/a |
+| `biped/v7 -> biped/v8` | `greatsword_scale-1.0` | **promoted** | 6/7 | 86.0 | n/a |
+| `cat/v2 -> cat/v3` | `llm_r1_step-5-preview_0` | **promoted** | 5/7 | 77.9 | n/a |
+| `dragon/v3 -> dragon/v4` | `llm_r2_nemotron-3-ultra-550b-a5_0` | **promoted** | 3/5 | 56.9 | 7/10 |
+| `quadruped/v4 -> quadruped/v5` | `idle_breathe-0.4` | **promoted** | 6/7 | 86.0 | n/a |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`docs/assets/models/`](docs/assets/models/) and are updated automatically whenever `improve-promote` promotes a stronger variant.

@@ -1,0 +1,398 @@
+{
+  "lock_threshold": 99.0,
+  "locked_count": 0,
+  "parts": {
+    "belt_buckle": {
+      "best_score": 88.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        84.0,
+        84.0,
+        88.0,
+        88.0,
+        80.0,
+        80.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "None",
+      "score": 80.0
+    },
+    "cuirass_keel": {
+      "best_score": 82.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        82.0,
+        82.0,
+        78.0,
+        78.0,
+        68.0,
+        68.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Stronger central ridge definition; Center keel ridge is too subtle to read as structural armor. -> Strengthen the vertical ridge line on the chest plate.",
+      "score": 68.0
+    },
+    "cuirass_shell": {
+      "best_score": 88.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        81.0,
+        81.0,
+        88.0,
+        88.0,
+        82.0,
+        82.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "None",
+      "score": 82.0
+    },
+    "gorget_ring": {
+      "best_score": 90.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        77.0,
+        77.0,
+        90.0,
+        90.0,
+        80.0,
+        80.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "None",
+      "score": 80.0
+    },
+    "head": {
+      "best_score": 88.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        85.0,
+        85.0,
+        88.0,
+        88.0,
+        82.0,
+        82.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Facial feature definition under visor",
+      "score": 82.0
+    },
+    "helmet_bevor": {
+      "best_score": 88.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        81.0,
+        81.0,
+        88.0,
+        88.0,
+        78.0,
+        78.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Clear chin/neck guard separation",
+      "score": 78.0
+    },
+    "helmet_brow_band": {
+      "best_score": 88.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        82.0,
+        82.0,
+        88.0,
+        88.0,
+        80.0,
+        80.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Rivet or bevel detail",
+      "score": 80.0
+    },
+    "helmet_crest": {
+      "best_score": 85.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        77.0,
+        77.0,
+        85.0,
+        85.0,
+        63.0,
+        63.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Volume and swept-back plume shape; Crest/plume is a small red stub with no volume or flow. -> Extrude into a tapered feather or horsehair plume with backward sweep.",
+      "score": 63.0
+    },
+    "helmet_nasal": {
+      "best_score": 88.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        83.0,
+        83.0,
+        88.0,
+        88.0,
+        75.0,
+        75.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Defined nasal guard protrusion",
+      "score": 75.0
+    },
+    "helmet_plume": {
+      "best_score": 80.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        80.0,
+        80.0,
+        73.0,
+        73.0,
+        60.0,
+        60.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Feather/hair strands and flow direction",
+      "score": 60.0
+    },
+    "helmet_skull": {
+      "best_score": 90.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        84.0,
+        84.0,
+        90.0,
+        90.0,
+        85.0,
+        85.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "None",
+      "score": 85.0
+    },
+    "helmet_visor": {
+      "best_score": 78.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        78.0,
+        78.0,
+        76.0,
+        76.0,
+        68.0,
+        68.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Sculpted slit or grill geometry; Visor reads as a flat dark band rather than a sculpted slit or grill. -> Add recessed slit geometry or alpha-masked grill detail.",
+      "score": 68.0
+    },
+    "knight": {
+      "best_score": 88.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        82.0,
+        82.0,
+        88.0,
+        88.0,
+        85.0,
+        85.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "None",
+      "score": 85.0
+    },
+    "neck_col": {
+      "best_score": 90.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        78.0,
+        78.0,
+        90.0,
+        90.0,
+        78.0,
+        78.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Defined collar separation from helmet",
+      "score": 78.0
+    },
+    "pauldron_cap_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "pauldron_lame_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "rerebrace_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "tabard_back": {
+      "best_score": 80.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        79.0,
+        79.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "None",
+      "score": 80.0
+    },
+    "tabard_cross_h": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "tabard_cross_v": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "tabard_front": {
+      "best_score": 88.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        78.0,
+        78.0,
+        88.0,
+        88.0,
+        76.0,
+        76.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Embroidery relief on cross; Cross emblem is a flat decal with no embroidery or relief. -> Add slight bevel or normal-map detail to the cross.",
+      "score": 76.0
+    },
+    "torso_mail": {
+      "best_score": 85.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        80.0,
+        80.0,
+        85.0,
+        85.0,
+        80.0,
+        80.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "Chainmail link detail under plate edges",
+      "score": 80.0
+    },
+    "upper_arm_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "waist_belt": {
+      "best_score": 88.0,
+      "history": [
+        75.0,
+        75.0,
+        76.0,
+        76.0,
+        81.0,
+        81.0,
+        88.0,
+        88.0,
+        85.0,
+        85.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "None",
+      "score": 85.0
+    }
+  },
+  "total_parts": 24,
+  "version": 1
+}
