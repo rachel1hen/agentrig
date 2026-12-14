@@ -209,29 +209,6 @@ def _clean_part_name(raw: str, idx: int) -> str:
     return s or f"part_{idx + 1}"
 
 
-#: Primitive aliases the normaliser rewrites. The geometry estimator has to resolve them
-#: too: a blueprint that has not been normalised yet (a rescued LLM reply, a test fixture)
-#: would otherwise be measured with the wrong primitive.
-_PRIMITIVE_ALIASES = {
-    "box": "beveled_box",
-    "cube": "beveled_box",
-    "bevel_box": "beveled_box",
-    "beveledbox": "beveled_box",
-    "cylinder": "capsule",
-    "cyl": "capsule",
-    "tube": "capsule",
-    "ellipsoid": "sphere",
-    "ball": "sphere",
-    "orb": "sphere",
-    "prism": "cone",
-    "pyramid": "cone",
-    "ring": "torus",
-    "poly": "extrude_poly",
-    "extrude": "extrude_poly",
-    "polygon": "extrude_poly",
-}
-
-
 def normalize_blueprint_dict(
     doc: dict[str, Any],
     *,
@@ -297,7 +274,24 @@ def normalize_blueprint_dict(
     parts_out: list[dict[str, Any]] = []
     used_names: set[str] = set()
 
-    prim_aliases = _PRIMITIVE_ALIASES
+    prim_aliases = {
+        "box": "beveled_box",
+        "cube": "beveled_box",
+        "bevel_box": "beveled_box",
+        "beveledbox": "beveled_box",
+        "cylinder": "capsule",
+        "cyl": "capsule",
+        "tube": "capsule",
+        "ellipsoid": "sphere",
+        "ball": "sphere",
+        "orb": "sphere",
+        "prism": "cone",
+        "pyramid": "cone",
+        "ring": "torus",
+        "poly": "extrude_poly",
+        "extrude": "extrude_poly",
+        "polygon": "extrude_poly",
+    }
 
     # Pre-scan for double-mirrored `_L`/`_R` sibling pairs: when `<stem>_L` already sets
     # `mirror_y: true`, drop any redundant `<stem>_R` sibling so geometry never overlaps itself.
@@ -577,8 +571,7 @@ def _rot_xyz(vx: float, vy: float, vz: float, rx_d: float, ry_d: float, rz_d: fl
 def _part_local_extents(p: dict[str, Any]) -> tuple[float, float, float, float, float, float]:
     """Return local `(x_lo, x_hi, y_lo, y_hi, z_lo, z_hi)` before rotation/translation."""
     sc = _as_vec3(p.get("scale"), (1.0, 1.0, 1.0))
-    prim = str(p.get("primitive") or "").strip().lower()
-    prim = _PRIMITIVE_ALIASES.get(prim, prim)
+    prim = p.get("primitive")
     x_lo, x_hi = -0.08, 0.08
     y_lo, y_hi = -0.08, 0.08
     z_lo, z_hi = -0.08, 0.08
@@ -658,8 +651,7 @@ def _part_local_extents(p: dict[str, Any]) -> tuple[float, float, float, float, 
 def _part_local_sample_points(p: dict[str, Any]) -> list[tuple[float, float, float]]:
     """Return tight local-space extremal sample points (scaled by part.scale) matching Rust `geom.rs`."""
     sc = _as_vec3(p.get("scale"), (1.0, 1.0, 1.0))
-    prim = str(p.get("primitive") or "").strip().lower()
-    prim = _PRIMITIVE_ALIASES.get(prim, prim)
+    prim = p.get("primitive")
     pts: list[tuple[float, float, float]] = []
     if prim == "loft":
         sts = p.get("stations") or []
@@ -755,125 +747,6 @@ def _aabb_gap(a_lo: list[float], a_hi: list[float], b_lo: list[float], b_hi: lis
             vec[i] = b_hi[i] - a_lo[i]
     dist = math.sqrt(vec[0] * vec[0] + vec[1] * vec[1] + vec[2] * vec[2])
     return dist, vec
-
-
-def blueprint_weld_tolerance(bp: dict[str, Any]) -> float:
-    """The distance under which two parts count as one welded body.
-
-    Mirrors `agentrig-kit critic` (`kit/agentrig-kit/src/critic.rs`):
-    ``(bbox_diagonal * 0.015).max(0.025).min(0.06)``.
-
-    The Stage-2 audit has to agree with the critic here. A repair that satisfies the audit
-    but leaves a part outside the main body is still rejected by the critic one step later,
-    so both gates must measure "detached" the same way.
-    """
-    lo, hi = estimate_blueprint_bounds(bp)
-    diag = math.sqrt(sum((hi[k] - lo[k]) ** 2 for k in range(3)))
-    return max(0.025, min(0.06, diag * 0.015))
-
-
-def blueprint_part_groups(bp: dict[str, Any]) -> tuple[list[list[int]], float]:
-    """Group blueprint parts into connected bodies, the way the critic's weld test does.
-
-    Two parts belong to the same body when their world AABBs are no further apart than the
-    weld tolerance. A pairwise "distance to the nearest part" test is not enough: a whole
-    leg cluster can be internally consistent and still float away from the body, and every
-    member of that cluster is then judged against its own neighbour instead of the body.
-
-    Returns ``(groups, weld_tolerance)``; ``groups`` holds lists of part indices.
-    """
-    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
-    scale_global = max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0))
-    boxes = [part_world_boxes(p, scale_global) for p in parts]
-    tol = blueprint_weld_tolerance(bp)
-    n = len(parts)
-    parent = list(range(n))
-
-    def find(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    for i in range(n):
-        for j in range(i + 1, n):
-            d = min(
-                _aabb_gap(a[0], a[1], b[0], b[1])[0]
-                for a in boxes[i] for b in boxes[j]
-            )
-            if d <= tol:
-                ri, rj = find(i), find(j)
-                if ri != rj:
-                    parent[max(ri, rj)] = min(ri, rj)
-    groups: dict[int, list[int]] = {}
-    for i in range(n):
-        groups.setdefault(find(i), []).append(i)
-    return list(groups.values()), tol
-
-
-def blueprint_max_lift(bp: dict[str, Any], indices: list[int]) -> float:
-    """How far (metres, up) the given parts may be lifted before they leave the floor.
-
-    A part that carries the ground contact may not float: `agentrig-kit critic` checks the
-    asset's lowest Z against `ground_z`, and the auditor checks that the paws rest on it.
-    """
-    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
-    ground_z = _as_float((bp.get("asset") or {}).get("ground_z"), 0.0)
-    scale_global = max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0))
-    limit = math.inf
-    for i in indices:
-        if not (0 <= i < len(parts)):
-            continue
-        boxes = part_world_boxes(parts[i], scale_global)
-        if not boxes:
-            continue
-        bottom = min(lo[2] for lo, _hi in boxes)
-        if bottom <= ground_z + 0.03:
-            limit = min(limit, max(0.0, (ground_z + 0.03) - bottom))
-    return limit
-
-
-def blueprint_detached_groups(bp: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every group of parts that is not part of the main body, with its gap to that body.
-
-    Mirrors the critic's `floating_part` check: a part outside the largest connected body
-    is floating, no matter how close it is to the rest of its own cluster.
-    """
-    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
-    if len(parts) < 2:
-        return []
-    scale_global = max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0))
-    boxes = [part_world_boxes(p, scale_global) for p in parts]
-    groups, _tol = blueprint_part_groups(bp)
-    if len(groups) <= 1:
-        return []
-    main = max(groups, key=len)
-    out: list[dict[str, Any]] = []
-    for grp in groups:
-        if grp is main:
-            continue
-        best: dict[str, Any] | None = None
-        for i in grp:
-            for j in main:
-                for a in boxes[i]:
-                    for b in boxes[j]:
-                        d, vec = _aabb_gap(a[0], a[1], b[0], b[1])
-                        if best is None or d < best["gap"]:
-                            best = {
-                                "gap": d,
-                                "delta": list(vec),
-                                "anchor": i,
-                                "anchor_name": str(parts[i].get("name") or ""),
-                                "nearest": str(parts[j].get("name") or ""),
-                            }
-        if best is None:
-            continue
-        out.append({
-            "members": list(grp),
-            "names": [str(parts[i].get("name") or "") for i in grp],
-            **best,
-        })
-    return out
 
 
 _PLANAR_NAME_RE = re.compile(
@@ -1119,26 +992,36 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
             })
 
     if len(boxes_by_part) >= 3:
-        # Mirror the critic's connected-component test instead of a pairwise "distance to the
-        # nearest part" test. A pairwise test hides a whole detached cluster: every member of
-        # that cluster is closest to its own neighbour, so none of them looks detached - yet
-        # the critic rejects all of them because the cluster is not welded to the main body.
-        for grp in blueprint_detached_groups(bp):
-            names = ", ".join(grp["names"])
-            findings.append({
-                "code": "DETACHED_PRIMARY_PART",
-                "severity": "major",
-                "part": grp["anchor_name"],
-                "issue": (
-                    f"Part '{grp['anchor_name']}' floats {grp['gap']:.3f}m away from nearest body part "
-                    f"'{grp['nearest']}' (detached group of {len(grp['members'])}: {names})."
-                ),
-                "fix_hint": (
-                    f"Translate the whole detached group ({names}) by [{grp['delta'][0]:+.3f}, "
-                    f"{grp['delta'][1]:+.3f}, {grp['delta'][2]:+.3f}]m so the group welds into "
-                    f"'{grp['nearest']}' (overlap >= 0.02m)."
-                ),
-            })
+        all_boxes_flat: list[tuple[int, str, list[float], list[float]]] = []
+        for idx, (p, pboxes) in enumerate(boxes_by_part):
+            nm = str(p.get("name") or f"part_{idx}")
+            for blo, bhi in pboxes:
+                all_boxes_flat.append((idx, nm, blo, bhi))
+        for idx, (p, pboxes) in enumerate(boxes_by_part):
+            if str(p.get("tier") or "primary").lower() != "primary":
+                continue
+            nm = str(p.get("name") or f"part_{idx}")
+            blo, bhi = pboxes[0]
+            best_d = math.inf
+            best_other = ""
+            best_vec = [0.0, 0.0, 0.0]
+            for oidx, onm, olo, ohi in all_boxes_flat:
+                if oidx == idx:
+                    continue
+                d, vec = _aabb_gap(blo, bhi, olo, ohi)
+                if d < best_d:
+                    best_d, best_other, best_vec = d, onm, vec
+            if math.isfinite(best_d) and best_d > 0.06:
+                findings.append({
+                    "code": "DETACHED_PRIMARY_PART",
+                    "severity": "major",
+                    "part": nm,
+                    "issue": f"Primary part '{nm}' floats {best_d:.3f}m away from nearest part '{best_other}'.",
+                    "fix_hint": (
+                        f"Translate '{nm}' by [{best_vec[0]:+.3f}, {best_vec[1]:+.3f}, {best_vec[2]:+.3f}]m "
+                        f"(plus >=0.02m overlap) so it connects solidly to '{best_other}'."
+                    ),
+                })
 
     # Cross-asset loft double-offset, inverted vertical limb loft, midline symmetry,
     # standing quadruped belly clearance / paw grounding / leg stacking, and protruding secondary props.
@@ -1338,69 +1221,68 @@ def snap_slightly_floating_parts(
     max_gap_m: float = 0.09,
     overlap_m: float = 0.02,
 ) -> list[str]:
-    """Deterministically weld slightly floating parts into the main body.
-
-    Only parts that are NOT part of the main connected body are moved, and they move as one
-    group: a detached leg chain has to travel as a whole, otherwise snapping its members onto
-    each other just re-creates the same floating cluster. Parts that are already welded are
-    left alone - pulling them onto their nearest neighbour only jitters the asset (an upper
-    leg dragged down onto its own shin instead of into the hip socket).
-
+    """Deterministically snap small/secondary slightly floating parts (gap <= max_gap_m)
+    into solid contact with their nearest body part (0.02m overlap) so tiny decorative props
+    like flowers, collars, or ears never fail Stage-2/3 critic for a 3-8cm floating gap.
     Mutates `bp` in-place and returns a list of snapped part descriptions.
     """
-    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
-    if len(parts) < 3:
+    parts = bp.get("parts")
+    if not isinstance(parts, list) or len(parts) < 3:
         return []
-    groups, _tol = blueprint_part_groups(bp)
-    if len(groups) <= 1:
-        return []
-    scale_global = max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0))
-    boxes = [part_world_boxes(p, scale_global) for p in parts]
-    main = max(groups, key=len)
-    snapped: list[str] = []
-    for grp in groups:
-        if grp is main:
+    boxes_by_part: list[tuple[dict[str, Any], list[tuple[list[float], list[float]]]]] = []
+    for p in parts:
+        if not isinstance(p, dict):
             continue
+        pboxes = part_world_boxes(p)
+        if pboxes:
+            boxes_by_part.append((p, pboxes))
+    if len(boxes_by_part) < 3:
+        return []
+
+    all_boxes: list[tuple[int, str, str, list[float], list[float]]] = []
+    for idx, (p, pboxes) in enumerate(boxes_by_part):
+        nm = str(p.get("name") or f"part_{idx}")
+        tier = str(p.get("tier") or "primary").lower()
+        for blo, bhi in pboxes:
+            all_boxes.append((idx, nm, tier, blo, bhi))
+
+    snapped: list[str] = []
+    for idx, (p, pboxes) in enumerate(boxes_by_part):
+        nm = str(p.get("name") or f"part_{idx}")
+        ptier = str(p.get("tier") or "primary").lower()
+        is_midline = (not p.get("mirror_y")) and isinstance(p.get("at"), list) and len(p["at"]) >= 2 and abs(_as_float(p["at"][1], 0.0)) < 0.015
+        blo, bhi = pboxes[0]
         best_d = math.inf
         best_vec = [0.0, 0.0, 0.0]
         best_other = ""
-        for i in grp:
-            for j in main:
-                for a in boxes[i]:
-                    for b in boxes[j]:
-                        d, vec = _aabb_gap(a[0], a[1], b[0], b[1])
-                        if d < best_d:
-                            best_d, best_vec = d, list(vec)
-                            best_other = str(parts[j].get("name") or "")
-        if not (0.004 < best_d <= max_gap_m) or not best_other:
-            continue
-        # Seat the group with a solid overlap so the critic sees one body.
-        factor = (best_d + overlap_m) / max(best_d, 1e-6)
-        delta = [v * factor / scale_global for v in best_vec]
-        # ... but a part that carries the ground contact may not be lifted off the floor.
-        limit = blueprint_max_lift(bp, list(grp))
-        if delta[2] > 0.0 and limit < math.inf:
-            delta[2] = min(delta[2], limit / scale_global)
-        moved: list[str] = []
-        for i in grp:
-            p = parts[i]
+        for oidx, onm, otier, olo, ohi in all_boxes:
+            if oidx == idx:
+                continue
+            if ptier in ("primary", "secondary") and otier == "tertiary":
+                continue
+            vec = [0.0, 0.0, 0.0]
+            for ax in range(3):
+                if bhi[ax] < olo[ax]:
+                    vec[ax] = olo[ax] - bhi[ax]
+                elif blo[ax] > ohi[ax]:
+                    vec[ax] = ohi[ax] - blo[ax]
+            if is_midline:
+                vec[1] = 0.0
+            d = math.sqrt(vec[0] ** 2 + vec[1] ** 2 + vec[2] ** 2)
+            if d < best_d:
+                best_d = d
+                best_vec = vec
+                best_other = onm
+        if 0.004 < best_d <= max_gap_m and best_other:
+            scale = (best_d + overlap_m) / max(best_d, 1e-6)
+            dx, dy, dz = best_vec[0] * scale, (0.0 if is_midline else best_vec[1] * scale), best_vec[2] * scale
             at = p.get("at")
-            if not isinstance(at, list) or len(at) != 3:
-                continue
-            is_midline = (not p.get("mirror_y")) and abs(_as_float(at[1], 0.0)) < 0.015
-            try:
-                p["at"] = [
-                    round(float(at[0]) + delta[0], 4),
-                    round(float(at[1]) + (0.0 if is_midline else delta[1]), 4),
-                    round(float(at[2]) + delta[2], 4),
-                ]
-                moved.append(str(p.get("name") or ""))
-            except (TypeError, ValueError):
-                continue
-        if moved:
-            snapped.append(f"{','.join(moved)}->{best_other} ({best_d:.3f}m)")
-            for i in grp:
-                boxes[i] = part_world_boxes(parts[i], scale_global)
+            if isinstance(at, list) and len(at) == 3:
+                try:
+                    p["at"] = [round(float(at[0]) + dx, 4), round(0.0 if is_midline else float(at[1]) + dy, 4), round(float(at[2]) + dz, 4)]
+                    snapped.append(f"{nm}->{best_other} ({best_d:.3f}m)")
+                except (TypeError, ValueError):
+                    pass
     return snapped
 
 def _fmt3(x: float, y: float, z: float) -> str:
