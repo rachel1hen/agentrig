@@ -15,6 +15,7 @@ Exit codes:
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -195,6 +196,38 @@ def run_mesh_script(manifest: dict, mdir: Path) -> tuple[bool, Path | None, str]
             return False, None, "mesh_runner=blender requires BONEDRY_BLENDER or blender on PATH"
         cmd = [blender, "-b", "--factory-startup", "--python", str(src), "--", "--out", str(mesh_out)]
     else:
+        try:
+            _m_tree = ast.parse(src.read_text(encoding="utf-8"))
+        except SyntaxError as e:
+            return False, None, f"mesh_script syntax error: {e}"
+        _safe_mods = {
+            "__future__", "math", "sys", "os", "pathlib", "json", "argparse", "dataclasses",
+            "typing", "itertools", "functools", "collections", "random", "copy",
+            "re", "struct", "numpy", "verify", "meshkit", "mesh_common",
+        }
+        _bad_calls = {"eval", "exec", "compile", "__import__", "breakpoint", "input"}
+        _bad_os = {"system", "popen", "spawnl", "spawnv", "execv", "execl", "fork", "kill", "remove", "unlink", "rmdir", "environ"}
+        for _n in ast.walk(_m_tree):
+            if isinstance(_n, ast.Import):
+                for _al in _n.names:
+                    _rm = (_al.name or "").split(".", 1)[0]
+                    if _rm not in _safe_mods:
+                        return False, None, f"mesh_script blocked unsafe import `{_al.name}`"
+            elif isinstance(_n, ast.ImportFrom):
+                _rm = (_n.module or "").split(".", 1)[0]
+                if _rm and _rm not in _safe_mods:
+                    return False, None, f"mesh_script blocked unsafe import-from `{_n.module}`"
+            elif isinstance(_n, ast.Call):
+                _fn = _n.func
+                if isinstance(_fn, ast.Name) and _fn.id in _bad_calls:
+                    return False, None, f"mesh_script blocked unsafe call `{_fn.id}()`"
+                if isinstance(_fn, ast.Attribute):
+                    if isinstance(_fn.value, ast.Name) and _fn.value.id == "os" and _fn.attr in _bad_os:
+                        return False, None, f"mesh_script blocked unsafe `os.{_fn.attr}()`"
+                    if _fn.attr in ("system", "popen", "Popen", "check_output", "check_call"):
+                        return False, None, f"mesh_script blocked unsafe `.{_fn.attr}()`"
+            elif isinstance(_n, ast.Attribute) and isinstance(_n.value, ast.Name) and _n.value.id == "os" and _n.attr == "environ":
+                return False, None, "mesh_script blocked `os.environ` access"
         cmd = [sys.executable, str(src), "--out", str(mesh_out)]
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=300)
     if proc.returncode != 0:
@@ -248,7 +281,44 @@ def check_godot_tscn(path: Path) -> list[str]:
     return errs
 
 
-def check_usda(path: Path) -> list[str]:
+def check_unity_glb(path: Path, summary: dict, expect: dict | None = None) -> list[str]:
+    """Validate Unity-specific GLB export contracts beyond generic glTF checks.
+
+    Note: live Unity Editor batchmode import requires a licensed seat not
+    available on GitHub Ubuntu runners, so this enforces the structural Unity
+    rig/skin/coordinate and optional `.avatar.json` sidecar contract strictly.
+    """
+    errs: list[str] = []
+    if not summary:
+        return [f"{path.name}: missing glTF validation summary"]
+    if summary.get("nodes", 0) <= 0 or summary.get("meshes", 0) <= 0:
+        errs.append(f"{path.name}: Unity GLB has empty node/mesh hierarchy")
+    if expect and expect.get("rig_mode") == "skinned":
+        if summary.get("skins", 0) <= 0:
+            errs.append(f"{path.name}: Unity skinned export missing glTF skin")
+        if summary.get("joints", 0) <= 0 and summary.get("skinned_vertices", 0) <= 0:
+            errs.append(f"{path.name}: Unity skinned export missing joint nodes")
+    if expect and expect.get("animations_min", 0) > 0:
+        if summary.get("animations", 0) < int(expect["animations_min"]):
+            errs.append(
+                f"{path.name}: Unity export has {summary.get('animations', 0)} animations, "
+                f"expected >= {expect['animations_min']}"
+            )
+    avatar_json = path.with_suffix(".avatar.json")
+    if avatar_json.exists():
+        try:
+            av = json.loads(avatar_json.read_text(encoding="utf-8"))
+            if not isinstance(av, dict) or not any(
+                k in av for k in ("humanDescription", "bones", "skeleton", "human")
+            ):
+                errs.append(f"{avatar_json.name}: invalid Unity avatar sidecar schema")
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"{avatar_json.name}: malformed Unity avatar JSON: {e}")
+    return errs
+
+
+def check_usda(path: Path, expect: dict | None = None) -> list[str]:
+    """Validate USD / Unreal Engine `.ue.usda` structural and UsdSkel contracts."""
     txt = path.read_text(encoding="utf-8", errors="replace")
     errs: list[str] = []
     if not txt.startswith("#usda 1.0"):
@@ -259,15 +329,27 @@ def check_usda(path: Path) -> list[str]:
         if re.search(rf"(?<![A-Za-z]){re.escape(bad)}(?![A-Za-z])", txt):
             errs.append(f"{path.name}: contains {bad}")
             break
-    # As with the glTF export, a rig may arrive skeletoned (SkelRoot) or as a
-    # rigid Xform hierarchy. Require the parts that make it usable either way:
-    # geometry, and animation actually written as time samples.
     if "def Mesh" not in txt:
         errs.append(f"{path.name}: no Mesh prim — no geometry")
+    else:
+        if "points" not in txt or "faceVertexCounts" not in txt:
+            errs.append(f"{path.name}: Mesh prim missing points or faceVertexCounts")
     if "timeSamples" not in txt:
         errs.append(f"{path.name}: no timeSamples — no animation exported")
-    if "SkelRoot" not in txt and "Skeleton" not in txt and "def Xform" not in txt:
+    has_skel = ("SkelRoot" in txt) or ("def Skeleton" in txt)
+    if not has_skel and "def Xform" not in txt:
         errs.append(f"{path.name}: neither a skeleton nor an Xform hierarchy")
+    if "SkelRoot" in txt:
+        if "def Skeleton" not in txt:
+            errs.append(f"{path.name}: SkelRoot missing def Skeleton prim")
+        if "joints" not in txt:
+            errs.append(f"{path.name}: SkelRoot missing joints attribute")
+        if "bindTransforms" not in txt and "restTransforms" not in txt:
+            errs.append(f"{path.name}: SkelRoot missing bindTransforms/restTransforms")
+    if expect and expect.get("rig_mode") == "skinned" and not has_skel:
+        # Note: BoneDry may export rigid Xform fallback on some USD paths; warn only if no Xform either.
+        if "def Xform" not in txt:
+            errs.append(f"{path.name}: skinned recipe USDA has neither Skeleton nor Xform hierarchy")
     return errs
 
 
@@ -401,12 +483,15 @@ def main(argv: list[str]) -> int:
 
     # ---- mechanical structural gate -------------------------------------
     structural_problems: list[str] = list(report["problems"])
+    expect_cfg = manifest.get("expect") or {}
     for o in outs:
         s = o.name
         if s.endswith(".glb"):
             try:
                 probs, summary = validate_glb(o)
                 structural_problems.extend(probs)
+                if s.endswith(".unity.glb"):
+                    structural_problems.extend(check_unity_glb(o, summary, expect_cfg))
                 if s.endswith((".godot.glb", ".unity.glb", ".ue.glb")):
                     report.setdefault("glb_variants", {})[s] = summary
                 else:
@@ -416,9 +501,14 @@ def main(argv: list[str]) -> int:
         elif s.endswith(".godot.tscn"):
             structural_problems.extend(check_godot_tscn(o))
         elif s.endswith(".usda"):
-            structural_problems.extend(check_usda(o))
+            structural_problems.extend(check_usda(o, expect_cfg))
         elif s.endswith(".png"):
             structural_problems.extend(check_png(o))
+    report["engine_verification_scope"] = {
+        "structural_contracts": ["glb", "godot.tscn", "unity.glb", "ue.glb", "ue.usda"],
+        "live_runtime_imports": ["blender", "godot4", "threejs"],
+        "unverified_editor_guis": ["unity_editor_batchmode", "unreal_editor_interchange"],
+    }
     primary_glbs = [
         o for o in outs
         if o.suffix.lower() == ".glb" and not o.name.endswith((".godot.glb", ".unity.glb", ".ue.glb"))

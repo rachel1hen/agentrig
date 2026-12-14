@@ -2422,11 +2422,11 @@ def test_local_vlm_kv_cache_fast_abort_and_clean_cancel(tmp: Path):
 
         local_p = prov.Provider(id="local", kind="openai", base_url="http://127.0.0.1:8080/v1", model="qwen3-vl")
         tm = prov.TextModel(local_p, "qwen3-vl")
-        out = tm.complete([{"role": "user", "content": "hi"}], max_tokens=8192, timeout=90)
+        out = tm.complete([{"role": "user", "content": "hi"}], max_tokens=16384, timeout=90)
         assert out == "yes"
         pl_t, to_t = captured[-1]
         assert to_t >= 240, f"local TextModel timeout too short: {to_t}"
-        assert pl_t["max_tokens"] <= 4096, f"local TextModel max_tokens too large: {pl_t['max_tokens']}"
+        assert pl_t["max_tokens"] <= 8192, f"local TextModel max_tokens too large: {pl_t['max_tokens']}"
         assert pl_t.get("cache_prompt") is True, pl_t
 
         attempts = {"n": 0}
@@ -4501,6 +4501,233 @@ def test_global_stream_timeout_partial_bytes_rescue_all_workflows() -> None:
 
     print("  Global stream-timeout 1.1MB partial-bytes rescue across all workflows OK")
 
+
+
+def test_audit_50_point_hardening(tmp: Path) -> None:
+    """Regression suite covering the 50-point critical/major/minor audit fixes."""
+    import blueprint_scaffold as bsc
+    import judge_vision as jv_mod
+    import providers as providers_mod
+    import rewrite as rewrite_mod
+    import run_improve as ri_mod
+    import run_pipeline as rp_mod
+    import run_skill_cycle as rsc_mod
+    import skill_state as ss_mod
+    import sync_readme_assets as sra_mod
+    import yaml
+
+    # #2: Segmented upright humanoid torso (pelvis + waist + ribcage, ribcage span_z=0.12m)
+    # must NOT falsely trigger BLOATED_BLOB_TORSO (was 100% failure on Witch/dog/orc).
+    witch_skel = {
+        "version": 1,
+        "asset": {"name": "witch", "ground_z": 0.0, "scale": 1.0, "archetype": "biped"},
+        "materials": {"m": {"preset": "cloth_wool"}},
+        "parts": [
+            {"name": "pelvis", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 0.90], "rot": [0.0, 0.0, 0.0],
+             "stations": [{"z": -0.08, "rx": 0.11, "ry": 0.16}, {"z": 0.08, "rx": 0.10, "ry": 0.15}]},
+            {"name": "waist", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 1.08], "rot": [0.0, 0.0, 0.0],
+             "stations": [{"z": -0.09, "rx": 0.09, "ry": 0.13}, {"z": 0.09, "rx": 0.10, "ry": 0.14}]},
+            {"name": "ribcage", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 1.24], "rot": [0.0, 0.0, 0.0],
+             "stations": [{"z": -0.06, "rx": 0.11, "ry": 0.16}, {"z": 0.06, "rx": 0.12, "ry": 0.18}]},
+            {"name": "head", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 1.44], "rot": [0.0, 0.0, 0.0],
+             "stations": [{"z": -0.09, "rx": 0.09, "ry": 0.08}, {"z": 0.09, "rx": 0.08, "ry": 0.08}]},
+            {"name": "leg_L", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.10, 0.0], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.05, "ry": 0.05}, {"z": 0.88, "rx": 0.07, "ry": 0.07}]},
+        ],
+    }
+    w_codes = {f["code"] for f in bsc.audit_blueprint_structure(witch_skel)}
+    assert "BLOATED_BLOB_TORSO" not in w_codes, f"segmented upright ribcage falsely flagged: {w_codes}"
+
+    # #6: Quality floor (<50) enforced in both run_improve and sync_readme_assets
+    assert ri_mod.MIN_PROMOTION_QUALITY >= 50.0
+    assert sra_mod.MIN_PROMOTION_QUALITY >= 50.0
+    low_repo = tmp / "low_q_repo"
+    (low_repo / "recipes" / "dragon" / "v2").mkdir(parents=True)
+    (low_repo / "recipes" / "dragon" / "v2" / "manifest.yml").write_text(
+        "id: dragon/v2\nscript: pack.bd\n", encoding="utf-8"
+    )
+    (low_repo / "recipes" / "dragon" / "v2" / "pack.bd").write_text("OLD", encoding="utf-8")
+    low_imp = tmp / "low_imp"
+    (low_imp / "dragon_v2" / "best").mkdir(parents=True)
+    (low_imp / "dragon_v2" / "best" / "dragon.glb").write_bytes(b"glTF" + b"\x00" * 32)
+    (low_imp / "dragon_v2" / "best" / "pack.bd").write_text("NEW_LOW", encoding="utf-8")
+    (low_imp / "dragon_v2" / "report.json").write_text(json.dumps({
+        "recipe": "dragon/v2",
+        "promoted": True,
+        "winner": "llm_low",
+        "variants": [{"name": "llm_low", "status": "judged", "score": 3, "total": 5, "quality_score": 43.23}],
+    }), encoding="utf-8")
+    assert sra_mod.apply_promoted_recipes(low_imp, recipes=("dragon/v2",), repo_root=low_repo) == []
+
+    # #9: Zone-grouped part_craft_rules (no dead part_rules store) + #10 atomic save & corrupt guard + #11 merge_states
+    st = ss_mod.load(tmp / "nonexistent_state.yml")
+    ss_mod.record_design_spec_knowledge(
+        st,
+        design_spec={
+            "subject": {"name": "witch", "archetype": "biped"},
+            "anti_patterns": ["Avoid blocky torso silhouette"],
+            "skin_and_tone": {"contrast_notes": "Deep plum robe against warm ivory skin"},
+        },
+        comparison_report={
+            "status": "fail_below_threshold",
+            "overall_score": 42.0,
+            "passed": 2,
+            "total": 5,
+            "learned_lessons": ["Fix floating hat brim gap above head"],
+        },
+    )
+    assert "part_rules" not in st, "dead part_rules key should not be created"
+    pcr = st.get("part_craft_rules") or {}
+    all_pcr = [item for vals in pcr.values() for item in (vals or [])]
+    assert any("blocky torso silhouette" in s for s in all_pcr), pcr
+    assert any("Deep plum robe" in s for s in pcr.get("materials_and_surface", [])), pcr
+    assert any("floating hat brim" in s for s in all_pcr), pcr
+
+    state_file = tmp / "atomic_state.yml"
+    ss_mod.save(state_file, st)
+    loaded = ss_mod.load(state_file)
+    assert loaded.get("part_craft_rules", {}).get("materials_and_surface")
+
+    corrupt_file = tmp / "corrupt_state.yml"
+    corrupt_file.write_text("run: [unterminated_yaml\n  ::: {{{", encoding="utf-8")
+    corrupt_loaded = ss_mod.load(corrupt_file)
+    backups = list(tmp.glob("corrupt_state.corrupt.*.yml"))
+    assert backups, "corrupt state backup was not created"
+    assert corrupt_loaded.get("_corrupt_source") == str(backups[0])
+    # save() must refuse to overwrite corrupt file with empty default unless force=True
+    try:
+        ss_mod.save(corrupt_file, corrupt_loaded)
+        raise AssertionError("save() should have raised RuntimeError on corrupt default overwrite")
+    except RuntimeError as exc:
+        assert "Refusing to overwrite corrupt state file" in str(exc)
+    assert "unterminated_yaml" in corrupt_file.read_text(encoding="utf-8")
+
+    # #11 merge_states merges lessons & part_craft_rules cleanly
+    base_st = ss_mod.load(tmp / "base_missing.yml")
+    base_st["lessons"].append("Existing lesson A")
+    merged = ss_mod.merge_states(base_st, st)
+    assert "Existing lesson A" in merged["lessons"]
+    assert any("floating hat brim" in s for vals in merged["part_craft_rules"].values() for s in (vals or []))
+
+    # #14: _curl_stream_chat rejects truncated SSE without [DONE] or finish_reason
+    orig_popen = jv_mod.subprocess.Popen
+    class _FakeTruncProc:
+        def __init__(self, *a, **kw):
+            self.returncode = 0
+        def communicate(self, input=None, timeout=None):
+            return ('data: {"choices":[{"delta":{"content":"{\\"partial\\": 1"}}]}\n\n\n200', "")
+        def poll(self):
+            return 0
+        def wait(self, timeout=None):
+            return 0
+        def kill(self):
+            pass
+    jv_mod.subprocess.Popen = _FakeTruncProc
+    try:
+        try:
+            jv_mod._curl_stream_chat(
+                {"model": "m", "messages": [{"role": "user", "content": "hi"}], "stream": True},
+                "k",
+                idle_timeout=5,
+                max_time=10,
+                endpoint="https://example.invalid/v1/chat/completions",
+            )
+            raise AssertionError("truncated SSE without [DONE] should have raised JudgeError")
+        except jv_mod.JudgeError as exc:
+            assert "truncated SSE" in str(exc)
+            assert getattr(exc, "partial_content", "") == '{"partial": 1'
+    finally:
+        jv_mod.subprocess.Popen = orig_popen
+
+    # #17: default keep_versions=0 preserves all historical recipe versions
+    import inspect
+    assert inspect.signature(sra_mod._prune_old_versions).parameters["keep_versions"].default == 0
+    assert inspect.signature(sra_mod.apply_promoted_recipes).parameters["keep_versions"].default == 0
+
+    # #29: AST sandbox blocks unsafe imports/calls & requires real AST def main + write_glb
+    bad_sub = "import subprocess\ndef main():\n    write_glb()\n"
+    ok_bad, reason_bad = rewrite_mod.validate_mesh_python_ast(bad_sub)
+    assert not ok_bad and "subprocess" in reason_bad, (ok_bad, reason_bad)
+    comment_only = "# def main():\n# write_glb()\nx = 1\n"
+    ok_cmt, _ = rewrite_mod.validate_mesh_python_ast(comment_only)
+    assert not ok_cmt, "comment-only def main / write_glb should be rejected"
+    good_py = "from __future__ import annotations\nimport math\nfrom verify.meshkit import write_glb\ndef main():\n    write_glb(None, [])\n"
+    ok_good, reason_good = rewrite_mod.validate_mesh_python_ast(good_py)
+    assert ok_good, reason_good
+
+    # #30: _strip_bd_comments strips comments so commented operators cannot satisfy required_tokens
+    stripped = rewrite_mod._strip_bd_comments('// skeleton() bind_skin()\npart_box("hi // keep") # animate()\n')
+    assert "skeleton" not in stripped and "animate" not in stripped and "hi // keep" in stripped, stripped
+
+    # #32 & #46: word-boundary trim, near-duplicate dedup, promotion log excluded from SKILL.md
+    long_line = "Keep limbs grounded " * 25
+    trimmed = ss_mod._trim_word_boundary(long_line, 120)
+    assert len(trimmed) <= 120 and not trimmed.endswith("groun"), trimmed
+    deduped = ss_mod._dedupe_rules([
+        "Avoid degenerate triangles on sharp collar edges for clean shading.",
+        "Avoid degenerate triangles on sharp collar edges for clean mesh shading.",
+        "Use distinct PBR roughness between brushed steel and matte leather.",
+    ])
+    assert len(deduped) == 2, deduped
+    st["lessons"].append("[dragon/v2] promoted llm_r1 (quality 72.0)")
+    md = ss_mod.render_evolved_skill_section(st)
+    assert "[dragon/v2] promoted llm_r1" not in md, "raw promotion log leaked into SKILL.md"
+
+    # #41: _is_capacity ignores bare 503/queue substrings in ordinary text
+    assert not jv_mod._is_capacity("mesh has 503 triangles and 429 vertices")
+    assert not providers_mod._is_capacity("processing item in render queue for 503 verts")
+    assert jv_mod._is_capacity("HTTP 503 Service Unavailable")
+    assert jv_mod._is_capacity('{"status": 429, "detail": "rate limit exceeded"}')
+
+    # #44 & #45: versioned doc mapping & no duplicate contact.png turnaround copy
+    assert sra_mod._doc_mapping_for("biped_v7")[1] == "docs/assets/biped_v7.png"
+    assert sra_mod._doc_mapping_for("quadruped_v4")[1] == "docs/assets/quadruped_v4.png"
+    doc_repo = tmp / "doc_dedup_repo"
+    doc_repo.mkdir(parents=True, exist_ok=True)
+    (doc_repo / "README.md").write_text(
+        f"{sra_mod.START_MARK}\nold\n{sra_mod.END_MARK}\n", encoding="utf-8"
+    )
+    pdir = tmp / "pack_dedup"
+    (pdir / "cat_v2").mkdir(parents=True)
+    (pdir / "cat_v2" / "cat_v2.glb").write_bytes(b"glTF" + b"\x00" * 16)
+    (pdir / "cat_v2" / "contact.png").write_bytes(b"CONTACT_SHEET_BYTES")
+    sra_mod.apply_docs(
+        [{"recipe": "cat/v2", "key": "cat_v2", "source": "promoted", "export_ok": True,
+          "promoted": True, "winner": "v1", "score": "5/5", "quality_score": "80.0", "aesthetic_score": "8/10"}],
+        pdir, repo_root=doc_repo, only_promoted=True,
+    )
+    assert (doc_repo / "docs" / "assets" / "cat_v2.png").exists()
+    assert not (doc_repo / "docs" / "assets" / "cat_v2_turnaround.png").exists(), "duplicate contact.png should not be copied twice"
+
+    # #47: question-regression guard blocks promoting a variant that breaks a passing question
+    base_v = {"questions": [{"question": "Q1", "expected": True, "passed": True}, {"question": "Q2", "expected": True, "passed": False}]}
+    reg_v = {"questions": [{"question": "Q1", "expected": True, "passed": False}, {"question": "Q2", "expected": True, "passed": True}]}
+    assert ri_mod._regressed_passing_question(base_v, reg_v) is True
+    ok_v = {"questions": [{"question": "Q1", "expected": True, "passed": True}, {"question": "Q2", "expected": True, "passed": True}]}
+    assert ri_mod._regressed_passing_question(base_v, ok_v) is False
+
+    # #12 & #13: check_unity_glb and strengthened check_usda UsdSkel checks
+    u_errs = rp_mod.check_unity_glb(tmp / "x.unity.glb", {"nodes": 4, "meshes": 1, "skins": 0, "joints": 0}, {"rig_mode": "skinned"})
+    assert any("missing glTF skin" in e for e in u_errs), u_errs
+    u_ok = rp_mod.check_unity_glb(
+        tmp / "ok.unity.glb",
+        {"nodes": 22, "meshes": 1, "skins": 1, "joints": 18, "animations": 8},
+        {"rig_mode": "skinned", "animations_min": 8},
+    )
+    assert u_ok == [], f"valid skinned Unity GLB should pass check_unity_glb: {u_ok}"
+    bad_usd = tmp / "bad.ue.usda"
+    bad_usd.write_text('#usda 1.0\ndef SkelRoot "Root" { def Mesh "M" {} timeSamples = {} }', encoding="utf-8")
+    usd_errs = rp_mod.check_usda(bad_usd)
+    assert any("def Skeleton" in e for e in usd_errs) and any("points" in e for e in usd_errs), usd_errs
+
+    print("OK 50-point audit hardening regression suite")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -4600,6 +4827,8 @@ def main() -> int:
              test_cpp_3d_styles_joint_ik_wire_bone_drift_and_run137_139_fixes, (tmp,)),
             ("Global curl-28 partial-bytes stream rescue across all workflows",
              test_global_stream_timeout_partial_bytes_rescue_all_workflows, ()),
+            ("50-point audit hardening regression suite",
+             test_audit_50_point_hardening, (tmp,)),
         ]:
             try:
                 fn(*args)

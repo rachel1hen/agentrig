@@ -17,72 +17,30 @@ engines:
       artifact. WASM/npm path is `node npm/bin/bonedry.mjs`.
 
 recipes:
-  - id: biped/v1
-    kind: skinned humanoid
-    rig: biped_rig
-    clips: [idle, walk, run, slash, hit_react]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: skinned
-    notes: >-
-      The reference "true rig" pack: 1 armature, 1 skin, JOINTS_0/WEIGHTS_0.
-      28/32 bone samples move after Blender import. Use this when the consumer
-      needs a real skeleton for gameplay code or retargeting.
-
-  - id: quadruped/v1
-    kind: rigid quadruped
-    rig: quadruped_rig
-    clips: [idle, trot, gallop, trot_alert, gallop_alert]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: rigid
-    notes: >-
-      15-link quadruped, 5 clips. Exports as 15 parented meshes with animation on
-      node transforms: valid glTF and 30/30 samples move after import, but zero
-      armatures and zero skins. Fine as an animated prop; NOT usable where a
-      bone API is required.
-
-  - id: biped/v2
-    kind: skinned humanoid, armored (knight)
-    rig: skeleton + bind_skin over an authored assembly
-    clips: [idle, walk, run, slash, hit_react]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: skinned
-    notes: >-
-      The knight. Same clips as biped/v1, figure dressed in authored armor
-      (helmet dome + crest + brim + mask, leather jerkin, pauldrons), an engine
-      greatsword and shield, cloth cape and hair. skeleton()+bone(tag=) is
-      REQUIRED — see motion_generators_use_tags. Local run: Blender 1
-      armature, 5 actions, 24/28 bone samples moving; three.js 192/280.
-
-  - id: biped/v3
-    kind: skinned humanoid, knight in plate (81 primitives)
-    rig: skeleton + bind_skin over an authored assembly
-    clips: [idle, walk, run, slash, hit_react]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: skinned
-    notes: >-
-      Pure-.bd detail benchmark pushing raw engine primitives to 81 parts
-      (stacked dome, crest fins, faulds, vambraces, greaves, sabatons, rivets).
-
-  - id: biped/v4
+  - id: biped/v6
     kind: skinned humanoid, Sovereign Knight (sculpted + PBR textured)
     rig: meshkit sculptor + skeleton + bind_skin + UV/texture graft
     mesh_script: mesh.py
-    clips: [idle, walk, run, slash, hit_react]
+    clips: [idle, walk, run, slash, hit_react, walk_guard, sprint, slash_heavy]
     exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
     status: passing
     rig_mode: skinned
     notes: >-
-      Flagship AgentRig 3D layer showcase: smooth beveled/lathed/lofted armor
-      (barbute helm, crest, plume, fluted cuirass, faulds, pauldrons,
-      vambaces/greaves, arched heater shield) + baked 256x256 PBR textures
-      (forged steel, blackened steel, gilded gold, chainmail, leather, cloth),
-      bound cleanly in BoneDry and grafted across GLB variants via glb_graft.py.
+      Previous promoted Sovereign Knight version preserved as rollback baseline.
 
-  - id: quadruped/v2
+  - id: biped/v7
+    kind: skinned humanoid, Sovereign Knight (latest promoted, sculpted + PBR textured)
+    rig: meshkit sculptor + skeleton + bind_skin + UV/texture graft
+    mesh_script: mesh.py
+    clips: [idle, walk, run, slash, hit_react, walk_guard, sprint, slash_heavy]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: skinned
+    notes: >-
+      Active flagship Sovereign Knight pack: smooth beveled/lathed/lofted armor
+      + baked PBR textures grafted across GLB variants via agentrig-kit / glb_graft.py.
+
+  - id: quadruped/v3
     kind: rigid quadruped, horse
     rig: rig_from_parts over an authored assembly
     clips: [idle, trot, gallop, trot_alert, gallop_alert]
@@ -90,12 +48,62 @@ recipes:
     status: passing
     rig_mode: rigid
     notes: >-
-      The engine's quadruped_rig is a fixed wolf template, so the horse is
-      authored: 17 gait-named links (the generator looks them up by exact
-      name), a 3-part saddle jointed to the spine, cloth mane and tail tuft.
-      Legs sized within the gait's stance reach — hooves end at ground level,
-      strict lint clean. Export stays rigid like quadruped/v1. Local run:
-      Blender 5 actions, 40/44 samples moving; three.js 300/440.
+      Previous promoted horse version preserved as rollback baseline.
+
+  - id: quadruped/v4
+    kind: rigid quadruped, horse (latest promoted)
+    rig: rig_from_parts over an authored assembly
+    clips: [idle, trot, gallop, trot_alert, gallop_alert]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: rigid
+    notes: >-
+      Active authored horse pack with 17 gait-named links, saddle, cloth mane
+      and tail tuft, passing strict BoneDry lint and Blender/Godot/Three.js import.
+
+  - id: cat/v1
+    kind: skinned quadruped, domestic cat
+    rig: blueprint.yml + skeleton + bind_skin + UV/texture graft
+    mesh_blueprint: blueprint.yml
+    clips: [idle, trot, gallop]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: skinned
+    notes: >-
+      Initial blueprint-sculpted skinned cat pack preserved as rollback baseline.
+
+  - id: cat/v2
+    kind: skinned quadruped, domestic cat (latest promoted)
+    rig: blueprint.yml + skeleton + bind_skin + UV/texture graft
+    mesh_blueprint: blueprint.yml
+    clips: [idle, trot, gallop]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: skinned
+    notes: >-
+      Active blueprint-sculpted skinned cat pack with multi-clip quadruped gait.
+
+  - id: dragon/v2
+    kind: skinned winged creature, dragon
+    rig: blueprint.yml + skeleton + bind_skin + UV/texture graft
+    mesh_blueprint: blueprint.yml
+    clips: [idle]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: skinned
+    notes: >-
+      Previous promoted blueprint-sculpted skinned dragon pack.
+
+  - id: dragon/v3
+    kind: skinned winged creature, dragon (latest promoted)
+    rig: blueprint.yml + skeleton + bind_skin + UV/texture graft
+    mesh_blueprint: blueprint.yml
+    clips: [idle]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+    status: passing
+    rig_mode: skinned
+    notes: >-
+      Active blueprint-sculpted skinned dragon pack.
 
 # Verified constraints on the engine, learned by running it. Read before
 # authoring a new recipe; every one of these cost a failed run.
@@ -123,10 +131,10 @@ constraints:
     render: ".png"
     sidecars: [".bonemap.tres", ".ue_retarget_map.json"]
   - vision_judge_is_advisory: >-
-      One provisioned model (nvidia/nemotron-3.5-super-vl-120b-a12b), no
-      fallback, needs chat_template_kwargs thinking:false, and it answers "no"
-      to motion questions it can describe correctly when asked differently.
-      Never the only gate.
+      Multi-rung vision judge pool configured in verify/improve/providers.yml
+      (cloud VLM pool with automatic model rotation + canary verification +
+      optional local CPU VLM fallback). Always paired with mechanical structural
+      gates and canary checks; never the sole gate.
   - equip_is_presets_only: >-
       equip() accepts only sword, greatsword, axe, staff, shield, rifle. A
       custom part — passed as a binding or a string — is rejected with

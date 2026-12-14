@@ -204,6 +204,7 @@ def validate(path: Path) -> tuple[list[str], dict]:
                     problems.append(
                         f"{name}: skin[{i}].inverseBindMatrices count {ibm_cnt} != joints {len(joints)}"
                     )
+    summary["joints"] = sum(skin_joint_counts.values())
 
     if not meshes:
         problems.append(f"{name}: no meshes in file")

@@ -528,9 +528,69 @@ def main() -> int:
                         failures.append(f"{o.name}: unity2d missing bones")
 
         report["strict_deny_warnings_pass"] = f"{strict_pass}/{len(EXAMPLES_3D) + len(EXAMPLES_2D)}"
+
+        # 2b. Shipped AgentRig recipes (recipes/*/*/manifest.yml)
+        recipes_root = ROOT / "recipes"
+        recipe_manifests = sorted(recipes_root.glob("*/*/manifest.yml")) if recipes_root.is_dir() else []
+        has_kit_bin = any(
+            p.exists() for p in (
+                ROOT / "kit" / "target" / "release" / "agentrig-kit",
+                ROOT / "kit" / "target" / "release" / "agentrig-kit.exe",
+                ROOT / "target" / "release" / "agentrig-kit",
+                ROOT / "target" / "release" / "agentrig-kit.exe",
+            )
+        ) or bool(shutil.which("agentrig-kit"))
+        recipes_pass = 0
+        recipes_skipped_kit: list[str] = []
+        for mpath in recipe_manifests:
+            rkey = f"{mpath.parent.parent.name}_{mpath.parent.name}"
+            mtxt = mpath.read_text(encoding="utf-8", errors="replace")
+            needs_kit = (
+                "mesh_blueprint:" in mtxt
+                or any((mpath.parent / cand).is_file() for cand in ("blueprint.yml", "blueprint.yaml", "blueprint.json"))
+            )
+            if needs_kit and not has_kit_bin:
+                recipes_skipped_kit.append(rkey)
+                continue
+            rout = tmpdir / f"recipe_{rkey}"
+            rcmd = [
+                sys.executable,
+                str(ROOT / "verify" / "run_pipeline.py"),
+                "--manifest", str(mpath),
+                "--outdir", str(rout),
+                "--no-judge",
+                "--no-renders",
+            ]
+            rp_proc = subprocess.run(rcmd, cwd=ROOT, capture_output=True, text=True)
+            if rp_proc.returncode != 0:
+                detail = (rp_proc.stderr or rp_proc.stdout).strip()[:240]
+                try:
+                    rj = json.loads(rp_proc.stdout)
+                    probs = rj.get("problems") or [rj.get("reason") or rj.get("status")]
+                    detail = f"status={rj.get('status')} problems={probs}"[:300]
+                except Exception:  # noqa: BLE001
+                    pass
+                failures.append(f"recipe {rkey}: run_pipeline failed (rc={rp_proc.returncode}): {detail}")
+                continue
+            recipes_pass += 1
+            for g in sorted(rout.glob("*.glb")):
+                if not g.name.endswith((".godot.glb", ".unity.glb", ".ue.glb")):
+                    glb_paths.append(g)
+                format_counts["glb"] += 1
+                failures.extend(verify_glb_deep(g))
+            for u in sorted(rout.glob("*.usda")):
+                format_counts["usda"] += 1
+                failures.extend(verify_usda(u))
+            for t in sorted(rout.glob("*.godot.tscn")):
+                format_counts["godot_tscn"] += 1
+                failures.extend(verify_tscn(t))
+        verified_total = len(recipe_manifests) - len(recipes_skipped_kit)
+        report["recipes_verified"] = f"{recipes_pass}/{verified_total}"
+        if recipes_skipped_kit:
+            report["recipes_skipped_no_agentrig_kit"] = recipes_skipped_kit
         report["formats_verified"] = format_counts
 
-        # 3. Headless Blender 3D import judge on ALL 11 3D GLBs
+        # 3. Headless Blender 3D import judge on ALL 3D GLBs (examples + shipped recipes)
         blender_res, blender_errs = verify_glbs_in_blender(glb_paths)
         failures.extend(blender_errs)
         report["blender_judge"] = {k: v for k, v in blender_res.items() if k != "details"}

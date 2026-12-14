@@ -379,7 +379,7 @@ class TextModel:
         local_ep = not judge_vision.is_remote_endpoint(self.provider.base_url)
         # Give CPU-only local GGUF models ample generation time (10 min) & room for full JSON blueprints.
         eff_timeout = max(timeout, 600) if local_ep else timeout
-        eff_max_tokens = min(max_tokens, 4096) if local_ep else max_tokens
+        eff_max_tokens = min(max_tokens, 8192) if local_ep else max_tokens
         payload = extra
         payload.update(model=self.model, messages=messages,
                        temperature=temperature, max_tokens=eff_max_tokens)
@@ -419,6 +419,12 @@ class TextModel:
                     and any(k in low_e for k in ("response_format", "json_object", "extra_forbidden", "unknown field", "not supported", "unsupported"))
                 ):
                     payload.pop("response_format", None)
+                    self.last_format_downgraded = True
+                    print(
+                        f"[providers] WARNING: {self.model} rejected response_format=json_object; "
+                        "retrying in plain text mode (output format downgraded).",
+                        flush=True,
+                    )
                     continue
                 if (
                     attempt < retries
@@ -527,11 +533,7 @@ def _looks_vision(model: str) -> bool:
 
 def _is_capacity(message: str) -> bool:
     """True when the tier said "full" rather than "no such model"."""
-    low = message.lower()
-    return any(token in low for token in
-               ("overloaded", "max_wait_ms", "503", "502", "504", "rate limit",
-                "too many requests", "capacity", "queue",
-                "temporarily unavailable", "content safety", "service unavailable"))
+    return judge_vision._is_capacity(message)
 
 
 _HEALTH: dict[tuple[str, str], str] = {}
@@ -694,6 +696,20 @@ def text_models(role: str = "text", providers_path: Path | None = None,
             models = [fb_model] + [m for m in models if m.model != fb_model.model]
         else:
             models.append(fb_model)
+    _ALT_COMMERCIAL = (
+        ("OPENAI_API_KEY", "openai_alt", "https://api.openai.com/v1", "gpt-4o-mini"),
+        ("GROQ_API_KEY", "groq_alt", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+        ("MISTRAL_API_KEY", "mistral_alt", "https://api.mistral.ai/v1", "mistral-large-latest"),
+        ("OPENROUTER_API_KEY", "openrouter_alt", "https://openrouter.ai/api/v1", "qwen/qwen-2.5-72b-instruct"),
+    )
+    existing_urls = {getattr(getattr(m, "provider", None), "base_url", "").rstrip("/") for m in models}
+    for env_key, pid, burl, default_m in _ALT_COMMERCIAL:
+        if os.environ.get(env_key, "").strip() and burl.rstrip("/") not in existing_urls:
+            alt_prov = Provider(
+                id=pid, kind="openai", base_url=burl,
+                api_key_env=env_key, model=default_m,
+            )
+            models.append(TextModel(provider=alt_prov, model=default_m))
     if models:
         with _HEALTH_LOCK:
             _ACTIVE_TEXT_MODELS[:] = list(models)

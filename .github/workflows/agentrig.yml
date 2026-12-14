@@ -31,7 +31,22 @@ on:
       max_variants:
         description: "Max sweep variants per round"
         required: false
-        default: "8"
+        default: "6"
+        type: string
+      poly_budget:
+        description: "Optional target triangle/poly budget for new assets (e.g. 8k, lowpoly, hero)"
+        required: false
+        default: ""
+        type: string
+      target_platform:
+        description: "Optional target engine/platform (e.g. mobile, unity, ue5, godot, web)"
+        required: false
+        default: ""
+        type: string
+      reference_image:
+        description: "Optional reference image URL or repo-relative path for new assets"
+        required: false
+        default: ""
         type: string
       skip_benchmark:
         description: "Skip graduation benchmark stage in skill-loop"
@@ -83,9 +98,12 @@ on:
           - gguf_infer
           - simd_bench
 
+permissions:
+  contents: read
+
 concurrency:
-  group: agentrig-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  group: agentrig-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -297,13 +315,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: [wasm, native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
-    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && needs.discover-recipes.result == 'success' && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped') && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && needs.discover-recipes.result == 'success' && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure') && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
         recipe: ${{ fromJson(needs.discover-recipes.outputs.gate_recipes) }}
     permissions:
-      contents: write
+      contents: read
       packages: read
     # Runs one dedicated VM per active latest-version recipe in parallel (skipping
     # superseded v1/v2/v3 packs once a newer vN exists for the same asset kind).
@@ -316,7 +334,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Overlay newly scaffolded recipe (if created this run)
-        if: needs.discover-recipes.outputs.scaffold_recipe != ''
+        if: needs.scaffold-recipe.result == 'success' && needs.discover-recipes.outputs.scaffold_recipe != ''
         uses: actions/download-artifact@v7
         with:
           name: agentrig-scaffolded-recipe
@@ -377,6 +395,10 @@ jobs:
           stem="${recipe//\//_}"
           echo "stem=${stem}" >> "$GITHUB_OUTPUT"
           m="recipes/${recipe}/manifest.yml"
+          if [ ! -f "$m" ]; then
+            echo "::warning::Skipping recipe-gate for ${recipe}: manifest not present (scaffold-recipe did not succeed)"
+            exit 0
+          fi
           # Keep aggregate NVIDIA NIM requests across all parallel gate VMs strictly < 40 req/min.
           per_vm_rpm="$(python3 -c 'import os; t=max(1,int(os.environ.get("MATRIX_JOB_TOTAL","1"))); print(max(6, min(34, 36 // t)))')"
           export AGENTRIG_MAX_RPM="$per_vm_rpm"
@@ -384,8 +406,13 @@ jobs:
           if [ "$stagger" -gt 0 ]; then
             sleep "$stagger"
           fi
+          JUDGE_FLAG=()
+          if [ -z "${NVIDIA_API_KEY:-}" ]; then
+            echo "::notice::No NVIDIA_API_KEY (e.g. fork PR) — running structural & engine-export checks with --no-judge"
+            JUDGE_FLAG=(--no-judge)
+          fi
           echo "::group::recipe $stem (AGENTRIG_MAX_RPM=$AGENTRIG_MAX_RPM)"
-          python3 verify/run_pipeline.py --manifest "$m" --outdir "out/$stem" --report "out/$stem.verdict.json"
+          python3 verify/run_pipeline.py --manifest "$m" --outdir "out/$stem" --report "out/$stem.verdict.json" "${JUDGE_FLAG[@]}"
           echo "::endgroup::"
 
       - name: Upload verdict records
@@ -407,21 +434,28 @@ jobs:
   external-oracle:
     name: third-party format oracle
     runs-on: ubuntu-latest
-    needs: [native]
+    needs: [native, agentrig-kit]
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - name: Install judge dependencies
-        run: python3 -m pip install --quiet pygltflib trimesh tiktoken
+        run: python3 -m pip install --quiet pygltflib trimesh tiktoken pyyaml
       - name: Download native linux binary
         uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: dist
+      - name: Download agentrig-kit binary
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: dist-kit
       - run: |
-          mkdir -p target/release
+          mkdir -p target/release kit/target/release
           cp dist/bonedry target/release/bonedry
           chmod +x target/release/bonedry
+          cp dist-kit/agentrig-kit kit/target/release/agentrig-kit
+          chmod +x kit/target/release/agentrig-kit
       - name: Run external-engine format oracle
         run: python3 bench/verify_external.py
 
@@ -429,10 +463,10 @@ jobs:
   blender-import:
     name: Blender 4/5 import
     runs-on: ubuntu-latest
-    needs: [native, agentrig-kit, docker-publish]
-    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
+    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure')
     permissions:
-      contents: write
+      contents: read
       packages: read
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
@@ -441,6 +475,12 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
+      - name: Overlay newly scaffolded recipe (if created this run)
+        if: needs.scaffold-recipe.result == 'success' && needs.discover-recipes.outputs.scaffold_recipe != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-scaffolded-recipe
+          path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
       - name: Verify container Blender + Python deps
         run: |
           "$BONEDRY_BLENDER" --version
@@ -478,10 +518,10 @@ jobs:
   godot-import:
     name: Godot 4 import
     runs-on: ubuntu-latest
-    needs: [native, agentrig-kit, docker-publish]
-    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
+    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure')
     permissions:
-      contents: write
+      contents: read
       packages: read
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
@@ -490,6 +530,12 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
+      - name: Overlay newly scaffolded recipe (if created this run)
+        if: needs.scaffold-recipe.result == 'success' && needs.discover-recipes.outputs.scaffold_recipe != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-scaffolded-recipe
+          path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
       - name: Verify container Godot
         run: '"$AGENTRIG_GODOT" --headless --version'
       - name: Download native linux binary
@@ -568,10 +614,10 @@ jobs:
   three-js-import:
     name: three.js import
     runs-on: ubuntu-latest
-    needs: [native, agentrig-kit, docker-publish]
-    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
+    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure')
     permissions:
-      contents: write
+      contents: read
       packages: read
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
@@ -580,6 +626,12 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
+      - name: Overlay newly scaffolded recipe (if created this run)
+        if: needs.scaffold-recipe.result == 'success' && needs.discover-recipes.outputs.scaffold_recipe != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-scaffolded-recipe
+          path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
       - name: Download native linux binary
         uses: actions/download-artifact@v7
         with:
@@ -634,7 +686,7 @@ jobs:
   docker-publish:
     name: publish verification image
     runs-on: ubuntu-latest
-    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     outputs:
       image: ${{ steps.meta.outputs.image }}
     permissions:
@@ -714,6 +766,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      pull-requests: write
       packages: read
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
@@ -744,7 +797,10 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          restore-keys: |
+            llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-
       - name: Start local Gemma llama.cpp server
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
@@ -763,7 +819,10 @@ jobs:
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
           SCAFFOLD_NAME: ${{ needs.discover-recipes.outputs.scaffold_name }}
-          ASSET_BRIEF: ${{ inputs.asset_brief || inputs.benchmark_brief || '' }}
+          ASSET_BRIEF: ${{ inputs.asset_brief || '' }}
+          POLY_BUDGET: ${{ inputs.poly_budget || '' }}
+          TARGET_PLATFORM: ${{ inputs.target_platform || '' }}
+          REFERENCE_IMAGE: ${{ inputs.reference_image || '' }}
         run: |
           set -euo pipefail
           if [ -d /opt/verify-web/node_modules ]; then
@@ -808,9 +867,26 @@ jobs:
           if [ -n "${ASSET_BRIEF}" ]; then
             ARGS+=(--brief "${ASSET_BRIEF}")
           fi
+          if [ -n "${POLY_BUDGET}" ]; then
+            ARGS+=(--poly-budget "${POLY_BUDGET}")
+          fi
+          if [ -n "${TARGET_PLATFORM}" ]; then
+            ARGS+=(--target-platform "${TARGET_PLATFORM}")
+          fi
+          if [ -n "${REFERENCE_IMAGE}" ]; then
+            ARGS+=(--reference-image "${REFERENCE_IMAGE}")
+          fi
           python3 -u verify/improve/blueprint_scaffold.py "${ARGS[@]}"
           ls -la "recipes/${SCAFFOLD_RECIPE}"
-      - name: Persist learned skill lessons if generation stopped (< 50 quality gate)
+      - name: Upload scaffold skill state delta (for single-writer merge in improve-promote)
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: agentrig-scaffold-skill-state
+          path: skills/state.yml
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Open PR with learned failure lessons if generation stopped (< 50 quality gate)
         if: failure() && inputs.dry_run != true && github.event_name == 'workflow_dispatch'
         shell: bash
         env:
@@ -819,16 +895,27 @@ jobs:
           set -euo pipefail
           git config --global --add safe.directory "$PWD"
           if [ -n "$(git status --porcelain -- skills/state.yml docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md)" ]; then
-            branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+            base_branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -- skills/state.yml docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md
             git commit -m "chore(skill): record failure lessons from stopped <50 asset generation [skip ci]"
-            git pull --rebase -X ours origin "${branch}" || {
-              git rebase --abort || true
-              git pull --no-rebase -X ours origin "${branch}"
-            }
-            git push origin "HEAD:${branch}" || echo "::warning::could not push failure lessons (non-fatal)"
+            if [ "${base_branch}" = "main" ]; then
+              bot_branch="bot/scaffold-lessons-${GITHUB_RUN_ID}"
+              git push origin "HEAD:refs/heads/${bot_branch}"
+              if command -v gh >/dev/null 2>&1; then
+                gh pr create --base main --head "${bot_branch}" \
+                  --title "chore(skill): record failure lessons from run #${GITHUB_RUN_NUMBER}" \
+                  --body "Automated PR recording Stage-2/Stage-5 failure lessons into \`skills/state.yml\` and \`SKILL.md\` (never pushes directly to \`main\`)." || true
+              else
+                curl -fsS -X POST "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls" \
+                  -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+                  -d "{\"title\":\"chore(skill): record failure lessons from run #${GITHUB_RUN_NUMBER}\",\"head\":\"${bot_branch}\",\"base\":\"main\",\"body\":\"Automated PR recording Stage-2/Stage-5 failure lessons.\"}" >/dev/null || true
+              fi
+            else
+              git pull --rebase -X theirs origin "${base_branch}" || { git rebase --abort || true; }
+              git push origin "HEAD:${base_branch}" || echo "::warning::could not push failure lessons (non-fatal)"
+            fi
           fi
       - name: Stop local llama-server (if started)
         if: always()
@@ -861,14 +948,15 @@ jobs:
     needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate, discover-recipes, scaffold-recipe]
     if: >-
       always() &&
-      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       github.event_name == 'workflow_dispatch') &&
       needs.native.result == 'success' &&
       needs.wasm.result == 'success' &&
       needs.agentrig-kit.result == 'success' &&
       needs.discover-recipes.result == 'success' &&
-      (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped') &&
+      (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure') &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
-      (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'failure' || needs.recipe-gate.result == 'skipped')
+      (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'skipped' || (github.event_name == 'workflow_dispatch' && needs.recipe-gate.result == 'failure'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -880,9 +968,9 @@ jobs:
       packages: read
     concurrency:
       # Scoped per recipe so all matrix entries run in parallel on separate VMs.
-      # Non-scheduled runs cancel stale in-progress loops instead of queueing forever.
+      # Only PR pushes cancel stale PR runs; manual dispatches run to completion.
       group: agentrig-improve-${{ github.ref }}-${{ matrix.recipe }}
-      cancel-in-progress: ${{ github.event_name != 'schedule' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
       credentials:
@@ -892,7 +980,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Overlay newly scaffolded recipe (if created this run)
-        if: needs.discover-recipes.outputs.scaffold_recipe != ''
+        if: needs.scaffold-recipe.result == 'success' && needs.discover-recipes.outputs.scaffold_recipe != ''
         uses: actions/download-artifact@v7
         with:
           name: agentrig-scaffolded-recipe
@@ -948,7 +1036,10 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          restore-keys: |
+            llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-
 
       - name: Build and start local llama.cpp GGUF server (dedicated VM)
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
@@ -1149,7 +1240,6 @@ jobs:
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
         run: |
           set -uo pipefail
@@ -1166,8 +1256,14 @@ jobs:
           git fetch --quiet origin skill/auto 2>/dev/null || true
           git show origin/skill/auto:skills/state.yml > skill-state.yml 2>/dev/null || rm -f skill-state.yml
           rc=0
+          if [ ! -f "recipes/${{ matrix.recipe }}/manifest.yml" ]; then
+            echo "::warning::Skipping improve-loop for ${{ matrix.recipe }}: recipe manifest missing (scaffold-recipe failed)"
+            exit 0
+          fi
           ROUNDS_ARG="${{ inputs.rounds || '2' }}"
-          MAX_VAR_ARG="${{ inputs.max_variants || '8' }}"
+          MAX_VAR_ARG="${{ inputs.max_variants || '6' }}"
+          [[ "${ROUNDS_ARG}" =~ ^[0-9]+$ ]] || ROUNDS_ARG="2"
+          [[ "${MAX_VAR_ARG}" =~ ^[0-9]+$ ]] || MAX_VAR_ARG="6"
           WORKERS=3
           # Keep combined NVIDIA NIM traffic strictly under 40 req/min across all parallel VMs (36 RPM budget).
           JOB_TOTAL="${{ strategy.job-total }}"
@@ -1247,12 +1343,13 @@ jobs:
 
   improve-promote:
     name: improve loop (promote & showcase)
-    needs: [discover-recipes, scaffold-recipe, improve-loop]
+    needs: [native, agentrig-kit, discover-recipes, scaffold-recipe, improve-loop]
     if: always() && (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: write
+      pull-requests: write
     concurrency:
       group: agentrig-promote-${{ github.ref }}
       cancel-in-progress: false
@@ -1261,8 +1358,20 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-      - name: Install PyYAML
-        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+      - name: Install PyYAML & numpy for re-gate
+        run: python3 -c "import yaml, numpy" 2>/dev/null || python3 -m pip install --quiet pyyaml numpy
+
+      - name: Fetch native binaries for promoted recipe re-gate
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-native-x86_64-unknown-linux-gnu
+          path: target/release
+      - name: Fetch agentrig-kit binary for promoted recipe re-gate
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release
+      - run: chmod +x target/release/bonedry kit/target/release/agentrig-kit
 
       - name: Download all per-recipe improve outputs
         uses: actions/download-artifact@v7
@@ -1271,13 +1380,20 @@ jobs:
           merge-multiple: true
           path: improve-out
 
-      - name: Download newly scaffolded recipe into staging dir (if created this run)
+      - name: Download newly scaffolded recipe into staging dir (if scaffold succeeded)
+        if: needs.scaffold-recipe.result == 'success' && needs.discover-recipes.outputs.scaffold_recipe != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-scaffolded-recipe
+          path: _scaffolded_stage
+
+      - name: Download scaffold skill state delta (if present)
         if: needs.discover-recipes.outputs.scaffold_recipe != ''
         uses: actions/download-artifact@v7
         continue-on-error: true
         with:
-          name: agentrig-scaffolded-recipe
-          path: _scaffolded_stage
+          name: agentrig-scaffold-skill-state
+          path: _scaffold_skill
 
       - name: Upload merged ranked reports and winning exports
         if: always()
@@ -1288,12 +1404,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-      - name: Sync promoted recipes, README showcase & evolve Claude Code SKILL.md
+      - name: Sync promoted recipes, re-gate promoted versions, README showcase & evolve SKILL.md
         shell: bash
         env:
           SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
           INCLUDE_ARGS=()
           QUALITY_GATE_FAILED=0
           if [ -n "${SCAFFOLD_RECIPE}" ] && [ -d "_scaffolded_stage" ]; then
@@ -1301,27 +1417,48 @@ jobs:
             KIND="${SCAFFOLD_RECIPE%%/*}"
             REP="improve-out/${KEY}/report.json"
             GLB="improve-out/${KEY}/best/${KIND}.glb"
-            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert not d.get("error"), d.get("error"); vs = d.get("variants") or []; best = vs[0] if vs else {}; score = best.get("score"); total = best.get("total") or 0; qscore = best.get("quality_score"); jstat = str(best.get("judge_status") or "").upper(); pct = (100.0 * float(score) / float(total)) if (isinstance(score, (int, float)) and total > 0) else None; print(f"best variant quality check: judge={jstat} score={score}/{total} ({pct}%) quality_score={qscore}"); bad = (jstat in ("FAIL", "JUDGED") and pct is not None and pct < 50.0) or (isinstance(qscore, (int, float)) and qscore < 50.0); sys.exit(2 if bad else 0)' "${REP}"; then
+            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert not d.get("error"), d.get("error"); vs = d.get("variants") or []; wname = str(d.get("winner") or "base"); best = next((v for v in vs if v.get("name") == wname), None) or next((v for v in vs if v.get("name") != "base" and v.get("score") is not None), vs[0] if vs else {}); bname = best.get("name"); score = best.get("score"); total = best.get("total") or 0; qscore = best.get("quality_score"); jstat = str(best.get("judge_status") or "").upper(); pct = (100.0 * float(score) / float(total)) if (isinstance(score, (int, float)) and total > 0) else None; print(f"winner ({bname}) quality check: judge={jstat} score={score}/{total} ({pct}%) quality_score={qscore}"); bad = (jstat in ("PASS", "FAIL") and pct is not None and pct < 50.0) or (isinstance(qscore, (int, float)) and qscore < 50.0) or (jstat == "INCONCLUSIVE"); sys.exit(2 if bad else 0)' "${REP}"; then
               mkdir -p "recipes/${SCAFFOLD_RECIPE}"
               cp -a _scaffolded_stage/. "recipes/${SCAFFOLD_RECIPE}/"
               INCLUDE_ARGS+=(--include-scaffolded "${SCAFFOLD_RECIPE}")
-              echo "Verified newly scaffolded recipe ${SCAFFOLD_RECIPE} (>=50 quality) — staged for commit & showcase"
+              echo "Verified newly scaffolded recipe ${SCAFFOLD_RECIPE} (>=50 quality) — staged for PR & showcase"
             else
               QUALITY_GATE_FAILED=1
               echo "::error::Scaffolded recipe ${SCAFFOLD_RECIPE} failed the >=50 overall quality gate; withholding recipe commit while saving learned skill lessons"
             fi
           fi
-          python3 verify/improve/sync_readme_assets.py             --improve-dir improve-out --out pack-assets             --apply-docs-if-promoted             --apply-recipes-if-promoted             --bump-version --keep-versions 2             "${INCLUDE_ARGS[@]}"             --no-render
-          python3 verify/improve/skill_state.py             --evolve-from improve-out             --state skills/state.yml             --sync-skill-doc
+          python3 verify/improve/sync_readme_assets.py \
+            --improve-dir improve-out --out pack-assets \
+            --apply-docs-if-promoted \
+            --apply-recipes-if-promoted \
+            --bump-version --keep-versions 0 \
+            "${INCLUDE_ARGS[@]}" \
+            --no-render
+          # Structural re-gate on every newly added or modified recipe before opening a PR (#22)
+          while IFS= read -r mfile; do
+            [ -f "$mfile" ] || continue
+            rdir="$(dirname "$mfile")"
+            echo "::group::re-gate promoted recipe ${rdir}"
+            python3 verify/run_pipeline.py --manifest "$mfile" --outdir "_regate/${rdir//\//_}" --no-judge --no-renders
+            echo "::endgroup::"
+          done < <(git status --porcelain -- recipes/ | awk '{print $NF}' | grep -E '/manifest\.yml$' | sort -u || true)
+          MERGE_ARGS=()
+          if [ -f "_scaffold_skill/state.yml" ]; then
+            MERGE_ARGS+=(--merge-state "_scaffold_skill/state.yml")
+          fi
+          python3 verify/improve/skill_state.py \
+            --evolve-from improve-out \
+            --state skills/state.yml \
+            "${MERGE_ARGS[@]}" \
+            --sync-skill-doc
           find pack-assets -type f | sort
           echo "QUALITY_GATE_FAILED=${QUALITY_GATE_FAILED}" >> "$GITHUB_ENV"
 
-      - name: Commit promoted recipes, showcase & evolved SKILL.md (if updated)
+      - name: Open PR (or update non-main branch) with promoted recipes & evolved SKILL.md
         if: >-
           success() &&
           inputs.dry_run != true &&
-          (github.event_name == 'schedule' ||
-           github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'workflow_dispatch' ||
            (github.event_name == 'pull_request' &&
             github.event.pull_request.head.repo.full_name == github.repository))
         shell: bash
@@ -1331,16 +1468,21 @@ jobs:
           set -euo pipefail
           git config --global --add safe.directory "$PWD"
           if [ -n "$(git status --porcelain -- recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md)" ]; then
-            branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+            base_branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -A -- recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md
             git commit -m "chore(recipes,skill): promote winner and evolve cross-asset SKILL.md [skip ci]"
-            git pull --rebase -X ours origin "${branch}" || {
-              git rebase --abort || true
-              git pull --no-rebase -X ours origin "${branch}"
-            }
-            git push origin "HEAD:${branch}"
+            if [ "${base_branch}" = "main" ]; then
+              bot_branch="bot/promote-${GITHUB_RUN_ID}"
+              git push origin "HEAD:refs/heads/${bot_branch}"
+              gh pr create --base main --head "${bot_branch}" \
+                --title "chore(recipes,skill): promote verified winner (run #${GITHUB_RUN_NUMBER})" \
+                --body "Automated promotion PR from run #${GITHUB_RUN_NUMBER}. Promoted versions passed the >=50 quality gate and structural re-gate. Review and merge into \`main\`."
+            else
+              git pull --rebase -X theirs origin "${base_branch}" || { git rebase --abort || true; }
+              git push origin "HEAD:${base_branch}"
+            fi
           else
             echo "no promoted variant or skill updates; repository left unchanged"
           fi
@@ -1348,7 +1490,6 @@ jobs:
             echo "::error::Stopping run because newly scaffolded asset scored below 50/100 (learned lessons were still saved to SKILL.md)."
             exit 1
           fi
-
       - name: Upload pack assets
         if: always()
         uses: actions/upload-artifact@v6
@@ -1359,34 +1500,31 @@ jobs:
           retention-days: 30
 
   # ------------------------------------------------------------ skill loop
-  # Every hour (and on manual dispatch): improve discovered packs, accumulate what it learned onto the
-  # skill/auto branch, and author a castle with the improved skill. That branch
-  # is the loop's notebook — the bot never merges it, and each stage commits as
-  # soon as it finishes, so a run killed mid-way costs at most one stage.
-  #
-  # This runs the full provider chain including the local llama.cpp rung, so a
-  # cloud judge outage costs a slower report rather than no report.
+  # On manual workflow_dispatch: improve discovered packs, accumulate what it learned onto
+  # skill/auto (and open/update a review PR into main), and author a graduation benchmark.
+  # Runs local llama.cpp only when provider_mode != cloud.
   skill-loop:
-    name: hourly skill loop
+    name: skill evolution loop
     needs: [native, wasm, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe, improve-promote]
     if: >-
       always() &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.event_name == 'workflow_dispatch' &&
       needs.native.result == 'success' &&
       needs.wasm.result == 'success' &&
       needs.agentrig-kit.result == 'success' &&
       needs.discover-recipes.result == 'success' &&
-      (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped') &&
+      (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure') &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
       (needs.improve-promote.result == 'success' || needs.improve-promote.result == 'failure' || needs.improve-promote.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: write
+      pull-requests: write
       packages: read
     concurrency:
       group: agentrig-skill
-      cancel-in-progress: ${{ github.event_name != 'schedule' }}
+      cancel-in-progress: false
     container:
       image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
       credentials:
@@ -1405,8 +1543,6 @@ jobs:
       - name: Load the accumulated skill state
         id: state
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           bash verify/improve/persist_skill.sh load skills/state.yml
@@ -1454,12 +1590,17 @@ jobs:
           fi
 
       - name: Cache llama.cpp build and local GGUF VLM weights
+        if: (inputs.provider_mode || 'hybrid') != 'cloud'
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          restore-keys: |
+            llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-
 
       - name: Build and start the local llama.cpp judge rung
+        if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
           AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
@@ -1470,9 +1611,8 @@ jobs:
           bash verify/improve/start_llamacpp.sh .llamacpp
 
       - name: Overlay newly scaffolded recipe (if created this run)
-        if: needs.discover-recipes.outputs.scaffold_recipe != ''
+        if: needs.scaffold-recipe.result == 'success' && needs.discover-recipes.outputs.scaffold_recipe != ''
         uses: actions/download-artifact@v7
-        continue-on-error: true
         with:
           name: agentrig-scaffolded-recipe
           path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
@@ -1488,7 +1628,6 @@ jobs:
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BENCHMARK_TARGET: ${{ inputs.benchmark_target || 'castle' }}
           BENCHMARK_BRIEF: ${{ inputs.benchmark_brief || '' }}
           SKIP_BENCHMARK: ${{ inputs.skip_benchmark == true && '1' || '0' }}
@@ -1518,14 +1657,26 @@ jobs:
           fi
           python3 -u verify/improve/run_skill_cycle.py "${ARGS[@]}"
 
-      - name: Checkpoint the skill onto skill/auto
-        if: always() && inputs.dry_run != true
+      - name: Checkpoint the skill onto skill/auto and open/update PR to main
+        if: success() && inputs.dry_run != true
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           bash verify/improve/persist_skill.sh commit "skill: run $(date -u +%Y%m%dT%H%M%SZ)"
+          if command -v gh >/dev/null 2>&1; then
+            open_pr="$(gh pr list --head skill/auto --base main --state open --json number --jq '.[0].number' 2>/dev/null || true)"
+            if [ -z "${open_pr}" ]; then
+              gh pr create --base main --head skill/auto \
+                --title "chore(skill): sync accumulated skill/auto learnings into main" \
+                --body "Automated rolling PR keeping \`skills/state.yml\` and \`SKILL.md\` on \`skill/auto\` reviewable and mergeable into \`main\`." || true
+            fi
+          else
+            curl -fsS -X POST "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls" \
+              -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+              -d '{"title":"chore(skill): sync accumulated skill/auto learnings into main","head":"skill/auto","base":"main","body":"Automated rolling PR syncing skill/auto learnings into main."}' >/dev/null || true
+          fi
 
       - name: Stop local llama-server (clean shutdown for cancel & cache)
         if: always()

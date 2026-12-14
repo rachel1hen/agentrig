@@ -1,4 +1,4 @@
-"""One cycle of the 6-hourly skill loop.
+"""One cycle of the skill evolution loop (manual workflow_dispatch).
 
 Improve both v2 packs, author a castle with the accumulated skill, then fold what
 happened into the state file on the skill/auto branch — so the next cycle starts
@@ -125,12 +125,13 @@ def main(argv: list[str]) -> int:
 
     # Run packs first (and checkpoint), then castle so a killed castle run never
     # loses the pack results. When improve-loop already ran on the same commit,
-    # reuse its reports to stay inside the 1-hour cron window without double NIM load.
+    # reuse its reports to avoid redundant NIM spend.
     pack_dir = Path(args.reuse_packs) if args.reuse_packs else Path(args.publish)
     reused_reports = (
         [rep for rep in sorted(pack_dir.glob("*_*/report.json")) if not rep.parent.name.startswith("benchmark_")]
         if args.reuse_packs and pack_dir.is_dir() else []
     )
+    pack_rc = 0
     if reused_reports:
         packs = [_recipe_id_from_report(rep) for rep in reused_reports]
         print(f"reusing pre-computed pack reports from {pack_dir} ({len(packs)} recipe(s))")
@@ -148,9 +149,10 @@ def main(argv: list[str]) -> int:
                      "--skill-state", str(state_path),
                      "--lessons", str(args.lessons)]
 
-        rc = subprocess.run(pack_cmd).returncode
-        print(f"packs loop returned {rc}")
+        pack_rc = subprocess.run(pack_cmd).returncode
+        print(f"packs loop returned {pack_rc}")
 
+    packs_merged = 0
     for rid in packs:
         report = pack_dir / rid.replace("/", "_") / "report.json"
         if not report.exists():
@@ -163,18 +165,22 @@ def main(argv: list[str]) -> int:
             state, recipe=rid, winner=result.get("winner"),
             winner_changes=changes, score=score,
             new_lessons=pack_lessons, knowledge=pack_knowledge, bump_run=False)
+        packs_merged += 1
         print(f"{rid}: winner {result.get('winner')} at {score}")
 
     # Refresh lessons.txt after pack synthesis so castle/scratch authoring sees them too.
     Path(args.lessons).write_text(skill_state.lessons_text(state), encoding="utf-8")
-    skill_state.save(state_path, state)
     do_checkpoint = bool(args.checkpoint and not args.dry_run)
     do_sync_doc = bool((args.sync_skill_doc or do_checkpoint) and not args.dry_run)
-    if do_sync_doc:
-        skill_state.sync_skill_doc(state, repo_root=ROOT)
-    _checkpoint(state_path, f"skill: packs run {state['run']}", do_checkpoint)
+    if packs_merged > 0:
+        skill_state.save(state_path, state)
+        if do_sync_doc:
+            skill_state.sync_skill_doc(state, repo_root=ROOT)
+        _checkpoint(state_path, f"skill: packs run {state['run']}", do_checkpoint)
 
     castle: dict = {"target": args.benchmark_target, "score": 0, "parts": [], "lessons": []}
+    castle_rc = 0
+    castle_ran_ok = False
     if not args.skip_castle:
         castle_cmd = [
             sys.executable, "-u", str(HERE / "run_improve.py"),
@@ -192,19 +198,35 @@ def main(argv: list[str]) -> int:
         print(f"{args.benchmark_target} benchmark returned {castle_rc}")
         if Path(args.castle_out).exists():
             castle = json.loads(Path(args.castle_out).read_text(encoding="utf-8"))
-    state = skill_state.merge(
-        state, stage="castle", new_lessons=castle.get("lessons") or [],
-        castle=castle, bump_run=False)
-    skill_state.save(state_path, state)
-    if do_sync_doc:
-        skill_state.sync_skill_doc(state, repo_root=ROOT)
-    _checkpoint(state_path, f"skill: {args.benchmark_target} run {state['run']}", do_checkpoint)
+            castle_ran_ok = (castle_rc == 0) or (int(castle.get("score") or 0) > 0)
 
-    print(json.dumps({"run": state["run"], "stage": state["stage"],
-                      "castle_best": state["castle"]["best_score"],
-                      "castle_this_run": castle.get("score", 0),
-                      "lessons": len(state["lessons"])}, indent=2))
-    return 0
+    if castle_ran_ok or (args.skip_castle and packs_merged > 0):
+        state = skill_state.merge(
+            state, stage="castle" if not args.skip_castle else "packs",
+            new_lessons=castle.get("lessons") or [],
+            castle=castle if castle_ran_ok else None, bump_run=False,
+        )
+        skill_state.save(state_path, state)
+        if do_sync_doc:
+            skill_state.sync_skill_doc(state, repo_root=ROOT)
+        _checkpoint(state_path, f"skill: {args.benchmark_target} run {state['run']}", do_checkpoint)
+
+    cycle_failed = (
+        (pack_rc != 0 and packs_merged == 0)
+        or (not args.skip_castle and castle_rc != 0 and not castle_ran_ok)
+    )
+    print(json.dumps({
+        "run": state["run"],
+        "stage": state["stage"],
+        "packs_merged": packs_merged,
+        "pack_rc": pack_rc,
+        "castle_rc": castle_rc,
+        "castle_best": state["castle"]["best_score"],
+        "castle_this_run": castle.get("score", 0),
+        "lessons": len(state["lessons"]),
+        "status": "failed" if cycle_failed else "ok",
+    }, indent=2))
+    return 1 if cycle_failed else 0
 
 
 if __name__ == "__main__":

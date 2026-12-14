@@ -866,40 +866,62 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
 
         if _TORSO_NAME_RE.search(nm) and (has_head_or_neck or has_tail) and len(parts) >= 6:
             asset_cat = str((bp.get("asset") or {}).get("category") or "").strip().lower()
+            # Measure combined torso stack across pelvis/waist/abdomen/spine/ribcage/chest so
+            # anatomically segmented skeletons (e.g. pelvis + spine + ribcage) are not falsely
+            # flagged because a single upper ribcage sub-segment has shorter span_z than shoulders.
+            torso_all_boxes = [
+                b for p_t, b_list in boxes_by_part
+                if _TORSO_NAME_RE.search(str(p_t.get("name") or "").lower())
+                for b in b_list
+            ]
+            if torso_all_boxes:
+                t_lo = [min(b[0][k] for b in torso_all_boxes) for k in range(3)]
+                t_hi = [max(b[1][k] for b in torso_all_boxes) for k in range(3)]
+                torso_stack_x = max(0.0, t_hi[0] - t_lo[0])
+                torso_stack_z = max(0.0, t_hi[2] - t_lo[2])
+            else:
+                torso_stack_x, torso_stack_z = span_x, span_z
             is_upright_biped = (asset_cat == "biped") or (
-                not has_tail and total_z > 1.15 * total_x and span_z > span_x
+                asset_cat != "quadruped" and not has_tail and total_z > 1.15 * total_x
             )
             if is_upright_biped:
-                # Upright humanoids/orcs/mechs naturally have shoulders wider (Y) than chest depth (X).
-                # Only flag a bloated sphere/ball torso that is wider AND deeper than it is tall.
-                if span_y > 1.35 * max(span_z, 0.12) and span_x > 1.10 * max(span_z, 0.12):
+                eff_torso_z = max(span_z, torso_stack_z, 0.25)
+                # Upright humanoids/orcs/mechs naturally have broad shoulders (Y) and segmented ribcages.
+                # Only flag a genuinely ball-bloated torso relative to the full torso stack height,
+                # or a torso segment deeper front-to-back (X) than it is wide across shoulders (Y).
+                if (
+                    (span_y > 1.45 * eff_torso_z and span_x > 1.15 * eff_torso_z)
+                    or (span_x > 1.15 * max(span_y, 0.14) and span_x > 0.70 * eff_torso_z)
+                ):
                     findings.append({
                         "code": "BLOATED_BLOB_TORSO",
                         "severity": "major",
                         "part": nm,
                         "issue": (
                             f"Upright torso '{nm}' is bloated like a ball (span_y={span_y:.2f}m, "
-                            f"span_x={span_x:.2f}m vs height span_z={span_z:.2f}m)."
+                            f"span_x={span_x:.2f}m vs torso stack height {eff_torso_z:.2f}m)."
                         ),
                         "fix_hint": (
                             f"Slim `{nm}` chest depth (`rx`) and taper waist/pelvis stations so the "
                             "upright torso reads as athletic shoulders tapering to a narrower waist."
                         ),
                     })
-            elif span_y > 1.15 * max(span_x, 0.12) and span_y > 0.42 * total_x:
-                findings.append({
-                    "code": "BLOATED_BLOB_TORSO",
-                    "severity": "major",
-                    "part": nm,
-                    "issue": (
-                        f"Body part '{nm}' is wider laterally (span_y={span_y:.2f}m) than its length "
-                        f"(span_x={span_x:.2f}m), creating a round egg/blob silhouette."
-                    ),
-                    "fix_hint": (
-                        f"Reduce `{nm}` lateral radius (`ry`) to <= 0.42 * torso length and taper chest, waist, "
-                        "and pelvis stations so the body has a sleek articulated silhouette."
-                    ),
-                })
+            else:
+                eff_torso_x = max(span_x, torso_stack_x, 0.18)
+                if span_y > 1.15 * eff_torso_x and span_y > 0.42 * total_x:
+                    findings.append({
+                        "code": "BLOATED_BLOB_TORSO",
+                        "severity": "major",
+                        "part": nm,
+                        "issue": (
+                            f"Body part '{nm}' is wider laterally (span_y={span_y:.2f}m) than combined torso length "
+                            f"({eff_torso_x:.2f}m), creating a round egg/blob silhouette."
+                        ),
+                        "fix_hint": (
+                            f"Reduce `{nm}` lateral radius (`ry`) to <= 0.42 * torso length and taper chest, waist, "
+                            "and pelvis stations so the body has a sleek articulated silhouette."
+                        ),
+                    })
 
     # Check upright-biped torso sideways roll & arms collapsed inward into torso/thigh space
     if total_z > 1.15 * max(total_x, 0.20) and leg_boxes:

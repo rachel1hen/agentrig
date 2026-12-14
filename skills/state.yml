@@ -6,6 +6,7 @@ axes_proven:
 - mesh rewrite by minimaxai/minimax-m3.1-flash
 - mesh rewrite by nvidia/nemotron-3.5-lightning-30b-a3b
 - idle_breathe=0.3
+- idle_breathe=0.4
 castle:
   attempts: 18
   best_score: 0
@@ -122,48 +123,24 @@ castle:
     score: 0
     target: castle
 lessons:
-- '[biped/v2 pelvis] missing for 100/100: Run agentrig-kit graft or generate UVs in
-  blueprint/mesh script.'
-- '[biped/v2 spine] missing for 100/100: Run agentrig-kit graft or generate UVs in
-  blueprint/mesh script.'
-- '[biped/v2 chest] missing for 100/100: Run agentrig-kit graft or generate UVs in
-  blueprint/mesh script.'
-- '[biped/v2 socket] SOCKET_weapon_R on forearm_R has negative limb-axis offset y=-0.220m
-  (extends backward toward torso instead of positive wrist/tail; use positive socket
-  at.z) -> set positive limb-tail socket at.z (e.g. '
-- '[biped/v2 socket] SOCKET_shield_L on forearm_L has negative limb-axis offset y=-0.220m
-  (extends backward toward torso instead of positive wrist/tail; use positive socket
-  at.z) -> set positive limb-tail socket at.z (e.g. '
-- '[biped/v2 socket] PROP_greatsword on forearm_R has negative limb-axis offset y=-0.220m
-  (extends backward toward torso instead of positive wrist/tail; use positive socket
-  at.z) -> set positive limb-tail socket at.z (e.g. '
+- '[biped/v4 cloth_cape] missing for 100/100: Run agentrig-kit graft or generate UVs
+  in blueprint/mesh script.'
 - '[biped/v2 socket] PROP_shield on forearm_L has negative limb-axis offset y=-0.220m
   (extends backward toward torso instead of positive wrist/tail; use positive socket
   at.z) -> set positive limb-tail socket at.z (e.g. +0.2'
-- '[biped/v4 greatsword] missing for 100/100: Run agentrig-kit graft or generate UVs
-  in blueprint/mesh script.'
-- '[biped/v4 cloth_cape] missing for 100/100: Run agentrig-kit graft or generate UVs
-  in blueprint/mesh script.'
 - '[quadruped/v2 pelvis] missing for 100/100: Run agentrig-kit graft or generate UVs
   in blueprint/mesh script.'
-- '[quadruped/v2 spine] missing for 100/100: Run agentrig-kit graft or generate UVs
-  in blueprint/mesh script.'
-- '[quadruped/v2 chest] missing for 100/100: Run agentrig-kit graft or generate UVs
-  in blueprint/mesh script.'
 - '[biped/v4] promoted greatsword_scale-0.85 (quality 94.62): greatsword_scale=0.85'
-- '[biped/v4] promoted cape_width-0.58 (quality 94.62): cape_width=0.58'
-- 'engine rejected the script: eval failed rc=1: error: unexpected character ''.''
+- '[biped/v6] promoted cape_width-0.58 (quality 86.05): cape_width=0.58'
+- 'engine rejected the script: eval failed rc=1: error: unexpected character ''?''
   in DSL'
 - godot measurement produced nothing — check the glb exports
-- 'engine rejected the script: eval failed rc=1: error: unexpected character ''`''
-  in DSL'
-- '[biped/v5] promoted cape_width-0.9 (quality 94.62): cape_width=0.9'
-- '[biped/v5 gorget_ring] missing for 100/100: Thickness variation and neck-contact
+- '[biped/v6 gorget_ring] missing for 100/100: Thickness variation and neck-contact
   deformation'
-- '[biped/v5 helmet_crest] missing for 100/100: Defined mount socket and base plate
+- '[biped/v6 helmet_crest] missing for 100/100: Defined mount socket and base plate
   geometry; Crest base attachment looks like a simple cylinder without a defined mount
   or socket detail. -> Model a small crest holder or riv'
-- '[biped/v5 helmet_visor] missing for 100/100: Clean flush contact with helmet shell
+- '[biped/v6 helmet_visor] missing for 100/100: Clean flush contact with helmet shell
   and slit depth; Visor edge appears slightly detached from helmet shell in side profile,
   creating a micro-gap. -> Tighten vertex alignment'
 - '[biped/v5 helmet_visor] Visor edge appears slightly detached from helmet shell
@@ -175,24 +152,12 @@ lessons:
 - '[biped/v5 cuirass_shell] Shoulder pauldrons clip slightly into the upper arm geometry
   during arm-raised poses. -> Add corrective blendshapes or reduce pauldron inner
   radius to prevent interpenetration.'
-- '[biped/v5 helmet_crest] Crest base attachment looks like a simple cylinder without
-  a defined mount or socket detail. -> Model a small crest holder or riveted base
-  plate where the plume meets the helmet.'
-- '[biped/v6 gorget_ring] missing for 100/100: Thickness variation and neck-contact
-  deformation'
-- '[biped/v6 helmet_crest] missing for 100/100: Defined mount socket and base plate
-  geometry; Crest base attachment looks like a simple cylinder without a defined mount
-  or socket detail. -> Model a small crest holder or riv'
-- '[biped/v6 helmet_visor] missing for 100/100: Clean flush contact with helmet shell
-  and slit depth; Visor edge appears slightly detached from helmet shell in side profile,
-  creating a micro-gap. -> Tighten vertex alignment'
 - '[cat/v1 haunch_loft] missing for 100/100: Floating/disconnected part ''haunch_loft''
   is 0.050m away from nearest body part ''torso_loft''. -> Translate ''haunch_loft''
   by [+0.050, +0.000,'
-- '[dragon/v1] promoted llm_r1_nemotron-3-ultra-550b-a5_0 (quality 92.58): mesh rewrite
-  by nvidia/nemotron-3-ultra-550b-a55b'
+- '[dragon/v2] promoted llm_r1_nemotron-3.5-lightning-3_0 (quality 43.23): mesh rewrite
+  by nvidia/nemotron-3.5-lightning-30b-a3b'
 - 'engine rejected the script: eval failed rc=1: error: part_cyl() requires r'
-- '[biped/v6] promoted cape_width-0.9 (quality 86.05): cape_width=0.9'
 - '[biped/v6 helmet_visor] missing for 100/100: recessed eye slit depth; visor reads
   as flat slab lacking eye slit depth -> carve recessed eye slit and bevel lower edge'
 - '[biped/v6 cuirass_keel] missing for 100/100: pronounced center ridge extrusion;
@@ -201,95 +166,99 @@ lessons:
 - '[biped/v6 tabard_back] missing for 100/100: center back split and drape folds;
   back hem hangs straight without side split or fold variation -> add center-back
   split and subtle drape folds'
-- '[biped/v6 helmet_visor] visor reads as a flat dark band rather than articulated
-  geometry -> add slight bevel or separate visor plate'
+- '[biped/v7 helmet_visor] missing for 100/100: articulated slit depth; visor reads
+  as a flat dark band rather than articulated geometry -> add slight bevel or slit
+  depth to visor'
 - '[biped/v6 tabard_back] back tabard lacks visible seam or split detail -> add center
   back seam or slight fold'
 - '[biped/v6 cuirass_keel] keel ridge is subtle and could read stronger -> extrude
   center keel slightly more'
-- '[cat/v1] promoted llm_r2_minimax-m3.1-flash_1 (quality 60.41): mesh rewrite by
+- '[cat/v1] promoted llm_r1_minimax-m3.1-flash_0 (quality 60.41): mesh rewrite by
   minimaxai/minimax-m3.1-flash'
-- '[dragon/v2] promoted llm_r1_nemotron-3-ultra-550b-a5_1 (quality 61.22): mesh rewrite
-  by nvidia/nemotron-3-ultra-550b-a55b'
-- '[biped/v6] promoted cape_width-0.58 (quality 86.05): cape_width=0.58'
-- '[biped/v6 helmet_plume] missing for 100/100: feathery tuft shape instead of block;
+- '[biped/v7 helmet_plume] missing for 100/100: feathery tuft shape instead of block;
   plume is a simple red block rather than feathery tuft -> replace block with layered
   feather cards or tapered cone'
-- '[biped/v6 helmet_visor] missing for 100/100: recessed eye slit depth; visor reads
-  as flat slab lacking eye slit depth -> carve recessed slit geometry into visor'
-- '[biped/v6 cuirass_keel] missing for 100/100: sharper raised ridge; center keel
+- '[biped/v7 cuirass_keel] missing for 100/100: sharper raised ridge; center keel
   ridge is too soft to read from distance -> sharpen keel edge and increase ridge
   height'
 - '[biped/v6 helmet_visor] visor reads as flat slab lacking eye slit depth -> carve
   recessed slit geometry into visor'
 - '[biped/v6 tabard_back] back tabard hangs flat without fold or hem detail -> add
   bottom hem edge and subtle drape folds'
-- '[biped/v6 cuirass_keel] center keel ridge is too soft to read from distance ->
-  sharpen keel edge and increase ridge height'
-- '[biped/v6 helmet_plume] plume is a simple red block rather than feathery tuft ->
-  replace block with layered feather cards or tapered cone'
-- '[cat/v1] promoted llm_r1_minimax-m3.1-flash_0 (quality 60.41): mesh rewrite by
-  minimaxai/minimax-m3.1-flash'
-- '[dragon/v2] promoted llm_r1_nemotron-3.5-lightning-3_0 (quality 43.23): mesh rewrite
-  by nvidia/nemotron-3.5-lightning-30b-a3b'
 - '[quadruped/v3] promoted idle_breathe-0.3 (quality 86.05): idle_breathe=0.3'
-- 'engine rejected the script: eval failed rc=1: error: unexpected character ''?''
-  in DSL'
-- '[biped/v7 helmet_plume] missing for 100/100: feathery tuft shape instead of block;
-  plume is a simple red block rather than feathery tuft -> replace block with layered
-  feather cards or tapered cone'
-- '[biped/v7 helmet_visor] missing for 100/100: recessed eye slit depth; visor reads
-  as flat slab lacking eye slit depth -> carve recessed slit geometry into visor'
-- '[biped/v7 cuirass_keel] missing for 100/100: sharper raised ridge; center keel
-  ridge is too soft to read from distance -> sharpen keel edge and increase ridge
-  height'
 - '[cat/v2 back_claw] missing for 100/100: Floating/disconnected part ''back_claw_L''
   is 0.082m away from nearest body part ''belly_fluff''. -> Translate ''back_claw_L''
   by [+0.064, -0.051,; Floating/disconnected part ''back_claw_'
-- '[cat/v2 back_leg_lower] missing for 100/100: Mesh ''back_leg_lower_L'' has 112
-  degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh
-  ''back_leg_lower_R'' has 112 degenerate triangles. -> Check bevel'
 - '[cat/v2 back_leg_upper] missing for 100/100: Mesh ''back_leg_upper_L'' has 112
   degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh
   ''back_leg_upper_R'' has 112 degenerate triangles. -> Check bevel'
+- '[biped/v7 cuirass_keel] missing for 100/100: sharp center ridge; center keel ridge
+  is soft and under-defined -> sharpen keel edge for stronger silhouette read'
+- '[biped/v7 head] missing for 100/100: facial feature sculpt beneath helmet'
+- '[biped/v7 tabard_back] back tabard lacks visible cross or rear detailing compared
+  to front -> add subtle rear cross or hem definition'
+- '[biped/v7 cuirass_keel] center keel is soft and lacks sharp ridge definition ->
+  sharpen keel edge loop for armor read'
+- '[dragon/v3 tail_spade] missing for 100/100: entire tail spade geometry; Floating/disconnected
+  part ''tail_spade'' is 0.254m away from nearest body part ''torso_loft''. -> Translate
+  ''tail_spade'' by [-0.254, +0.000, +0'
+- '[dragon/v3 wing_membrane_L] missing for 100/100: flat membrane planes between fingers'
+- '[dragon/v3 wing_arm_L] missing for 100/100: lateral wing arm bones, proper shoulder
+  attachment; wings are tiny vertical nubs, not lateral membranes -> extend wing arms
+  laterally and add membrane planes'
+- '[dragon/v3 torso_loft] overly round, egg-like body lacking dragon mass -> flatten
+  belly and add chest volume'
+- '[dragon/v3 tail_loft] tail tapers too thin and lacks spade -> widen tail base and
+  add tail spade geometry'
+- '[dragon/v3 head_loft] head reads as bird beak, not dragon snout -> reshape snout
+  into blunt dragon muzzle'
+- '[dragon/v3 claw_front_L] feet are stubby yellow blocks, barely clearing ground
+  -> model distinct toes and raise belly clearance'
+- '[quadruped/v4 head] missing for 100/100: sculpted equine features, muzzle, nostrils,
+  and jawline; oversized rectangular block head with no sculpted muzzle or equine
+  features -> replace block head with sculpted equine hea'
+- '[quadruped/v4 muzzle] missing for 100/100: entire sculpted muzzle geometry with
+  nostrils and mouth'
+- '[quadruped/v4 neck] missing for 100/100: natural curve, taper, and muscle definition;
+  thick segmented column lacking natural curve and taper -> reshape neck into smooth
+  curved cylinder tapering from chest to head'
+- '[quadruped/v4 legs] uniform cylindrical stick legs with no joint definition, muscle
+  mass, or hoof geometry -> add distinct thigh/shin segments with joint bends and
+  modeled hooves'
+- '[quadruped/v4 tail] thin wire-like tail lacking volume or hair mass -> give tail
+  tapered volume with hair-like geometry'
 part_craft_rules:
   general_geometry:
-  - 'Proactively include: Floating/disconnected part ''tail_spade'' is 0.254m away
-    from nearest body part ''torso_loft''. -> Translate ''tail_spade'' by [-0.254,
-    +0.000, +0'
+  - Mesh 'chest_fluff' has 464/8960 (5.2%) zero-area triangles. -> Avoid duplicate
+    loft/lathe rings at the same Z or zero radii
   - Floating/disconnected part 'tail_spade' is 0.254m away from nearest body part
     'torso_loft'. -> Translate 'tail_spade' by [-0.254, +0.000, +0.000]m (or bridge
     it with a connector) to attach to 'torso_loft'
-  - '(cuirass_keel-type part) Proactively include: sharper raised ridge; center keel
-    ridge is too soft to read from distance -> sharpen keel edge and increase ridge
-    height'
-  - '(helmet_crest-type part) Proactively include: stronger base attachment'
-  - Mesh 'front_toe_pad_R' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate
-    loft/lathe rings at the same Z or zero radii
-  - Mesh 'back_paw_L' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate
-    loft/lathe rings at the same Z or zero radii
-  - Mesh 'back_paw_R' has 112/1920 (5.8%) zero-area triangles. -> Avoid duplicate
-    loft/lathe rings at the same Z or zero radii
-  - Mesh 'back_toe_pad_L' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate
-    loft/lathe rings at the same Z or zero radii
+  - '(nostril_L-type part) Proactively include: nostril holes or defined snout tip'
+  - '(snout_loft-type part) Proactively include: blunt dragon muzzle volume, jaw separation'
+  - '(wing_membrane_L-type part) Proactively include: flat membrane planes between
+    fingers'
+  - 'Proactively include: entire sculpted muzzle geometry with nostrils and mouth'
+  - '(spine-type part) Proactively include: natural curvature and vertebral definition'
+  - '(tail_2-type part) Proactively include: tapered end and natural curve'
   head_and_crown:
-  - '(helmet_crest-type part) Proactively include: crest base integration into skull'
-  - '(helmet_visor-type part) Proactively include: recessed eye slit depth; visor
-    reads as flat slab lacking eye slit depth -> carve recessed eye slit and bevel
-    lower edge'
-  - (helmet_visor-type part) Avoid visor reads as a flat dark band rather than articulated
-    geometry — add slight bevel or separate visor plate
-  - '(head-type part) Proactively include: facial definition under helmet'
-  - '(helmet_plume-type part) Proactively include: feathery tuft shape instead of
-    block; plume is a simple red block rather than feathery tuft -> replace block
-    with layered feather cards or tapered cone'
-  - '(helmet_visor-type part) Proactively include: recessed eye slit depth; visor
-    reads as flat slab lacking eye slit depth -> carve recessed slit geometry into
-    visor'
-  - (helmet_visor-type part) Avoid visor reads as flat slab lacking eye slit depth
-    — carve recessed slit geometry into visor
-  - (helmet_plume-type part) Avoid plume is a simple red block rather than feathery
-    tuft — replace block with layered feather cards or tapered cone
+  - '(horn_brow_L-type part) Proactively include: brow ridge placement, distinct brow
+    horn'
+  - '(horn_main_L-type part) Proactively include: proper horn base, backward curve,
+    sharp tip'
+  - '(neck_loft-type part) Proactively include: muscular dragon neck thickness, smooth
+    head transition'
+  - (head_loft-type part) Avoid head reads as bird beak, not dragon snout — reshape
+    snout into blunt dragon muzzle
+  - '(ear_R-type part) Proactively include: proper ear shape and positioning'
+  - 'Proactively include: sculpted equine features, muzzle, nostrils, and jawline;
+    oversized rectangular block head with no sculpted muzzle or equine features ->
+    replace block head with sculpted equine head including define'
+  - 'Proactively include: natural curve, taper, and muscle definition; thick segmented
+    column lacking natural curve and taper -> reshape neck into smooth curved cylinder
+    tapering from chest to head'
+  - '(tail_1-type part) Proactively include: volume and hair mass; thin wire-like
+    tail lacking volume or hair mass -> give tail tapered volume with hair-like geometry'
   held_props_and_attachments:
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
@@ -297,61 +266,69 @@ part_craft_rules:
     -> Translate 'shield' by [+0.000, +0.000, -0.742]m (or bridge it with a connector)
     to attach to 'thigh_L'
   - '(helmet_nasal-type part) Proactively include: rounded nose guard tip'
+  - '(helmet_bevor-type part) Proactively include: chin guard definition'
+  - '(eye_L-type part) Proactively include: sculpted eye socket, pupil detail, eyelid'
   limbs_and_footwear:
-  - Asset lowest Z is -0.220m, expected ground_z=0.000m (off by -0.220m). -> Shift
-    the asset/feet up by 0.220m along Z so min_z rests flush on ground_z=0.000m
-  - 'Asset slightly off ground: min_z=-0.013m vs ground_z=0.000m. -> Adjust foot/base
-    Z by +0.013m'
-  - 'Asset slightly off ground: min_z=-0.012m vs ground_z=0.000m. -> Adjust foot/base
-    Z by +0.012m'
-  - Asset lowest Z is -0.131m, expected ground_z=0.000m (off by -0.131m). -> Shift
-    the asset/feet up by 0.131m along Z so min_z rests flush on ground_z=0.000m
-  - '(knight-type part) Proactively include: tighter ankle-to-greave closure and subtle
-    weight shift in idle'
   - '(torso_mail-type part) Proactively include: mail link micro-detail under arm
     openings'
+  - '(claw_front_L-type part) Proactively include: individual toes, raised foot clearance;
+    feet are stubby yellow blocks, barely clearing ground -> model distinct toes and
+    raise belly clearance'
+  - '(tail_loft-type part) Proactively include: tail base thickness, gradual taper;
+    tail tapers too thin and lacks spade -> widen tail base and add tail spade geometry'
+  - 'Proactively include: entire tail spade geometry; Floating/disconnected part ''tail_spade''
+    is 0.254m away from nearest body part ''torso_loft''. -> Translate ''tail_spade''
+    by [-0.254, +0.000, +0'
+  - '(wing_finger_4_L-type part) Proactively include: distinct wing finger geometry'
+  - (wing_arm_L-type part) Avoid wings are tiny vertical nubs, not lateral membranes
+    — extend wing arms laterally and add membrane planes
+  - '(shin_FR-type part) Proactively include: lower leg taper and hoof'
+  - Avoid uniform cylindrical stick legs with no joint definition, muscle mass, or
+    hoof geometry — add distinct thigh/shin segments with joint bends and modeled
+    hooves
   materials_and_surface:
   - '(torso_mail-type part) Proactively include: mail link texture or micro-scale
     surface detail'
   - 'Proactively include: Mesh ''head_cranium'' has 592 degenerate triangles. -> Check
     bevel or cap rings for collapsed vertices'
-  - 'Proactively include: Mesh ''front_leg_upper_L'' has 112 degenerate triangles.
-    -> Check bevel or cap rings for collapsed vertices.; Mesh ''front_leg_upper_R''
-    has 112 degenerate triangles. -> Check bevel or cap rings for coll'
-  - 'Proactively include: Mesh ''front_leg_lower_L'' has 112 degenerate triangles.
-    -> Check bevel or cap rings for collapsed vertices.; Mesh ''front_leg_lower_R''
-    has 112 degenerate triangles. -> Check bevel or cap rings for coll'
   - 'Proactively include: Mesh ''back_leg_upper_L'' has 112 degenerate triangles.
     -> Check bevel or cap rings for collapsed vertices.; Mesh ''back_leg_upper_R''
-    has 112 degenerate triangles. -> Check bevel or cap rings for collap'
-  - 'Proactively include: Mesh ''back_leg_lower_L'' has 112 degenerate triangles.
-    -> Check bevel or cap rings for collapsed vertices.; Mesh ''back_leg_lower_R''
-    has 112 degenerate triangles. -> Check bevel or cap rings for collap'
-  - Mesh 'head_cranium' has 592 degenerate triangles. -> Check bevel or cap rings
-    for collapsed vertices
+    has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.;
+    Floating/disconnected part'
   - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt
     via agentrig-kit or graft baked PBR maps from mesh.glb
+  - '(cuirass_shell-type part) Proactively include: plate rivet detail'
+  - '(torso_mail-type part) Proactively include: chain-link surface detail under plate'
+  - 'Proactively include: Mesh ''front_leg_lower_L'' has 112 degenerate triangles.
+    -> Check bevel or cap rings for collapsed vertices.; Mesh ''front_leg_lower_R''
+    has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices'
   rig_and_grounding:
   - '(knight-type part) Proactively include: tighter joint gaps and secondary armor
     overlap'
+  - '(knight-type part) Proactively include: tighter joint clearance and secondary
+    silhouette detail'
+  - '(thigh_FR-type part) Proactively include: muscle mass and joint definition'
   torso_and_outerwear:
-  - (cuirass_shell-type part) Avoid Shoulder pauldrons clip slightly into the upper
-    arm geometry during arm-raised poses. — Add corrective blendshapes or reduce pauldron
-    inner radius to prevent interpenetration
-  - '(gorget_ring-type part) Proactively include: overlap contact with neck collar'
-  - '(neck_col-type part) Proactively include: defined collar thickness where neck
-    meets gorget'
-  - '(tabard_back-type part) Proactively include: center back split and drape folds;
-    back hem hangs straight without side split or fold variation -> add center-back
-    split and subtle drape folds'
-  - '(waist_belt-type part) Proactively include: belt thickness and punch holes'
-  - (tabard_back-type part) Avoid back tabard lacks visible seam or split detail —
-    add center back seam or slight fold
-  - '(tabard_back-type part) Proactively include: hem edge and drape folds; back tabard
-    hangs flat without fold or hem detail -> add bottom hem edge and subtle drape
-    folds'
-  - (tabard_back-type part) Avoid back tabard hangs flat without fold or hem detail
-    — add bottom hem edge and subtle drape folds
+  - '(haunch_loft-type part) Proactively include: rear leg musculature, hip definition'
+  - '(torso_loft-type part) Proactively include: dragon-like chest depth, non-egg
+    silhouette, ground clearance; overly round, egg-like body lacking dragon mass
+    -> flatten belly and add chest volume'
+  - '(wing_arm_L-type part) Proactively include: lateral wing arm bones, proper shoulder
+    attachment; wings are tiny vertical nubs, not lateral membranes -> extend wing
+    arms laterally and add membrane planes'
+  - (torso_loft-type part) Avoid overly round, egg-like body lacking dragon mass —
+    flatten belly and add chest volume
+  - 'Proactively include: ribcage volume and pectoral definition; flat rectangular
+    chest lacking ribcage volume -> add rounded ribcage volume to chest'
+  - 'Proactively include: hip structure and rounded volume; blocky pelvis lacking
+    hip structure -> sculpt pelvic bone structure with hip definition'
+  - Avoid flat rectangular chest lacking ribcage volume — add rounded ribcage volume
+    to chest
+  - Avoid blocky pelvis lacking hip structure — sculpt pelvic bone structure with
+    hip definition
+promotion_log:
+- '[biped/v7] promoted cape_width-0.58 (quality 86.05): cape_width=0.58'
+- '[quadruped/v4] promoted idle_breathe-0.4 (quality 86.05): idle_breathe=0.4'
 recipes:
   biped/v2:
     score: null
@@ -401,7 +378,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 22
+run: 23
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -411,8 +388,6 @@ skeleton_archetypes:
     rig_mode: skinned
     skeleton_rules:
     - Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and
-      swap only modular outer parts for new characters.
-    - Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
     total_parts: 24
     verified_recipes:
@@ -444,8 +419,6 @@ skeleton_archetypes:
     locked_parts: 0
     rig_mode: rigid
     skeleton_rules:
-    - Verified `rigid` rig pipeline with 5 clips; keep skeleton/sockets intact and
-      swap only modular outer parts for new characters.
     - Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
     total_parts: 31
@@ -456,5 +429,5 @@ skeleton_archetypes:
     - quadruped/v2
     - quadruped/v3
     - quadruped/v4
-stage: castle
+stage: packs
 version: 2

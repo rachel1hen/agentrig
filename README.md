@@ -202,7 +202,7 @@ Open **Actions → AgentRig → Run workflow** and choose:
 | `verify/improve/` | Parallel sweep & LLM rewrite engine (`run_improve.py`, `providers.py`, `rewrite.py`, `sweep.py`, `sync_readme_assets.py`, `setup_llamacpp.sh`) |
 | `docs/agentrig/SKILL.md` | Distilled universal authoring guide (1B–1T models) updated by `skill-loop` |
 | `docs/assets/` | CI-rendered showcase PNGs and promoted animated `.glb` models |
-| `.github/workflows/agentrig.yml` | Build, multi-engine verification, parallel per-recipe `improve-loop`, `improve-promote`, and hourly `skill-loop` |
+| `.github/workflows/agentrig.yml` | Build, multi-engine verification, parallel per-recipe `improve-loop`, PR-based `improve-promote`, and `skill-loop` |
 | `CLAUDE.md` | Engineering handoff and architectural invariants for contributors and coding agents |
 
 ---

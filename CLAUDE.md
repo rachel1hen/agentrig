@@ -52,7 +52,7 @@ verify/
 .github/workflows/agentrig.yml — jobs
   native (windows/linux/musl), wasm, verifier-tests, recipe-gate,
   external-oracle, docker-publish, blender-import, godot-import,
-  three-js-import, improve-loop, skill-loop (2-hourly cron)
+  three-js-import, improve-loop, skill-loop (dispatch/push; cron paused)
 ```
 
 ## Commands that matter
@@ -74,7 +74,7 @@ node verify/web/castle_shots.mjs --file <f> --outdir <dir>       # labelled view
 # The loop
 python verify/improve/run_improve.py --recipe biped/v2 --recipe quadruped/v2 \
     --providers verify/improve/providers.yml --workdir ... --publish ...
-python verify/improve/run_skill_cycle.py --state skills/state.yml   # what the cron runs
+python verify/improve/run_skill_cycle.py --state skills/state.yml   # what skill-loop runs
 python verify/improve/which_models.py --role text                  # probe real models
 python verify/test_glb_validate.py                                 # structural gate tests
 python verify/test_improve.py                                      # no API key needed
@@ -109,9 +109,10 @@ full question score (e.g. `7/7`), `run_improve.py` ranks by a continuous
 Round `N` decider `triage["changes"]` feed into Round `N+1` rewrites/repairs,
 and `run_castle()` retries rejected scripts once with `repair_error`.
 
-The 2-hourly cron (`skill-loop`) runs on the verification container, caches
-`.llamacpp` and Playwright Chromium, folds each run's findings into branch
-`skill/auto` (`skills/state.yml` + `skills/README.md`: run counter incremented
+The `skill-loop` job (triggered on `workflow_dispatch` / push; scheduled cron paused)
+runs on the verification container, caches `.llamacpp` (in local/hybrid mode) and
+Playwright Chromium, folds each run's findings into branch `skill/auto` and opens a PR
+to `main` (`skills/state.yml` + `skills/README.md`: run counter incremented
 once per cycle, lessons, castle history, per-stage `--checkpoint` commits via
 `persist_skill.sh`). The bot never merges `skill/auto`.
 
@@ -197,8 +198,11 @@ so it is retried in-process before rotation spends a different model.
 
 ## Known and accepted
 
-- Unity import lane is written but blocked: no licensed seat, batchmode exits
-  198. `verify/unity/ci_run.sh` needs iteration on real credentials.
+- Unity & Unreal live editor GUI imports are NOT run on GitHub Ubuntu runners
+  (no licensed Unity CI seat or UE5 Linux editor install). `recipe-gate` enforces
+  strict structural export-contract checks on `.unity.glb`, `.ue.glb`, and `.ue.usda`
+  (`check_unity_glb` + UsdSkel `check_usda`), while live engine runtime imports run
+  in Blender, Godot 4, and Three.js. `verify/unity/ci_run.sh` requires licensed Unity credentials.
 - The knight is 24 primitives: a mannequin with a helmet box, a cape rectangle
   and a gold bar. Real detail is authoring work (60–90 parts), not machinery.
 - `biped/v3` script (`recipes/biped/v3/biped_pack.bd`) was authored alongside
@@ -228,7 +232,7 @@ so it is retried in-process before rotation spends a different model.
 - **Multi-round carry-over:** `verify/improve/sweep.py` and `verify/improve/run_improve.py` carry forward both `base_text_override` (`.bd`) and `mesh_text_override` (`mesh.py` / blueprint) across rounds, tracking `is_mesh_rewrite` separately so `.bd` rewrites never mislabel `variant.mesh_script`.
 - **Promotion-resilient `improve.yml`:** Added regex-safe axis anchors and underscore recipe ID handling; `publish()` copies `renders/` alongside promoted scripts; fixed exit-code precedence (`1 > 2 > 0 > 4`).
 - **Universal 1B/8B/1T skill & graduation:** `docs/agentrig/SKILL.md` carries minimal golden templates + strict engine rules; `verify/improve/rewrite.py` includes `parse_python()` (`from ` prefix safe) and generalized graduation benchmark (`verify/improve/castle.py` keeps the exact `"Write the castle script now."` prompt for `target == "castle"` to preserve `FakeJudge` compatibility).
-- **CI scheduling & manual controls:** `.github/workflows/agentrig.yml` runs on hourly schedule (`0 * * * *`) and supports full `workflow_dispatch` inputs (including `dry_run` without git push).
+- **CI scheduling & manual controls:** `.github/workflows/agentrig.yml` runs on push/PR and manual `workflow_dispatch` (cron schedule paused to avoid races on `skills/state.yml`); bot promotions and skill evolution open PRs to `main` instead of pushing directly, and `dry_run` skips all git writes.
 
 ### Phase B — Isolated Rust companion workspace (`kit/agentrig-kit`)
 - **Zero BoneDry modifications:** `kit/` is a completely standalone Cargo workspace (`kit/Cargo.toml` + `kit/agentrig-kit/`). Upstream `crates/bonedry-*`, root `Cargo.toml`, and root `Cargo.lock` are untouched so upstream merges and `ci.yml` binary size budgets remain clean.
