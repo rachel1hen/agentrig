@@ -117,3 +117,21 @@ decider:
             asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr]
   discover: true
   rotate: false
+
+# Optional multi-signal visual reward scorers (never block CI when unprovisioned).
+reward:
+  cosmos_reason:
+    kind: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    model: nvidia/cosmos-reason1-7b
+    patterns: [cosmos-reason]
+    api_key_env: NVIDIA_API_KEY
+    note: >-
+      Structured binary visual-physics & silhouette reward rubric via NVIDIA NIM
+      using the existing NVIDIA_API_KEY (skipped gracefully if unprovisioned).
+  local_hpsv2:
+    kind: local_python
+    package: hpsv2
+    note: >-
+      Optional local GPU scalar preference scorer (HPSv2 v2.1) when installed
+      on a workstation with CUDA/MPS; skipped cleanly on CPU CI runners.

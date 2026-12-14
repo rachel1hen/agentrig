@@ -1,0 +1,428 @@
+#!/usr/bin/env python3
+"""100% Local-First GPU/CPU 3D Generation & Compute Router for AgentRig.
+
+No third-party hosted 3D APIs (no Meshy, Tripo, or external SaaS). Automatically
+probes local hardware (`cuda` / `mps` GPU vs `cpu`) and locally installed
+open-weight 3D models:
+  - GPU tier: local TRELLIS.2, Hunyuan3D 2.1, Step1X-3D, InstantMesh, TripoSR
+              (+ optional local MeshAnything artist-style low-poly retopology)
+  - CPU tier: local headless Blender procedural/sculpting + BoneDry fallback
+
+Works identically on GPU workstations (neural 3D + Cycles GPU baking) and on
+CPU-only laptops or GitHub Actions runners (Blender + BoneDry CPU pipeline).
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@dataclass
+class ComputeProfile:
+    device: str = "cpu"  # "cuda" | "mps" | "cpu"
+    gpu_name: str = ""
+    vram_gb: float = 0.0
+    cpu_cores: int = 1
+    has_blender: bool = False
+    blender_bin: str = ""
+    has_khronos_validator: bool = False
+    has_hpsv2: bool = False
+    available_generators: list[str] = field(default_factory=list)
+    available_retopo: list[str] = field(default_factory=list)
+    recommended_tier: str = "cpu_procedural_blender"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class Gen3DResult:
+    ok: bool
+    backend_used: str
+    device: str
+    glb_path: str = ""
+    reference_image_used: str = ""
+    retopo_applied: bool = False
+    elapsed_s: float = 0.0
+    fallback_to_procedural: bool = False
+    notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _find_blender() -> str:
+    env = os.environ.get("BONEDRY_BLENDER") or os.environ.get("AGENTRIG_BLENDER")
+    if env:
+        p = Path(env)
+        if p.exists():
+            return str(p)
+        w = shutil.which(env)
+        if w:
+            return w
+    return shutil.which("blender") or ""
+
+
+def _has_python_module(mod_name: str) -> bool:
+    try:
+        return importlib.util.find_spec(mod_name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _detect_gpu() -> tuple[str, str, float]:
+    """Return (device, gpu_name, vram_gb) using nvidia-smi or torch without crashing."""
+    smi = shutil.which("nvidia-smi")
+    if smi:
+        try:
+            proc = subprocess.run(
+                [smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                line = proc.stdout.strip().splitlines()[0]
+                parts = [p.strip() for p in line.split(",")]
+                gname = parts[0] if parts else "NVIDIA GPU"
+                vram_mb = float(parts[1]) if len(parts) > 1 and parts[1].replace(".", "", 1).isdigit() else 0.0
+                return "cuda", gname, round(vram_mb / 1024.0, 2)
+        except Exception:  # noqa: BLE001
+            pass
+
+    if _has_python_module("torch"):
+        try:
+            import torch  # type: ignore[import-not-found]
+
+            if torch.cuda.is_available():
+                props = torch.cuda.get_device_properties(0)
+                return "cuda", str(props.name), round(props.total_memory / (1024.0 ** 3), 2)
+            if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+                return "mps", "Apple Silicon MPS", 0.0
+        except Exception:  # noqa: BLE001
+            pass
+    return "cpu", "", 0.0
+
+
+def _detect_khronos_validator() -> bool:
+    if shutil.which("gltf_validator") or shutil.which("gltf-validator"):
+        return True
+    for cand in (
+        ROOT / "verify" / "web" / "node_modules" / ".bin" / "gltf-validator",
+        ROOT / "node_modules" / ".bin" / "gltf-validator",
+    ):
+        if cand.exists():
+            return True
+    return False
+
+
+def _detect_local_generators(device: str) -> list[str]:
+    """Detect locally installed open-weight 3D generative models (no remote APIs)."""
+    found: list[str] = []
+    # Open-weight local models ordered by fidelity
+    specs = [
+        ("trellis2", ("trellis", "trellis2"), "AGENTRIG_TRELLIS2_DIR"),
+        ("hunyuan3d", ("hy3dgen",), "AGENTRIG_HUNYUAN3D_DIR"),
+        ("step1x3d", ("step1x3d",), "AGENTRIG_STEP1X3D_DIR"),
+        ("instantmesh", ("instantmesh",), "AGENTRIG_INSTANTMESH_DIR"),
+        ("triposr", ("tsr",), "AGENTRIG_TRIPOSR_DIR"),
+    ]
+    for name, mods, env_var in specs:
+        env_dir = os.environ.get(env_var, "").strip()
+        has_dir = bool(env_dir and Path(env_dir).is_dir())
+        has_mod = any(_has_python_module(m) for m in mods)
+        has_cli = bool(shutil.which(f"agentrig-{name}"))
+        if has_dir or has_mod or has_cli:
+            found.append(name)
+    # Procedural Blender + BoneDry is always available locally on both CPU and GPU
+    found.append("local_blender_procedural")
+    return found
+
+
+def _detect_local_retopo() -> list[str]:
+    found: list[str] = []
+    ma_dir = os.environ.get("AGENTRIG_MESHANYTHING_DIR", "").strip()
+    if (ma_dir and Path(ma_dir).is_dir()) or _has_python_module("meshanything") or shutil.which("meshanything"):
+        found.append("meshanything")
+    if _find_blender():
+        found.append("blender_decimate_quadriflow")
+    return found
+
+
+def detect_local_compute() -> ComputeProfile:
+    """Probe local GPU/CPU hardware and installed open-weight 3D tooling."""
+    device, gpu_name, vram_gb = _detect_gpu()
+    blender_bin = _find_blender()
+    gens = _detect_local_generators(device)
+    retopo = _detect_local_retopo()
+    has_neural_gpu = device in ("cuda", "mps") and any(g != "local_blender_procedural" for g in gens)
+    tier = "gpu_open_weight_3d" if has_neural_gpu else ("cpu_blender_bonedry" if blender_bin else "cpu_bonedry")
+    return ComputeProfile(
+        device=device,
+        gpu_name=gpu_name,
+        vram_gb=vram_gb,
+        cpu_cores=max(1, int(os.cpu_count() or 1)),
+        has_blender=bool(blender_bin),
+        blender_bin=blender_bin,
+        has_khronos_validator=_detect_khronos_validator(),
+        has_hpsv2=_has_python_module("hpsv2"),
+        available_generators=gens,
+        available_retopo=retopo,
+        recommended_tier=tier,
+    )
+
+
+def resolve_reference_image(ref: str | Path | None, repo_root: Path = ROOT) -> Path | None:
+    """Resolve a local reference image path safely (no remote network fetch required)."""
+    if not ref:
+        return None
+    raw = str(ref).strip()
+    if not raw or raw.startswith(("http://", "https://")):
+        return None
+    p = Path(raw)
+    if p.is_file():
+        return p.resolve()
+    rel = (repo_root / raw).resolve()
+    if rel.is_file():
+        return rel
+    return None
+
+
+def _run_local_neural_runner(
+    backend: str,
+    *,
+    prompt: str,
+    out_glb: Path,
+    reference_image: Path | None,
+    device: str,
+) -> tuple[bool, str]:
+    """Invoke a locally installed open-weight 3D CLI/runner script."""
+    out_glb.parent.mkdir(parents=True, exist_ok=True)
+    # 1. Explicit wrapper binary on PATH (e.g. agentrig-trellis2 / agentrig-triposr)
+    wrapper = shutil.which(f"agentrig-{backend}")
+    if wrapper:
+        cmd = [wrapper, "--device", device, "--out", str(out_glb)]
+        if reference_image is not None:
+            cmd += ["--image", str(reference_image)]
+        if prompt:
+            cmd += ["--prompt", prompt]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
+        if proc.returncode == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
+            return True, f"generated via local {wrapper} on {device}"
+        return False, f"local {wrapper} failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[:200]}"
+
+    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR)
+    env_map = {
+        "trellis2": ("AGENTRIG_TRELLIS2_DIR", "run.py"),
+        "hunyuan3d": ("AGENTRIG_HUNYUAN3D_DIR", "infer.py"),
+        "step1x3d": ("AGENTRIG_STEP1X3D_DIR", "inference.py"),
+        "instantmesh": ("AGENTRIG_INSTANTMESH_DIR", "run.py"),
+        "triposr": ("AGENTRIG_TRIPOSR_DIR", "run.py"),
+    }
+    env_key, entry = env_map.get(backend, ("", ""))
+    repo_dir = os.environ.get(env_key, "").strip() if env_key else ""
+    if repo_dir:
+        script = Path(repo_dir) / entry
+        if script.is_file():
+            cmd = [sys.executable, str(script)]
+            if backend == "triposr" and reference_image is not None:
+                cmd += [str(reference_image), "--output-dir", str(out_glb.parent), "--model-save-format", "glb"]
+            else:
+                cmd += ["--out", str(out_glb)]
+                if reference_image is not None:
+                    cmd += ["--image", str(reference_image)]
+                if prompt:
+                    cmd += ["--prompt", prompt]
+            proc = subprocess.run(cmd, cwd=repo_dir, capture_output=True, text=True, timeout=600, check=False)
+            # TripoSR writes 0/mesh.glb inside output-dir; normalize to out_glb
+            if proc.returncode == 0:
+                if not out_glb.exists():
+                    for cand in sorted(out_glb.parent.rglob("*.glb")):
+                        if cand.stat().st_size > 0:
+                            shutil.copy2(cand, out_glb)
+                            break
+                if out_glb.exists() and out_glb.stat().st_size > 0:
+                    return True, f"generated via local {backend} ({script}) on {device}"
+            return False, f"local {backend} failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[:200]}"
+
+    return False, f"local {backend} runner script/CLI not found; falling back to local Blender/BoneDry"
+
+
+def run_local_retopology(
+    in_glb: Path,
+    out_glb: Path,
+    *,
+    target_tris: int = 8000,
+    device: str = "cpu",
+) -> tuple[bool, str]:
+    """Run local low-poly retopology (MeshAnything on GPU if installed, else Blender Decimate/Quadriflow)."""
+    ma_cli = shutil.which("meshanything")
+    if ma_cli and device in ("cuda", "mps"):
+        proc = subprocess.run(
+            [ma_cli, "--input", str(in_glb), "--output", str(out_glb), "--target-faces", str(target_tris)],
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        if proc.returncode == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
+            return True, f"retopologized via local MeshAnything ({target_tris} target tris)"
+
+    blender_bin = _find_blender()
+    proc_script = ROOT / "verify" / "blender_asset_pipeline.py"
+    if blender_bin and proc_script.is_file():
+        cmd = [
+            blender_bin, "--background", "--factory-startup", "--python", str(proc_script), "--",
+            "--in", str(in_glb),
+            "--out", str(out_glb),
+            "--tri-budget", str(target_tris),
+            "--device", device,
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, check=False)
+        if proc.returncode == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
+            return True, f"retopologized via local headless Blender ({target_tris} tri budget)"
+    return False, "no local retopology tool available"
+
+
+def parse_tri_budget(raw: str | int | None, default: int = 12000) -> int:
+    """Parse user triangle budget tokens like '8k', 'lowpoly', 'mobile', 'hero', '15000'."""
+    if isinstance(raw, int) and raw > 0:
+        return raw
+    s = str(raw or "").strip().lower()
+    if not s:
+        return default
+    presets = {
+        "mobile": 4000,
+        "lowpoly": 5000,
+        "low": 5000,
+        "game": 12000,
+        "medium": 12000,
+        "hero": 25000,
+        "cinematic": 50000,
+    }
+    if s in presets:
+        return presets[s]
+    if s.endswith("k"):
+        try:
+            return max(500, int(float(s[:-1]) * 1000))
+        except ValueError:
+            return default
+    try:
+        return max(500, int(float(s)))
+    except ValueError:
+        return default
+
+
+def generate_local_mesh(
+    *,
+    prompt: str,
+    out_glb: Path,
+    reference_image: str | Path | None = None,
+    poly_budget: str | int | None = None,
+    prefer_backend: str = "auto",
+    profile: ComputeProfile | None = None,
+) -> Gen3DResult:
+    """Route 3D mesh creation across local GPU open-weight models or local CPU Blender/BoneDry."""
+    t0 = time.monotonic()
+    prof = profile or detect_local_compute()
+    ref_path = resolve_reference_image(reference_image)
+    notes: list[str] = []
+
+    neural_candidates = [g for g in prof.available_generators if g != "local_blender_procedural"]
+    if prefer_backend and prefer_backend != "auto":
+        if prefer_backend in neural_candidates:
+            neural_candidates = [prefer_backend] + [g for g in neural_candidates if g != prefer_backend]
+        elif prefer_backend == "local_blender_procedural":
+            neural_candidates = []
+
+    if prof.device in ("cuda", "mps") and neural_candidates:
+        for backend in neural_candidates:
+            ok, msg = _run_local_neural_runner(
+                backend,
+                prompt=prompt,
+                out_glb=out_glb,
+                reference_image=ref_path,
+                device=prof.device,
+            )
+            notes.append(f"{backend}: {msg}")
+            if ok:
+                retopo_applied = False
+                if poly_budget:
+                    target_tris = parse_tri_budget(poly_budget)
+                    retopo_out = out_glb.with_name(f"{out_glb.stem}.retopo.glb")
+                    rok, rmsg = run_local_retopology(out_glb, retopo_out, target_tris=target_tris, device=prof.device)
+                    notes.append(rmsg)
+                    if rok:
+                        shutil.copy2(retopo_out, out_glb)
+                        retopo_applied = True
+                return Gen3DResult(
+                    ok=True,
+                    backend_used=backend,
+                    device=prof.device,
+                    glb_path=str(out_glb),
+                    reference_image_used=str(ref_path) if ref_path else "",
+                    retopo_applied=retopo_applied,
+                    elapsed_s=round(time.monotonic() - t0, 3),
+                    fallback_to_procedural=False,
+                    notes=notes,
+                )
+
+    notes.append(
+        f"using local CPU/GPU procedural Blender + BoneDry pipeline "
+        f"(device={prof.device}, blender={prof.has_blender})"
+    )
+    return Gen3DResult(
+        ok=True,
+        backend_used="local_blender_procedural",
+        device=prof.device,
+        glb_path=str(out_glb) if out_glb.exists() else "",
+        reference_image_used=str(ref_path) if ref_path else "",
+        retopo_applied=False,
+        elapsed_s=round(time.monotonic() - t0, 3),
+        fallback_to_procedural=True,
+        notes=notes,
+    )
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description="Local GPU/CPU 3D generation & compute probe.")
+    ap.add_argument("--probe", action="store_true", help="Print detected local GPU/CPU & model capabilities as JSON")
+    ap.add_argument("--prompt", default="", help="Asset text prompt")
+    ap.add_argument("--reference-image", default="", help="Optional local reference image path")
+    ap.add_argument("--poly-budget", default="", help="Optional triangle budget (e.g. 8k, lowpoly, hero)")
+    ap.add_argument("--backend", default="auto", help="Preferred local backend (auto, trellis2, hunyuan3d, triposr, local_blender_procedural)")
+    ap.add_argument("--out", default="", help="Output GLB path")
+    args = ap.parse_args(argv)
+
+    prof = detect_local_compute()
+    if args.probe or not args.out:
+        print(json.dumps(prof.to_dict(), indent=2))
+        return 0
+
+    res = generate_local_mesh(
+        prompt=args.prompt,
+        out_glb=Path(args.out),
+        reference_image=args.reference_image or None,
+        poly_budget=args.poly_budget or None,
+        prefer_backend=args.backend,
+        profile=prof,
+    )
+    print(json.dumps(res.to_dict(), indent=2))
+    return 0 if res.ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

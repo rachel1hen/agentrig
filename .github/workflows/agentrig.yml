@@ -216,13 +216,6 @@ jobs:
           cargo build --manifest-path kit/Cargo.toml --release
           kit/target/release/agentrig-kit --version
           ls -lh kit/target/release/agentrig-kit
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-      - name: Run Python integration tests against built agentrig-kit
-        run: |
-          python3 -c "import numpy, yaml" 2>/dev/null || python3 -m pip install --quiet numpy pyyaml
-          python3 verify/test_improve.py
       - uses: actions/upload-artifact@v6
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
@@ -295,19 +288,30 @@ jobs:
   verifier-tests:
     name: verifier self-tests
     runs-on: ubuntu-latest
+    needs: [agentrig-kit]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
+      - name: Download agentrig-kit binary
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release
+      - name: Make agentrig-kit executable
+        run: chmod +x kit/target/release/agentrig-kit
       - name: Install verifier dependencies
         # The CI container has no PyPI access but ships numpy/pyyaml already;
         # on a bare runner pip provides them.
         run: python3 -c 'import numpy, yaml' 2>/dev/null || python3 -m pip install --quiet numpy pyyaml
-      - name: Structural gate catches good and corrupt rigs
+      - name: Structural gate, skill evals, and improve-loop tests
         run: |
           python verify/test_glb_validate.py
           python verify/godot/check_log.py --self-test
+          python3 verify/improve/skill_eval.py --self-test
+          python3 verify/improve/local_gen3d.py --probe
+          python3 verify/test_improve.py
 
   # ------------------------------------------------------- recipe gate (parallel, latest per kind)
   recipe-gate:
@@ -456,8 +460,16 @@ jobs:
           chmod +x target/release/bonedry
           cp dist-kit/agentrig-kit kit/target/release/agentrig-kit
           chmod +x kit/target/release/agentrig-kit
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install official Khronos gltf-validator (npm)
+        run: npm install --no-save --no-package-lock gltf-validator || true
       - name: Run external-engine format oracle
         run: python3 bench/verify_external.py
+      - name: Run Khronos glTF-Validator + programmatic pre-check on shipped GLBs
+        run: |
+          python3 -c "import json, pathlib, sys; sys.path.insert(0, 'verify'); import scene_precheck; glbs = sorted(pathlib.Path('docs/assets/models').glob('*.glb')); bad = []; [bad.append((g.name, r)) for g in glbs for r in [scene_precheck.run_khronos_validator(g)] if r.get('status') == 'FAIL']; print(json.dumps({'checked': len(glbs), 'khronos_failures': bad}, indent=2)); sys.exit(1 if bad else 0)"
 
   # ------------------------------------------------ blender import oracle
   blender-import:
@@ -676,6 +688,9 @@ jobs:
             echo "::group::three.js $rid"
             python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge --no-renders
             node verify/web/run_web_import.mjs --file "$dir/${stem}.glb" --rig "$rig" --json "$dir/import.web.json" || rc=1
+            if [ -f "recipes/${rid}/baseline.contact.png" ] && [ -f "$dir/renders/beauty.contact.png" ]; then
+              python3 verify/image_metrics.py --gate "recipes/${rid}/baseline.contact.png" "$dir/renders/beauty.contact.png" || rc=1
+            fi
             echo "::endgroup::"
           done < <(python3 -c "import json,subprocess; print('\n'.join(json.loads(subprocess.check_output(['python3','verify/improve/run_improve.py','--list-recipes','--gate']))))")
           exit $rc

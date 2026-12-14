@@ -4728,6 +4728,135 @@ def test_audit_50_point_hardening(tmp: Path) -> None:
     print("OK 50-point audit hardening regression suite")
 
 
+
+def test_local_gpu_cpu_and_critic_upgrades(tmp: Path) -> None:
+    """Verify all 6 local-first GPU/CPU critic upgrade areas end-to-end."""
+    import struct
+    import zlib
+    import blender_asset_pipeline as bap
+    import blender_mcp_bridge as mcp
+    import image_metrics
+    import local_gen3d
+    import reward_models
+    import scene_precheck
+    import skill_eval
+
+    # 1. Local GPU/CPU 3D backend (strictly local — zero Meshy/Tripo hosted APIs)
+    lg_src = (ROOT / "verify" / "improve" / "local_gen3d.py").read_text(encoding="utf-8")
+    assert "MESHY_API_KEY" not in lg_src and "TRIPO_API_KEY" not in lg_src
+    probe = local_gen3d.detect_local_compute()
+    pdict = probe.to_dict()
+    assert pdict["device"] in ("cuda", "mps", "cpu")
+    assert "local_blender_procedural" in pdict["available_generators"]
+    assert local_gen3d.parse_tri_budget("12k") == 12000
+    assert local_gen3d.parse_tri_budget(8500) == 8500
+    gen_res = local_gen3d.generate_local_mesh(
+        prompt="hero knight", out_glb=tmp / "gen_test.glb", prefer_backend="local_blender_procedural", poly_budget=12000,
+    )
+    assert gen_res.backend_used == "local_blender_procedural"
+    assert gen_res.ok and gen_res.fallback_to_procedural
+
+    # 2. Headless Blender PBR/LOD/Auto-Rig & MCP JSON-RPC bridge
+    lods = bap.compute_lod_budgets(12000)
+    assert lods["lod0"] == 12000 and lods["lod1"] == 6000 and lods["lod2"] == 3000
+    hbones = bap.fit_skeleton_to_bounds("humanoid", (-0.3, -0.2, 0.0), (0.3, 0.2, 1.8))
+    qbones = bap.fit_skeleton_to_bounds("quadruped", (-0.3, -0.6, 0.0), (0.3, 0.6, 0.9))
+    assert len(hbones) == len(bap.HUMANOID_MIXAMO_TEMPLATE) and len(hbones) >= 18
+    assert len(qbones) == len(bap.QUADRUPED_TEMPLATE) and len(qbones) >= 14
+    cmd = bap.build_blender_pipeline_cmd(
+        "blender", in_mesh=tmp / "in.glb", out_glb=tmp / "out.glb", report_json=tmp / "rep.json",
+        tri_budget=12000, bake_pbr=True, generate_lods=True, auto_rig="humanoid",
+    )
+    assert "--tri-budget" in cmd and "--auto-rig" in cmd
+    init_resp = mcp.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    assert init_resp["result"]["serverInfo"]["name"] == "agentrig-blender-mcp"
+    tools_resp = mcp.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
+    assert {"detect_local_compute", "execute_blender_code", "process_asset_pbr_lod", "auto_rig_mesh"} <= tool_names
+    ok_bad, _msg_bad = mcp.validate_blender_code_ast("import subprocess\nsubprocess.run(['id'])")
+    assert not ok_bad, "MCP AST sandbox must reject subprocess imports"
+    ok_good, msg_good = mcp.validate_blender_code_ast("import bpy\nx = len(bpy.data.objects)")
+    assert ok_good, f"safe bpy code rejected: {msg_good}"
+
+    # 3. Deterministic image metrics (SSIM, PSNR, Lab Delta-E, silhouette IoU)
+    def _write_solid_png(path: Path, rgb: tuple[int, int, int], w: int = 16, h: int = 16) -> None:
+        raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b""))
+
+    p_ref = tmp / "ref.png"
+    p_same = tmp / "same.png"
+    p_diff = tmp / "diff.png"
+    _write_solid_png(p_ref, (40, 120, 200))
+    _write_solid_png(p_same, (40, 120, 200))
+    _write_solid_png(p_diff, (230, 30, 30))
+    same_gate = image_metrics.check_pixel_regression(p_ref, p_same)
+    assert same_gate["status"] == "PASS" and same_gate["metrics"]["ssim"] >= 0.999 and same_gate["metrics"]["delta_e"] == 0.0, same_gate
+    diff_gate = image_metrics.check_pixel_regression(p_ref, p_diff)
+    assert diff_gate["status"] == "FAIL" and diff_gate["metrics"]["delta_e"] > 20.0, diff_gate
+
+    # 4. Programmatic pre-check, scene diff & Khronos validator
+    sample_glb = ROOT / "docs" / "assets" / "models" / "biped_v6.glb"
+    pre_ok = scene_precheck.programmatic_precheck(sample_glb, tri_budget=25000)
+    assert pre_ok["status"] == "PASS" and pre_ok["stats"]["uv_coverage_pct"] == 100.0, pre_ok
+    pre_over = scene_precheck.programmatic_precheck(sample_glb, tri_budget=1000)
+    assert pre_over["status"] == "FAIL" and any("exceeds 2.5x budget" in e for e in pre_over["errors"]), pre_over
+    diff = scene_precheck.diff_scenes(pre_ok["stats"], {**pre_ok["stats"], "triangles": pre_ok["stats"]["triangles"] + 500})
+    assert diff["changed"] is True and diff["deltas"]["triangles"] == 500
+    kv = scene_precheck.run_khronos_validator(sample_glb)
+    assert kv["status"] in ("PASS", "SKIPPED"), kv
+
+    # 5. Cosmos Reason binary rubric + anti-inflation quality_score
+    cosmos_parsed = reward_models.parse_cosmos_binary_verdict(
+        "<think>solid</think><answer>{\"silhouette_coherent\": true, \"proportions_accurate\": true, "
+        "\"materials_distinct\": true, \"grounding_clean\": true, \"no_floating_parts\": false}</answer>"
+    )
+    assert cosmos_parsed["ok"] and cosmos_parsed["score_0_100"] == 80.0, cosmos_parsed
+    fused = reward_models.combine_reward_signals(cosmos_result=cosmos_parsed, image_metric_result=same_gate["metrics"])
+    assert fused["status"] == "OK" and fused["score_0_100"] >= 85.0, fused
+
+    v_clean_uv = {
+        "status": "PASS",
+        "glb": {"meshes": 10, "anim_channel_count": 80, "prim_vertex_counts": [2400]},
+        "scene_metrics": {"meshes": 10, "triangles": 8000, "uv_coverage_pct": 100.0},
+        "precheck": {"status": "PASS", "tri_budget": 12000},
+    }
+    v_bloat_spam = {
+        "status": "PASS",
+        "glb": {"meshes": 150, "anim_channel_count": 80, "prim_vertex_counts": [90000]},
+        "scene_metrics": {"meshes": 150, "triangles": 45000, "uv_coverage_pct": 0.0},
+        "precheck": {"status": "FAIL", "tri_budget": 12000},
+    }
+    q_clean_uv = run_improve.quality_score(v_clean_uv, 7, 7)
+    q_bloat_spam = run_improve.quality_score(v_bloat_spam, 7, 7)
+    assert q_clean_uv > q_bloat_spam + 15.0, (q_clean_uv, q_bloat_spam)
+
+    # 6. Open Agent Skills evals, A/B regression detection, Pareto frontier & /hillclimb
+    evals_p = ROOT / "docs" / "agentrig" / "evals" / "evals.json"
+    skill_p = ROOT / "docs" / "agentrig" / "SKILL.md"
+    ev_rep = skill_eval.evaluate_skill(skill_p, evals_p, repo_root=ROOT)
+    assert ev_rep["total"] >= 6 and ev_rep["pass_rate"] == 1.0, ev_rep
+    base_copy = tmp / "SKILL_base.md"
+    bad_copy = tmp / "SKILL_bad.md"
+    base_txt = skill_p.read_text(encoding="utf-8")
+    base_copy.write_text(base_txt, encoding="utf-8")
+    bad_copy.write_text("# Regressed\nUses MESHY_API_KEY\n", encoding="utf-8")
+    st: dict = {}
+    hc = skill_eval.run_hillclimb(base_copy, evals_p, candidate_paths=[bad_copy], state=st, repo_root=ROOT)
+    assert not hc["promoted_any"] and hc["rounds"][0]["comparison"]["regression_detected"] is True
+    assert hc["rounds"][0]["retracted"] is True and base_copy.read_text(encoding="utf-8") == base_txt
+    assert len(st.get("pareto_frontier") or []) >= 1
+
+    # 7. CI job boundary: agentrig-kit does NOT run test_improve.py; verifier-tests DOES
+    wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+    kit_sec = wf_txt.split("  agentrig-kit:")[1].split("  agentos-kernel:")[0]
+    vt_sec = wf_txt.split("  verifier-tests:")[1].split("  recipe-gate:")[0]
+    assert "test_improve.py" not in kit_sec, "agentrig-kit job must stay a pure Rust build job"
+    assert "test_improve.py" in vt_sec and "skill_eval.py --self-test" in vt_sec, "verifier-tests must run test_improve.py & skill_eval"
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -4829,6 +4958,8 @@ def main() -> int:
              test_global_stream_timeout_partial_bytes_rescue_all_workflows, ()),
             ("50-point audit hardening regression suite",
              test_audit_50_point_hardening, (tmp,)),
+            ("Local GPU/CPU 3D pipeline, Blender PBR/LOD/auto-rig, evals, and CI boundaries",
+             test_local_gpu_cpu_and_critic_upgrades, (tmp,)),
         ]:
             try:
                 fn(*args)

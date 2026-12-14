@@ -47,6 +47,8 @@ DEFAULT: dict[str, Any] = {
     "lessons": [],
     "axes_proven": [],
     "castle": {"attempts": 0, "best_score": 0, "history": []},
+    "pareto_frontier": [],
+    "eval_history": [],
 }
 
 MAX_LESSONS = 60
@@ -751,6 +753,15 @@ def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
         claude_path.parent.mkdir(parents=True, exist_ok=True)
         claude_path.write_text(claude_text, encoding="utf-8")
         changed = True
+    # Mirror Open Agent Skills evals/evals.json alongside SKILL.md
+    evals_src = repo_root / "docs" / "agentrig" / "evals" / "evals.json"
+    evals_dst = repo_root / ".claude" / "skills" / "agentrig" / "evals" / "evals.json"
+    if evals_src.exists():
+        evals_txt = evals_src.read_text(encoding="utf-8")
+        if not evals_dst.exists() or evals_dst.read_text(encoding="utf-8") != evals_txt:
+            evals_dst.parent.mkdir(parents=True, exist_ok=True)
+            evals_dst.write_text(evals_txt, encoding="utf-8")
+            changed = True
     return changed
 
 
@@ -838,6 +849,17 @@ def merge_states(base_state: dict[str, Any], incoming_state: dict[str, Any]) -> 
         if isinstance(rules, list):
             canon_z = _LEGACY_ZONE_MAP.get(str(z), str(z))
             dst_pcr[canon_z] = _dedupe_rules(list(dst_pcr.get(canon_z) or []) + [str(r) for r in rules], cap=12)
+    if inc.get("pareto_frontier") or out.get("pareto_frontier"):
+        seen_h: dict[str, dict[str, Any]] = {}
+        for item in list(out.get("pareto_frontier") or []) + list(inc.get("pareto_frontier") or []):
+            if isinstance(item, dict) and item.get("skill_hash"):
+                seen_h[str(item["skill_hash"])] = dict(item)
+        out["pareto_frontier"] = sorted(
+            seen_h.values(),
+            key=lambda e: (-float(e.get("pass_rate", 0.0)), -float(e.get("mean_score", 0.0)), int(e.get("token_estimate", 0))),
+        )[:8]
+    if inc.get("eval_history") or out.get("eval_history"):
+        out["eval_history"] = (list(out.get("eval_history") or []) + list(inc.get("eval_history") or []))[-25:]
     return out
 
 

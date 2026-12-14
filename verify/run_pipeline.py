@@ -382,6 +382,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--outdir", default="out")
     ap.add_argument("--report", help="write the full JSON verdict here")
     ap.add_argument("--no-judge", action="store_true", help="structural checks only")
+    ap.add_argument("--tri-budget", type=int, default=None, help="optional target triangle budget for programmatic pre-check")
+    ap.add_argument("--baseline-render", default=None, help="optional baseline beauty contact sheet PNG for deterministic pixel regression check")
     ap.add_argument("--no-renders", action="store_true", help="skip three.js beauty turnaround renders")
     ap.add_argument("--judge-model", default=judge_vision.DEFAULT_MODEL)
     args = ap.parse_args(argv)
@@ -518,6 +520,26 @@ def main(argv: list[str]) -> int:
         kit_rep = run_kit_critic(primary_glbs[0], bp_path)
         if kit_rep is not None:
             report["kit_critic"] = kit_rep
+        try:
+            import scene_precheck
+
+            tri_budget = args.tri_budget or manifest.get("tri_budget")
+            pre = scene_precheck.programmatic_precheck(
+                primary_glbs[0],
+                tri_budget=int(tri_budget) if tri_budget else None,
+            )
+            report["precheck"] = pre
+            report["scene_metrics"] = pre.get("stats") or {}
+            if pre.get("status") == "FAIL":
+                for err in pre.get("errors") or []:
+                    structural_problems.append(f"precheck: {err}")
+            kv = scene_precheck.run_khronos_validator(primary_glbs[0])
+            report["khronos_validator"] = kv
+            if kv.get("status") == "FAIL":
+                for msg in (kv.get("error_messages") or ["khronos glTF-Validator reported errors"])[:5]:
+                    structural_problems.append(f"khronos-validator: {msg}")
+        except Exception as e:  # noqa: BLE001 — non-fatal if precheck helper unavailable
+            report["precheck_note"] = f"skipped: {type(e).__name__}: {e}"[:180]
     report["structural_problems"] = structural_problems
 
     # manifest-declared expectations (checked against the actual exported GLB)
@@ -616,6 +638,19 @@ def main(argv: list[str]) -> int:
                     "sheet": str(sheet.relative_to(outdir)),
                     "views": [s.stem for s in shots],
                 }
+                baseline_ref = args.baseline_render or manifest.get("baseline_render")
+                if baseline_ref:
+                    bpath = Path(str(baseline_ref))
+                    if not bpath.is_absolute():
+                        bpath = mpath.parent / bpath
+                    if bpath.exists():
+                        try:
+                            import image_metrics
+
+                            preg = image_metrics.check_pixel_regression(bpath, sheet)
+                            report["pixel_regression"] = preg
+                        except Exception as e:  # noqa: BLE001
+                            report["pixel_regression_note"] = f"skipped: {type(e).__name__}: {e}"[:160]
             elif rproc.returncode == 3:
                 report["beauty_renders_note"] = "skipped (Chromium unavailable in this environment)"
 

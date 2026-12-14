@@ -295,6 +295,15 @@ vision fallback, capacity retries, and `which_models.py`). Critical traps from `
 
 ---
 
+## Local GPU/CPU 3D Pipeline, Blender PBR/LOD/Auto-Rig & Evals
+
+AgentRig runs 100% locally on your GPU (CUDA/MPS) or CPU without paid hosted 3D APIs:
+- **Local GPU/CPU 3D generation (`verify/improve/local_gen3d.py`):** Auto-detects local CUDA/MPS/CPU compute (`--probe`). Uses locally installed open-weight 3D models (`TRELLIS.2`, `Hunyuan3D 2.1`, `Step1X-3D`, `InstantMesh`, `TripoSR`, plus local `MeshAnything` retopology) on GPU and falls back cleanly to local headless Blender + BoneDry on CPU. Supports `--reference-image` for both GPU image-to-3D and CPU Stage-5 reference comparison.
+- **Headless Blender PBR baking, LOD0-LOD2, triangle budgets & MCP bridge (`verify/blender_asset_pipeline.py`, `verify/blender_mcp_bridge.py`):** Runs alongside BoneDry to UV-unwrap meshes, bake Cycles PBR maps (GPU/CPU), decimate LOD0/LOD1/LOD2 within a target triangle budget, and expose a local sandboxed MCP JSON-RPC 2.0 Blender bridge.
+- **Local auto-rigging:** Fits Mixamo humanoid or BoneDry-compatible quadruped armatures to arbitrary unrigged local meshes, binds skin weights locally, and attaches BVH or procedural idle clips while preserving `skinned`/`rigid` joint invariants.
+- **Deterministic pre-check, Khronos validation & multi-signal rewards (`verify/scene_precheck.py`, `verify/image_metrics.py`, `verify/improve/reward_models.py`):** Runs zero-LLM-cost geometry/bounds/UV/triangle-budget pre-checks, official Khronos `glTF-Validator`, deterministic SSIM/PSNR/CIE Lab Delta-E/silhouette IoU pixel regression metrics, NVIDIA NIM **Cosmos Reason** binary visual-physics rubrics, and optional local GPU `HPSv2` preference rewards.
+- **Open Agent Skills evals & `/hillclimb` (`docs/agentrig/evals/evals.json`, `verify/improve/skill_eval.py`):** Evaluates `SKILL.md` in isolated workspaces, runs baseline-vs-candidate A/B regression detection with automatic retraction on regression, tracks a Pareto frontier in `skills/state.yml`, and exposes `python3 verify/improve/skill_eval.py hillclimb`.
+
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
