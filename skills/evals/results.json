@@ -2,13 +2,13 @@
   "evals": "/workspace/chats/3525c3390fac3a659324be8e/skills/evals/evals.json",
   "cases": 14,
   "baseline": {
-    "pass_rate": 0.9286,
-    "passed": 13,
+    "pass_rate": 1.0,
+    "passed": 14,
     "total": 14,
-    "context_chars": 9191,
+    "context_chars": 9557,
     "by_tag": {
       "biped": {
-        "passed": 9,
+        "passed": 10,
         "total": 10
       },
       "sockets": {
@@ -60,26 +60,22 @@
         "total": 1
       },
       "export": {
-        "passed": 0,
+        "passed": 1,
         "total": 1
       }
     },
-    "failures": [
-      "biped-ue-retarget-map"
-    ],
-    "known_gaps": [
-      "biped-ue-retarget-map"
-    ]
+    "failures": [],
+    "known_gaps": []
   },
   "candidates": [],
   "accepted": {
-    "pass_rate": 0.9286,
-    "passed": 13,
+    "pass_rate": 1.0,
+    "passed": 14,
     "total": 14,
-    "context_chars": 9191,
+    "context_chars": 9557,
     "by_tag": {
       "biped": {
-        "passed": 9,
+        "passed": 10,
         "total": 10
       },
       "sockets": {
@@ -131,16 +127,12 @@
         "total": 1
       },
       "export": {
-        "passed": 0,
+        "passed": 1,
         "total": 1
       }
     },
-    "failures": [
-      "biped-ue-retarget-map"
-    ],
-    "known_gaps": [
-      "biped-ue-retarget-map"
-    ]
+    "failures": [],
+    "known_gaps": []
   },
   "verdict": "keep",
   "pareto_frontier": [],

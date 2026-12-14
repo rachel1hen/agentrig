@@ -33,7 +33,7 @@
 - `idle_breathe=0.3`
 
 ## Skill Evals
-- **Cases:** 13/14 pass (93%)
+- **Cases:** 14/14 pass (100%)
 - **Last verdict:** `keep`
 - **Test set:** `skills/evals/evals.json` (run `python verify/improve/skill_eval.py --state skills/state.yml`)
 
@@ -82,6 +82,7 @@
   - (knight-type part) Proactively include: tighter joint gaps and secondary armor overlap
   - (imported mesh-type rig) Imported GLB rigging: load("build/knight_mesh.glb") brings the mesh only, so rebuild the tagged skeleton() + bone(...) on the mesh joints and bind the loaded assembly with bind_skin(mesh=hero_body, res=32, mode="cor"). The engine does not auto-fit joints or weights from the mesh, so place every bone by hand before you bind.
   - (mocap clip-type rig) External mocap: load_bvh("walk.bvh", scale=0.01, up="y") gives the source rig and clip, clean_mocap(denoise=2, foot_lock=true) removes jitter and foot slide, then dst_rig | retarget(walk, foot_lock=true) maps the clip by bone role (pelvis, spine, chest, thigh_FL, shin_BR). Mixamo BVH is centimetres and Y-up, so keep scale=0.01 and up="y".
+  - (UE5 export-type rig) Unreal export: an `.ue.glb` or `.ue.usda` export always writes a sibling `<stem>.ue_retarget_map.json` beside hero.ue.glb / hero.ue.usda, so the GLB never holds the map. It targets SK_Mannequin (Quinn/Manny) with units=cm and up_axis=Z, and records mannequin_bone_map for the rig bones plus the SOCKET_* names. A skinned rig also lists its baked forearm and upper_arm twist bones. Import the asset and the map through UE5 Interchange, then pick the map in the IK Retargeter.
 - **General Multi-Part Geometry:**
   - (helmet_crest-type part) Proactively include: stronger base attachment
   - Mesh 'front_toe_pad_R' has 80/1280 (6.2%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
@@ -101,4 +102,4 @@
 - [cat/v2 back_leg_lower] missing for 100/100: Mesh 'back_leg_lower_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_lower_R' has 112 degenerate triangles. -> Check bevel
 - [cat/v2 back_leg_upper] missing for 100/100: Mesh 'back_leg_upper_L' has 112 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_upper_R' has 112 degenerate triangles. -> Check bevel
 
-**Eval status:** 13/14 cases pass (`skills/evals/evals.json`, verdict `keep`).
+**Eval status:** 14/14 cases pass (`skills/evals/evals.json`, verdict `keep`).

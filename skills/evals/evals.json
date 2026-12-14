@@ -100,8 +100,7 @@
       "prompt": "Export the skinned knight to Unreal with a Mannequin retarget map.",
       "rig_family": "biped",
       "tags": ["biped", "export"],
-      "known_gap": true,
-      "must_include": ["ue_retarget_map"]
+      "must_include": ["ue_retarget_map", "sk_mannequin"]
     }
   ]
 }

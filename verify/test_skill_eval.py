@@ -138,9 +138,9 @@ def test_eval_set_covers_known_gaps() -> None:
     state = skill_state.load(ROOT / "skills" / "state.yml")
     summary = skill_eval.run_evals(state, cases)
     assert summary["total"] >= 10
-    assert summary["passed"] >= 8
-    assert summary["known_gaps"], "expected at least one declared gap so the set can improve"
-    assert set(summary["known_gaps"]) == set(summary["failures"]), summary
+    # At most one case may stay a declared gap; a new failure must be declared, not hidden.
+    assert summary["passed"] >= summary["total"] - 1, summary
+    assert summary["known_gaps"] == summary["failures"], summary
 
 
 def test_cli_hillclimb_and_invalid_set() -> None:

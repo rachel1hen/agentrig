@@ -12,7 +12,7 @@ castle:
   best_score: 0
   history: []
 evals:
-  baseline_pass_rate: 0.9286
+  baseline_pass_rate: 1.0
   history:
   - baseline_pass_rate: 0.8182
     gains: []
@@ -35,8 +35,22 @@ evals:
     restored: []
     run: 21
     verdict: keep
-  pass_rate: 0.9286
-  passed: 13
+  - baseline_pass_rate: 1.0
+    gains: []
+    pass_rate: 1.0
+    regressions: []
+    restored: []
+    run: 21
+    verdict: keep
+  - baseline_pass_rate: 1.0
+    gains: []
+    pass_rate: 1.0
+    regressions: []
+    restored: []
+    run: 21
+    verdict: keep
+  pass_rate: 1.0
+  passed: 14
   total: 14
   verdict: keep
 lessons:
@@ -237,6 +251,12 @@ part_craft_rules:
     jitter and foot slide, then dst_rig | retarget(walk, foot_lock=true) maps the
     clip by bone role (pelvis, spine, chest, thigh_FL, shin_BR). Mixamo BVH is centimetres
     and Y-up, so keep scale=0.01 and up="y".'
+  - '(UE5 export-type rig) Unreal export: an `.ue.glb` or `.ue.usda` export always
+    writes a sibling `<stem>.ue_retarget_map.json` beside hero.ue.glb / hero.ue.usda,
+    so the GLB never holds the map. It targets SK_Mannequin (Quinn/Manny) with units=cm
+    and up_axis=Z, and records mannequin_bone_map for the rig bones plus the SOCKET_*
+    names. A skinned rig also lists its baked forearm and upper_arm twist bones. Import
+    the asset and the map through UE5 Interchange, then pick the map in the IK Retargeter.'
   torso_and_outerwear:
   - '(neck_col-type part) Proactively include: Defined collar thickness and leather
     strap separation'
