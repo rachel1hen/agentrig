@@ -1,71 +1,67 @@
 ---
 name: agentrig-video
-description: CPU-friendly 2D editorial explainer, synced tutorial/music reel, and 3D storyboard video production sub-skill built on top of AgentRig assets, diagnostic contact-sheet QA, and self-evolving skill evals.
+description: Modular 100% local CPU/GPU video & movie sub-skill built on top of `agentrig`. Composes 2D explainers, composable motion scenes, beat-synced tutorials, Remotion (+ Official Agent Skills / Remocn), Manim, Rive state-machine animations, and animated multi-shot 3D shorts with Kokoro-82M / edge-tts voiceovers and Rhubarb ARKit lip-sync.
 requires:
   - agentrig
 ---
 
-# AgentRig Video Sub-Skill (`agentrig-video`)
+# AgentRig Video (`agentrig-video`) — Modular Sub-Skill
 
-`agentrig-video` is a modular **sub-skill** layered on top of **`agentrig`** (which stays focused on 3D authoring, rigging, PBR/LOD, and engine verification). Invoke `agentrig-video` whenever the user wants animated **MP4/Reels/Shorts videos** without bloating the core 3D `agentrig` skill.
+`agentrig-video` is a dedicated, opt-in **video & movie production sub-skill** that composes on top of core **`agentrig`** without adding video bloat to core 3D authoring.
 
-## Core Rule: Diagnostic Stills First, Full MP4 Second
+- **100% Local-First (CPU + Optional Local GPU):** Zero paid cloud video/3D APIs (`MESHY_API_KEY`, `TRIPO_API_KEY`, Runway, ElevenLabs are never required).
+- **Composable Contract (`requires: [agentrig]`):** Every 3D asset referenced in a `3d_storyboard` must first pass core `agentrig` validation (`verify/scene_precheck.py` + `verify/image_metrics.py`).
 
-Never render 240–900 full frames blind. Every video follows the same closed QA loop:
+## Supported Modes & Movie Engines
 
-1. **Author a declarative storyboard (`storyboard.yml` / `.json`):** Declare aspect ratio (`9:16` vertical Reels/Shorts, `16:9` widescreen, or `1:1`), `fps` (default `30`), `duration_s`, `mode`, `shots[]`, `captions[]`, and `audio` (or `notes[]` for beat-synced tutorials).
-2. **Validate & synthesize audio first (`verify/video/storyboard.py`, `verify/video/audio_synth.py`):** Verify schema, timestamps, beat sync, and generate `.srt` subtitles + procedural WAV audio (or local TTS when installed).
-3. **Render diagnostic beat stills + `contact_sheet.png`:** Capture 6–8 keyframe beats before full video encoding and inspect them with AgentRig's visual/deterministic checks (`verify/image_metrics.py`, `verify/judge_vision.py`) to catch clipped text, awkward poses, off-screen props, or mistimed captions.
-4. **Render full frames & mux MP4 (`verify/video/run_video.py`):** Only after the diagnostic contact sheet passes, render all frames on CPU (Playwright/SVG/Canvas for 2D or Three.js/Blender for 3D) and encode H.264/AAC MP4 via `ffmpeg`.
+| Mode | Best For | Engine & Artifacts |
+|---|---|---|
+| `2d_explainer` | Editorial character shorts (paper grain, kinetic serif+sans, UI cards) | `verify/video/render_2d.py` + Playwright SVG / fallback |
+| `2d_tutorial` | Beat-accurate music/piano tutorials (numbered keys, cue cards, animated finger) | `verify/video/render_2d.py` + FluidSynth / harmonic WAV |
+| `2d_scene` | General composable motion scenes (bar charts, node flows, badges, custom SVG, lip-synced characters) | `verify/video/render_2d.py` (`elements[]` + spring physics) |
+| `remotion` | React/TSX programmatic video compositions (`npx skills add remotion-dev/skills`, Remocn) | `verify/video/engines.py` -> `remotion_project/` |
+| `manim` | Mathematical/technical animations, vector morphs, formulas, diagrams | `verify/video/engines.py` -> `manim_scene.py` |
+| `rive` | Interactive `.riv` vector state-machine character rigs driven by viseme curves | `verify/video/engines.py` -> `rive_stage/rive_stage.html` |
+| `3d_storyboard` | Multi-shot animated 3D shorts (camera keyframes, optical DOF rack-focus, HDRI, ARKit lip-sync) | `verify/video/director_3d.py` + `verify/web/render_video_3d.mjs` + `blender_render_3d.py` |
 
----
+## CPU Audio, Voiceover & Lip-Sync Pipeline (`verify/video/audio_synth.py`)
 
-## Supported CPU-First Video Modes
+1. **Voiceover TTS (`--tts-engine auto|kokoro|edge_tts|piper|espeak`):**
+   - **Kokoro-82M** (`kokoro` Python package): local 82M CPU neural TTS (near-studio narration, e.g. `voice: af_heart`).
+   - **`edge-tts`** (`edge-tts` CLI): fast free neural TTS with native `.vtt` subtitle alignment (e.g. `voice: en-US-AndrewNeural`).
+   - **Piper / `espeak-ng` / pure-Python cadence fallback**: keeps headless CI 100% hermetic.
+2. **Lip-Sync Visemes (`lipsync.json`):**
+   - Runs **Rhubarb Lip Sync** (`rhubarb`) on CPU when installed, or deterministic PCM RMS-envelope + phoneme fallback, mapping Preston-Blair visemes (`A..H, X`) to **ARKit blendshapes** (`jawOpen`, `mouthFunnel`, `mouthPucker`, `mouthClose`, `mouthSmileLeft/Right`) for 2D characters, Rive rigs, Remotion compositions, and 3D avatars.
+3. **Music & Soundtracks:** Uses **FluidSynth** + `.sf2` SoundFont when present, falling back to warm pure-Python harmonic piano/chime synthesis.
 
-### 1. `2d_explainer` — Editorial 2D Illustrated Explainer Reels
-Best for storytelling shorts, product explainers, and creator-style vertical reels:
-- Warm editorial paper/stipple grain texture + bold sans & italic serif kinetic typography.
-- Articulated 2D skeletal character (linked torso, head, eyes, expression, 2-bone pointing/waving arm—never detached limbs).
-- Animated UI callout cards (video player cards, progress bars, skip/CTA badges) with smooth cubic easing.
-- Rendered at 100% CPU speed via `verify/video/render_2d.py` (Playwright HTML5/SVG + pure-Python fallback).
+## 5-Step Verified Production Loop (Never Render Blind)
 
-### 2. `2d_tutorial` — Beat-Synced Music, Piano & Step-by-Step Tutorials
-Best for piano/instrument tutorials, math/code walkthroughs, and step-by-step visual cards:
-- Exact timestamped note/step timeline (`notes[]`) driving top numbered cue cards, progress dots, highlighted keys/diagrams, and an animated 2D pointer/hand.
-- Zero audio-visual drift: `verify/video/audio_synth.py` synthesizes harmonic piano/bell PCM WAV audio from the exact same note timeline.
+1. **Author & Validate Storyboard (`verify/video/storyboard.py`):** Define `mode`, `aspect` (`9:16`, `16:9`, `1:1`), `fps`, `duration_s`, `shots` (with `elements` or `camera`/`camera_end`/`dof_focus_m`/`f_stop`), `notes`, or `assets`.
+2. **Audio + Lip-Sync + Captions:** Generate `audio.wav`, `lipsync.json`, and `captions.srt` before rendering any frames so mouth shapes and note hits stay locked to timestamps.
+3. **Diagnostic Stills Pass (`--diagnostic-only`):** Render 6 evenly spaced beat stills and stitch `contact_sheet.png`. Inspect typography margins, contrast, camera framing, and GLB health (`scene_precheck.py`) BEFORE spending time on full frame rendering.
+4. **Engine Bridge / Full Render (`verify/video/run_video.py`):**
+   - 2D/Scene: Playwright SVG frames -> `ffmpeg` H.264 + AAC 192k MP4.
+   - Remotion: `npx skills add remotion-dev/skills` + `npm run render` inside `remotion_project/`.
+   - Manim: `manim -qh manim_scene.py AgentRigManimScene`.
+   - Rive: drive `rive_stage.html` inputs (`isTalking`, `jawOpen`, `beatIndex`) via `lipsync.json`.
+   - 3D: `verify/web/render_video_3d.mjs` (Three.js + Playwright) OR `blender --background --python blender_render_3d.py` (EEVEE/Cycles with physical `dof.use_dof`).
+5. **Regression Verification:** Verify `contact_sheet.png` via core `agentrig`'s `verify/image_metrics.py` (`SSIM`, `PSNR`, `Lab ΔE`) and `verify/video/test_video_skill.py`.
 
-### 3. `3d_storyboard` — 3D Avatar & AgentRig Asset Shorts
-Best for 3D explainer shorts (e.g., two talking characters, product turnarounds, camera rack-focus shots):
-- Reuses **AgentRig-verified `.glb` assets** (from `recipes/` / `docs/assets/models/`) or a local library of pre-built CC0/Mixamo/ARKit-blendshape base human avatars — never tries to sculpt photoreal humans from scratch on CPU.
-- `verify/video/director_3d.py` validates every referenced `.glb` with `verify/scene_precheck.py`, builds multi-shot camera keyframes (wide, close-up, orbit, optical bokeh/rack-focus DOF), sets Poly Haven HDRI / studio lighting, attaches AgentRig animation clips/expressions, renders diagnostic stills + `contact_sheet.png`, and emits the final `ffmpeg` MP4 mux pipeline.
-
----
-
-## Commands
+## Quick Commands
 
 ```bash
-# 1. Run built-in 2D editorial explainer demo (diagnostic contact sheet + audio + optional MP4)
-python3 verify/video/run_video.py --demo 2d_explainer --outdir out/video_explainer --diagnostic-only
+# 1. Composable 2D motion scene diagnostic pass on CPU
+python3 verify/video/run_video.py --demo 2d_scene --diagnostic-only --outdir out/video_scene
 
-# 2. Run built-in beat-synced 2D piano tutorial demo ("Carol of the Bells" motif + synced WAV)
-python3 verify/video/run_video.py --demo 2d_tutorial --outdir out/video_piano --diagnostic-only
+# 2. Remotion (+ Official Agent Skills / Remocn), Manim, or Rive scaffold + preview
+python3 verify/video/run_video.py --demo remotion --diagnostic-only --outdir out/video_remotion
+python3 verify/video/run_video.py --demo manim --diagnostic-only --outdir out/video_manim
+python3 verify/video/run_video.py --demo rive --diagnostic-only --outdir out/video_rive
 
-# 3. Run built-in 3D storyboard demo using an AgentRig-verified GLB
-python3 verify/video/run_video.py --demo 3d_storyboard --outdir out/video_3d --diagnostic-only
+# 3. Animated multi-shot 3D storyboard (uses core agentrig GLB pre-check + Three.js/Blender)
+python3 verify/video/run_video.py --demo 3d_storyboard --tts-engine kokoro --diagnostic-only --outdir out/video_3d
 
-# 4. Run full frame render + ffmpeg MP4 mux from a custom storyboard
-python3 verify/video/run_video.py --storyboard my_reel.yml --outdir out/my_reel
-
-# 5. Evaluate and /hillclimb this sub-skill using Open Agent Skills evals
-python3 verify/improve/skill_eval.py eval \
-  --skill docs/agentrig-video/SKILL.md \
-  --evals docs/agentrig-video/evals/evals.json
+# 4. Run full sub-skill self-tests & Open Agent Skills evals
+python3 verify/video/test_video_skill.py
+python3 verify/improve/skill_eval.py eval --skill docs/agentrig-video/SKILL.md --evals docs/agentrig-video/evals/evals.json
 ```
-
----
-
-## Self-Evolution & Quality Guardrails
-
-- **Dedicated eval suite:** `docs/agentrig-video/evals/evals.json` (mirrored to `.claude/skills/agentrig-video/evals/evals.json`) tracks pass rate, score, and token budget independently from core `agentrig` via `verify/improve/skill_eval.py`.
-- **100% local & CPU-first:** No paid hosted video or 3D APIs (`MESHY_API_KEY`, `TRIPO_API_KEY`, or remote video SaaS keys are never required).
-- **Composable with `agentrig`:** Whenever a `3d_storyboard` needs a new 3D prop or character rig, delegate 3D authoring & verification to the core `agentrig` skill first, verify the `.glb` passes `scene_precheck.py` + `glb_validate.py`, and then direct it inside `agentrig-video`.

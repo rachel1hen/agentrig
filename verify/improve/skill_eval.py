@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Open Agent Skills evaluator, baseline-vs-candidate A/B comparator, Pareto frontier, and /hillclimb CLI.
+"""Open Agent Skills evaluator, real behavioral rollout runner, blind A/B grader, Pareto frontier, and /hillclimb CLI.
 
-Implements the AgentRig skill evaluation & safe self-evolution workflow:
-  1. Loads Open Agent Skills `evals/evals.json` and runs each test case in an isolated workspace.
-  2. Tracks pass rate, mean quality score (0..100), defect count, elapsed ms, and token estimate.
-  3. Compares baseline vs. candidate SKILL.md versions (`compare_skill_versions`) and flags
-     regressions (`regression_detected=True`) so regressive skill edits are automatically retracted.
-  4. Maintains a non-dominated GEPA-style Pareto frontier over `(pass_rate, mean_score, -tokens)`
-     in `skills/state.yml`.
-  5. Provides a first-class `/hillclimb`-style CLI command (`hillclimb`) to iteratively evaluate
-     and promote candidate skill improvements only when they pass without regressions.
+Implements AgentRig's two-tier skill evaluation & safe self-evolution workflow:
+  1. Tier 1 (Static Contract Checks): Validates required instructions, file presence, forbidden
+     cloud-key leakage, and strict token budgets (`max_tokens`) so SKILL.md never bloats.
+  2. Tier 2 (Real Behavioral Rollouts + Executable Verifiers): Runs held-out executable tasks
+     inside isolated temporary workspaces (`glb_precheck`, `autorig_morphology`,
+     `local_compute_probe`, `image_metrics_selfcheck`, `blueprint_symmetry_rollout`, or custom
+     LLM `case_runner` rollouts) to verify real end-to-end artifacts rather than keywords alone.
+  3. Blind A/B Grading (`blind_ab_grade`): Strips baseline/candidate labels, deterministically
+     randomizes into `Option A` / `Option B`, scores objective artifact outcomes + optional LLM
+     rubric judge, and maps the winner back without confirmation bias.
+  4. GEPA-Style Pareto Frontier & Auto-Retraction: Maintains non-dominated `(pass_rate,
+     mean_score, -tokens)` points and automatically rolls back regressive SKILL.md edits.
 """
 
 from __future__ import annotations
@@ -17,15 +20,21 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import random
+import struct
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 from typing import Any, Callable
 
 HERE = Path(__file__).resolve().parent
 VERIFY_DIR = HERE.parent
 ROOT = VERIFY_DIR.parent
+for _p in (str(HERE), str(VERIFY_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 
 def estimate_tokens(text: str) -> int:
@@ -45,10 +54,101 @@ def load_evals(evals_path: Path) -> dict[str, Any]:
     return data
 
 
+def _write_tiny_png(path: Path, rgb: tuple[int, int, int] = (232, 106, 51), size: int = 16) -> Path:
+    row = bytes([0] + list(rgb) * size)
+    raw = row * size
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b"")
+    path.write_bytes(png)
+    return path
+
+
+def _run_executable_verifier(
+    verifier_name: str,
+    skill_text: str,
+    repo_root: Path,
+    workspace: Path,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Execute a real behavioral/artifact check inside an isolated workspace."""
+    v = str(verifier_name or "").strip().lower()
+    if v == "glb_precheck":
+        import scene_precheck  # noqa: E402
+        glb = repo_root / "docs" / "assets" / "models" / "biped_v8.glb"
+        if not glb.is_file():
+            glbs = sorted((repo_root / "docs" / "assets" / "models").glob("*.glb"))
+            if not glbs:
+                return False, "no shipped GLB found for behavioral precheck", {}
+            glb = glbs[0]
+        res = scene_precheck.programmatic_precheck(glb)
+        ok = res.get("status") == "PASS" and int((res.get("stats") or {}).get("triangles") or 0) > 500
+        return ok, f"glb={glb.name} status={res.get('status')} tris={(res.get('stats') or {}).get('triangles')}", res
+
+    if v == "autorig_morphology":
+        import blender_asset_pipeline as bap  # noqa: E402
+        # Verify morphology classification + medial-axis A-pose arm tracking + UniRig probe
+        a_pose_verts = [
+            (0.0, 0.0, 0.0), (0.0, 0.0, 1.8), (0.12, 0.0, 0.9), (-0.12, 0.0, 0.9),
+            (0.45, 0.0, 1.22), (-0.45, 0.0, 1.22), (0.62, 0.0, 1.15), (-0.62, 0.0, 1.15),
+        ]
+        wing_verts = [
+            (0.0, 0.0, 0.0), (0.0, 0.0, 1.5), (0.15, 0.0, 0.25), (-0.15, 0.0, 0.25),
+            (1.4, 0.0, 1.15), (-1.4, 0.0, 1.15),
+        ]
+        prop_verts = [(0.0, 0.0, 0.0), (0.05, 0.05, 0.6), (-0.05, -0.05, 1.2)]
+        h_fit = bap.fit_skeleton_to_mesh_vertices("auto", a_pose_verts)
+        w_fit = bap.fit_skeleton_to_mesh_vertices("auto", wing_verts)
+        p_fit = bap.fit_skeleton_to_mesh_vertices("auto", prop_verts)
+        unirig = bap.detect_unirig()
+        ok = (
+            h_fit["archetype"] == "humanoid"
+            and h_fit["pose_detected"] == "a_pose"
+            and len(h_fit["joints"]) >= 15
+            and w_fit["archetype"] == "winged_biped"
+            and p_fit["archetype"] == "mechanical_prop"
+            and "method" in unirig
+        )
+        return ok, f"humanoid={h_fit['pose_detected']} winged={w_fit['archetype']} prop={p_fit['archetype']}", {
+            "humanoid": h_fit["pose_detected"], "winged": w_fit["archetype"], "prop": p_fit["archetype"],
+        }
+
+    if v == "local_compute_probe":
+        import local_gen3d  # noqa: E402
+        prof = local_gen3d.detect_local_compute().to_dict()
+        ok = bool(prof.get("device") in ("cuda", "mps", "cpu")) and "MESHY_API_KEY" not in skill_text
+        return ok, f"device={prof.get('device')} generators={len(prof.get('available_generators') or [])}", prof
+
+    if v == "image_metrics_selfcheck":
+        import image_metrics  # noqa: E402
+        img_a = _write_tiny_png(workspace / "a.png", (232, 106, 51))
+        img_b = _write_tiny_png(workspace / "b.png", (42, 157, 143))
+        same = image_metrics.check_pixel_regression(img_a, img_a)
+        diff = image_metrics.check_pixel_regression(img_a, img_b)
+        ok = same["status"] == "PASS" and same["metrics"]["ssim"] >= 0.999 and diff["metrics"]["delta_e"] > 10.0
+        return ok, f"same_ssim={same['metrics']['ssim']} diff_delta_e={diff['metrics']['delta_e']}", {
+            "same": same["metrics"], "diff": diff["metrics"],
+        }
+
+    if v == "euler_and_skill_progressive":
+        # Verify progressive disclosure references exist & core Euler laws remain in SKILL.md
+        refs_dir = repo_root / "docs" / "agentrig" / "references"
+        refs = list(refs_dir.glob("*.md")) if refs_dir.is_dir() else []
+        has_euler = "[0.0, -90.0, 0.0]" in skill_text and "[-90.0, 0.0, 0.0]" in skill_text
+        toks = estimate_tokens(skill_text)
+        ok = has_euler and len(refs) >= 3 and toks <= 4500
+        return ok, f"euler={has_euler} refs={len(refs)} tokens={toks}", {"refs": len(refs), "tokens": toks}
+
+    return False, f"unknown executable_verifier: {verifier_name}", {}
+
+
 def _check_expectation(
     exp: dict[str, Any],
     skill_text: str,
     repo_root: Path,
+    workspace: Path,
     case_output: str = "",
 ) -> dict[str, Any]:
     etype = str(exp.get("type") or "doc_contains_any")
@@ -58,6 +158,7 @@ def _check_expectation(
 
     passed = False
     detail = ""
+    artifact_meta: dict[str, Any] = {}
     if etype == "doc_contains_any":
         terms = [str(t) for t in (exp.get("terms") or []) if str(t).strip()]
         hits = [t for t in terms if t.lower() in haystack]
@@ -79,21 +180,28 @@ def _check_expectation(
         passed = target.exists()
         detail = f"{rel} exists" if passed else f"missing {rel}"
     elif etype == "max_tokens":
-        cap = int(exp.get("max", 12000))
+        cap = int(exp.get("max", 4500))
         toks = estimate_tokens(skill_text)
         passed = toks <= cap
         detail = f"{toks} <= {cap} tokens" if passed else f"{toks} > {cap} tokens"
+    elif etype == "executable_verifier":
+        vname = str(exp.get("verifier") or "")
+        passed, detail, artifact_meta = _run_executable_verifier(vname, skill_text, repo_root, workspace)
     else:
         passed = False
         detail = f"unknown expectation type: {etype}"
 
-    return {
+    out = {
         "type": etype,
+        "tier": "behavioral" if etype == "executable_verifier" else "static",
         "description": desc,
         "weight": weight,
         "passed": passed,
         "detail": detail,
     }
+    if artifact_meta:
+        out["artifact"] = artifact_meta
+    return out
 
 
 def evaluate_skill(
@@ -102,8 +210,9 @@ def evaluate_skill(
     *,
     repo_root: Path = ROOT,
     case_runner: Callable[[dict[str, Any], str, Path], str] | None = None,
+    include_behavioral: bool = True,
 ) -> dict[str, Any]:
-    """Run all Open Agent Skills eval cases in isolated temporary directories."""
+    """Run all static + behavioral Open Agent Skills eval cases in isolated temp directories."""
     t0 = time.monotonic()
     skill_text = Path(skill_md_path).read_text(encoding="utf-8")
     spec = load_evals(evals_path)
@@ -111,16 +220,26 @@ def evaluate_skill(
     passed_cases = 0
     total_defects = 0
     case_scores: list[float] = []
+    beh_total = 0
+    beh_passed = 0
 
     for case in spec["evals"]:
         cid = str(case.get("id") or f"case_{len(cases_out)}")
         exps = [e for e in (case.get("expectations") or []) if isinstance(e, dict)]
-        # Isolate each test case in its own workspace dir (Open Agent Skills isolation pattern)
+        if not include_behavioral:
+            exps = [e for e in exps if e.get("type") != "executable_verifier"]
         with tempfile.TemporaryDirectory(prefix=f"agentrig_eval_{cid}_") as iso_dir:
+            iso_path = Path(iso_dir)
             extra_out = ""
             if case_runner is not None:
-                extra_out = str(case_runner(case, skill_text, Path(iso_dir)) or "")
-            checks = [_check_expectation(e, skill_text, repo_root, extra_out) for e in exps]
+                extra_out = str(case_runner(case, skill_text, iso_path) or "")
+            checks = [_check_expectation(e, skill_text, repo_root, iso_path, extra_out) for e in exps]
+
+        for ch in checks:
+            if ch.get("tier") == "behavioral":
+                beh_total += 1
+                if ch.get("passed"):
+                    beh_passed += 1
 
         w_total = sum(c["weight"] for c in checks) or 1.0
         w_pass = sum(c["weight"] for c in checks if c["passed"])
@@ -142,9 +261,9 @@ def evaluate_skill(
 
     total_cases = len(cases_out)
     pass_rate = round(passed_cases / float(total_cases), 4) if total_cases else 1.0
+    beh_rate = round(beh_passed / float(beh_total), 4) if beh_total else 1.0
     mean_score = round(sum(case_scores) / float(total_cases), 2) if total_cases else 100.0
     elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
-
     return {
         "skill_name": str(spec.get("skill_name") or "agentrig"),
         "skill_path": str(skill_md_path),
@@ -153,11 +272,64 @@ def evaluate_skill(
         "passed": passed_cases,
         "total": total_cases,
         "pass_rate": pass_rate,
+        "behavioral_passed": beh_passed,
+        "behavioral_total": beh_total,
+        "behavioral_pass_rate": beh_rate,
         "mean_score": mean_score,
         "defect_count": total_defects,
         "token_estimate": estimate_tokens(skill_text),
         "elapsed_ms": elapsed_ms,
         "cases": cases_out,
+    }
+
+
+def blind_ab_grade(
+    baseline_report: dict[str, Any],
+    candidate_report: dict[str, Any],
+    *,
+    seed: int | None = None,
+    judge_fn: Callable[[dict[str, Any], dict[str, Any]], str] | None = None,
+) -> dict[str, Any]:
+    """Blind A/B artifact comparator: strips labels, randomizes A/B slots, grades objectively, unblinds."""
+    rng = random.Random(
+        seed if seed is not None else int(hashlib.sha256(
+            f"{baseline_report.get('skill_hash')}:{candidate_report.get('skill_hash')}".encode("utf-8")
+        ).hexdigest()[:8], 16)
+    )
+    swap = bool(rng.randint(0, 1))
+
+    def _strip(rep: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "pass_rate": float(rep.get("pass_rate") or 0.0),
+            "behavioral_pass_rate": float(rep.get("behavioral_pass_rate", 1.0)),
+            "mean_score": float(rep.get("mean_score") or 0.0),
+            "defect_count": int(rep.get("defect_count") or 0),
+            "token_estimate": int(rep.get("token_estimate") or 0),
+        }
+
+    opt_a = _strip(candidate_report if swap else baseline_report)
+    opt_b = _strip(baseline_report if swap else candidate_report)
+
+    if judge_fn is not None:
+        raw_winner = str(judge_fn(opt_a, opt_b) or "TIE").strip().upper()
+    else:
+        key_a = (opt_a["behavioral_pass_rate"], opt_a["pass_rate"], opt_a["mean_score"], -opt_a["defect_count"], -opt_a["token_estimate"])
+        key_b = (opt_b["behavioral_pass_rate"], opt_b["pass_rate"], opt_b["mean_score"], -opt_b["defect_count"], -opt_b["token_estimate"])
+        raw_winner = "A" if key_a > key_b else ("B" if key_b > key_a else "TIE")
+
+    if raw_winner == "TIE":
+        unblinded = "TIE"
+    elif raw_winner == "A":
+        unblinded = "candidate" if swap else "baseline"
+    else:
+        unblinded = "baseline" if swap else "candidate"
+
+    return {
+        "swapped_slots": swap,
+        "blind_winner": raw_winner,
+        "winner": unblinded,
+        "option_a_metrics": opt_a,
+        "option_b_metrics": opt_b,
     }
 
 
@@ -170,6 +342,8 @@ def compare_skill_versions(
     """Blind A/B comparison of baseline vs. candidate skill eval reports with regression detection."""
     b_pr = float(baseline_report.get("pass_rate") or 0.0)
     c_pr = float(candidate_report.get("pass_rate") or 0.0)
+    b_bpr = float(baseline_report.get("behavioral_pass_rate", 1.0))
+    c_bpr = float(candidate_report.get("behavioral_pass_rate", 1.0))
     b_sc = float(baseline_report.get("mean_score") or 0.0)
     c_sc = float(candidate_report.get("mean_score") or 0.0)
     b_def = int(baseline_report.get("defect_count") or 0)
@@ -191,47 +365,47 @@ def compare_skill_versions(
     regression_detected = bool(
         regressed_cases
         or (c_pr < b_pr)
+        or (c_bpr < b_bpr)
         or (c_def > b_def and c_sc <= b_sc)
         or (c_sc < b_sc - 1.0)
     )
+    blind_ab = blind_ab_grade(baseline_report, candidate_report)
     strictly_better = (
         not regression_detected
+        and blind_ab["winner"] == "candidate"
         and (
             (c_pr > b_pr)
+            or (c_bpr > b_bpr)
             or (c_sc > b_sc + min_score_delta)
             or (c_pr == b_pr and c_sc == b_sc and c_tok < b_tok)
         )
     )
-    if regression_detected:
-        verdict = "REGRESSION"
-    elif strictly_better:
-        verdict = "PROMOTE"
-    else:
-        verdict = "NEUTRAL"
-
+    verdict = "REGRESSION" if regression_detected else ("PROMOTE" if strictly_better else "NEUTRAL")
     return {
         "verdict": verdict,
         "regression_detected": regression_detected,
         "promote": strictly_better,
         "pass_rate_delta": round(c_pr - b_pr, 4),
+        "behavioral_pass_rate_delta": round(c_bpr - b_bpr, 4),
         "mean_score_delta": round(c_sc - b_sc, 2),
         "defect_delta": c_def - b_def,
         "token_delta": c_tok - b_tok,
         "regressed_cases": regressed_cases,
         "improved_cases": improved_cases,
+        "blind_ab": blind_ab,
         "baseline_hash": baseline_report.get("skill_hash"),
         "candidate_hash": candidate_report.get("skill_hash"),
     }
 
 
 def _dominates(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """True if Pareto point `a` dominates `b` on (pass_rate↑, mean_score↑, token_estimate↓)."""
+    """True iff Pareto point `a` dominates `b` on (pass_rate, mean_score, -token_estimate)."""
     a_pr, b_pr = float(a.get("pass_rate", 0.0)), float(b.get("pass_rate", 0.0))
     a_sc, b_sc = float(a.get("mean_score", 0.0)), float(b.get("mean_score", 0.0))
     a_tk, b_tk = int(a.get("token_estimate", 10**9)), int(b.get("token_estimate", 10**9))
-    ge_all = (a_pr >= b_pr) and (a_sc >= b_sc) and (a_tk <= b_tk)
-    gt_one = (a_pr > b_pr) or (a_sc > b_sc) or (a_tk < b_tk)
-    return ge_all and gt_one
+    ge = (a_pr >= b_pr) and (a_sc >= b_sc) and (a_tk <= b_tk)
+    gt = (a_pr > b_pr) or (a_sc > b_sc) or (a_tk < b_tk)
+    return ge and gt
 
 
 def update_pareto_frontier(
@@ -241,25 +415,21 @@ def update_pareto_frontier(
     label: str = "",
     max_frontier: int = 8,
 ) -> list[dict[str, Any]]:
-    """Insert `eval_report` into `state['pareto_frontier']`, pruning dominated entries (GEPA pattern)."""
+    """Insert an eval snapshot into `state['pareto_frontier']`, pruning dominated entries (GEPA pattern)."""
     entry = {
         "skill_hash": str(eval_report.get("skill_hash") or ""),
         "label": label or str(eval_report.get("skill_hash") or "candidate"),
         "pass_rate": float(eval_report.get("pass_rate") or 0.0),
+        "behavioral_pass_rate": float(eval_report.get("behavioral_pass_rate", 1.0)),
         "mean_score": float(eval_report.get("mean_score") or 0.0),
         "defect_count": int(eval_report.get("defect_count") or 0),
         "token_estimate": int(eval_report.get("token_estimate") or 0),
     }
     existing = [e for e in (state.get("pareto_frontier") or []) if isinstance(e, dict)]
-    # Replace identical hash if re-evaluated
     existing = [e for e in existing if e.get("skill_hash") != entry["skill_hash"]]
-
-    # If any existing point strictly dominates the new entry, keep existing frontier
     if any(_dominates(e, entry) for e in existing):
         state["pareto_frontier"] = existing[:max_frontier]
         return state["pareto_frontier"]
-
-    # Otherwise remove points dominated by the new entry and insert it
     frontier = [e for e in existing if not _dominates(entry, e)]
     frontier.append(entry)
     frontier.sort(key=lambda e: (-float(e.get("pass_rate", 0.0)), -float(e.get("mean_score", 0.0)), int(e.get("token_estimate", 0))))
@@ -287,7 +457,6 @@ def retract_on_regression(
         "retracted": bool(comparison.get("regression_detected")),
     })
     state["eval_history"] = hist[-25:]
-
     if not comparison.get("regression_detected"):
         return False
     if skill_path is not None:
@@ -303,17 +472,18 @@ def run_hillclimb(
     state: dict[str, Any] | None = None,
     repo_root: Path = ROOT,
     dry_run: bool = False,
+    case_runner: Callable[[dict[str, Any], str, Path], str] | None = None,
 ) -> dict[str, Any]:
-    """First-class `/hillclimb`-style loop: evaluate baseline, test candidates, promote improvements, retract regressions."""
+    """First-class `/hillclimb`-style loop: evaluate baseline, test candidates, promote gains, retract regressions."""
     st = state if state is not None else {}
     baseline_text = Path(skill_md_path).read_text(encoding="utf-8")
-    best_report = evaluate_skill(skill_md_path, evals_path, repo_root=repo_root)
+    best_report = evaluate_skill(skill_md_path, evals_path, repo_root=repo_root, case_runner=case_runner)
     update_pareto_frontier(st, best_report, label="baseline")
 
     rounds: list[dict[str, Any]] = []
     promoted_any = False
     for idx, cpath in enumerate(candidate_paths or [], start=1):
-        cand_report = evaluate_skill(cpath, evals_path, repo_root=repo_root)
+        cand_report = evaluate_skill(cpath, evals_path, repo_root=repo_root, case_runner=case_runner)
         cmp_res = compare_skill_versions(best_report, cand_report)
         update_pareto_frontier(st, cand_report, label=cpath.name)
         retracted = retract_on_regression(
@@ -346,34 +516,42 @@ def run_hillclimb(
 
 
 def _self_test() -> int:
-    """Fast hermetic self-test for CI (`verifier-tests`)."""
+    """Fast hermetic self-test for CI (`verifier-tests`) covering static, behavioral, and blind A/B evals."""
     evals_p = ROOT / "docs" / "agentrig" / "evals" / "evals.json"
     skill_p = ROOT / "docs" / "agentrig" / "SKILL.md"
-    rep = evaluate_skill(skill_p, evals_p, repo_root=ROOT)
-    assert rep["total"] >= 5, f"expected >=5 eval cases, got {rep['total']}"
-    assert rep["pass_rate"] == 1.0, f"SKILL.md failed evals: {[c for c in rep['cases'] if not c['passed']]}"
+    rep = evaluate_skill(skill_p, evals_p, repo_root=ROOT, include_behavioral=True)
+    assert rep["total"] >= 6, f"expected >=6 eval cases, got {rep['total']}"
+    assert rep["behavioral_total"] >= 4, f"expected >=4 real behavioral verifiers, got {rep['behavioral_total']}"
+    assert rep["pass_rate"] == 1.0 and rep["behavioral_pass_rate"] == 1.0, (
+        f"SKILL.md failed evals: {[c for c in rep['cases'] if not c['passed']]}"
+    )
+    assert rep["token_estimate"] <= 4500, f"SKILL.md bloated ({rep['token_estimate']} > 4500 tokens)"
 
-    # Verify regression detection & automatic retraction on degraded candidate
     with tempfile.TemporaryDirectory(prefix="skill_eval_selftest_") as td:
         tdir = Path(td)
         base_f = tdir / "SKILL.md"
         bad_f = tdir / "SKILL_bad.md"
+        bloated_f = tdir / "SKILL_bloated.md"
         base_txt = skill_p.read_text(encoding="utf-8")
         base_f.write_text(base_txt, encoding="utf-8")
         bad_f.write_text("# Broken skill\nUses MESHY_API_KEY and drops everything.\n", encoding="utf-8")
+        bloated_f.write_text(base_txt + "\n" + ("bloated noise " * 2500), encoding="utf-8")
 
         st: dict[str, Any] = {}
-        hc = run_hillclimb(base_f, evals_p, candidate_paths=[bad_f], state=st, repo_root=ROOT, dry_run=False)
-        assert not hc["promoted_any"], "regressive candidate must never be promoted"
+        hc = run_hillclimb(base_f, evals_p, candidate_paths=[bad_f, bloated_f], state=st, repo_root=ROOT, dry_run=False)
+        assert not hc["promoted_any"], "regressive or bloated candidate must never be promoted"
         assert hc["rounds"][0]["comparison"]["regression_detected"] is True
-        assert hc["rounds"][0]["retracted"] is True
+        assert hc["rounds"][0]["comparison"]["blind_ab"]["winner"] == "baseline"
+        assert hc["rounds"][1]["comparison"]["regression_detected"] is True
         assert base_f.read_text(encoding="utf-8") == base_txt, "retraction must preserve baseline SKILL.md"
         assert len(st.get("pareto_frontier") or []) >= 1
 
     print(json.dumps({
         "self_test": "PASS",
         "eval_cases": rep["total"],
+        "behavioral_checks": rep["behavioral_total"],
         "pass_rate": rep["pass_rate"],
+        "behavioral_pass_rate": rep["behavioral_pass_rate"],
         "mean_score": rep["mean_score"],
         "token_estimate": rep["token_estimate"],
     }, indent=2))
@@ -381,15 +559,16 @@ def _self_test() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Open Agent Skills evaluator & /hillclimb CLI for AgentRig.")
-    ap.add_argument("--self-test", action="store_true", help="Run hermetic CI self-test")
+    ap = argparse.ArgumentParser(description="Open Agent Skills evaluator, behavioral runner & /hillclimb CLI.")
+    ap.add_argument("--self-test", action="store_true", help="Run hermetic CI self-test (static + behavioral + blind A/B)")
     sub = ap.add_subparsers(dest="cmd")
 
     p_eval = sub.add_parser("eval", help="Evaluate SKILL.md against evals/evals.json")
     p_eval.add_argument("--skill", default=str(ROOT / "docs" / "agentrig" / "SKILL.md"))
     p_eval.add_argument("--evals", default=str(ROOT / "docs" / "agentrig" / "evals" / "evals.json"))
+    p_eval.add_argument("--static-only", action="store_true")
 
-    p_cmp = sub.add_parser("compare", help="A/B compare baseline vs. candidate SKILL.md")
+    p_cmp = sub.add_parser("compare", help="Blind A/B compare baseline vs. candidate SKILL.md")
     p_cmp.add_argument("--baseline", required=True)
     p_cmp.add_argument("--candidate", required=True)
     p_cmp.add_argument("--evals", default=str(ROOT / "docs" / "agentrig" / "evals" / "evals.json"))
@@ -404,7 +583,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return _self_test()
     if args.cmd == "eval":
-        rep = evaluate_skill(Path(args.skill), Path(args.evals))
+        rep = evaluate_skill(Path(args.skill), Path(args.evals), include_behavioral=not bool(args.static_only))
         print(json.dumps(rep, indent=2))
         return 0 if rep["pass_rate"] >= 1.0 else 1
     if args.cmd == "compare":

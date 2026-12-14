@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Single CLI entrypoint for the `agentrig-video` sub-skill (100% CPU-friendly).
+"""Main CLI & pipeline runner for the `agentrig-video` modular sub-skill.
 
-Workflow:
-  1. Load & validate storyboard (`--storyboard <path>` or `--demo 2d_explainer|2d_tutorial|3d_storyboard`).
-  2. Export `.srt` subtitles and synthesize synchronized PCM WAV audio (`audio_synth.py`).
-  3. Render diagnostic beat stills + `contact_sheet.png` first (never encoding full video blind).
-  4. Unless `--diagnostic-only`, render full frames and mux H.264/AAC MP4 via `ffmpeg` (when installed).
+Supports 7 modes across CPU & GPU:
+  - `2d_explainer`  : Editorial 2D illustrated character + kinetic typography + UI card
+  - `2d_tutorial`   : Beat-synced piano/music tutorial with FluidSynth / harmonic audio
+  - `2d_scene`      : General composable scene-graph renderer (bars, nodes, cards, custom SVG)
+  - `3d_storyboard` : Multi-shot animated 3D director (Three.js/Playwright + Blender EEVEE/Cycles)
+  - `remotion`      : Remotion 4 + Official Agent Skills (`npx skills add remotion-dev/skills`) / Remocn
+  - `manim`         : Manim Community scene generator + headless render bridge
+  - `rive`          : Rive `.riv` state-machine capture harness wired to `lipsync.json`
+
+Audio: Kokoro-82M / edge-tts / Piper / FluidSynth + Rhubarb Lip Sync (or deterministic CPU fallback).
 """
-
 from __future__ import annotations
 
 import argparse
@@ -25,6 +29,7 @@ for _p in (str(HERE), str(VERIFY_DIR)):
 
 import audio_synth  # noqa: E402
 import director_3d  # noqa: E402
+import engines  # noqa: E402
 import render_2d  # noqa: E402
 import storyboard as sb  # noqa: E402
 
@@ -49,54 +54,91 @@ def run_video_pipeline(
     (out / "storyboard.normalized.json").write_text(json.dumps(norm, indent=2), encoding="utf-8")
     srt_path = sb.export_srt(norm.get("captions") or [], out / "captions.srt")
 
-    # Audio synthesis (beat-accurate harmonic WAV for 2d_tutorial, warm UI cue track otherwise)
+    # 1. Audio synthesis: FluidSynth/harmonic piano for 2d_tutorial, Kokoro/edge-tts/cadence TTS for narration modes
     wav_path = out / "audio.wav"
     if norm["mode"] == "2d_tutorial":
-        audio_rep = audio_synth.synthesize_note_timeline(norm["notes"], norm["duration_s"], wav_path)
+        audio_rep = audio_synth.synthesize_music_fluidsynth(norm["notes"], norm["duration_s"], wav_path)
+    elif norm.get("narration"):
+        audio_rep = audio_synth.synthesize_tts(
+            norm["narration"], wav_path,
+            engine=norm.get("tts_engine") or "auto",
+            voice=norm.get("voice") or "",
+            duration_s=norm["duration_s"],
+            subtitles_out=out / "captions.vtt",
+        )
     else:
         audio_rep = audio_synth.synthesize_ui_track(norm.get("shots") or [], norm["duration_s"], wav_path)
 
-    # Render diagnostic contact sheet (+ optional full frames)
-    if norm["mode"] == "3d_storyboard":
+    # 2. Lip-sync viseme + ARKit blendshape extraction (Rhubarb Lip Sync or deterministic PCM fallback)
+    lipsync_path = out / "lipsync.json"
+    lipsync_rep = audio_synth.extract_lipsync_visemes(
+        wav_path, transcript=norm.get("narration") or "", out_json=lipsync_path, fps=int(norm["fps"]),
+    )
+
+    # 3. Mode-specific engine scaffold + diagnostic contact sheet (+ optional full frames)
+    engine_rep: dict[str, Any] = {"engine": norm["mode"], "status": "NATIVE"}
+    mode = norm["mode"]
+
+    if mode == "3d_storyboard":
         render_rep = director_3d.render_3d_storyboard(
             norm, out, repo_root=repo_root, diagnostic_only=diagnostic_only,
+            scale=scale, lipsync_path=lipsync_path,
         )
         status = render_rep.get("status", "PASS")
     else:
+        if mode == "remotion":
+            engine_rep = engines.generate_remotion_project(norm, out, lipsync=lipsync_rep, audio_wav=wav_path)
+            if not diagnostic_only:
+                engine_rep["render_result"] = engines.render_remotion(Path(engine_rep["project_dir"]), out / "output.mp4")
+        elif mode == "manim":
+            engine_rep = engines.generate_manim_scene(norm, out / "manim_scene.py")
+            if not diagnostic_only:
+                engine_rep["render_result"] = engines.render_manim(Path(engine_rep["scene_py"]), out)
+        elif mode == "rive":
+            engine_rep = engines.generate_rive_stage(norm, out, lipsync=lipsync_rep)
+
         render_rep = render_2d.render_2d_storyboard(
-            norm, out, diagnostic_only=diagnostic_only, scale=scale,
+            norm, out, diagnostic_only=diagnostic_only, scale=scale, lipsync=lipsync_rep,
         )
         status = "PASS" if render_rep.get("contact_sheet") else "FAIL"
 
-    # Optional MP4 mux via ffmpeg when full frames were rendered
+    # 4. Optional MP4 mux via ffmpeg when full frames were rendered
     mp4_rep: dict[str, Any] = {"status": "SKIPPED", "reason": "diagnostic_only=True"}
-    if not diagnostic_only and norm["mode"] != "3d_storyboard":
+    if not diagnostic_only and (out / "frames").is_dir() and list((out / "frames").glob("f_*.png")):
         mp4_rep = render_2d.mux_mp4_ffmpeg(
             out / "frames", wav_path, out / "output.mp4", fps=int(norm["fps"]),
         )
 
     report = {
         "status": status,
-        "mode": norm["mode"],
+        "mode": mode,
         "aspect": norm["aspect"],
         "fps": norm["fps"],
         "duration_s": norm["duration_s"],
         "srt_path": str(srt_path),
         "audio": audio_rep,
+        "lipsync": {"engine": lipsync_rep["engine"], "cue_count": lipsync_rep["cue_count"], "json_path": str(lipsync_path)},
+        "engine_bridge": engine_rep,
         "render": render_rep,
         "mp4": mp4_rep,
+        "detected_backends": {
+            "audio": audio_synth.detect_audio_backends(),
+            "engines": engines.detect_video_engines(),
+        },
     }
     (out / "video_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="AgentRig Video sub-skill runner (CPU-first 2D/3D reels).")
+    ap = argparse.ArgumentParser(description="AgentRig Video sub-skill runner (CPU/GPU 2D/3D/Remotion/Manim/Rive).")
     ap.add_argument("--storyboard", help="Path to storyboard .yml or .json")
     ap.add_argument("--demo", choices=sb.VALID_MODES, help="Run a built-in CPU demo storyboard")
     ap.add_argument("--outdir", default="out/agentrig_video", help="Output directory")
     ap.add_argument("--diagnostic-only", action="store_true", help="Render diagnostic beat stills + contact_sheet.png only")
     ap.add_argument("--scale", type=float, default=0.5, help="Resolution scale factor (default 0.5 = 540x960 preview)")
+    ap.add_argument("--tts-engine", default="", help="Override TTS engine (auto|kokoro|edge_tts|piper|espeak|fallback)")
+    ap.add_argument("--voice", default="", help="Override TTS voice (e.g. af_heart for Kokoro, en-US-AndrewNeural for edge-tts)")
     args = ap.parse_args(argv)
 
     if args.storyboard:
@@ -105,6 +147,11 @@ def main(argv: list[str] | None = None) -> int:
         spec = sb.demo_storyboard(args.demo)
     else:
         spec = sb.demo_storyboard("2d_explainer")
+
+    if args.tts_engine:
+        spec["tts_engine"] = args.tts_engine
+    if args.voice:
+        spec["voice"] = args.voice
 
     rep = run_video_pipeline(spec, Path(args.outdir), diagnostic_only=bool(args.diagnostic_only), scale=args.scale)
     print(json.dumps(rep, indent=2))
