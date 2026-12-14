@@ -72,7 +72,6 @@
       "prompt": "Build a knight with chainmail under the cuirass.",
       "rig_family": "biped",
       "tags": ["biped", "cover"],
-      "known_gap": true,
       "must_include": ["chainmail", "cuirass"]
     },
     {
@@ -80,8 +79,29 @@
       "prompt": "Build a horse with a saddle and grounded hooves.",
       "rig_family": "quadruped",
       "tags": ["quadruped", "cover"],
-      "known_gap": true,
       "must_include_any": ["saddle", "hoof", "hooves"]
+    },
+    {
+      "id": "biped-imported-glb-rig",
+      "prompt": "Rig an imported knight GLB from Blender onto the biped rig.",
+      "rig_family": "biped",
+      "tags": ["biped", "import"],
+      "must_include": ["load(", "bind_skin"]
+    },
+    {
+      "id": "quadruped-mocap-retarget",
+      "prompt": "Retarget a Mixamo BVH walk clip onto the horse rig.",
+      "rig_family": "quadruped",
+      "tags": ["quadruped", "motion"],
+      "must_include_any": ["load_bvh", "retarget"]
+    },
+    {
+      "id": "biped-ue-retarget-map",
+      "prompt": "Export the skinned knight to Unreal with a Mannequin retarget map.",
+      "rig_family": "biped",
+      "tags": ["biped", "export"],
+      "known_gap": true,
+      "must_include": ["ue_retarget_map"]
     }
   ]
 }

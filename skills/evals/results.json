@@ -1,15 +1,15 @@
 {
   "evals": "/workspace/chats/3525c3390fac3a659324be8e/skills/evals/evals.json",
-  "cases": 11,
+  "cases": 14,
   "baseline": {
-    "pass_rate": 0.8182,
-    "passed": 9,
-    "total": 11,
-    "context_chars": 8337,
+    "pass_rate": 0.9286,
+    "passed": 13,
+    "total": 14,
+    "context_chars": 9191,
     "by_tag": {
       "biped": {
-        "passed": 7,
-        "total": 8
+        "passed": 9,
+        "total": 10
       },
       "sockets": {
         "passed": 1,
@@ -40,37 +40,47 @@
         "total": 3
       },
       "quadruped": {
-        "passed": 1,
-        "total": 2
+        "passed": 3,
+        "total": 3
       },
       "prop_creature": {
         "passed": 1,
         "total": 1
       },
       "cover": {
-        "passed": 0,
+        "passed": 2,
         "total": 2
+      },
+      "import": {
+        "passed": 1,
+        "total": 1
+      },
+      "motion": {
+        "passed": 1,
+        "total": 1
+      },
+      "export": {
+        "passed": 0,
+        "total": 1
       }
     },
     "failures": [
-      "biped-chainmail-layer",
-      "quadruped-saddle-and-hooves"
+      "biped-ue-retarget-map"
     ],
     "known_gaps": [
-      "biped-chainmail-layer",
-      "quadruped-saddle-and-hooves"
+      "biped-ue-retarget-map"
     ]
   },
   "candidates": [],
   "accepted": {
-    "pass_rate": 0.8182,
-    "passed": 9,
-    "total": 11,
-    "context_chars": 8337,
+    "pass_rate": 0.9286,
+    "passed": 13,
+    "total": 14,
+    "context_chars": 9191,
     "by_tag": {
       "biped": {
-        "passed": 7,
-        "total": 8
+        "passed": 9,
+        "total": 10
       },
       "sockets": {
         "passed": 1,
@@ -101,25 +111,35 @@
         "total": 3
       },
       "quadruped": {
-        "passed": 1,
-        "total": 2
+        "passed": 3,
+        "total": 3
       },
       "prop_creature": {
         "passed": 1,
         "total": 1
       },
       "cover": {
-        "passed": 0,
+        "passed": 2,
         "total": 2
+      },
+      "import": {
+        "passed": 1,
+        "total": 1
+      },
+      "motion": {
+        "passed": 1,
+        "total": 1
+      },
+      "export": {
+        "passed": 0,
+        "total": 1
       }
     },
     "failures": [
-      "biped-chainmail-layer",
-      "quadruped-saddle-and-hooves"
+      "biped-ue-retarget-map"
     ],
     "known_gaps": [
-      "biped-chainmail-layer",
-      "quadruped-saddle-and-hooves"
+      "biped-ue-retarget-map"
     ]
   },
   "verdict": "keep",

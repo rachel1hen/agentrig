@@ -12,7 +12,7 @@ castle:
   best_score: 0
   history: []
 evals:
-  baseline_pass_rate: 0.8182
+  baseline_pass_rate: 0.9286
   history:
   - baseline_pass_rate: 0.8182
     gains: []
@@ -21,9 +21,23 @@ evals:
     restored: []
     run: 21
     verdict: keep
-  pass_rate: 0.8182
-  passed: 9
-  total: 11
+  - baseline_pass_rate: 0.9286
+    gains: []
+    pass_rate: 0.9286
+    regressions: []
+    restored: []
+    run: 21
+    verdict: keep
+  - baseline_pass_rate: 0.9286
+    gains: []
+    pass_rate: 0.9286
+    regressions: []
+    restored: []
+    run: 21
+    verdict: keep
+  pass_rate: 0.9286
+  passed: 13
+  total: 14
   verdict: keep
 lessons:
 - '[biped/v2 pelvis] missing for 100/100: Run agentrig-kit graft or generate UVs in
@@ -187,6 +201,8 @@ part_craft_rules:
     Z by +0.012m'
   - Asset lowest Z is -0.131m, expected ground_z=0.000m (off by -0.131m). -> Shift
     the asset/feet up by 0.131m along Z so min_z rests flush on ground_z=0.000m
+  - '(hoof-type part) Avoid: hooves that float or sink — set every hoof sole flush
+    to ground_z so all four hooves share min_z = 0.000m'
   materials_and_surface:
   - '(torso_mail-type part) Proactively include: mail link texture or micro-scale
     surface detail'
@@ -211,6 +227,16 @@ part_craft_rules:
   rig_and_grounding:
   - '(knight-type part) Proactively include: tighter joint gaps and secondary armor
     overlap'
+  - '(imported mesh-type rig) Imported GLB rigging: load("build/knight_mesh.glb")
+    brings the mesh only, so rebuild the tagged skeleton() + bone(...) on the mesh
+    joints and bind the loaded assembly with bind_skin(mesh=hero_body, res=32, mode="cor").
+    The engine does not auto-fit joints or weights from the mesh, so place every bone
+    by hand before you bind.'
+  - '(mocap clip-type rig) External mocap: load_bvh("walk.bvh", scale=0.01, up="y")
+    gives the source rig and clip, clean_mocap(denoise=2, foot_lock=true) removes
+    jitter and foot slide, then dst_rig | retarget(walk, foot_lock=true) maps the
+    clip by bone role (pelvis, spine, chest, thigh_FL, shin_BR). Mixamo BVH is centimetres
+    and Y-up, so keep scale=0.01 and up="y".'
   torso_and_outerwear:
   - '(neck_col-type part) Proactively include: Defined collar thickness and leather
     strap separation'
@@ -231,6 +257,9 @@ part_craft_rules:
     folds'
   - (tabard_back-type part) Avoid back tabard hangs flat without fold or hem detail
     — add bottom hem edge and subtle drape folds
+  - '(saddle-type part) Proactively include: pad, pommel, cantle, flaps, girth strap
+    around the barrel, stirrup straps that reach the rider boot, and the blanket under
+    the pad'
 recipes:
   Cat:
     score: null
