@@ -320,54 +320,101 @@ def ground_stance(bp: dict[str, Any], *, tolerance: float = 0.005) -> float:
 
 
 def _op_midline(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
-    """MIDLINE_PART_OFF_CENTER: put an unpaired midline part back on the sagittal plane."""
+    """MIDLINE_PART_OFF_CENTER: restore bilateral symmetry on an unpaired midline part.
+
+    The auditor measures the part's world AABB centre, not its `at[1]`. For a part that is
+    rolled sideways about Z (a tail swept to one side) `at[1]` can already be 0.0 while the
+    AABB centre sits off the midline - zeroing `at[1]` would then be a no-op and the repair
+    would never converge. So the sideways roll is removed first ("unpaired midline parts
+    MUST have rot[0] = 0 and rot[2] = 0 - use Y pitch only, NEVER tilt sideways"), and only
+    a part that is still off-centre after that gets translated.
+    """
     part = ctx.by_name.get(f.get("part", ""))
     if part is None:
         return None
-    at = part.get("at")
-    if not isinstance(at, (list, tuple)) or len(at) < 2:
+    boxes = ctx.boxes_of(part)
+    if not boxes:
         return None
-    before = _as_float(at[1], 0.0)
-    if abs(before) < 1e-6:
+
+    def _centre_y() -> float:
+        lo, hi = boxes[0]
+        return 0.5 * (lo[1] + hi[1])
+
+    cy = _centre_y()
+    if abs(cy) <= 0.025:
         return None
-    if not _set_at(part, 1, 0.0):
+    rot = _vec3(part.get("rot"))
+    if abs(rot[0]) > 1e-6 or abs(rot[2]) > 1e-6:
+        # Un-roll the part: the roll is what pushed its AABB off the midline.
+        part["rot"] = [0.0, rot[1], 0.0]
+        new_boxes = bs.part_world_boxes(part, ctx.scale)
+        if new_boxes:
+            lo, hi = new_boxes[0]
+            new_cy = 0.5 * (lo[1] + hi[1])
+            if abs(new_cy) <= 0.025:
+                return RepairAction(
+                    "MIDLINE_PART_OFF_CENTER", f.get("part", ""),
+                    "removed the sideways roll that pushed the part off the midline",
+                    f"rot [{rot[0]:.1f}, {rot[1]:.1f}, {rot[2]:.1f}] -> [0.0, {rot[1]:.1f}, 0.0], "
+                    f"AABB centre Y {cy:+.3f}m -> {new_cy:+.3f}m",
+                )
+            cy = new_cy
+    delta = -cy
+    if abs(delta) <= 1e-6:
+        return None
+    if not _shift(part, dy=delta / ctx.scale):
         return None
     return RepairAction(
         "MIDLINE_PART_OFF_CENTER", f.get("part", ""),
         "moved part back onto the midline",
-        f"at[1] {before:+.3f}m -> 0.000m",
+        f"at[1] += {delta / ctx.scale:+.3f}m (AABB centre Y {cy:+.3f}m -> 0.000m)",
     )
 
 
 def _op_detached(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
-    """DETACHED_PRIMARY_PART: translate a floating part until it overlaps its neighbour."""
-    part = ctx.by_name.get(f.get("part", ""))
-    if part is None:
+    """DETACHED_PRIMARY_PART: weld a detached group back onto the main body.
+
+    `agentrig-kit critic` rejects every part that is not part of the main connected body, so
+    a detached cluster has to travel as one: shifting a single member breaks the cluster apart
+    again (a leg chain that is internally consistent but floating from the hip).
+    """
+    groups = bs.blueprint_detached_groups(bp)
+    if not groups:
         return None
-    idx = ctx.index_of(part)
-    own = ctx.boxes[idx]
-    if not own:
+    name = str(f.get("part") or "")
+    target = next((g for g in groups if name in g["names"]), None)
+    if target is None:
+        target = min(groups, key=lambda g: float(g["gap"]))
+    gap = float(target["gap"])
+    if gap <= 0.0:
         return None
-    best_d = math.inf
-    best_vec = [0.0, 0.0, 0.0]
-    best_other = ""
-    for j, other in enumerate(ctx.parts):
-        if j == idx:
+    vec = [float(v) for v in target["delta"]]
+    nearest = str(target["nearest"])
+    # Seat the group with a solid overlap so the critic sees one body.
+    factor = (gap + OVERLAP_M) / gap
+    world = [vec[k] * factor for k in range(3)]
+    # ... but a part that carries the ground contact may not be lifted off the floor.
+    limit = bs.blueprint_max_lift(bp, list(target["members"]))
+    if world[2] > 0.0 and limit < math.inf:
+        world[2] = min(world[2], limit)
+    moved = 0
+    for i in target["members"]:
+        part = ctx.parts[i] if 0 <= i < len(ctx.parts) else None
+        if part is None:
             continue
-        d, vec = _boxes_gap(own, ctx.boxes[j])
-        if d < best_d:
-            best_d, best_vec, best_other = d, vec, _name(other)
-    if not math.isfinite(best_d) or best_d <= 0.0:
-        return None
-    scale = (best_d + OVERLAP_M) / best_d
-    dx, dy, dz = best_vec[0] * scale, best_vec[1] * scale, best_vec[2] * scale
-    local = (dx / ctx.scale, dy / ctx.scale, dz / ctx.scale)
-    if not _shift(part, *local):
+        local = [world[k] / ctx.scale for k in range(3)]
+        at = part.get("at")
+        if (not part.get("mirror_y")) and isinstance(at, list) and abs(_as_float(at[1], 0.0)) < 0.015:
+            local[1] = 0.0  # a midline part never moves sideways
+        if _shift(part, *local):
+            moved += 1
+    if not moved:
         return None
     return RepairAction(
         "DETACHED_PRIMARY_PART", f.get("part", ""),
-        f"re-seated floating part onto '{best_other}'",
-        f"at += [{dx:+.3f}, {dy:+.3f}, {dz:+.3f}]m (gap {best_d:.3f}m -> 0.000m, {OVERLAP_M * 1000:.0f}mm overlap)",
+        f"welded the detached group ({len(target['members'])} part(s)) into '{nearest}'",
+        f"at += [{world[0]:+.3f}, {world[1]:+.3f}, {world[2]:+.3f}]m "
+        f"(gap {gap:.3f}m -> 0.000m, {OVERLAP_M * 1000:.0f}mm overlap, {moved} part(s) moved)",
     )
 
 
@@ -748,19 +795,37 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
     }.get(code)
 
 
+#: Order in which findings are repaired inside one round. The stance comes first: a paw
+#: that floats at mid-leg is a stance problem, and welding it into the leg before the leg
+#: is straightened only moves it further away from the floor.
+_FINDING_PRIORITY: dict[str, int] = {
+    "MISPLACED_PAW": 10,
+    "TELESCOPED_LEG_SEGMENTS": 20,
+    "LOFT_STATION_DOUBLE_OFFSET": 30,
+    "INVERTED_VERTICAL_LIMB_LOFT": 30,
+    "MIDLINE_PART_OFF_CENTER": 40,
+    "DETACHED_PRIMARY_PART": 80,
+}
+
+
 def apply_audit_repairs(
     bp: dict[str, Any],
     findings: list[dict[str, str]],
     *,
     max_actions: int = 12,
 ) -> list[RepairAction]:
-    """Apply every deterministic repair the given audit findings allow. Mutates `bp`."""
+    """Apply every deterministic repair the given audit findings allow. Mutates `bp`.
+
+    The application is a small fixpoint: a repair can open a new finding (lifting the body
+    off the ground can weld the legs out of the hip socket), so the blueprint is re-audited
+    after every action and the fresh findings are worked through as well.
+    """
     ctx = _build_ctx(bp)
     actions: list[RepairAction] = []
     handled: set[tuple[str, str]] = set()
-    for finding in findings:
-        if len(actions) >= max_actions:
-            break
+    pending: list[dict[str, str]] = _sort_findings(findings)
+    while pending and len(actions) < max_actions:
+        finding = pending.pop(0)
         code = str(finding.get("code") or "")
         if code in UNRESOLVABLE_CODES:
             continue
@@ -775,19 +840,37 @@ def apply_audit_repairs(
             action = handler(bp, finding, ctx)
         except Exception:  # noqa: BLE001 - a broken operator must never kill the scaffold
             action = None
-        if action is not None:
-            actions.append(action)
-            # Rebuild the geometry: the next finding must be judged against the blueprint
-            # as it is now, not against the geometry from before this repair.
-            ctx = _build_ctx(bp)
+        if action is None:
+            continue
+        actions.append(action)
+        # Rebuild the geometry: the next finding must be judged against the blueprint
+        # as it is now, not against the geometry from before this repair.
+        ctx = _build_ctx(bp)
+        pending = _sort_findings(pending + _fresh_findings(bp, handled))
     return actions
+
+
+def _sort_findings(findings: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Findings in repair order (stable: same priority keeps the auditor's order)."""
+    return sorted(findings, key=lambda f: _FINDING_PRIORITY.get(str(f.get("code") or ""), 50))
+
+
+def _fresh_findings(bp: dict[str, Any], handled: set[tuple[str, str]]) -> list[dict[str, str]]:
+    """Audit findings that no repair has handled yet, for the blueprint as it is now."""
+    out: list[dict[str, str]] = []
+    for f in bs.audit_blueprint_structure(bp):
+        key = (str(f.get("code") or ""), str(f.get("part") or ""))
+        if key in handled:
+            continue
+        out.append(f)
+    return out
 
 
 def repair_blueprint(
     bp: dict[str, Any],
     *,
     max_rounds: int = 4,
-    max_actions_per_round: int = 12,
+    max_actions_per_round: int = 24,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], str]:
     """Run the surgical repair loop on a blueprint.
 
@@ -808,6 +891,7 @@ def repair_blueprint(
 
     for round_no in range(1, max(1, int(max_rounds)) + 1):
         findings = bs.audit_blueprint_structure(working)
+        detached_before = len(bs.blueprint_detached_groups(working))
         if not findings:
             status = "clean"
             break
@@ -821,8 +905,16 @@ def repair_blueprint(
         after = bs.audit_blueprint_structure(candidate)
         after_codes = {str(f.get("code") or "") for f in after}
         after_weight = _finding_weight(after)
+        detached_after = len(bs.blueprint_detached_groups(candidate))
         introduced = sorted(after_codes - before_codes)
-        improved = after_weight < before_weight and not introduced
+        # A round is only kept when the blueprint got better *and* nothing new broke. A
+        # repair that welds a part out of the body is a regression even when the weighted
+        # finding count went down, so the detached-part count may never grow.
+        improved = (
+            after_weight < before_weight
+            and not introduced
+            and detached_after <= detached_before
+        )
         log.append({
             "round": round_no,
             "status": "applied" if improved else "rolled_back",
@@ -831,6 +923,8 @@ def repair_blueprint(
             "findings_after": sorted(after_codes),
             "weight_before": before_weight,
             "weight_after": after_weight,
+            "detached_before": detached_before,
+            "detached_after": detached_after,
         })
         if not improved:
             if not actions:
