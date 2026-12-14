@@ -124,6 +124,8 @@ AgentRig keeps 3D asset generation, baking, decimation, and rigging **100% local
 - **Headless Blender PBR Bake, LOD0–LOD2 & Local Auto-Rigging (`verify/blender_asset_pipeline.py`):** Runs alongside BoneDry to Smart-UV unwrap meshes, bake Cycles PBR maps (GPU/CPU), decimate LOD0/LOD1/LOD2 within target triangle budgets, and auto-rig arbitrary unrigged meshes to Mixamo-compatible humanoid or BoneDry-compatible quadruped armatures (with local skin-weight binding and BVH / idle animation support).
 - **Sandboxed Local MCP Server (`verify/blender_mcp_bridge.py`):** Standards-aligned MCP JSON-RPC 2.0 stdio server exposing `detect_local_compute`, `get_scene_info`, `process_asset_pbr_lod`, `auto_rig_mesh`, and AST-sandboxed `execute_blender_code`.
 
+> **GPU vs. CPU Output Expectations:** All learned skill rules (proportions, `Z=0` grounding, joint/rig structure, PBR contrast, UV coverage, and triangle budgets) transfer 100% between GPU and CPU. However, **GPU** runs open-weight neural 3D generators (e.g., Hunyuan3D 2.1, TRELLIS.2, InstantMesh) for high-detail sculpted meshes, whereas **CPU-only** machines fall back to clean, rigged stylized/procedural BoneDry + `agentrig-kit` + Blender geometry. The only way a CPU-only user gets near-GPU sculpted detail is by **remixing/re-rigging a local library of high-detail base meshes pre-generated on a GPU**, or accepting much slower CPU-offloaded inference.
+
 ### 7. Open Agent Skills Evals, Pareto Frontier & `/hillclimb` CLI
 
 [`docs/agentrig/evals/evals.json`](docs/agentrig/evals/evals.json) (mirrored to `.claude/skills/agentrig/evals/evals.json`) and [`verify/improve/skill_eval.py`](verify/improve/skill_eval.py) upgrade skill evolution from append-only lessons to a measured benchmark loop:
