@@ -945,17 +945,20 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         focus_parts = part_climb.select_focus_parts(active_ledger, lock_threshold=part_lock_threshold)
         focus_names = [str(p["name"]) for p in focus_parts]
         part_directive = part_climb.format_part_directive(active_ledger, lock_threshold=part_lock_threshold)
-        # For recipes with dedicated mesh.py / blueprint.yml and multiple prior versions,
-        # spend compute on LLM geometry edits rather than endlessly re-sweeping .bd scalars.
-        grid_cap = min(max_variants, 2) if (mesh_rel0 and len(prior_fps) >= 2) else max_variants
+        # For multi-version recipes with mesh.py / blueprint.yml, allocate 3 LLM slots
+        # (so 2 dedicated slots run surgical mesh.py / blueprint geometry edits per round)
+        # while honoring max_variants and backfilling past any prior-version duplicates.
         llm_cap = 3 if (mesh_rel0 and len(prior_fps) >= 2) else 2
+        fetch_cap = max_variants + (len(prior_fps) if max_variants > 0 else 0)
         raw_grid = _grid_round(
-            rdir, workdir, grid_cap, tried, grid=(round_no > 1),
+            rdir, workdir, fetch_cap, tried, grid=(round_no > 1),
             base_text_override=(best_script if best_name != "base" else None),
             mesh_text_override=(best_mesh_script if best_name != "base" else None),
         )
         candidates: list[sweep.Variant] = []
         for gv in raw_grid:
+            if len(candidates) >= max_variants:
+                break
             gfp = _recipe_source_fingerprint(gv.recipe_dir, manifest)
             if gfp in prior_fps:
                 _log(verbose, f"[{recipe_id}] skipping {gv.name}: source identical to prior version {prior_fps[gfp]} (anti-oscillation)")
@@ -1657,17 +1660,14 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
     )
 
     def _propose_one(i: int) -> tuple[int, str, str, str | None, str]:
-        # Focus LLM slots on geometry (blueprint.yml or mesh.py) whenever blueprint-based
-        # OR when part-climb/visual defects are targeting sculpted parts (unless a socket/rig defect exists).
-        has_visual_mesh_goal = bool(part_directive or any(
-            isinstance(d, dict) and str(d.get("source") or "").lower() != "socket"
-            for d in (defects or [])
-        ))
+        # Blueprint recipes put all geometry in blueprint.yml; focus all LLM slots there unless a socket/rig defect exists.
+        # For mesh.py recipes, keep slot 0 on .bd (rig/cloth/sockets) and dedicate ALL remaining slots (i >= 1)
+        # to surgical mesh.py geometry edits so multi-slot runs spend the majority of LLM budget on 3D mesh sculpting.
         edit_mesh = bool(
             mesh_text
             and (
-                ((is_blueprint or has_visual_mesh_goal) and not has_rig_or_socket_defect)
-                or (i % 2 == 1)
+                (is_blueprint and not has_rig_or_socket_defect)
+                or (i >= 1)
             )
         )
         kind = ("blueprint" if is_blueprint else "mesh.py") if edit_mesh else ".bd"
