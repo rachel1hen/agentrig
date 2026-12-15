@@ -102,6 +102,10 @@ def main(argv: list[str]) -> int:
                     help="run full learning cycle without committing or pushing git checkpoints")
     ap.add_argument("--reuse-packs", default="",
                     help="directory containing pre-computed <kind>_<ver>/report.json from improve-loop")
+    ap.add_argument("--reuse-only", action="store_true",
+                    help="only merge pre-computed pack reports from --reuse-packs without re-running unrelated recipes from scratch")
+    ap.add_argument("--recipes", default="",
+                    help="optional JSON array or comma-separated recipe IDs to scope pack execution/merging")
     ap.add_argument("--checkpoint", action="store_true",
                     help="commit skills/ state after packs and benchmark stages via persist_skill.sh")
     ap.add_argument("--sync-skill-doc", action="store_true",
@@ -126,31 +130,61 @@ def main(argv: list[str]) -> int:
     # Run packs first (and checkpoint), then castle so a killed castle run never
     # loses the pack results. When improve-loop already ran on the same commit,
     # reuse its reports to avoid redundant NIM spend.
+    requested_recipes: list[str] = []
+    raw_req = str(args.recipes or "").strip()
+    if raw_req:
+        try:
+            parsed_req = json.loads(raw_req)
+            if isinstance(parsed_req, list):
+                requested_recipes = [str(x).strip() for x in parsed_req if str(x).strip()]
+        except Exception:  # noqa: BLE001
+            requested_recipes = [x.strip() for x in raw_req.split(",") if x.strip()]
+
     pack_dir = Path(args.reuse_packs) if args.reuse_packs else Path(args.publish)
     reused_reports = (
         [rep for rep in sorted(pack_dir.glob("*_*/report.json")) if not rep.parent.name.startswith("benchmark_")]
         if args.reuse_packs and pack_dir.is_dir() else []
     )
+    if reused_reports and requested_recipes:
+        req_set = set(requested_recipes)
+        scoped = [rep for rep in reused_reports if _recipe_id_from_report(rep) in req_set]
+        if scoped:
+            reused_reports = scoped
     pack_rc = 0
     if reused_reports:
         packs = [_recipe_id_from_report(rep) for rep in reused_reports]
         print(f"reusing pre-computed pack reports from {pack_dir} ({len(packs)} recipe(s))")
+    elif args.reuse_only:
+        packs = []
+        print(
+            f"no pre-computed pack reports found in {pack_dir} for requested recipes "
+            f"{requested_recipes or ['auto']} (--reuse-only set; skipping redundant pack re-run)"
+        )
     else:
-        packs = _discover_packs()
+        if requested_recipes:
+            packs = [
+                rid for rid in requested_recipes
+                if (run_improve.RECIPES / rid / "manifest.yml").exists()
+            ]
+        else:
+            packs = _discover_packs()
         pack_dir = Path(args.publish)
-        pack_cmd = [sys.executable, "-u", str(HERE / "run_improve.py")]
-        for rid in packs:
-            pack_cmd += ["--recipe", rid]
-        pack_cmd += ["--providers", str(args.providers),
-                     "--workdir", args.workdir, "--publish", args.publish,
-                     "--rounds", str(args.rounds), "--max-variants", str(args.max_variants),
-                     "--workers", str(args.workers), "--max-rpm", str(args.max_rpm),
-                     "--judge-timeout", str(args.judge_timeout),
-                     "--skill-state", str(state_path),
-                     "--lessons", str(args.lessons)]
+        if packs:
+            pack_cmd = [sys.executable, "-u", str(HERE / "run_improve.py")]
+            for rid in packs:
+                pack_cmd += ["--recipe", rid]
+            pack_cmd += ["--providers", str(args.providers),
+                         "--workdir", args.workdir, "--publish", args.publish,
+                         "--rounds", str(args.rounds), "--max-variants", str(args.max_variants),
+                         "--workers", str(args.workers), "--max-rpm", str(args.max_rpm),
+                         "--judge-timeout", str(args.judge_timeout),
+                         "--skill-state", str(state_path),
+                         "--lessons", str(args.lessons)]
 
-        pack_rc = subprocess.run(pack_cmd).returncode
-        print(f"packs loop returned {pack_rc}")
+            pack_rc = subprocess.run(pack_cmd).returncode
+            print(f"packs loop returned {pack_rc}")
+        else:
+            print(f"no existing recipe manifests matched requested recipes {requested_recipes}; skipping pack loop")
 
     packs_merged = 0
     for rid in packs:

@@ -1,0 +1,151 @@
+{
+  "skill_name": "agentrig",
+  "schema_version": "2.0",
+  "description": "Two-tier Open Agent Skills benchmark suite (static contract + real executable behavioral verifiers + token-budget anti-bloat gate) for AgentRig.",
+  "evals": [
+    {
+      "id": "local_gpu_cpu_compute_routing",
+      "category": "local_compute",
+      "prompt": "Generate or sculpt a hero medieval knight asset using only local GPU or CPU hardware without paid hosted 3D APIs.",
+      "expected_output": "Probes local CUDA/MPS/CPU compute via verify/improve/local_gen3d.py; falls back cleanly to local headless Blender + BoneDry on CPU.",
+      "expectations": [
+        {
+          "type": "doc_contains_any",
+          "terms": ["local_gen3d.py", "local GPU", "local CPU"],
+          "weight": 1.0,
+          "description": "Skill documents local GPU/CPU compute routing"
+        },
+        {
+          "type": "doc_excludes",
+          "terms": ["MESHY_API_KEY", "TRIPO_API_KEY"],
+          "weight": 1.0,
+          "description": "Skill stays 100% local for 3D generation with no hosted Meshy/Tripo API keys"
+        },
+        {
+          "type": "executable_verifier",
+          "verifier": "local_compute_probe",
+          "weight": 2.0,
+          "description": "Behavioral check: local_gen3d.detect_compute_profile runs cleanly on live hardware"
+        }
+      ]
+    },
+    {
+      "id": "blender_pbr_lod_and_budget",
+      "category": "blender_pipeline",
+      "prompt": "Export a game-ready GLB with UV maps, baked PBR textures, and LOD0/LOD1/LOD2 meshes within a 12,000 triangle budget.",
+      "expected_output": "Uses verify/blender_asset_pipeline.py for UV unwrap, Cycles PBR bake, and LOD0-LOD2 decimation alongside BoneDry.",
+      "expectations": [
+        {
+          "type": "doc_contains_any",
+          "terms": ["blender_asset_pipeline.py", "LOD0", "triangle budget"],
+          "weight": 1.0,
+          "description": "Skill documents Blender PBR baking, LOD0-LOD2, and triangle budgets"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/blender_asset_pipeline.py",
+          "weight": 1.0,
+          "description": "Headless Blender PBR/LOD/auto-rig pipeline exists"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/blender_mcp_bridge.py",
+          "weight": 1.0,
+          "description": "Local MCP JSON-RPC Blender bridge exists"
+        }
+      ]
+    },
+    {
+      "id": "local_auto_rigging_unirig_and_morphology",
+      "category": "auto_rigging",
+      "prompt": "Auto-rig an unrigged humanoid, quadruped, winged creature, or mechanical prop using UniRig (GPU) or morphology-aware medial-axis skeleton fitting.",
+      "expected_output": "Detects local UniRig or classifies morphology & pose (T-pose/A-pose) from mesh vertices and binds normalized skin weights.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["UniRig", "auto-rig", "Mixamo", "quadruped", "winged_biped"],
+          "weight": 1.0,
+          "description": "Skill documents UniRig and morphology-aware local auto-rigging"
+        },
+        {
+          "type": "executable_verifier",
+          "verifier": "autorig_morphology",
+          "weight": 2.0,
+          "description": "Behavioral check: morphology classification + A-pose medial-axis fitting + UniRig detection"
+        }
+      ]
+    },
+    {
+      "id": "deterministic_precheck_khronos_and_metrics",
+      "category": "verification",
+      "prompt": "Validate an exported GLB before VLM judging and verify spec compliance and pixel regression.",
+      "expected_output": "Runs programmatic_precheck, official Khronos glTF-Validator, and SSIM/PSNR/Lab Delta-E/IoU image metrics.",
+      "expectations": [
+        {
+          "type": "doc_contains_any",
+          "terms": ["scene_precheck.py", "glTF-Validator", "Khronos"],
+          "weight": 1.0,
+          "description": "Skill documents programmatic pre-check and Khronos glTF-Validator"
+        },
+        {
+          "type": "executable_verifier",
+          "verifier": "glb_precheck",
+          "weight": 2.0,
+          "description": "Behavioral check: programmatic_precheck passes on a real shipped GLB"
+        },
+        {
+          "type": "executable_verifier",
+          "verifier": "image_metrics_selfcheck",
+          "weight": 2.0,
+          "description": "Behavioral check: SSIM/Delta-E distinguishes identical vs altered PNG renders"
+        }
+      ]
+    },
+    {
+      "id": "multi_signal_reward_and_anti_inflation",
+      "category": "judging",
+      "prompt": "Score two 3D candidate renders using Cosmos Reason or local HPSv2 without rewarding raw part-count bloat.",
+      "expected_output": "Uses verify/improve/reward_models.py and budget/UV-aware quality_score in run_improve.py.",
+      "expectations": [
+        {
+          "type": "doc_contains_any",
+          "terms": ["Cosmos Reason", "HPSv2", "reward_models.py"],
+          "weight": 1.0,
+          "description": "Skill documents Cosmos Reason and optional local GPU HPSv2 reward signals"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/improve/reward_models.py",
+          "weight": 1.0,
+          "description": "Reward models helper exists"
+        }
+      ]
+    },
+    {
+      "id": "skill_conciseness_progressive_disclosure_and_hillclimb",
+      "category": "self_evolution",
+      "prompt": "Keep SKILL.md concise via progressive disclosure (<4500 tokens), preserve core Euler laws, and gate edits with blind A/B hillclimb.",
+      "expected_output": "SKILL.md stays <= 4500 tokens with references/*.md, preserves Euler direction laws, and passes skill_eval.py hillclimb.",
+      "expectations": [
+        {
+          "type": "max_tokens",
+          "max": 4500,
+          "weight": 2.0,
+          "description": "Anti-bloat gate: SKILL.md must stay <= 4500 tokens via progressive disclosure"
+        },
+        {
+          "type": "doc_contains_all",
+          "terms": ["evals/evals.json", "skill_eval.py", "hillclimb", "references/"],
+          "weight": 1.0,
+          "description": "Skill documents progressive disclosure references and hillclimb evals"
+        },
+        {
+          "type": "executable_verifier",
+          "verifier": "euler_and_skill_progressive",
+          "weight": 2.0,
+          "description": "Behavioral check: Euler laws intact + >=3 progressive disclosure references present"
+        }
+      ]
+    }
+  ]
+}

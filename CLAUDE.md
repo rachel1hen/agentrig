@@ -142,6 +142,41 @@ session/model picking up `dev/agentrig-skill-loop` or `main` knows the live stat
   `persist_skill.sh` first-time branch creation + same-file `cp` guard, and
   `publish()` copying `out/*` into `best/`. `test_improve.py` closes server
   sockets cleanly and mocks `time.sleep` in capacity-retry tests.
+- **Surgical Stage-2 repair loop:** `verify/improve/surgical_repair.py` applies the
+  exact numeric fix that the deterministic audit (`audit_blueprint_structure`)
+  already computed to the flagged part and re-audits, instead of regenerating the
+  blueprint. It runs in the 5-Stage path (`_run_five_stage_once`) *before* the LLM
+  surgical repair, and in the legacy path (`scaffold_new_recipe`) after
+  `verify_scaffold_dir`. Repairs are local (only the flagged part or part group
+  moves), a round that does not reduce the weighted finding count - or that
+  introduces a new defect code - is rolled back, and findings that need authoring
+  judgement (e.g. `LATHE_PLANAR_PART`) are reported as `unresolved` so the caller
+  escalates to the LLM with the parts preserved. Covered by
+  `verify/test_surgical_repair.py` (hermetic, no API key) in the `verifier-tests`
+  job.
+- **Stage-2 audit and critic now agree on "detached":** the auditor used a pairwise
+  "distance to the nearest part" test with a flat 0.06m threshold, while
+  `agentrig-kit critic` welds parts into bodies by their world AABB distance
+  (`(bbox_diag * 0.015).max(0.025).min(0.06)`) and rejects every part outside the
+  largest body. A leg chain that is internally consistent but floats behind the torso
+  therefore passed the audit and was rejected by the critic one step later - the
+  repair loop could "fix" the audit and still ship a disconnected asset.
+  `blueprint_weld_tolerance` / `blueprint_part_groups` / `blueprint_detached_groups`
+  in `verify/improve/blueprint_scaffold.py` mirror the critic, `audit_blueprint_structure`
+  reports `DETACHED_PRIMARY_PART` per detached *group*, `snap_slightly_floating_parts`
+  welds whole groups into the main body (instead of pulling parts onto their own
+  neighbour, which used to drag an upper leg down onto its own shin), and
+  `surgical_repair._op_detached` moves the whole group with the gap closed to just
+  inside the weld tolerance - a hard 0.02m overlap would lift a grounded paw off the
+  floor. A repair round may never increase the number of connected bodies.
+- **An audit fix has to satisfy the auditor's *check*, not its hint:** the hint for
+  `MIDLINE_PART_OFF_CENTER` says "set `at[1] = 0.0`", but the check measures the world
+  AABB centre - a part rolled by `rot: [0, -90, 15]` keeps an off-centre AABB no matter
+  what `at[1]` says. `_op_midline` therefore un-rolls the part first, re-measures, and
+  only then translates it. The repair order inside one round is fixed
+  (`_FINDING_PRIORITY`): the stance (`MISPLACED_PAW`) is corrected before anything is
+  welded into the body, because a paw that floats at mid-leg is a stance problem and
+  welding it first only moves it further from the floor.
 - **3D Sculpt + PBR Texture Graft + Beauty Renders:** Added `verify/meshkit/`
   (pure-Python/NumPy beveled/lathed/lofted meshes + procedural albedo/MR/normal
   PNG textures), `verify/glb_graft.py` (restores `TEXCOORD_0`, native-space

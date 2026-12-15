@@ -77,17 +77,6 @@ on:
           - hybrid
           - local_gguf
           - cloud
-      local_vlm_repo:
-        description: "Official Hugging Face Gemma GGUF vision repo for local llama.cpp runners"
-        required: false
-        default: "ggml-org/gemma-4-E4B-it-GGUF"
-        type: choice
-        options:
-          - ggml-org/gemma-4-E4B-it-GGUF
-          - ggml-org/gemma-4-E2B-it-GGUF
-          - google/gemma-4-E4B-it-qat-q4_0-gguf
-          - google/gemma-4-E2B-it-qat-q4_0-gguf
-          - ggml-org/gemma-3-4b-it-GGUF
       agentos_mode:
         description: "AgentOS bare-metal Rust kernel workload (selftest, gguf_infer, or simd_bench)"
         required: false
@@ -108,6 +97,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   PYTHONUNBUFFERED: "1"
+  AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
 
 jobs:
   # -------------------------------------------------------------- build
@@ -216,13 +206,6 @@ jobs:
           cargo build --manifest-path kit/Cargo.toml --release
           kit/target/release/agentrig-kit --version
           ls -lh kit/target/release/agentrig-kit
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-      - name: Run Python integration tests against built agentrig-kit
-        run: |
-          python3 -c "import numpy, yaml" 2>/dev/null || python3 -m pip install --quiet numpy pyyaml
-          python3 verify/test_improve.py
       - uses: actions/upload-artifact@v6
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
@@ -295,19 +278,36 @@ jobs:
   verifier-tests:
     name: verifier self-tests
     runs-on: ubuntu-latest
+    needs: [agentrig-kit]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
+      - name: Download agentrig-kit binary
+        uses: actions/download-artifact@v7
+        with:
+          name: agentrig-kit-x86_64-unknown-linux-gnu
+          path: kit/target/release
+      - name: Make agentrig-kit executable
+        run: chmod +x kit/target/release/agentrig-kit
       - name: Install verifier dependencies
         # The CI container has no PyPI access but ships numpy/pyyaml already;
         # on a bare runner pip provides them.
         run: python3 -c 'import numpy, yaml' 2>/dev/null || python3 -m pip install --quiet numpy pyyaml
-      - name: Structural gate catches good and corrupt rigs
+      - name: Structural gate, skill evals, and improve-loop tests
         run: |
           python verify/test_glb_validate.py
           python verify/godot/check_log.py --self-test
+          python3 verify/improve/skill_eval.py --self-test
+          python3 verify/improve/local_gen3d.py --probe
+          python3 verify/test_improve.py
+      - name: Surgical Stage-2 blueprint repair loop converges
+        run: python verify/test_surgical_repair.py
+      - name: AgentRig Video sub-skill evals & CPU pipeline self-test
+        run: |
+          python3 verify/improve/skill_eval.py eval --skill docs/agentrig-video/SKILL.md --evals docs/agentrig-video/evals/evals.json
+          python3 verify/video/test_video_skill.py
 
   # ------------------------------------------------------- recipe gate (parallel, latest per kind)
   recipe-gate:
@@ -456,8 +456,16 @@ jobs:
           chmod +x target/release/bonedry
           cp dist-kit/agentrig-kit kit/target/release/agentrig-kit
           chmod +x kit/target/release/agentrig-kit
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install official Khronos gltf-validator (npm)
+        run: npm install --no-save --no-package-lock gltf-validator || true
       - name: Run external-engine format oracle
         run: python3 bench/verify_external.py
+      - name: Run Khronos glTF-Validator + programmatic pre-check on shipped GLBs
+        run: |
+          python3 -c "import json, pathlib, sys; sys.path.insert(0, 'verify'); import scene_precheck; glbs = sorted(pathlib.Path('docs/assets/models').glob('*.glb')); bad = []; [bad.append((g.name, r)) for g in glbs for r in [scene_precheck.run_khronos_validator(g)] if r.get('status') == 'FAIL']; print(json.dumps({'checked': len(glbs), 'khronos_failures': bad}, indent=2)); sys.exit(1 if bad else 0)"
 
   # ------------------------------------------------ blender import oracle
   blender-import:
@@ -676,6 +684,9 @@ jobs:
             echo "::group::three.js $rid"
             python3 verify/run_pipeline.py --manifest "$m" --outdir "$dir" --no-judge --no-renders
             node verify/web/run_web_import.mjs --file "$dir/${stem}.glb" --rig "$rig" --json "$dir/import.web.json" || rc=1
+            if [ -f "recipes/${rid}/baseline.contact.png" ] && [ -f "$dir/renders/beauty.contact.png" ]; then
+              python3 verify/image_metrics.py --gate "recipes/${rid}/baseline.contact.png" "$dir/renders/beauty.contact.png" || rc=1
+            fi
             echo "::endgroup::"
           done < <(python3 -c "import json,subprocess; print('\n'.join(json.loads(subprocess.check_output(['python3','verify/improve/run_improve.py','--list-recipes','--gate']))))")
           exit $rc
@@ -752,16 +763,68 @@ jobs:
           echo "scaffold_name=${SCAFFOLD_NAME}" >> "$GITHUB_OUTPUT"
 
   # ------------------------------------------------------- auto-scaffold new asset (Flow A)
+  warm-gemma-cache:
+    name: warm shared Gemma GGUF cache
+    needs: [docker-publish]
+    if: >-
+      always() &&
+      (inputs.provider_mode || 'hybrid') != 'cloud' &&
+      (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
+      (github.event_name == 'push' ||
+       github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Restore or save shared Gemma GGUF cache
+        id: gemma-cache
+        uses: actions/cache@v5
+        with:
+          path: .llamacpp
+          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+          restore-keys: |
+            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
+      - name: Ensure Gemma GGUF weights are cached once (0 network on hit)
+        shell: bash
+        env:
+          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          bash os/scripts/debloat_runner.sh || true
+          export JOBS="$(nproc)"
+          if ! bash verify/improve/setup_llamacpp.sh .llamacpp; then
+            if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+              echo "::error::Failed to warm Gemma GGUF cache in local_gguf mode"
+              exit 1
+            fi
+            echo "::warning::Gemma GGUF cache warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — downstream jobs will use cloud NVIDIA NIM models"
+          fi
+
   scaffold-recipe:
     name: auto-scaffold (${{ needs.discover-recipes.outputs.scaffold_recipe }})
-    needs: [native, agentrig-kit, docker-publish, discover-recipes]
+    needs: [native, agentrig-kit, docker-publish, discover-recipes, warm-gemma-cache]
     if: >-
       always() &&
       needs.discover-recipes.result == 'success' &&
       needs.discover-recipes.outputs.scaffold_recipe != '' &&
       needs.native.result == 'success' &&
       needs.agentrig-kit.result == 'success' &&
-      (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+      (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
+      (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -794,24 +857,33 @@ jobs:
           chmod +x target/release/bonedry kit/target/release/agentrig-kit
       - name: Cache llama.cpp & local Gemma GGUF weights
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
           restore-keys: |
-            llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-
+            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
       - name: Start local Gemma llama.cpp server
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -euo pipefail
           bash os/scripts/debloat_runner.sh || true
           export JOBS="$(nproc)"
-          bash verify/improve/setup_llamacpp.sh .llamacpp
-          bash verify/improve/start_llamacpp.sh .llamacpp
+          if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
+            if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+              echo "::error::Local Gemma setup failed in local_gguf mode"
+              exit 1
+            fi
+            echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+          fi
       - name: Auto-scaffold sculpted PBR Blueprint recipe
         shell: bash
         env:
@@ -945,7 +1017,7 @@ jobs:
 
   improve-loop:
     name: improve loop (${{ matrix.recipe }})
-    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate, discover-recipes, scaffold-recipe]
+    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate, discover-recipes, warm-gemma-cache, scaffold-recipe]
     if: >-
       always() &&
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
@@ -956,6 +1028,7 @@ jobs:
       needs.discover-recipes.result == 'success' &&
       (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure') &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
+      (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure') &&
       (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'skipped' || (github.event_name == 'workflow_dispatch' && needs.recipe-gate.result == 'failure'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -1033,24 +1106,33 @@ jobs:
 
       - name: Cache llama.cpp build and local GGUF VLM weights
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
           restore-keys: |
-            llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-
+            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
 
       - name: Build and start local llama.cpp GGUF server (dedicated VM)
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"
-          bash verify/improve/setup_llamacpp.sh .llamacpp
-          bash verify/improve/start_llamacpp.sh .llamacpp
+          if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
+            if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+              echo "::error::Local Gemma setup failed in local_gguf mode"
+              exit 1
+            fi
+            echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+          fi
 
       - name: Configure providers.ci.yml for ${{ inputs.provider_mode || 'hybrid' }} mode
         shell: bash
@@ -1241,6 +1323,7 @@ jobs:
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -uo pipefail
           LOOP_PID=""
@@ -1297,7 +1380,7 @@ jobs:
             echo "::warning::All NVIDIA cloud vision judges failed (exit 2) — starting on-demand local Qwen3-VL fallback while keeping cloud text models"
             bash os/scripts/debloat_runner.sh || true
             export JOBS="$(nproc)"
-            export AGENTRIG_VLM_REPO="${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}"
+            export AGENTRIG_VLM_REPO="google/gemma-4-E4B-it-qat-q4_0-gguf"
             bash verify/improve/setup_llamacpp.sh .llamacpp
             bash verify/improve/start_llamacpp.sh .llamacpp
             python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_gemma", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "gemma-local", "extra_body": {"chat_template_kwargs": {"enable_thinking": False, "thinking": False}}}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
@@ -1505,7 +1588,7 @@ jobs:
   # Runs local llama.cpp only when provider_mode != cloud.
   skill-loop:
     name: skill evolution loop
-    needs: [native, wasm, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe, improve-promote]
+    needs: [native, wasm, agentrig-kit, docker-publish, discover-recipes, warm-gemma-cache, scaffold-recipe, improve-promote]
     if: >-
       always() &&
       github.event_name == 'workflow_dispatch' &&
@@ -1515,9 +1598,10 @@ jobs:
       needs.discover-recipes.result == 'success' &&
       (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure') &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
+      (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure') &&
       (needs.improve-promote.result == 'success' || needs.improve-promote.result == 'failure' || needs.improve-promote.result == 'skipped')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write
       pull-requests: write
@@ -1591,24 +1675,33 @@ jobs:
 
       - name: Cache llama.cpp build and local GGUF VLM weights
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
           restore-keys: |
-            llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-
+            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
 
       - name: Build and start the local llama.cpp judge rung
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"
-          bash verify/improve/setup_llamacpp.sh .llamacpp
-          bash verify/improve/start_llamacpp.sh .llamacpp
+          if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
+            if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+              echo "::error::Local Gemma setup failed in local_gguf mode"
+              exit 1
+            fi
+            echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+          fi
 
       - name: Overlay newly scaffolded recipe (if created this run)
         if: needs.scaffold-recipe.result == 'success' && needs.discover-recipes.outputs.scaffold_recipe != ''
@@ -1638,6 +1731,8 @@ jobs:
             --state skills/state.yml --lessons lessons.txt
             --workdir improve-run --publish improve-out
             --reuse-packs improve-out
+            --reuse-only
+            --recipes "${{ needs.discover-recipes.outputs.recipes }}"
             --rounds "${{ inputs.rounds || '2' }}"
             --max-variants "${{ inputs.max_variants || '6' }}"
             --workers 3 --max-rpm 34

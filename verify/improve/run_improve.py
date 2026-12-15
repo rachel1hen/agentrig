@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import re
 import shutil
@@ -264,6 +265,8 @@ def variant_exports(outdir: Path) -> list[Path]:
 
 
 def renders_of(outdir: Path) -> list[Path]:
+    if not outdir.is_dir():
+        return []
     beauty = outdir / "renders" / "beauty.contact.png"
     shots = sorted((outdir / "renders" / "shots").glob("*.png")) if (outdir / "renders" / "shots").is_dir() else []
     pngs = [p for p in outdir.iterdir() if p.suffix == ".png"]
@@ -402,11 +405,58 @@ def _merge_defects(*groups: list[dict]) -> list[dict]:
     return merged
 
 
+def _budget_and_uv_efficiency(verdict: dict, tri_budget: int | None = None) -> float | None:
+    """Return 0..1 anti-inflation asset-craft efficiency from scene_metrics/precheck.
+
+    Rewards UV coverage and triangle-budget compliance while penalizing raw
+    part-count / triangle bloat instead of rewarding unbounded mesh inflation.
+    Returns None when neither `scene_metrics` nor `precheck` is present so
+    legacy synthetic test dicts retain exact historical behavior.
+    """
+    pre = verdict.get("precheck") if isinstance(verdict.get("precheck"), dict) else None
+    sm = verdict.get("scene_metrics") if isinstance(verdict.get("scene_metrics"), dict) else None
+    if sm is None and pre and isinstance(pre.get("stats"), dict):
+        sm = pre["stats"]
+    if not sm:
+        return None
+
+    uv_frac = max(0.0, min(1.0, float(sm.get("uv_coverage_pct") or 0.0) / 100.0))
+    tris = int(sm.get("triangles") or 0)
+    meshes = int(sm.get("meshes") or 0)
+    budget = tri_budget or (pre.get("tri_budget") if pre else None)
+    if budget and int(budget) > 0:
+        ratio = tris / float(budget)
+        if tris <= 0:
+            budget_frac = 0.0
+        elif 0.15 <= ratio <= 1.0:
+            budget_frac = 1.0
+        elif ratio < 0.15:
+            budget_frac = max(0.25, ratio / 0.15)
+        else:
+            # Linear penalty above 1.0x budget, hitting 0.0 at 2.5x budget
+            budget_frac = max(0.0, 1.0 - (ratio - 1.0) / 1.5)
+    else:
+        if tris <= 0:
+            budget_frac = 0.0
+        elif tris <= 60_000:
+            budget_frac = min(1.0, 0.4 + 0.6 * min(tris / 2000.0, 1.0))
+        else:
+            # Penalize unbounded geometry bloat above 60k triangles
+            budget_frac = max(0.1, 1.0 - (tris - 60_000) / 140_000.0)
+
+    # Penalize untextured part-count spam (e.g., >100 raw meshes with zero UVs)
+    spam_penalty = 0.25 if (meshes > 100 and uv_frac < 0.1) else 0.0
+    pre_ok = 1.0 if (not pre or pre.get("status") != "FAIL") else 0.25
+    return max(0.0, min(1.0, 0.45 * uv_frac + 0.40 * budget_frac + 0.15 * pre_ok - spam_penalty))
+
+
 def quality_score(verdict: dict, passed: int | None, total: int | None,
                   ab_wins: int = 0,
                   craftsmanship_score: float | None = None,
                   defects: list[dict] | None = None,
-                  silhouette_match: float | None = None) -> float:
+                  silhouette_match: float | None = None,
+                  reward_score: float | None = None,
+                  tri_budget: int | None = None) -> float:
     """Continuous 0..100 score supporting incremental hill-climbing up to 99-100."""
     j_frac = (passed / total) if (passed is not None and total) else 0.0
     gate_ok = verdict.get("status") == "PASS"
@@ -414,11 +464,17 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
     meshes = int(glb.get("meshes") or 0)
     chans = int(glb.get("anim_channel_count") or 0)
     verts = sum(glb.get("prim_vertex_counts") or [0])
-    rich_frac = (
-        (1.0 / 3.0) * min(meshes / 30.0, 1.0)
-        + (1.0 / 3.0) * min(chans / 200.0, 1.0)
-        + (1.0 / 3.0) * min(verts / 2500.0, 1.0)
-    )
+
+    # Prefer anti-inflation UV + triangle-budget efficiency when scene_metrics/precheck exist
+    eff_frac = _budget_and_uv_efficiency(verdict, tri_budget=tri_budget)
+    if eff_frac is not None:
+        rich_frac = eff_frac
+    else:
+        rich_frac = (
+            (1.0 / 3.0) * min(meshes / 30.0, 1.0)
+            + (1.0 / 3.0) * min(chans / 200.0, 1.0)
+            + (1.0 / 3.0) * min(verts / 2500.0, 1.0)
+        )
     kit_critic = verdict.get("kit_critic") if isinstance(verdict.get("kit_critic"), dict) else None
     critic_frac = (
         max(0.0, min(1.0, float(kit_critic["score_0_100"]) / 100.0))
@@ -427,6 +483,10 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
     )
     ab_pts = 5.0 if ab_wins > 0 else 0.0
     sock_penalty = min(10.0, 5.0 * len(_socket_warnings(verdict)))
+    pre = verdict.get("precheck") if isinstance(verdict.get("precheck"), dict) else None
+    precheck_penalty = 12.0 if (pre and pre.get("status") == "FAIL") else 0.0
+    kv = verdict.get("khronos_validator") if isinstance(verdict.get("khronos_validator"), dict) else None
+    khronos_penalty = 4.0 if (kv and kv.get("status") == "FAIL") else 0.0
     audit_majors = sum(
         1 for d in (defects or [])
         if isinstance(d, dict) and d.get("source") == "blueprint_audit" and d.get("severity") == "major"
@@ -435,9 +495,13 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
     sil_penalty = 0.0
     if silhouette_match is not None and float(silhouette_match) < 75.0:
         sil_penalty = min(18.0, (75.0 - float(silhouette_match)) * 0.30)
+    total_penalty = sock_penalty + audit_penalty + sil_penalty + precheck_penalty + khronos_penalty
 
     if craftsmanship_score is not None:
         craft_frac = max(0.0, min(1.0, float(craftsmanship_score) / 100.0))
+        if reward_score is not None:
+            rew_frac = max(0.0, min(1.0, float(reward_score) / 100.0))
+            craft_frac = 0.80 * craft_frac + 0.20 * rew_frac
         vis_defects = [
             d for d in (defects or [])
             if d.get("source") not in ("kit_critic", "score_hint", "socket", "blueprint_audit")
@@ -451,17 +515,16 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
             + 10.0 * (0.85 * critic_frac + 0.15 * rich_frac)
             + 30.0 * craft_frac
             + ab_pts
-            - sock_penalty
             - defect_penalty
-            - audit_penalty
-            - sil_penalty
+            - total_penalty
         )
         return round(max(0.0, min(100.0, raw)), 2)
 
     j_pts = 60.0 * j_frac
     gate_pts = 20.0 if gate_ok else 0.0
     rich_pts = 15.0 * (0.5 * critic_frac + 0.5 * rich_frac if kit_critic else rich_frac)
-    return round(max(0.0, min(100.0, j_pts + gate_pts + rich_pts + ab_pts - sock_penalty - audit_penalty - sil_penalty)), 2)
+    rew_adj = ((float(reward_score) - 50.0) * 0.10) if reward_score is not None else 0.0
+    return round(max(0.0, min(100.0, j_pts + gate_pts + rich_pts + ab_pts + rew_adj - total_penalty)), 2)
 
 
 def _read_png_rgb(path: Path) -> np.ndarray | None:
@@ -870,6 +933,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     for _ad in base_suggestions:
         if _ad.get("source") == "blueprint_audit" and _ad.get("fix_hint"):
             round_notes.append(f"[{_ad['part']}] {_ad['issue']} -> {_ad['fix_hint']}")
+    prior_fps = _prior_version_fingerprints(rdir, manifest)
     state_lock = threading.Lock()
     decider_model = None
     for round_no in range(1, rounds + 1):
@@ -883,21 +947,42 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         focus_parts = part_climb.select_focus_parts(active_ledger, lock_threshold=part_lock_threshold)
         focus_names = [str(p["name"]) for p in focus_parts]
         part_directive = part_climb.format_part_directive(active_ledger, lock_threshold=part_lock_threshold)
-        candidates = _grid_round(
-            rdir, workdir, max_variants, tried, grid=(round_no > 1),
+        # For multi-version recipes with mesh.py / blueprint.yml, allocate 3 LLM slots
+        # (so 2 dedicated slots run surgical mesh.py / blueprint geometry edits per round)
+        # while honoring max_variants and backfilling past any prior-version duplicates.
+        llm_cap = 3 if (mesh_rel0 and len(prior_fps) >= 2) else 2
+        fetch_cap = max_variants + (len(prior_fps) if max_variants > 0 else 0)
+        raw_grid = _grid_round(
+            rdir, workdir, fetch_cap, tried, grid=(round_no > 1),
             base_text_override=(best_script if best_name != "base" else None),
             mesh_text_override=(best_mesh_script if best_name != "base" else None),
         )
-        _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to 2 llm rewrites (best={best_name} {best_score}/{total}, locked={len(locked_parts)}, focus={focus_names or ['all']}, workers={workers})")
-        llm = _llm_variants(rdir, workdir, manifest,
-                            base_failures if best_name == "base" else _failures_for(result["variants"], best_name),
-                            max_new=2, skip=tried, notes=round_notes,
-                            providers_path=providers_path, round_no=round_no,
-                            base_text_override=best_script,
-                            mesh_text_override=best_mesh_script, defects=best_defects,
-                            verbose=verbose, workers=workers, skill_lessons=skill_lessons,
-                            part_directive=part_directive, locked_parts=locked_parts)
-        candidates += llm
+        candidates: list[sweep.Variant] = []
+        for gv in raw_grid:
+            if len(candidates) >= max_variants:
+                break
+            gfp = _recipe_source_fingerprint(gv.recipe_dir, manifest)
+            if gfp in prior_fps:
+                _log(verbose, f"[{recipe_id}] skipping {gv.name}: source identical to prior version {prior_fps[gfp]} (anti-oscillation)")
+                tried.add(gv.name)
+                continue
+            candidates.append(gv)
+        _log(verbose, f"[{recipe_id}] round {round_no}/{rounds}: {len(candidates)} grid + up to {llm_cap} llm rewrites (best={best_name} {best_score}/{total}, locked={len(locked_parts)}, focus={focus_names or ['all']}, workers={workers})")
+        raw_llm = _llm_variants(rdir, workdir, manifest,
+                                base_failures if best_name == "base" else _failures_for(result["variants"], best_name),
+                                max_new=llm_cap, skip=tried, notes=round_notes,
+                                providers_path=providers_path, round_no=round_no,
+                                base_text_override=best_script,
+                                mesh_text_override=best_mesh_script, defects=best_defects,
+                                verbose=verbose, workers=workers, skill_lessons=skill_lessons,
+                                part_directive=part_directive, locked_parts=locked_parts)
+        for lv in raw_llm:
+            lfp = _recipe_source_fingerprint(lv.recipe_dir, manifest)
+            if lfp in prior_fps:
+                _log(verbose, f"[{recipe_id}] skipping {lv.name}: source identical to prior version {prior_fps[lfp]} (anti-oscillation)")
+                tried.add(lv.name)
+                continue
+            candidates.append(lv)
 
         if not candidates:
             _log(verbose, f"[{recipe_id}] round {round_no}: no new candidates")
@@ -1233,9 +1318,33 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         and _major_defects(top) <= _major_defects(base)
         and not _lost_ab_unanimously(top)
     )
+    promo_blocked_reason = ""
+    if top is not None and top["name"] != "base":
+        top_dir = workdir / "variants" / str(top["name"])
+        if top_dir.is_dir():
+            top_fp = _recipe_source_fingerprint(top_dir, manifest)
+            if top_fp in prior_fps:
+                promo_blocked_reason = f"candidate {top['name']} matches prior version {prior_fps[top_fp]} (anti-oscillation)"
+            else:
+                mesh_changed = _candidate_mesh_changed(rdir, top_dir, manifest)
+                top["mesh_changed"] = mesh_changed
+                vdiff = _compare_candidate_visual_diff(workdir, str(top["name"]))
+                if vdiff is not None:
+                    top["visual_diff"] = vdiff
+                    if (
+                        mesh_rel0
+                        and not mesh_changed
+                        and vdiff["ssim"] >= 0.992
+                        and vdiff["mean_delta_e"] < 0.8
+                    ):
+                        promo_blocked_reason = (
+                            f"candidate {top['name']} did not edit {mesh_rel0} and renders nearly identically "
+                            f"to base (SSIM={vdiff['ssim']}, dE={vdiff['mean_delta_e']})"
+                        )
     beats_base = bool(
         top and top["name"] != "base" and not _locked_regressed(top)
         and not _lost_ab_unanimously(top)
+        and not promo_blocked_reason
         and meets_quality_floor
         and (base.get("total") or 0) > 0 and (
             (top.get("score") or 0) > (base.get("score") or 0)
@@ -1251,13 +1360,93 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     elif ranked:
         result["winner"] = "base"
         result["part_ledger"] = base_ledger
-        result["note"] = "no variant scored better than the shipped pack"
+        result["note"] = promo_blocked_reason or "no variant scored better than the shipped pack"
     if decider_model is None:
         d_models = prov.text_models("decider", providers_path=providers_path)
         decider_model = d_models[0] if d_models else None
     if decider_model is not None and ranked:
         result["explanation"] = decide.explain([_decider_view(v) for v in ranked], decider_model)
     return result
+
+
+def _norm_source_text(path: Path | None) -> str:
+    if path is None or not path.is_file():
+        return ""
+    lines = [ln.rstrip() for ln in path.read_text(encoding="utf-8", errors="replace").splitlines()]
+    return "\n".join(lines).strip()
+
+
+def _recipe_source_fingerprint(rdir: Path, manifest: dict) -> str:
+    """Stable SHA-256 over a recipe's geometry & pack sources (ignoring parts_state.json / manifest id)."""
+    script_rel = str(manifest.get("script") or "pack.bd")
+    bd_txt = _norm_source_text(rdir / script_rel)
+    mesh_rel, _ = sweep.resolve_mesh_source(manifest, rdir)
+    mesh_txt = _norm_source_text(rdir / str(mesh_rel)) if mesh_rel else ""
+    h = hashlib.sha256()
+    h.update(b"BD\0")
+    h.update(bd_txt.encode("utf-8"))
+    h.update(b"\0MESH\0")
+    h.update(mesh_txt.encode("utf-8"))
+    return h.hexdigest()
+
+
+def _prior_version_fingerprints(rdir: Path, manifest: dict) -> dict[str, str]:
+    """Map source fingerprint -> version name (e.g. 'v6') across all sibling recipes/<kind>/v* dirs."""
+    fps: dict[str, str] = {}
+    parent = rdir.parent
+    if not parent.is_dir():
+        return fps
+    for sub in sorted(parent.iterdir(), key=lambda d: d.name):
+        if not sub.is_dir() or not re.fullmatch(r"v\d+", sub.name):
+            continue
+        mpath = sub / "manifest.yml"
+        if not mpath.is_file():
+            continue
+        try:
+            sub_man = yaml.safe_load(mpath.read_text(encoding="utf-8")) or manifest
+        except Exception:  # noqa: BLE001
+            sub_man = manifest
+        fp = _recipe_source_fingerprint(sub, sub_man)
+        fps.setdefault(fp, sub.name)
+    fps.setdefault(_recipe_source_fingerprint(rdir, manifest), rdir.name)
+    return fps
+
+
+def _candidate_mesh_changed(base_dir: Path, cand_dir: Path, manifest: dict) -> bool:
+    """True if cand_dir actually changed mesh.py / blueprint.yml vs base_dir (or if recipe has no mesh file)."""
+    mesh_rel, _ = sweep.resolve_mesh_source(manifest, base_dir)
+    if not mesh_rel:
+        return True
+    return _norm_source_text(base_dir / str(mesh_rel)) != _norm_source_text(cand_dir / str(mesh_rel))
+
+
+def _compare_candidate_visual_diff(workdir: Path, cand_name: str) -> dict | None:
+    """Compare base vs candidate primary studio renders via deterministic SSIM / CIE Lab deltaE."""
+    base_dir = workdir / "variants" / "base"
+    base_out = (base_dir / "out") if (base_dir / "out").is_dir() else base_dir
+    cand_out = workdir / "variants" / cand_name / "out"
+    if not base_out.is_dir() or not cand_out.is_dir():
+        return None
+    base_imgs = renders_of(base_out)
+    cand_imgs = renders_of(cand_out)
+    if not base_imgs or not cand_imgs:
+        return None
+    try:
+        from verify import image_metrics  # type: ignore
+    except Exception:  # noqa: BLE001
+        try:
+            import image_metrics  # type: ignore
+        except Exception:  # noqa: BLE001
+            return None
+    try:
+        metrics = image_metrics.compare_images(base_imgs[0], cand_imgs[0])
+        return {
+            "ssim": round(float(metrics.get("ssim", 1.0)), 4),
+            "mean_delta_e": round(float(metrics.get("mean_delta_e", 0.0)), 3),
+            "pct_changed": round(float(metrics.get("pct_changed", 0.0)), 3),
+        }
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _structural(verdict: dict) -> dict:
@@ -1478,8 +1667,16 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
     )
 
     def _propose_one(i: int) -> tuple[int, str, str, str | None, str]:
-        # Blueprint recipes put all geometry in blueprint.yml; focus LLM slots there unless a socket/rig defect exists.
-        edit_mesh = bool(mesh_text and ((is_blueprint and not has_rig_or_socket_defect) or (i % 2 == 1)))
+        # Blueprint recipes put all geometry in blueprint.yml; focus all LLM slots there unless a socket/rig defect exists.
+        # For mesh.py recipes, keep slot 0 on .bd (rig/cloth/sockets) and dedicate ALL remaining slots (i >= 1)
+        # to surgical mesh.py geometry edits so multi-slot runs spend the majority of LLM budget on 3D mesh sculpting.
+        edit_mesh = bool(
+            mesh_text
+            and (
+                (is_blueprint and not has_rig_or_socket_defect)
+                or (i >= 1)
+            )
+        )
         kind = ("blueprint" if is_blueprint else "mesh.py") if edit_mesh else ".bd"
         remote_ms = [m for m in models if getattr(m, "provider", None) and prov.judge_vision.is_remote_endpoint(m.provider.base_url)]
         local_ms = [m for m in models if getattr(m, "provider", None) and not prov.judge_vision.is_remote_endpoint(m.provider.base_url)]

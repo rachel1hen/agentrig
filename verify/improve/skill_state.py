@@ -47,12 +47,28 @@ DEFAULT: dict[str, Any] = {
     "lessons": [],
     "axes_proven": [],
     "castle": {"attempts": 0, "best_score": 0, "history": []},
+    "pareto_frontier": [],
+    "eval_history": [],
 }
 
 MAX_LESSONS = 60
 MAX_HISTORY = 40
 MAX_RULES_PER_ZONE = 8
 MAX_SKELETON_RULES = 8
+MAX_INLINE_RULES_PER_ZONE = 2
+MAX_INLINE_LESSONS = 5
+
+_NOISY_ONEOFF_RE = re.compile(
+    r"(?:has\s+\d+\s+degenerate\s+triangles"
+    r"|Floating/disconnected\s+part\s+'[^']+'\s+is\s+[\d.]+m\s+away"
+    r"|Translate\s+'[^']+'\s+by\s+\[)",
+    re.I,
+)
+
+
+def _is_noisy_oneoff(text: str) -> bool:
+    """Return True for raw per-asset coordinate/triangle dumps that belong in references/evolved_field_log.md, not SKILL.md."""
+    return bool(_NOISY_ONEOFF_RE.search(str(text or "")))
 
 ZONE_LABELS: dict[str, str] = {
     "head_and_crown": "Head, Headwear & Crown",
@@ -567,13 +583,13 @@ def render_evolved_skill_section(state: dict[str, Any]) -> str:
     lines += ["", "### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)"]
     has_rules = False
     for zone in ZONE_LABELS:
-        zrules = [r for r in (part_rules.get(zone) or []) if r]
+        zrules = [r for r in (part_rules.get(zone) or []) if r and not _is_noisy_oneoff(r)]
         if not zrules:
             continue
         has_rules = True
         lines.append(f"- **{ZONE_LABELS[zone]}:**")
-        for r in zrules[-5:]:
-            lines.append(f"  - {r}")
+        for r in zrules[-MAX_INLINE_RULES_PER_ZONE:]:
+            lines.append(f"  - {_trim_word_boundary(str(r), 180)}")
     if not has_rules:
         lines += [
             "- **Head, Headwear & Crown:** Seat helmets/hats/hoods cleanly over cranium with an inner rim or brim; zero skull clipping.",
@@ -583,11 +599,14 @@ def render_evolved_skill_section(state: dict[str, Any]) -> str:
             "- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.",
         ]
 
-    craft_lessons = [l for l in lessons if not _PROMO_LOG_RE.match(str(l).strip())]
+    craft_lessons = [
+        l for l in lessons
+        if not _PROMO_LOG_RE.match(str(l).strip()) and not _is_noisy_oneoff(str(l))
+    ]
     if craft_lessons:
-        lines += ["", "### Latest Distilled Field Lessons"]
-        for item in craft_lessons[-10:]:
-            lines.append(f"- {item}")
+        lines += ["", "### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)"]
+        for item in craft_lessons[-MAX_INLINE_LESSONS:]:
+            lines.append(f"- {_trim_word_boundary(str(item), 180)}")
 
     return "\n".join(lines).strip()
 
@@ -751,6 +770,43 @@ def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
         claude_path.parent.mkdir(parents=True, exist_ok=True)
         claude_path.write_text(claude_text, encoding="utf-8")
         changed = True
+    # Archive full unbounded evolved field log in progressive-disclosure references/
+    refs_src = repo_root / "docs" / "agentrig" / "references"
+    refs_dst = repo_root / ".claude" / "skills" / "agentrig" / "references"
+    if refs_src.exists() or state.get("lessons"):
+        refs_src.mkdir(parents=True, exist_ok=True)
+        log_lines = [
+            "# AgentRig Evolved Field Log (Full Archive)",
+            "",
+            f"- Run: `{int(state.get('run') or 0)}`",
+            "",
+            "## All Distilled Lessons",
+        ]
+        for l_item in (state.get("lessons") or [])[-MAX_LESSONS:]:
+            if not _PROMO_LOG_RE.match(str(l_item).strip()):
+                log_lines.append(f"- {l_item}")
+        log_txt = "\n".join(log_lines) + "\n"
+        log_p = refs_src / "evolved_field_log.md"
+        if not log_p.exists() or log_p.read_text(encoding="utf-8") != log_txt:
+            log_p.write_text(log_txt, encoding="utf-8")
+            changed = True
+        for ref_file in sorted(refs_src.glob("*.md")):
+            dst_file = refs_dst / ref_file.name
+            rt = ref_file.read_text(encoding="utf-8")
+            if not dst_file.exists() or dst_file.read_text(encoding="utf-8") != rt:
+                dst_file.parent.mkdir(parents=True, exist_ok=True)
+                dst_file.write_text(rt, encoding="utf-8")
+                changed = True
+
+    # Mirror Open Agent Skills evals/evals.json alongside SKILL.md
+    evals_src = repo_root / "docs" / "agentrig" / "evals" / "evals.json"
+    evals_dst = repo_root / ".claude" / "skills" / "agentrig" / "evals" / "evals.json"
+    if evals_src.exists():
+        evals_txt = evals_src.read_text(encoding="utf-8")
+        if not evals_dst.exists() or evals_dst.read_text(encoding="utf-8") != evals_txt:
+            evals_dst.parent.mkdir(parents=True, exist_ok=True)
+            evals_dst.write_text(evals_txt, encoding="utf-8")
+            changed = True
     return changed
 
 
@@ -838,6 +894,17 @@ def merge_states(base_state: dict[str, Any], incoming_state: dict[str, Any]) -> 
         if isinstance(rules, list):
             canon_z = _LEGACY_ZONE_MAP.get(str(z), str(z))
             dst_pcr[canon_z] = _dedupe_rules(list(dst_pcr.get(canon_z) or []) + [str(r) for r in rules], cap=12)
+    if inc.get("pareto_frontier") or out.get("pareto_frontier"):
+        seen_h: dict[str, dict[str, Any]] = {}
+        for item in list(out.get("pareto_frontier") or []) + list(inc.get("pareto_frontier") or []):
+            if isinstance(item, dict) and item.get("skill_hash"):
+                seen_h[str(item["skill_hash"])] = dict(item)
+        out["pareto_frontier"] = sorted(
+            seen_h.values(),
+            key=lambda e: (-float(e.get("pass_rate", 0.0)), -float(e.get("mean_score", 0.0)), int(e.get("token_estimate", 0))),
+        )[:8]
+    if inc.get("eval_history") or out.get("eval_history"):
+        out["eval_history"] = (list(out.get("eval_history") or []) + list(inc.get("eval_history") or []))[-25:]
     return out
 
 

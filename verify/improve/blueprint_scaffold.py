@@ -209,6 +209,29 @@ def _clean_part_name(raw: str, idx: int) -> str:
     return s or f"part_{idx + 1}"
 
 
+#: Primitive aliases the normaliser rewrites. The geometry estimator has to resolve them
+#: too: a blueprint that has not been normalised yet (a rescued LLM reply, a test fixture)
+#: would otherwise be measured with the wrong primitive.
+_PRIMITIVE_ALIASES = {
+    "box": "beveled_box",
+    "cube": "beveled_box",
+    "bevel_box": "beveled_box",
+    "beveledbox": "beveled_box",
+    "cylinder": "capsule",
+    "cyl": "capsule",
+    "tube": "capsule",
+    "ellipsoid": "sphere",
+    "ball": "sphere",
+    "orb": "sphere",
+    "prism": "cone",
+    "pyramid": "cone",
+    "ring": "torus",
+    "poly": "extrude_poly",
+    "extrude": "extrude_poly",
+    "polygon": "extrude_poly",
+}
+
+
 def normalize_blueprint_dict(
     doc: dict[str, Any],
     *,
@@ -274,24 +297,7 @@ def normalize_blueprint_dict(
     parts_out: list[dict[str, Any]] = []
     used_names: set[str] = set()
 
-    prim_aliases = {
-        "box": "beveled_box",
-        "cube": "beveled_box",
-        "bevel_box": "beveled_box",
-        "beveledbox": "beveled_box",
-        "cylinder": "capsule",
-        "cyl": "capsule",
-        "tube": "capsule",
-        "ellipsoid": "sphere",
-        "ball": "sphere",
-        "orb": "sphere",
-        "prism": "cone",
-        "pyramid": "cone",
-        "ring": "torus",
-        "poly": "extrude_poly",
-        "extrude": "extrude_poly",
-        "polygon": "extrude_poly",
-    }
+    prim_aliases = _PRIMITIVE_ALIASES
 
     # Pre-scan for double-mirrored `_L`/`_R` sibling pairs: when `<stem>_L` already sets
     # `mirror_y: true`, drop any redundant `<stem>_R` sibling so geometry never overlaps itself.
@@ -571,7 +577,8 @@ def _rot_xyz(vx: float, vy: float, vz: float, rx_d: float, ry_d: float, rz_d: fl
 def _part_local_extents(p: dict[str, Any]) -> tuple[float, float, float, float, float, float]:
     """Return local `(x_lo, x_hi, y_lo, y_hi, z_lo, z_hi)` before rotation/translation."""
     sc = _as_vec3(p.get("scale"), (1.0, 1.0, 1.0))
-    prim = p.get("primitive")
+    prim = str(p.get("primitive") or "").strip().lower()
+    prim = _PRIMITIVE_ALIASES.get(prim, prim)
     x_lo, x_hi = -0.08, 0.08
     y_lo, y_hi = -0.08, 0.08
     z_lo, z_hi = -0.08, 0.08
@@ -651,7 +658,8 @@ def _part_local_extents(p: dict[str, Any]) -> tuple[float, float, float, float, 
 def _part_local_sample_points(p: dict[str, Any]) -> list[tuple[float, float, float]]:
     """Return tight local-space extremal sample points (scaled by part.scale) matching Rust `geom.rs`."""
     sc = _as_vec3(p.get("scale"), (1.0, 1.0, 1.0))
-    prim = p.get("primitive")
+    prim = str(p.get("primitive") or "").strip().lower()
+    prim = _PRIMITIVE_ALIASES.get(prim, prim)
     pts: list[tuple[float, float, float]] = []
     if prim == "loft":
         sts = p.get("stations") or []
@@ -747,6 +755,125 @@ def _aabb_gap(a_lo: list[float], a_hi: list[float], b_lo: list[float], b_hi: lis
             vec[i] = b_hi[i] - a_lo[i]
     dist = math.sqrt(vec[0] * vec[0] + vec[1] * vec[1] + vec[2] * vec[2])
     return dist, vec
+
+
+def blueprint_weld_tolerance(bp: dict[str, Any]) -> float:
+    """The distance under which two parts count as one welded body.
+
+    Mirrors `agentrig-kit critic` (`kit/agentrig-kit/src/critic.rs`):
+    ``(bbox_diagonal * 0.015).max(0.025).min(0.06)``.
+
+    The Stage-2 audit has to agree with the critic here. A repair that satisfies the audit
+    but leaves a part outside the main body is still rejected by the critic one step later,
+    so both gates must measure "detached" the same way.
+    """
+    lo, hi = estimate_blueprint_bounds(bp)
+    diag = math.sqrt(sum((hi[k] - lo[k]) ** 2 for k in range(3)))
+    return max(0.025, min(0.06, diag * 0.015))
+
+
+def blueprint_part_groups(bp: dict[str, Any]) -> tuple[list[list[int]], float]:
+    """Group blueprint parts into connected bodies, the way the critic's weld test does.
+
+    Two parts belong to the same body when their world AABBs are no further apart than the
+    weld tolerance. A pairwise "distance to the nearest part" test is not enough: a whole
+    leg cluster can be internally consistent and still float away from the body, and every
+    member of that cluster is then judged against its own neighbour instead of the body.
+
+    Returns ``(groups, weld_tolerance)``; ``groups`` holds lists of part indices.
+    """
+    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
+    scale_global = max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0))
+    boxes = [part_world_boxes(p, scale_global) for p in parts]
+    tol = blueprint_weld_tolerance(bp)
+    n = len(parts)
+    parent = list(range(n))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            d = min(
+                _aabb_gap(a[0], a[1], b[0], b[1])[0]
+                for a in boxes[i] for b in boxes[j]
+            )
+            if d <= tol:
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    parent[max(ri, rj)] = min(ri, rj)
+    groups: dict[int, list[int]] = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(i)
+    return list(groups.values()), tol
+
+
+def blueprint_max_lift(bp: dict[str, Any], indices: list[int]) -> float:
+    """How far (metres, up) the given parts may be lifted before they leave the floor.
+
+    A part that carries the ground contact may not float: `agentrig-kit critic` checks the
+    asset's lowest Z against `ground_z`, and the auditor checks that the paws rest on it.
+    """
+    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
+    ground_z = _as_float((bp.get("asset") or {}).get("ground_z"), 0.0)
+    scale_global = max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0))
+    limit = math.inf
+    for i in indices:
+        if not (0 <= i < len(parts)):
+            continue
+        boxes = part_world_boxes(parts[i], scale_global)
+        if not boxes:
+            continue
+        bottom = min(lo[2] for lo, _hi in boxes)
+        if bottom <= ground_z + 0.03:
+            limit = min(limit, max(0.0, (ground_z + 0.03) - bottom))
+    return limit
+
+
+def blueprint_detached_groups(bp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every group of parts that is not part of the main body, with its gap to that body.
+
+    Mirrors the critic's `floating_part` check: a part outside the largest connected body
+    is floating, no matter how close it is to the rest of its own cluster.
+    """
+    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
+    if len(parts) < 2:
+        return []
+    scale_global = max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0))
+    boxes = [part_world_boxes(p, scale_global) for p in parts]
+    groups, _tol = blueprint_part_groups(bp)
+    if len(groups) <= 1:
+        return []
+    main = max(groups, key=len)
+    out: list[dict[str, Any]] = []
+    for grp in groups:
+        if grp is main:
+            continue
+        best: dict[str, Any] | None = None
+        for i in grp:
+            for j in main:
+                for a in boxes[i]:
+                    for b in boxes[j]:
+                        d, vec = _aabb_gap(a[0], a[1], b[0], b[1])
+                        if best is None or d < best["gap"]:
+                            best = {
+                                "gap": d,
+                                "delta": list(vec),
+                                "anchor": i,
+                                "anchor_name": str(parts[i].get("name") or ""),
+                                "nearest": str(parts[j].get("name") or ""),
+                            }
+        if best is None:
+            continue
+        out.append({
+            "members": list(grp),
+            "names": [str(parts[i].get("name") or "") for i in grp],
+            **best,
+        })
+    return out
 
 
 _PLANAR_NAME_RE = re.compile(
@@ -992,36 +1119,26 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
             })
 
     if len(boxes_by_part) >= 3:
-        all_boxes_flat: list[tuple[int, str, list[float], list[float]]] = []
-        for idx, (p, pboxes) in enumerate(boxes_by_part):
-            nm = str(p.get("name") or f"part_{idx}")
-            for blo, bhi in pboxes:
-                all_boxes_flat.append((idx, nm, blo, bhi))
-        for idx, (p, pboxes) in enumerate(boxes_by_part):
-            if str(p.get("tier") or "primary").lower() != "primary":
-                continue
-            nm = str(p.get("name") or f"part_{idx}")
-            blo, bhi = pboxes[0]
-            best_d = math.inf
-            best_other = ""
-            best_vec = [0.0, 0.0, 0.0]
-            for oidx, onm, olo, ohi in all_boxes_flat:
-                if oidx == idx:
-                    continue
-                d, vec = _aabb_gap(blo, bhi, olo, ohi)
-                if d < best_d:
-                    best_d, best_other, best_vec = d, onm, vec
-            if math.isfinite(best_d) and best_d > 0.06:
-                findings.append({
-                    "code": "DETACHED_PRIMARY_PART",
-                    "severity": "major",
-                    "part": nm,
-                    "issue": f"Primary part '{nm}' floats {best_d:.3f}m away from nearest part '{best_other}'.",
-                    "fix_hint": (
-                        f"Translate '{nm}' by [{best_vec[0]:+.3f}, {best_vec[1]:+.3f}, {best_vec[2]:+.3f}]m "
-                        f"(plus >=0.02m overlap) so it connects solidly to '{best_other}'."
-                    ),
-                })
+        # Mirror the critic's connected-component test instead of a pairwise "distance to the
+        # nearest part" test. A pairwise test hides a whole detached cluster: every member of
+        # that cluster is closest to its own neighbour, so none of them looks detached - yet
+        # the critic rejects all of them because the cluster is not welded to the main body.
+        for grp in blueprint_detached_groups(bp):
+            names = ", ".join(grp["names"])
+            findings.append({
+                "code": "DETACHED_PRIMARY_PART",
+                "severity": "major",
+                "part": grp["anchor_name"],
+                "issue": (
+                    f"Part '{grp['anchor_name']}' floats {grp['gap']:.3f}m away from nearest body part "
+                    f"'{grp['nearest']}' (detached group of {len(grp['members'])}: {names})."
+                ),
+                "fix_hint": (
+                    f"Translate the whole detached group ({names}) by [{grp['delta'][0]:+.3f}, "
+                    f"{grp['delta'][1]:+.3f}, {grp['delta'][2]:+.3f}]m so the group welds into "
+                    f"'{grp['nearest']}' (overlap >= 0.02m)."
+                ),
+            })
 
     # Cross-asset loft double-offset, inverted vertical limb loft, midline symmetry,
     # standing quadruped belly clearance / paw grounding / leg stacking, and protruding secondary props.
@@ -1221,68 +1338,69 @@ def snap_slightly_floating_parts(
     max_gap_m: float = 0.09,
     overlap_m: float = 0.02,
 ) -> list[str]:
-    """Deterministically snap small/secondary slightly floating parts (gap <= max_gap_m)
-    into solid contact with their nearest body part (0.02m overlap) so tiny decorative props
-    like flowers, collars, or ears never fail Stage-2/3 critic for a 3-8cm floating gap.
+    """Deterministically weld slightly floating parts into the main body.
+
+    Only parts that are NOT part of the main connected body are moved, and they move as one
+    group: a detached leg chain has to travel as a whole, otherwise snapping its members onto
+    each other just re-creates the same floating cluster. Parts that are already welded are
+    left alone - pulling them onto their nearest neighbour only jitters the asset (an upper
+    leg dragged down onto its own shin instead of into the hip socket).
+
     Mutates `bp` in-place and returns a list of snapped part descriptions.
     """
-    parts = bp.get("parts")
-    if not isinstance(parts, list) or len(parts) < 3:
+    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
+    if len(parts) < 3:
         return []
-    boxes_by_part: list[tuple[dict[str, Any], list[tuple[list[float], list[float]]]]] = []
-    for p in parts:
-        if not isinstance(p, dict):
-            continue
-        pboxes = part_world_boxes(p)
-        if pboxes:
-            boxes_by_part.append((p, pboxes))
-    if len(boxes_by_part) < 3:
+    groups, _tol = blueprint_part_groups(bp)
+    if len(groups) <= 1:
         return []
-
-    all_boxes: list[tuple[int, str, str, list[float], list[float]]] = []
-    for idx, (p, pboxes) in enumerate(boxes_by_part):
-        nm = str(p.get("name") or f"part_{idx}")
-        tier = str(p.get("tier") or "primary").lower()
-        for blo, bhi in pboxes:
-            all_boxes.append((idx, nm, tier, blo, bhi))
-
+    scale_global = max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0))
+    boxes = [part_world_boxes(p, scale_global) for p in parts]
+    main = max(groups, key=len)
     snapped: list[str] = []
-    for idx, (p, pboxes) in enumerate(boxes_by_part):
-        nm = str(p.get("name") or f"part_{idx}")
-        ptier = str(p.get("tier") or "primary").lower()
-        is_midline = (not p.get("mirror_y")) and isinstance(p.get("at"), list) and len(p["at"]) >= 2 and abs(_as_float(p["at"][1], 0.0)) < 0.015
-        blo, bhi = pboxes[0]
+    for grp in groups:
+        if grp is main:
+            continue
         best_d = math.inf
         best_vec = [0.0, 0.0, 0.0]
         best_other = ""
-        for oidx, onm, otier, olo, ohi in all_boxes:
-            if oidx == idx:
-                continue
-            if ptier in ("primary", "secondary") and otier == "tertiary":
-                continue
-            vec = [0.0, 0.0, 0.0]
-            for ax in range(3):
-                if bhi[ax] < olo[ax]:
-                    vec[ax] = olo[ax] - bhi[ax]
-                elif blo[ax] > ohi[ax]:
-                    vec[ax] = ohi[ax] - blo[ax]
-            if is_midline:
-                vec[1] = 0.0
-            d = math.sqrt(vec[0] ** 2 + vec[1] ** 2 + vec[2] ** 2)
-            if d < best_d:
-                best_d = d
-                best_vec = vec
-                best_other = onm
-        if 0.004 < best_d <= max_gap_m and best_other:
-            scale = (best_d + overlap_m) / max(best_d, 1e-6)
-            dx, dy, dz = best_vec[0] * scale, (0.0 if is_midline else best_vec[1] * scale), best_vec[2] * scale
+        for i in grp:
+            for j in main:
+                for a in boxes[i]:
+                    for b in boxes[j]:
+                        d, vec = _aabb_gap(a[0], a[1], b[0], b[1])
+                        if d < best_d:
+                            best_d, best_vec = d, list(vec)
+                            best_other = str(parts[j].get("name") or "")
+        if not (0.004 < best_d <= max_gap_m) or not best_other:
+            continue
+        # Seat the group with a solid overlap so the critic sees one body.
+        factor = (best_d + overlap_m) / max(best_d, 1e-6)
+        delta = [v * factor / scale_global for v in best_vec]
+        # ... but a part that carries the ground contact may not be lifted off the floor.
+        limit = blueprint_max_lift(bp, list(grp))
+        if delta[2] > 0.0 and limit < math.inf:
+            delta[2] = min(delta[2], limit / scale_global)
+        moved: list[str] = []
+        for i in grp:
+            p = parts[i]
             at = p.get("at")
-            if isinstance(at, list) and len(at) == 3:
-                try:
-                    p["at"] = [round(float(at[0]) + dx, 4), round(0.0 if is_midline else float(at[1]) + dy, 4), round(float(at[2]) + dz, 4)]
-                    snapped.append(f"{nm}->{best_other} ({best_d:.3f}m)")
-                except (TypeError, ValueError):
-                    pass
+            if not isinstance(at, list) or len(at) != 3:
+                continue
+            is_midline = (not p.get("mirror_y")) and abs(_as_float(at[1], 0.0)) < 0.015
+            try:
+                p["at"] = [
+                    round(float(at[0]) + delta[0], 4),
+                    round(float(at[1]) + (0.0 if is_midline else delta[1]), 4),
+                    round(float(at[2]) + delta[2], 4),
+                ]
+                moved.append(str(p.get("name") or ""))
+            except (TypeError, ValueError):
+                continue
+        if moved:
+            snapped.append(f"{','.join(moved)}->{best_other} ({best_d:.3f}m)")
+            for i in grp:
+                boxes[i] = part_world_boxes(parts[i], scale_global)
     return snapped
 
 def _fmt3(x: float, y: float, z: float) -> str:
@@ -2491,6 +2609,7 @@ def _surgical_llm_repair_blueprint(
     formatter_models: list[Any],
     stage_label: str,
     critic_rep: dict[str, Any] | None = None,
+    audit_findings: list[dict[str, str]] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """Use a fast, capable cloud LLM to make a surgical JSON coordinate/rotation repair on an
     already-parsed blueprint instead of discarding all parts and starting over.
@@ -2505,6 +2624,17 @@ def _surgical_llm_repair_blueprint(
         f"Stage: {stage_label} for **{name}** (archetype: {archetype})\n"
         f"Exact errors to fix:\n{error_message}\n"
     )
+    if audit_findings:
+        # The deterministic auditor already computed the exact numeric fix for each
+        # finding. Hand the model that checklist instead of a prose blob so it applies
+        # the requested deltas verbatim instead of re-guessing them.
+        from surgical_repair import format_findings_for_llm
+        checklist = format_findings_for_llm(audit_findings)
+        if checklist:
+            user_prompt += (
+                "\nDeterministic structural audit findings - apply EVERY one of these exact fixes:\n"
+                f"{checklist}\n"
+            )
     if extra_hints:
         user_prompt += f"\nExact mesh-level translation deltas:\n{extra_hints}\n"
     user_prompt += (
@@ -3116,6 +3246,7 @@ def compare_final_against_spec(
     judge_provider: Any | None = None,
     critic_score: float = 100.0,
     min_overall_score: float = 50.0,
+    reference_image: Path | None = None,
 ) -> tuple[dict[str, Any], Any | None]:
     """Stage-5 Final Comparison Gate: render final GLB and compare against every Stage-1 saved_point."""
     glb_path = out_dir / "build" / "mesh.glb"
@@ -3141,6 +3272,14 @@ def compare_final_against_spec(
     if not imgs:
         report["note"] = "no turnaround renders available in this environment (advisory skip)"
         return report, judge_provider
+    if reference_image is not None and Path(reference_image).is_file():
+        try:
+            sys.path.insert(0, str(ROOT / "verify"))
+            import image_metrics
+
+            report["reference_metrics"] = image_metrics.compare_images(imgs[0], Path(reference_image))
+        except Exception as e:  # noqa: BLE001
+            report["reference_metrics_note"] = f"skipped: {type(e).__name__}: {e}"[:160]
     if judge_provider is None:
         judge_provider = pick_scaffold_vision_judge(name, archetype, imgs[0], providers_path=providers_path)
     if judge_provider is None:
@@ -3276,6 +3415,7 @@ def _run_five_stage_once(
     max_repairs: int,
     min_overall_score: float,
     judge_provider: Any | None = None,
+    reference_image: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], Any | None]:
     """Run one complete pass of Stages 1 -> 2 -> 3 -> 4 -> 5 (+ targeted Stage-5 repair)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -3317,6 +3457,7 @@ def _run_five_stage_once(
     skel_last_err = ""
     skel_last_yaml = ""
     skel_attempts: list[dict[str, Any]] = []
+    repair_history: list[dict[str, Any]] = []
     consec_unreachable_s2 = 0
     for attempt in range(skel_tries):
         use_pool = local_pool if (consec_unreachable_s2 >= len(active_pool) and local_pool) else active_pool
@@ -3352,7 +3493,48 @@ def _run_five_stage_once(
         )
         if not ok:
             print(f"[scaffold:{slug}] stage-2 review failed: {vmsg}")
-            # Immediately ask a smart cloud LLM to apply ONLY the surgical fix to this blueprint!
+            audit_findings = list((sdet or {}).get("skeleton_audit") or [])
+            # 1) DETERMINISTIC SURGICAL REPAIR. The audit already computed the exact numeric
+            #    fix for each finding, so apply it to the flagged part and re-audit instead of
+            #    discarding a blueprint that is 99% right. Every approved part survives.
+            if audit_findings:
+                from surgical_repair import repair_blueprint, summarize_repair_log
+                det_bp, det_log, det_status = repair_blueprint(sbp, max_rounds=4)
+                det_log_text = summarize_repair_log(det_log)
+                repair_history.extend(det_log)
+                if det_status == "clean":
+                    ok_det, vmsg_det, sdet_det, judge_provider = review_skeleton_end_to_end(
+                        det_bp, out_dir, design_spec,
+                        name=name, archetype=archetype, repo_root=repo_root,
+                        providers_path=providers_path, judge_provider=judge_provider,
+                    )
+                    if ok_det:
+                        approved_skeleton = det_bp
+                        skel_attempts.append({
+                            "attempt": attempt + 1, "model": f"{mname}+deterministic-repair",
+                            "status": "ok", "details": sdet_det, "repair": det_log,
+                        })
+                        print(
+                            f"[scaffold:{slug}] stage-2 SKELETON APPROVED after deterministic surgical repair: "
+                            f"{len(det_bp.get('parts') or [])} structural block(s) [{det_log_text}]"
+                        )
+                        break
+                    print(
+                        f"[scaffold:{slug}] stage-2 deterministic repair cleared the audit but the full "
+                        f"review still failed: {vmsg_det}"
+                    )
+                    sbp, vmsg, sdet = det_bp, vmsg_det, sdet_det
+                    audit_findings = list((sdet or {}).get("skeleton_audit") or [])
+                else:
+                    # The deterministic repairs could not clear every finding, but the ones
+                    # that did work are kept: the LLM repair continues from this blueprint.
+                    print(
+                        f"[scaffold:{slug}] stage-2 deterministic surgical repair could not clear the "
+                        f"audit ({det_status}): {det_log_text} -> escalating to LLM repair"
+                    )
+                    sbp = det_bp
+                    audit_findings = list(audit_blueprint_structure(sbp))
+            # 2) LLM SURGICAL REPAIR: only for the findings that are still open.
             repair_order = [m for m in active_pool if m is not model] + [model]
             rep_bp, rep_note = _surgical_llm_repair_blueprint(
                 sbp, vmsg,
@@ -3361,6 +3543,7 @@ def _run_five_stage_once(
                 formatter_models=ordered_attempts,
                 stage_label="stage-2",
                 critic_rep=(sdet or {}).get("skeleton_critic"),
+                audit_findings=audit_findings,
             )
             if rep_bp is not None:
                 ok_rep, vmsg_rep, sdet_rep, judge_provider = review_skeleton_end_to_end(
@@ -3385,7 +3568,14 @@ def _run_five_stage_once(
         break
 
     if approved_skeleton is None:
-        raise RuntimeError(f"stage-2 bare skeleton failed review for '{name}' after {skel_tries} attempt(s): {skel_last_err}")
+        repair_note = ""
+        if repair_history:
+            from surgical_repair import summarize_repair_log
+            repair_note = f" | surgical repairs: {summarize_repair_log(repair_history)}"
+        raise RuntimeError(
+            f"stage-2 bare skeleton failed review for '{name}' after {skel_tries} attempt(s): "
+            f"{skel_last_err}{repair_note}"
+        )
     (out_dir / "skeleton_blueprint.yml").write_text(
         yaml.safe_dump(approved_skeleton, sort_keys=False, allow_unicode=True),
         encoding="utf-8",
@@ -3394,6 +3584,7 @@ def _run_five_stage_once(
         "status": "approved",
         "parts": len(approved_skeleton.get("parts") or []),
         "attempts": skel_attempts,
+        "surgical_repairs": repair_history,
     }
 
     # STAGE 3: Mesh Covering Pass Locked to Approved Skeleton
@@ -3552,6 +3743,7 @@ def _run_five_stage_once(
         out_dir, design_spec, name=name, archetype=archetype,
         repo_root=repo_root, providers_path=providers_path, judge_provider=judge_provider,
         critic_score=stage3_critic_score, min_overall_score=min_overall_score,
+        reference_image=reference_image,
     )
     repairs_run: list[dict[str, Any]] = []
     if comp_report.get("status") in ("partial", "fail_below_threshold") and comp_report.get("missed_points"):
@@ -3660,6 +3852,8 @@ def _run_five_stage_scaffold(
     sync_skill_doc: bool = False,
     min_overall_score: float = 50.0,
     max_generation_retries: int = 1,
+    reference_image: str | Path | None = None,
+    tri_budget: int | None = None,
 ) -> dict[str, Any]:
     """Execute the full 5-Stage Studio Asset Creation Pipeline with < 50 fail -> retry -> stop + learn."""
     total_generations = max(1, 1 + int(max_generation_retries))
@@ -3699,6 +3893,7 @@ def _run_five_stage_scaffold(
             max_repairs=max_repairs,
             min_overall_score=min_overall_score,
             judge_provider=judge_provider,
+            reference_image=Path(reference_image) if reference_image else None,
         )
         last_design_spec, last_final_bp, last_comp, last_stage_log = design_spec, final_bp, comp_report, stage_log
         ov = comp_report.get("overall_score")
@@ -3848,10 +4043,28 @@ def scaffold_new_recipe(
     sync_skill_doc: bool = False,
     min_overall_score: float = 50.0,
     max_generation_retries: int = 1,
+    reference_image: str | Path | None = None,
+    tri_budget: int | None = None,
 ) -> dict[str, Any]:
     """End-to-end LLM Blueprint authoring + normalization + gate verification with self-repair retries."""
     slug = slugify_asset(name)
     archetype = classify_archetype(name, brief)
+    ref_img_path: Path | None = None
+    local_gen_meta: dict[str, Any] | None = None
+    if reference_image:
+        try:
+            import local_gen3d
+
+            ref_img_path = local_gen3d.resolve_reference_image(str(reference_image))
+            if ref_img_path is not None:
+                local_gen_meta = local_gen3d.generate_local_mesh(
+                    prompt=f"{name}. {brief}".strip(),
+                    out_glb=out_dir / "build" / "local_gen3d_raw.glb",
+                    reference_image=ref_img_path,
+                    poly_budget=tri_budget,
+                )
+        except Exception as e:  # noqa: BLE001
+            local_gen_meta = {"status": "fallback_cpu_procedural", "note": f"{type(e).__name__}: {e}"[:160]}
 
     if models is None:
         models = providers.text_models("text", providers_path)
@@ -3903,6 +4116,8 @@ def scaffold_new_recipe(
             sync_skill_doc=sync_skill_doc,
             min_overall_score=min_overall_score,
             max_generation_retries=max_generation_retries,
+            reference_image=ref_img_path,
+            tri_budget=tri_budget,
         )
 
     skeleton_plan: dict[str, Any] | None = None
@@ -4025,8 +4240,65 @@ def scaffold_new_recipe(
                 "details": details,
             }
 
+        # Surgical repair: a deterministic structural-audit failure does not need a fresh
+        # blueprint. Apply the exact numeric fix the audit computed to the flagged part,
+        # rebuild the pack from the repaired blueprint, and re-verify.
+        audit_findings = list((details or {}).get("blueprint_audit") or [])
+        repaired_bp: dict[str, Any] | None = None
+        if audit_findings:
+            from surgical_repair import repair_blueprint, summarize_repair_log
+            fixed, rep_log, rep_status = repair_blueprint(bp, max_rounds=4)
+            rep_note = summarize_repair_log(rep_log)
+            if rep_status == "clean":
+                written = write_scaffold_files(
+                    out_dir,
+                    name=name,
+                    slug=slug,
+                    archetype=archetype,
+                    blueprint=fixed,
+                    brief=brief,
+                    custom_questions=custom_qs,
+                )
+                ok_rep, vmsg_rep, details_rep = verify_scaffold_dir(
+                    out_dir, repo_root=repo_root, verify_gate=verify_gate,
+                    allow_major_warnings=(attempt == total_tries - 1),
+                )
+                if ok_rep:
+                    print(
+                        f"[scaffold:{slug}] PASS on attempt {attempt + 1} after surgical repair: "
+                        f"{len(fixed['parts'])} parts, {len(fixed['materials'])} materials [{rep_note}]"
+                    )
+                    return {
+                        "status": "ok",
+                        "recipe": f"{slug}/v1",
+                        "name": name,
+                        "slug": slug,
+                        "archetype": archetype,
+                        "out_dir": str(out_dir),
+                        "parts": len(fixed["parts"]),
+                        "materials": len(fixed["materials"]),
+                        "attempts": attempts + [{
+                            "attempt": attempt + 1,
+                            "model": (getattr(model, "model", None) or getattr(model, "id", "?")),
+                            "status": "ok",
+                            "surgical_repair": rep_log,
+                        }],
+                        "details": details_rep,
+                    }
+                vmsg, details = vmsg_rep, details_rep
+            else:
+                print(
+                    f"[scaffold:{slug}] surgical repair could not clear the audit ({rep_status}): {rep_note}"
+                )
+            bp = fixed
+            repaired_bp = fixed
+
         if written["blueprint"].is_file():
             last_yaml = written["blueprint"].read_text(encoding="utf-8")
+        if repaired_bp is not None:
+            # Hand the partially repaired blueprint to the next generation so the work
+            # that did succeed is not thrown away.
+            last_yaml = yaml.safe_dump(repaired_bp, sort_keys=False, allow_unicode=True)
         last_error = vmsg
         attempts.append({"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "error": last_error})
         print(f"[scaffold:{slug}] verify failed: {last_error}")
@@ -4047,6 +4319,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--sync-skill-doc", action="store_true", help="Distill Stage-1/Stage-5 knowledge into SKILL.md")
     ap.add_argument("--min-score", type=float, default=50.0, help="Minimum Stage-5 overall score (0-100); below this retries then stops")
     ap.add_argument("--max-generations", type=int, default=2, help="Max full 5-stage generations before stopping on score < min-score")
+    ap.add_argument("--reference-image", default=None, help="Optional local reference image (for local GPU image-to-3D and Stage-5 SSIM/IoU diff)")
+    ap.add_argument("--tri-budget", type=int, default=None, help="Optional target triangle budget for local mesh generation & pre-check")
     args = ap.parse_args(argv)
 
     slug = slugify_asset(args.name)
@@ -4063,6 +4337,8 @@ def main(argv: list[str]) -> int:
             sync_skill_doc=args.sync_skill_doc,
             min_overall_score=args.min_score,
             max_generation_retries=max(0, args.max_generations - 1),
+            reference_image=args.reference_image,
+            tri_budget=args.tri_budget,
         )
     except ScaffoldQualityError as qe:
         if args.report:

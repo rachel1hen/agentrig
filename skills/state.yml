@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 20
+  attempts: 21
   best_score: 0
   history:
   - lessons: []
@@ -138,6 +138,14 @@ castle:
     run: 24
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: part_cyl() requires r'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 25
+    score: 0
+    target: castle
+eval_history: []
 lessons:
 - '[biped/v4 cloth_cape] missing for 100/100: Run agentrig-kit graft or generate UVs
   in blueprint/mesh script.'
@@ -259,6 +267,7 @@ lessons:
 - '[biped/v7 sword] blade is a flat white slab with no hilt crossguard detail -> add
   crossguard and slight blade taper'
 - 'engine rejected the script: eval failed rc=1: error: undefined variable ''part_tower1_shaft'''
+pareto_frontier: []
 part_craft_rules:
   general_geometry:
   - 'Proactively include: Floating/disconnected part ''back_claw_L'' is 0.082m away
@@ -428,7 +437,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 24
+run: 25
 skeleton_archetypes:
   biped:
     best_quality: 94.62

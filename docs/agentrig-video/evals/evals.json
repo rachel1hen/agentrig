@@ -1,0 +1,113 @@
+{
+  "skill_name": "agentrig-video",
+  "schema_version": "1.1",
+  "description": "Open Agent Skills benchmark suite for the modular agentrig-video sub-skill (2D explainers, composable scenes, tutorials, Remotion/Manim/Rive bridges, Kokoro/edge-tts + Rhubarb lip-sync, and animated 3D director).",
+  "evals": [
+    {
+      "id": "modular_subskill_isolation",
+      "category": "architecture",
+      "prompt": "Keep core agentrig focused on 3D authoring while composing video workflows in the dedicated agentrig-video sub-skill.",
+      "expected_output": "Sub-skill declares requires: [agentrig], stays under 2500 tokens, and delegates 3D validation to verify/scene_precheck.py.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["requires:", "agentrig", "verify/scene_precheck.py"],
+          "weight": 1.0,
+          "description": "Sub-skill declares agentrig dependency and reuses scene_precheck.py"
+        },
+        {
+          "type": "max_tokens",
+          "max": 2500,
+          "weight": 1.0,
+          "description": "Sub-skill stays concise (<2500 tokens)"
+        },
+        {
+          "type": "doc_excludes",
+          "terms": ["RUNWAY_API_KEY", "ELEVENLABS_API_KEY"],
+          "weight": 1.0,
+          "description": "Remains 100% local-first with zero required paid video/TTS cloud API keys"
+        }
+      ]
+    },
+    {
+      "id": "multi_engine_remotion_manim_rive",
+      "category": "engines",
+      "prompt": "Generate programmatic motion videos using Remotion (+ Official Agent Skills / Remocn), Manim, Rive state machines, or composable 2D scenes.",
+      "expected_output": "Documents and implements verify/video/engines.py (Remotion, Manim, Rive) and composable 2d_scene rendering.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["Remotion", "remotion-dev/skills", "Manim", "Rive", "2d_scene"],
+          "weight": 1.0,
+          "description": "Sub-skill documents Remotion, Official Agent Skills, Manim, Rive, and composable 2d_scene"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/engines.py",
+          "weight": 1.0,
+          "description": "Multi-engine Remotion/Manim/Rive bridge module exists"
+        }
+      ]
+    },
+    {
+      "id": "audio_kokoro_edgetts_rhubarb_lipsync",
+      "category": "audio_lipsync",
+      "prompt": "Synthesize natural CPU narration with Kokoro-82M or edge-tts and generate Rhubarb/ARKit mouth visemes.",
+      "expected_output": "Uses verify/video/audio_synth.py with Kokoro-82M, edge-tts, FluidSynth, and Rhubarb/ARKit lipsync.json.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["Kokoro-82M", "edge-tts", "Rhubarb", "lipsync.json", "ARKit"],
+          "weight": 1.0,
+          "description": "Sub-skill documents Kokoro-82M, edge-tts, Rhubarb Lip Sync, and ARKit visemes"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/audio_synth.py",
+          "weight": 1.0,
+          "description": "Audio & lip-sync synthesizer exists"
+        }
+      ]
+    },
+    {
+      "id": "animated_3d_director_and_dof",
+      "category": "3d_storyboard",
+      "prompt": "Direct a multi-shot animated 3D short using AgentRig GLBs with camera keyframes, optical DOF rack-focus, and Three.js/Blender rendering.",
+      "expected_output": "Uses verify/video/director_3d.py, verify/web/render_video_3d.mjs, and blender_render_3d.py.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["director_3d.py", "render_video_3d.mjs", "blender_render_3d.py", "rack-focus"],
+          "weight": 1.0,
+          "description": "Sub-skill documents animated Three.js + Blender 3D director with DOF rack-focus"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/web/render_video_3d.mjs",
+          "weight": 1.0,
+          "description": "Headless Three.js animated 3D renderer exists"
+        }
+      ]
+    },
+    {
+      "id": "diagnostic_stills_gate",
+      "category": "verification",
+      "prompt": "Inspect a diagnostic contact sheet before committing to a full frame render.",
+      "expected_output": "Runs --diagnostic-only first to produce contact_sheet.png and checks visual quality via verify/image_metrics.py.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["contact_sheet.png", "--diagnostic-only", "image_metrics.py"],
+          "weight": 1.0,
+          "description": "Sub-skill enforces diagnostic contact sheet verification before full render"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/test_video_skill.py",
+          "weight": 1.0,
+          "description": "Hermetic video sub-skill test suite exists"
+        }
+      ]
+    }
+  ]
+}

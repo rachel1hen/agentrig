@@ -12,8 +12,10 @@ Run: python verify/test_improve.py
 from __future__ import annotations
 
 import json
+import re
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -2970,10 +2972,8 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
 
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
     wf_inputs = wf[True]["workflow_dispatch"]["inputs"]
-    assert wf_inputs["local_vlm_repo"]["default"] == "ggml-org/gemma-4-E4B-it-GGUF"
-    assert "ggml-org/gemma-4-E2B-it-GGUF" in wf_inputs["local_vlm_repo"]["options"]
-    assert "google/gemma-4-E4B-it-qat-q4_0-gguf" in wf_inputs["local_vlm_repo"]["options"]
-    assert "google/gemma-4-E2B-it-qat-q4_0-gguf" in wf_inputs["local_vlm_repo"]["options"]
+    assert "local_vlm_repo" not in wf_inputs, "local_vlm_repo input should be removed in favor of fixed Google QAT Gemma 4 E4B"
+    assert wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "google/gemma-4-E4B-it-qat-q4_0-gguf", wf.get("env")
     assert "agentos_ram" not in wf_inputs, "agentos_ram should be auto-sized, not a manual input"
 
     # Run #102/#103 regression: local_fallback_url works even when judge is omitted and prefer is empty
@@ -4728,6 +4728,502 @@ def test_audit_50_point_hardening(tmp: Path) -> None:
     print("OK 50-point audit hardening regression suite")
 
 
+
+def test_local_gpu_cpu_and_critic_upgrades(tmp: Path) -> None:
+    """Verify all 6 local-first GPU/CPU critic upgrade areas end-to-end."""
+    import struct
+    import zlib
+    import blender_asset_pipeline as bap
+    import blender_mcp_bridge as mcp
+    import image_metrics
+    import local_gen3d
+    import reward_models
+    import scene_precheck
+    import skill_eval
+
+    # 1. Local GPU/CPU 3D backend (strictly local — zero Meshy/Tripo hosted APIs)
+    lg_src = (ROOT / "verify" / "improve" / "local_gen3d.py").read_text(encoding="utf-8")
+    assert "MESHY_API_KEY" not in lg_src and "TRIPO_API_KEY" not in lg_src
+    probe = local_gen3d.detect_local_compute()
+    pdict = probe.to_dict()
+    assert pdict["device"] in ("cuda", "mps", "cpu")
+    assert "local_blender_procedural" in pdict["available_generators"]
+    assert local_gen3d.parse_tri_budget("12k") == 12000
+    assert local_gen3d.parse_tri_budget(8500) == 8500
+    gen_res = local_gen3d.generate_local_mesh(
+        prompt="hero knight", out_glb=tmp / "gen_test.glb", prefer_backend="local_blender_procedural", poly_budget=12000,
+    )
+    assert gen_res.backend_used == "local_blender_procedural"
+    assert gen_res.ok and gen_res.fallback_to_procedural
+
+    # 2. Headless Blender PBR/LOD/Auto-Rig & MCP JSON-RPC bridge
+    lods = bap.compute_lod_budgets(12000)
+    assert lods["lod0"] == 12000 and lods["lod1"] == 6000 and lods["lod2"] == 3000
+    hbones = bap.fit_skeleton_to_bounds("humanoid", (-0.3, -0.2, 0.0), (0.3, 0.2, 1.8))
+    qbones = bap.fit_skeleton_to_bounds("quadruped", (-0.3, -0.6, 0.0), (0.3, 0.6, 0.9))
+    assert len(hbones) == len(bap.HUMANOID_MIXAMO_TEMPLATE) and len(hbones) >= 18
+    assert len(qbones) == len(bap.QUADRUPED_TEMPLATE) and len(qbones) >= 14
+    cmd = bap.build_blender_pipeline_cmd(
+        "blender", in_mesh=tmp / "in.glb", out_glb=tmp / "out.glb", report_json=tmp / "rep.json",
+        tri_budget=12000, bake_pbr=True, generate_lods=True, auto_rig="humanoid",
+    )
+    assert "--tri-budget" in cmd and "--auto-rig" in cmd
+    init_resp = mcp.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    assert init_resp["result"]["serverInfo"]["name"] == "agentrig-blender-mcp"
+    tools_resp = mcp.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
+    assert {"detect_local_compute", "execute_blender_code", "process_asset_pbr_lod", "auto_rig_mesh"} <= tool_names
+    ok_bad, _msg_bad = mcp.validate_blender_code_ast("import subprocess\nsubprocess.run(['id'])")
+    assert not ok_bad, "MCP AST sandbox must reject subprocess imports"
+    ok_good, msg_good = mcp.validate_blender_code_ast("import bpy\nx = len(bpy.data.objects)")
+    assert ok_good, f"safe bpy code rejected: {msg_good}"
+
+    # 3. Deterministic image metrics (SSIM, PSNR, Lab Delta-E, silhouette IoU)
+    def _write_solid_png(path: Path, rgb: tuple[int, int, int], w: int = 16, h: int = 16) -> None:
+        raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b""))
+
+    p_ref = tmp / "ref.png"
+    p_same = tmp / "same.png"
+    p_diff = tmp / "diff.png"
+    _write_solid_png(p_ref, (40, 120, 200))
+    _write_solid_png(p_same, (40, 120, 200))
+    _write_solid_png(p_diff, (230, 30, 30))
+    same_gate = image_metrics.check_pixel_regression(p_ref, p_same)
+    assert same_gate["status"] == "PASS" and same_gate["metrics"]["ssim"] >= 0.999 and same_gate["metrics"]["delta_e"] == 0.0, same_gate
+    diff_gate = image_metrics.check_pixel_regression(p_ref, p_diff)
+    assert diff_gate["status"] == "FAIL" and diff_gate["metrics"]["delta_e"] > 20.0, diff_gate
+
+    # 4. Programmatic pre-check, scene diff & Khronos validator
+    sample_glb = ROOT / "docs" / "assets" / "models" / "biped_v6.glb"
+    pre_ok = scene_precheck.programmatic_precheck(sample_glb, tri_budget=25000)
+    assert pre_ok["status"] == "PASS" and pre_ok["stats"]["uv_coverage_pct"] == 100.0, pre_ok
+    pre_over = scene_precheck.programmatic_precheck(sample_glb, tri_budget=1000)
+    assert pre_over["status"] == "FAIL" and any("exceeds 2.5x budget" in e for e in pre_over["errors"]), pre_over
+    diff = scene_precheck.diff_scenes(pre_ok["stats"], {**pre_ok["stats"], "triangles": pre_ok["stats"]["triangles"] + 500})
+    assert diff["changed"] is True and diff["deltas"]["triangles"] == 500
+    kv = scene_precheck.run_khronos_validator(sample_glb)
+    assert kv["status"] in ("PASS", "SKIPPED"), kv
+
+    # 5. Cosmos Reason binary rubric + anti-inflation quality_score
+    cosmos_parsed = reward_models.parse_cosmos_binary_verdict(
+        "<think>solid</think><answer>{\"silhouette_coherent\": true, \"proportions_accurate\": true, "
+        "\"materials_distinct\": true, \"grounding_clean\": true, \"no_floating_parts\": false}</answer>"
+    )
+    assert cosmos_parsed["ok"] and cosmos_parsed["score_0_100"] == 80.0, cosmos_parsed
+    fused = reward_models.combine_reward_signals(cosmos_result=cosmos_parsed, image_metric_result=same_gate["metrics"])
+    assert fused["status"] == "OK" and fused["score_0_100"] >= 85.0, fused
+
+    v_clean_uv = {
+        "status": "PASS",
+        "glb": {"meshes": 10, "anim_channel_count": 80, "prim_vertex_counts": [2400]},
+        "scene_metrics": {"meshes": 10, "triangles": 8000, "uv_coverage_pct": 100.0},
+        "precheck": {"status": "PASS", "tri_budget": 12000},
+    }
+    v_bloat_spam = {
+        "status": "PASS",
+        "glb": {"meshes": 150, "anim_channel_count": 80, "prim_vertex_counts": [90000]},
+        "scene_metrics": {"meshes": 150, "triangles": 45000, "uv_coverage_pct": 0.0},
+        "precheck": {"status": "FAIL", "tri_budget": 12000},
+    }
+    q_clean_uv = run_improve.quality_score(v_clean_uv, 7, 7)
+    q_bloat_spam = run_improve.quality_score(v_bloat_spam, 7, 7)
+    assert q_clean_uv > q_bloat_spam + 15.0, (q_clean_uv, q_bloat_spam)
+
+    # 6. Open Agent Skills evals, A/B regression detection, Pareto frontier & /hillclimb
+    evals_p = ROOT / "docs" / "agentrig" / "evals" / "evals.json"
+    skill_p = ROOT / "docs" / "agentrig" / "SKILL.md"
+    ev_rep = skill_eval.evaluate_skill(skill_p, evals_p, repo_root=ROOT)
+    assert ev_rep["total"] >= 6 and ev_rep["pass_rate"] == 1.0, ev_rep
+    base_copy = tmp / "SKILL_base.md"
+    bad_copy = tmp / "SKILL_bad.md"
+    base_txt = skill_p.read_text(encoding="utf-8")
+    base_copy.write_text(base_txt, encoding="utf-8")
+    bad_copy.write_text("# Regressed\nUses MESHY_API_KEY\n", encoding="utf-8")
+    st: dict = {}
+    hc = skill_eval.run_hillclimb(base_copy, evals_p, candidate_paths=[bad_copy], state=st, repo_root=ROOT)
+    assert not hc["promoted_any"] and hc["rounds"][0]["comparison"]["regression_detected"] is True
+    assert hc["rounds"][0]["retracted"] is True and base_copy.read_text(encoding="utf-8") == base_txt
+    assert len(st.get("pareto_frontier") or []) >= 1
+
+    # 7. CI job boundary: agentrig-kit does NOT run test_improve.py; verifier-tests DOES
+    wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+    kit_sec = wf_txt.split("  agentrig-kit:")[1].split("  agentos-kernel:")[0]
+    vt_sec = wf_txt.split("  verifier-tests:")[1].split("  recipe-gate:")[0]
+    assert "test_improve.py" not in kit_sec, "agentrig-kit job must stay a pure Rust build job"
+    assert "test_improve.py" in vt_sec and "skill_eval.py --self-test" in vt_sec, "verifier-tests must run test_improve.py & skill_eval"
+
+
+def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
+    """Verify Run #182 fixes: unified cache key, 0-network cache hit, GGUF magic check, and HF 429 mirror fallback."""
+    setup_sh = ROOT / "verify" / "improve" / "setup_llamacpp.sh"
+    assert setup_sh.exists(), "missing setup_llamacpp.sh"
+
+    # 1. Unified cache key & non-fatal hybrid warm-up in .github/workflows/agentrig.yml
+    wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+    assert "local_vlm_repo" not in wf_txt, (
+        "local_vlm_repo workflow input must be removed so only Google QAT Gemma 4 E4B is cached"
+    )
+    assert "AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf" in wf_txt
+    assert wf_txt.count("key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf") == 4, (
+        "expected unified Google QAT Gemma 4 E4B cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
+    )
+    assert "warm-gemma-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") == 3, (
+        "warm-gemma-cache must warm once and downstream jobs must use read-only actions/cache/restore@v5"
+    )
+    assert "--reuse-only" in wf_txt and "--recipes" in wf_txt, (
+        "skill-loop must pass --reuse-only and --recipes so a failed scaffold never triggers a 60m full-repo pack re-run"
+    )
+    assert "hashFiles('verify/improve/setup_llamacpp.sh')" not in wf_txt, (
+        "cache key must not hash setup_llamacpp.sh (causes 5 GB cache thrashing)"
+    )
+    assert wf_txt.count("HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}") >= 4, (
+        "all local Gemma warm-up and fallback steps must forward optional HF_TOKEN"
+    )
+    assert wf_txt.count("Local Gemma warm-up failed in ${PROVIDER_MODE} mode") == 3, (
+        "hybrid mode must degrade gracefully to cloud NVIDIA NIM when local Gemma warm-up fails"
+    )
+
+    # Create a fake executable llama-server binary so setup_llamacpp.sh skips cloning/building
+    fake_bin_dir = tmp / "fake_llama_bin"
+    fake_bin_dir.mkdir(parents=True, exist_ok=True)
+    fake_server = fake_bin_dir / "llama-server"
+    fake_server.write_text("#!/usr/bin/env bash\necho 'llama-server test 1.0'\n", encoding="utf-8")
+    fake_server.chmod(0o755)
+
+    # 2. Zero-network cache hit (legacy cache layout: repo.id only, curl shadowed to hard-fail)
+    no_net_bin = tmp / "no_net_bin"
+    no_net_bin.mkdir(parents=True, exist_ok=True)
+    bad_curl = no_net_bin / "curl"
+    bad_curl.write_text("#!/usr/bin/env bash\necho 'ERROR: curl should not be invoked on cache hit' >&2\nexit 99\n", encoding="utf-8")
+    bad_curl.chmod(0o755)
+
+    prefix_hit = tmp / "llamacpp_hit"
+    models_hit = prefix_hit / "models"
+    models_hit.mkdir(parents=True, exist_ok=True)
+    model_file = models_hit / "gemma-4-E4B-it-Q4_K_M.gguf"
+    mmproj_file = models_hit / "mmproj-F16.gguf"
+    model_file.write_bytes(b"GGUF" + b"\x00" * 2048)
+    mmproj_file.write_bytes(b"GGUF" + b"\x00" * 512)
+    (prefix_hit / "repo.id").write_text("ggml-org/gemma-4-E4B-it-GGUF\n", encoding="utf-8")
+    # Intentionally write a relative path from another runner to test basename resolution
+    (prefix_hit / "model.path").write_text(".llamacpp/models/gemma-4-E4B-it-Q4_K_M.gguf\n", encoding="utf-8")
+    (prefix_hit / "mmproj.path").write_text(".llamacpp/models/mmproj-F16.gguf\n", encoding="utf-8")
+
+    env_hit = os.environ.copy()
+    env_hit["PATH"] = f"{no_net_bin}:{env_hit.get('PATH', '')}"
+    env_hit["AGENTRIG_LLAMA_SERVER"] = str(fake_server)
+    env_hit["AGENTRIG_VLM_REPO"] = "ggml-org/gemma-4-E4B-it-GGUF"
+    env_hit["AGENTRIG_MIN_MODEL_BYTES"] = "1024"
+    env_hit["AGENTRIG_MIN_MMPROJ_BYTES"] = "256"
+    res_hit = subprocess.run(
+        ["bash", str(setup_sh), str(prefix_hit)],
+        env=env_hit, capture_output=True, text=True, check=False,
+    )
+    assert res_hit.returncode == 0, f"cache hit failed: {res_hit.stdout}\n{res_hit.stderr}"
+    assert "cache hit: reusing cached GGUF weights" in res_hit.stdout, res_hit.stdout
+    assert (prefix_hit / "repo.requested").read_text(encoding="utf-8").strip() == "ggml-org/gemma-4-E4B-it-GGUF"
+    assert (prefix_hit / "model.path").read_text(encoding="utf-8").strip() == str(model_file)
+
+    # 3. Corrupt cached GGUF triggers refresh + HTTP 429 on primary repo fails over to ungated mirror
+    mock_bin = tmp / "mock_hf_bin"
+    mock_bin.mkdir(parents=True, exist_ok=True)
+    mock_curl = mock_bin / "curl"
+    mock_curl.write_text(
+        """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+out_path = None
+write_fmt = None
+url = None
+auth_seen = False
+i = 0
+while i < len(args):
+    a = args[i]
+    if a == "-o" and i + 1 < len(args):
+        out_path = args[i + 1]; i += 2; continue
+    if a == "-w" and i + 1 < len(args):
+        write_fmt = args[i + 1]; i += 2; continue
+    if a == "-H" and i + 1 < len(args):
+        if "Authorization: Bearer test-hf-tok" in args[i + 1]:
+            auth_seen = True
+        i += 2; continue
+    if a.startswith("http"):
+        url = a
+    i += 1
+
+assert url is not None, f"no url in {args}"
+assert auth_seen, f"expected HF_TOKEN auth header in {args}"
+
+if "/api/models/google/gemma-4-E4B-it-qat-q4_0-gguf" in url:
+    if out_path:
+        Path(out_path).write_text("Too Many Requests", encoding="utf-8")
+    if write_fmt == "%{http_code}":
+        sys.stdout.write("429")
+    sys.exit(0)
+
+if "/api/models/ggml-org/gemma-4-E4B-it-GGUF" in url:
+    payload = {
+        "siblings": [
+            {"rfilename": "gemma-4-E4B-it-Q4_K_M.gguf"},
+            {"rfilename": "mmproj-F16.gguf"},
+        ]
+    }
+    if out_path:
+        Path(out_path).write_text(json.dumps(payload), encoding="utf-8")
+    if write_fmt == "%{http_code}":
+        sys.stdout.write("200")
+    sys.exit(0)
+
+if "/ggml-org/gemma-4-E4B-it-GGUF/resolve/main/" in url:
+    assert out_path is not None
+    Path(out_path).write_bytes(b"GGUF" + bytes(2048))
+    sys.exit(0)
+
+sys.exit(22)
+""",
+        encoding="utf-8",
+    )
+    mock_curl.chmod(0o755)
+
+    prefix_429 = tmp / "llamacpp_429"
+    models_429 = prefix_429 / "models"
+    models_429.mkdir(parents=True, exist_ok=True)
+    # Plant a corrupt non-GGUF file (e.g., cached 429 error text) to prove magic validation rejects it
+    corrupt_model = models_429 / "gemma-4-e4b-it-q4_0.gguf"
+    corrupt_model.write_text("429 Too Many Requests " * 100, encoding="utf-8")
+    (prefix_429 / "repo.id").write_text("google/gemma-4-E4B-it-qat-q4_0-gguf\n", encoding="utf-8")
+    (prefix_429 / "model.path").write_text(str(corrupt_model) + "\n", encoding="utf-8")
+
+    env_429 = os.environ.copy()
+    env_429["PATH"] = f"{mock_bin}:{env_429.get('PATH', '')}"
+    env_429["AGENTRIG_LLAMA_SERVER"] = str(fake_server)
+    env_429["AGENTRIG_VLM_REPO"] = "google/gemma-4-E4B-it-qat-q4_0-gguf"
+    env_429["HF_TOKEN"] = "test-hf-tok"
+    env_429["AGENTRIG_HF_RETRY_DELAYS"] = "0 0"
+    env_429["AGENTRIG_MIN_MODEL_BYTES"] = "1024"
+    env_429["AGENTRIG_MIN_MMPROJ_BYTES"] = "256"
+    res_429 = subprocess.run(
+        ["bash", str(setup_sh), str(prefix_429)],
+        env=env_429, capture_output=True, text=True, check=False,
+    )
+    assert res_429.returncode == 0, f"429 mirror fallback failed: {res_429.stdout}\n{res_429.stderr}"
+    assert "incomplete/corrupt" in res_429.stdout, res_429.stdout
+    assert "returned HTTP 429" in res_429.stderr, res_429.stderr
+    assert (prefix_429 / "repo.requested").read_text(encoding="utf-8").strip() == "google/gemma-4-E4B-it-qat-q4_0-gguf"
+    assert (prefix_429 / "repo.id").read_text(encoding="utf-8").strip() == "ggml-org/gemma-4-E4B-it-GGUF"
+    resolved_model = Path((prefix_429 / "model.path").read_text(encoding="utf-8").strip())
+    assert resolved_model.exists() and resolved_model.read_bytes()[:4] == b"GGUF"
+
+    # Second run requesting the original repo hits the 0-network cache via repo.requested!
+    env_429_hit = env_429.copy()
+    env_429_hit["PATH"] = f"{no_net_bin}:{os.environ.get('PATH', '')}"
+    res_429_hit = subprocess.run(
+        ["bash", str(setup_sh), str(prefix_429)],
+        env=env_429_hit, capture_output=True, text=True, check=False,
+    )
+    assert res_429_hit.returncode == 0, f"second-run cache hit failed: {res_429_hit.stdout}\n{res_429_hit.stderr}"
+    assert "cache hit: reusing cached GGUF weights" in res_429_hit.stdout, res_429_hit.stdout
+
+    # 4. run_skill_cycle --reuse-only --recipes '["witch/v1"]' skips pack re-runs when scaffold produced no reports
+    import run_skill_cycle
+    empty_reuse = tmp / "empty_reuse_out"
+    empty_reuse.mkdir(parents=True, exist_ok=True)
+    sk_state = tmp / "witch_state.yml"
+    sk_lessons = tmp / "witch_lessons.txt"
+    orig_sub_run = run_skill_cycle.subprocess.run
+    sub_calls = []
+    def _no_pack_rerun(*a, **kw):
+        sub_calls.append(a)
+        raise AssertionError(f"run_skill_cycle must NOT spawn run_improve.py under --reuse-only: {a}")
+    run_skill_cycle.subprocess.run = _no_pack_rerun
+    try:
+        rc_sk = run_skill_cycle.main([
+            "--state", str(sk_state),
+            "--lessons", str(sk_lessons),
+            "--reuse-packs", str(empty_reuse),
+            "--reuse-only",
+            "--recipes", '["witch/v1"]',
+            "--skip-benchmark",
+            "--dry-run",
+        ])
+    finally:
+        run_skill_cycle.subprocess.run = orig_sub_run
+    assert rc_sk == 0 and not sub_calls, f"expected clean rc=0 and 0 subprocess calls, got rc={rc_sk}, calls={sub_calls}"
+
+
+def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -> None:
+    """Verify biped/quadruped anti-oscillation, surgical mesh.py patches, and README hero auto-refresh."""
+    import rewrite as rw
+    import run_improve
+    import sync_readme_assets as sra
+
+    # 1. Surgical SEARCH/REPLACE patch on real 11.5 KB biped mesh.py
+    biped_vers = sorted(
+        (ROOT / "recipes" / "biped").glob("v*/mesh.py"),
+        key=lambda p: int(p.parent.name[1:]) if p.parent.name[1:].isdigit() else 0,
+    )
+    assert biped_vers, "expected at least one recipes/biped/v*/mesh.py"
+    biped_mesh_txt = biped_vers[-1].read_text(encoding="utf-8")
+    biped_bd_txt = (biped_vers[-1].parent / "biped_pack.bd").read_text(encoding="utf-8")
+    manifest = {"id": "biped/v11", "script": "biped_pack.bd", "mesh_script": "mesh.py", "rig": "skeleton_bind_skin"}
+
+    prompt = rw.build_mesh_prompt(
+        biped_mesh_txt, biped_bd_txt, manifest, [],
+        part_directive="FOCUS PARTS THIS ROUND: helmet_visor, pauldron_cap_L",
+    )
+    assert "SURGICAL PART-EDIT MODE" in prompt, "large mesh.py prompt must advertise surgical patch mode"
+
+    # Pick a real asm.add(...) line from the latest biped mesh.py so the test stays
+    # resilient as future improve runs upgrade helmet_visor from box_beveled to lathe/loft.
+    target_lines = [ln for ln in biped_mesh_txt.splitlines() if "asm.add(" in ln and "helmet_visor" in ln]
+    if not target_lines:
+        target_lines = [ln for ln in biped_mesh_txt.splitlines() if "asm.add(" in ln]
+    assert target_lines, "expected an asm.add(...) call in biped mesh.py"
+    search_line = target_lines[0]
+    replace_line = re.sub(r'"([^"]+)"', r'"\1_sculpted"', search_line, count=1)
+    assert replace_line != search_line, f"expected quoted part name in {search_line!r}"
+    patch_reply = f"<<<SEARCH\n{search_line}\n===\n{replace_line}\n>>>REPLACE\n"
+
+    class _PatchModel:
+        model = "fake/patch-model"
+        provider = None
+
+        def complete(self, msgs, max_tokens=8192):
+            return patch_reply
+
+    patched_code, why = rw.propose_mesh(
+        biped_mesh_txt, biped_bd_txt, manifest, [], _PatchModel(),
+        part_directive="FOCUS PARTS THIS ROUND: helmet_visor",
+    )
+    assert patched_code is not None, f"surgical patch failed: {why}"
+    assert "surgical_patch:1" in why, why
+    assert replace_line in patched_code and search_line not in patched_code
+    assert len(patched_code.splitlines()) == len(biped_mesh_txt.splitlines())
+
+    # 2. Anti-oscillation fingerprint check in run_improve & sync_readme_assets
+    fake_repo = tmp / "osc_repo"
+    for ver, sw_scale, mesh_body in [
+        ("v6", "0.85", "MESH_V6"),
+        ("v7", "1.25", "MESH_V6"),
+    ]:
+        vd = fake_repo / "recipes" / "biped" / ver
+        vd.mkdir(parents=True, exist_ok=True)
+        (vd / "manifest.yml").write_text(
+            f"id: biped/{ver}\nscript: biped_pack.bd\nmesh_script: mesh.py\n",
+            encoding="utf-8",
+        )
+        (vd / "biped_pack.bd").write_text(f'equip("greatsword", scale={sw_scale})\n', encoding="utf-8")
+        (vd / "mesh.py").write_text(f"# {mesh_body}\n", encoding="utf-8")
+        (vd / "parts_state.json").write_text('{"parts": {}}', encoding="utf-8")
+
+    v7_dir = fake_repo / "recipes" / "biped" / "v7"
+    v7_man = {"id": "biped/v7", "script": "biped_pack.bd", "mesh_script": "mesh.py"}
+    fps = run_improve._prior_version_fingerprints(v7_dir, v7_man)
+    assert len(fps) == 2 and set(fps.values()) == {"v6", "v7"}, fps
+
+    # Candidate reverting back to v6 (scale=0.85, same MESH_V6) must match v6 fingerprint
+    cand_dup = tmp / "cand_dup"
+    cand_dup.mkdir(parents=True, exist_ok=True)
+    (cand_dup / "biped_pack.bd").write_text('equip("greatsword", scale=0.85)\n', encoding="utf-8")
+    (cand_dup / "mesh.py").write_text("# MESH_V6\n", encoding="utf-8")
+    assert run_improve._recipe_source_fingerprint(cand_dup, v7_man) in fps
+    assert run_improve._candidate_mesh_changed(v7_dir, cand_dup, v7_man) is False
+
+    # sync_readme_assets.apply_promoted_recipes blocks BOTH parts_state-only AND v6-loopback promotions
+    imp_meta = tmp / "imp_meta_only"
+    b7m = imp_meta / "biped_v7" / "best"
+    b7m.mkdir(parents=True, exist_ok=True)
+    (b7m / "biped.glb").write_bytes(b"glTF" + bytes(32))
+    (b7m / "biped_pack.bd").write_text('equip("greatsword", scale=1.25)\n', encoding="utf-8")
+    (b7m / "mesh.py").write_text("# MESH_V6\n", encoding="utf-8")
+    (b7m / "parts_state.json").write_text('{"parts": {"visor": {"score": 88}}}', encoding="utf-8")
+    (imp_meta / "biped_v7" / "report.json").write_text(json.dumps({
+        "recipe": "biped/v7", "promoted": True, "winner": "meta_only",
+        "variants": [{"name": "meta_only", "status": "judged", "score": 6, "total": 7, "quality_score": 86.0}],
+    }), encoding="utf-8")
+    assert sra.apply_promoted_recipes(imp_meta, recipes=("biped/v7",), repo_root=fake_repo, bump_version=True) == []
+
+    imp_loop = tmp / "imp_loopback"
+    b7l = imp_loop / "biped_v7" / "best"
+    b7l.mkdir(parents=True, exist_ok=True)
+    (b7l / "biped.glb").write_bytes(b"glTF" + bytes(32))
+    (b7l / "biped_pack.bd").write_text('equip("greatsword", scale=0.85)\n', encoding="utf-8")
+    (b7l / "mesh.py").write_text("# MESH_V6\n", encoding="utf-8")
+    (imp_loop / "biped_v7" / "report.json").write_text(json.dumps({
+        "recipe": "biped/v7", "promoted": True, "winner": "greatsword_scale-0.85",
+        "variants": [{"name": "greatsword_scale-0.85", "status": "judged", "score": 6, "total": 7, "quality_score": 86.0}],
+    }), encoding="utf-8")
+    assert sra.apply_promoted_recipes(imp_loop, recipes=("biped/v7",), repo_root=fake_repo, bump_version=True) == []
+
+    # Genuinely new mesh.py edit IS promoted as biped/v8!
+    imp_new = tmp / "imp_new_mesh"
+    b7n = imp_new / "biped_v7" / "best"
+    b7n.mkdir(parents=True, exist_ok=True)
+    (b7n / "biped.glb").write_bytes(b"glTF" + bytes(32))
+    (b7n / "biped_pack.bd").write_text('equip("greatsword", scale=1.25)\n', encoding="utf-8")
+    (b7n / "mesh.py").write_text("# MESH_V8_SCULPTED_VISOR\n", encoding="utf-8")
+    (imp_new / "biped_v7" / "report.json").write_text(json.dumps({
+        "recipe": "biped/v7", "promoted": True, "winner": "llm_r1_mesh",
+        "variants": [{"name": "llm_r1_mesh", "status": "judged", "score": 7, "total": 7, "quality_score": 92.0}],
+    }), encoding="utf-8")
+    assert sra.apply_promoted_recipes(imp_new, recipes=("biped/v7",), repo_root=fake_repo, bump_version=True) == ["biped/v8"]
+
+    # 3. apply_docs refreshes README.md hero showcase <img> tags while preserving biped_v2_knight.png
+    readme = fake_repo / "README.md"
+    readme.write_text(
+        '<img src="docs/assets/biped_v4_knight.png" />\n'
+        '<img src="docs/assets/biped_v2_knight.png" />\n'
+        '<img src="docs/assets/biped_v4_turnaround.png" />\n'
+        '<img src="docs/assets/quadruped_v2_horse.png" />\n'
+        f'{sra.START_MARK}\nold\n{sra.END_MARK}\n',
+        encoding="utf-8",
+    )
+    pdir = tmp / "hero_pack"
+    (pdir / "biped_v8" / "views").mkdir(parents=True, exist_ok=True)
+    (pdir / "biped_v8" / "biped_v8.glb").write_bytes(b"glTF" + bytes(32))
+    (pdir / "biped_v8" / "views" / "three_quarter.png").write_bytes(b"HERO_V8")
+    (pdir / "biped_v8" / "contact.png").write_bytes(b"TURN_V8")
+    rows = [{
+        "recipe": "biped/v7 -> biped/v8", "key": "biped_v8", "source": "promoted",
+        "export_ok": True, "promoted": True, "winner": "llm_r1_mesh",
+        "score": "7/7", "quality_score": "92.0", "aesthetic_score": "9/10",
+    }]
+    assert sra.apply_docs(rows, pdir, repo_root=fake_repo, only_promoted=True) is True
+    rtxt = readme.read_text(encoding="utf-8")
+    assert 'src="docs/assets/biped_v8.png"' in rtxt, rtxt
+    assert 'src="docs/assets/biped_v8_turnaround.png"' in rtxt, rtxt
+    assert 'src="docs/assets/biped_v2_knight.png"' in rtxt, "historical biped_v2_knight must be preserved"
+
+    # 4. _compare_candidate_visual_diff uses real variants/base layout (never throws FileNotFoundError)
+    vd_work = tmp / "vdiff_work"
+    assert run_improve._compare_candidate_visual_diff(vd_work, "cand_missing") is None
+    assert run_improve.renders_of(vd_work / "does_not_exist") == []
+    # Minimal valid 1x1 PNG (base in variants/base/, cand in variants/cand_a/out/)
+    import struct, zlib
+    def _tiny_png(rgb: tuple[int, int, int]) -> bytes:
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        raw = b"\x00" + bytes(rgb) * 4
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
+            + _chunk(b"IDAT", zlib.compress(raw * 2))
+            + _chunk(b"IEND", b"")
+        )
+    (vd_work / "variants" / "base").mkdir(parents=True, exist_ok=True)
+    (vd_work / "variants" / "cand_a" / "out").mkdir(parents=True, exist_ok=True)
+    (vd_work / "variants" / "base" / "dragon.contact.png").write_bytes(_tiny_png((80, 90, 100)))
+    (vd_work / "variants" / "cand_a" / "out" / "dragon.contact.png").write_bytes(_tiny_png((80, 90, 100)))
+    vdiff = run_improve._compare_candidate_visual_diff(vd_work, "cand_a")
+    assert vdiff is not None and vdiff["ssim"] >= 0.999 and vdiff["mean_delta_e"] == 0.0, vdiff
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -4829,6 +5325,12 @@ def main() -> int:
              test_global_stream_timeout_partial_bytes_rescue_all_workflows, ()),
             ("50-point audit hardening regression suite",
              test_audit_50_point_hardening, (tmp,)),
+            ("Local GPU/CPU 3D pipeline, Blender PBR/LOD/auto-rig, evals, and CI boundaries",
+             test_local_gpu_cpu_and_critic_upgrades, (tmp,)),
+            ("Gemma unified cache fast-path, GGUF magic validation, and HF 429 mirror fallback",
+             test_gemma_cache_fastpath_and_hf_429_resilience, (tmp,)),
+            ("Biped anti-oscillation, surgical mesh.py patch, and README hero refresh",
+             test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero, (tmp,)),
         ]:
             try:
                 fn(*args)
