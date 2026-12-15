@@ -18,11 +18,20 @@ Composes AgentRig-verified `.glb` assets into animated multi-shot 3D reels:
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
+
+
+def _resolve_workers(workers: int | None = None) -> int:
+    if workers is not None and int(workers) > 0:
+        return max(1, min(4, int(workers)))
+    return max(1, min(4, os.cpu_count() or 2))
 
 HERE = Path(__file__).resolve().parent
 VERIFY_DIR = HERE.parent
@@ -134,7 +143,7 @@ def generate_blender_director_script(
 Run locally or in Colab:
   blender --background --factory-startup --python {out_py.name}
 """
-import json, math, sys, time
+import json, math, os, sys, time
 from pathlib import Path
 import bpy
 from mathutils import Vector
@@ -145,9 +154,16 @@ FRAMES_DIR = Path({json.dumps(str(frames_dir))})
 DIAGNOSTIC_ONLY = {repr(bool(diagnostic_only))}
 SCALE = {round(max(0.15, min(1.0, float(scale))), 3)}
 BUDGET_S = {round(max(60.0, float(budget_s)), 1)}
+FRAME_START = int(os.environ.get("FRAME_START", "0"))
+FRAME_END = int(os.environ.get("FRAME_END", "0"))
+BLENDER_THREADS = int(os.environ.get("BLENDER_THREADS", "0"))
+BLENDER_WORKERS = max(1, int(os.environ.get("BLENDER_WORKERS", "1")))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
+if BLENDER_THREADS > 0:
+    scene.render.threads_mode = "FIXED"
+    scene.render.threads = BLENDER_THREADS
 scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in [e.identifier for e in scene.render.bl_rna.properties["engine"].enum_items] else "CYCLES"
 if scene.render.engine == "BLENDER_EEVEE_NEXT" and hasattr(scene, "eevee"):
     scene.eevee.taa_render_samples = 8 if DIAGNOSTIC_ONLY else 16
@@ -221,8 +237,11 @@ for sh in PLAN.get("shots", []):
 FRAMES_DIR.mkdir(parents=True, exist_ok=True)
 total_f = max(1, int(round(float(PLAN.get("duration_s", 6.0)) * fps)))
 render_frames = [max(1, int(round((i + 0.5) * total_f / 6))) for i in range(6)] if DIAGNOSTIC_ONLY else list(range(1, total_f + 1))
+indexed = list(enumerate(render_frames, start=1))
+if FRAME_START > 0 and FRAME_END >= FRAME_START:
+    indexed = [(idx, fnum) for idx, fnum in indexed if FRAME_START <= idx <= FRAME_END]
 t_start = time.monotonic()
-for idx, fnum in enumerate(render_frames, start=1):
+for done_n, (idx, fnum) in enumerate(indexed, start=1):
     t0 = time.monotonic()
     scene.frame_set(fnum)
     scene.render.filepath = str(FRAMES_DIR / f"f_{{idx:04d}}.png")
@@ -230,14 +249,14 @@ for idx, fnum in enumerate(render_frames, start=1):
     dt_frame = time.monotonic() - t0
     if idx == 1 and not DIAGNOSTIC_ONLY and len(render_frames) > 12:
         # make-the-film TOOLING.md Step 3 ("Cost it"): abort early if CPU Blender will exceed budget
-        projected_s = dt_frame * len(render_frames)
-        print(f"[blender_cost_gate] frame 1 took {{dt_frame:.2f}}s -> projected {{projected_s:.0f}}s for {{len(render_frames)}} frames (budget={{BUDGET_S:.0f}}s)", flush=True)
+        projected_s = dt_frame * (len(render_frames) / float(BLENDER_WORKERS))
+        print(f"[blender_cost_gate] frame 1 took {{dt_frame:.2f}}s -> projected {{projected_s:.0f}}s across {{BLENDER_WORKERS}} workers for {{len(render_frames)}} frames (budget={{BUDGET_S:.0f}}s)", flush=True)
         if projected_s > BUDGET_S:
             print(f"[blender_cost_gate] EXCEEDS BUDGET ({{projected_s:.0f}}s > {{BUDGET_S:.0f}}s); handing off to fast Three.js renderer", flush=True)
             sys.exit(42)
-    elif idx % 60 == 0:
+    elif done_n % 60 == 0:
         elapsed = time.monotonic() - t_start
-        print(f"[blender] rendered {{idx}}/{{len(render_frames)}} frames in {{elapsed:.1f}}s", flush=True)
+        print(f"[blender] rendered {{done_n}}/{{len(indexed)}} shard frames in {{elapsed:.1f}}s", flush=True)
 '''
     out_py.parent.mkdir(parents=True, exist_ok=True)
     out_py.write_text(script, encoding="utf-8")
@@ -252,8 +271,11 @@ def render_3d_storyboard(
     diagnostic_only: bool = True,
     scale: float = 0.5,
     lipsync_path: Path | None = None,
+    workers: int = 0,
 ) -> dict[str, Any]:
     """Validate AgentRig GLBs, write shot_plan.json & blender_render_3d.py, and render multi-shot 3D frames."""
+    t_render0 = time.monotonic()
+    eff_workers = _resolve_workers(workers)
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     plan = build_3d_shot_plan(spec, repo_root=repo_root, lipsync_path=lipsync_path)
@@ -278,31 +300,97 @@ def render_3d_storyboard(
     renderer_used = "diagnostic_plan_fallback"
     full_frame_count = 0
     fallback_reason = ""
+    workers_used = 1
 
     # 1. Optional headless Blender EEVEE/Cycles path when explicitly requested & Blender is installed
     blender_bin = shutil.which("blender")
     if spec.get("engine") == "blender" and blender_bin and primary_glb:
         xvfb = shutil.which("xvfb-run")
         bcmd = ([xvfb, "-a"] if xvfb else []) + [blender_bin, "--background", "--factory-startup", "--python", str(blender_py)]
+        total_f = max(1, int(round(float(plan.get("duration_s", 6.0)) * int(plan.get("fps", 30)))))
+        use_parallel_blender = (not diagnostic_only) and eff_workers > 1 and total_f > 12
         try:
-            proc = subprocess.run(
-                bcmd,
-                capture_output=True, text=True, timeout=int(blender_budget_s) + 120,
-            )
-            pngs = sorted(frames_dir.glob("f_*.png"))
-            if proc.returncode == 0 and pngs:
-                contact_sheet = build_contact_sheet_png(pngs[:6], out / "contact_sheet.png", cols=3)
-                renderer_used = "blender_eevee_cycles_3d"
-                full_frame_count = 0 if diagnostic_only else len(pngs)
-            elif proc.returncode == 42:
-                fallback_reason = (proc.stdout or "").strip().splitlines()[-1] if (proc.stdout or "").strip() else "blender cost gate exceeded budget"
-                print(f"[director_3d] {fallback_reason}; falling back to Three.js renderer", flush=True)
+            if use_parallel_blender:
+                per_proc_threads = max(1, (os.cpu_count() or 2) // eff_workers)
+                probe_env = {
+                    **os.environ,
+                    "FRAME_START": "1",
+                    "FRAME_END": "1",
+                    "BLENDER_THREADS": str(per_proc_threads),
+                    "BLENDER_WORKERS": str(eff_workers),
+                }
+                probe = subprocess.run(
+                    bcmd, env=probe_env, capture_output=True, text=True, timeout=180,
+                )
+                if probe.returncode == 42:
+                    fallback_reason = (probe.stdout or "").strip().splitlines()[-1] if (probe.stdout or "").strip() else "blender cost gate exceeded budget"
+                    print(f"[director_3d] {fallback_reason}; falling back to parallel Three.js renderer", flush=True)
+                elif probe.returncode != 0:
+                    fallback_reason = f"blender probe exited rc={probe.returncode}"
+                    print(f"[director_3d] {fallback_reason}; falling back to parallel Three.js renderer", flush=True)
+                else:
+                    # Shard remaining frames 2..total_f across eff_workers parallel Blender processes
+                    rem = total_f - 1
+                    n_shards = min(eff_workers, max(1, rem))
+                    chunk = (rem + n_shards - 1) // n_shards
+                    shards: list[tuple[int, int]] = []
+                    cur = 2
+                    while cur <= total_f:
+                        end_f = min(total_f, cur + chunk - 1)
+                        shards.append((cur, end_f))
+                        cur = end_f + 1
+
+                    def _run_shard(rng: tuple[int, int]) -> subprocess.CompletedProcess[str]:
+                        s_env = {
+                            **os.environ,
+                            "FRAME_START": str(rng[0]),
+                            "FRAME_END": str(rng[1]),
+                            "BLENDER_THREADS": str(max(1, (os.cpu_count() or 2) // len(shards))),
+                            "BLENDER_WORKERS": str(len(shards)),
+                        }
+                        return subprocess.run(
+                            bcmd, env=s_env, capture_output=True, text=True, timeout=int(blender_budget_s) + 120,
+                        )
+
+                    shard_ok = True
+                    with ThreadPoolExecutor(max_workers=len(shards)) as pool:
+                        futs = [pool.submit(_run_shard, rng) for rng in shards]
+                        for fut in as_completed(futs):
+                            res = fut.result()
+                            if res.returncode != 0:
+                                shard_ok = False
+                                fallback_reason = f"blender shard exited rc={res.returncode}"
+                    pngs = sorted(frames_dir.glob("f_*.png"))
+                    if shard_ok and len(pngs) >= total_f:
+                        step = max(1, len(pngs) // 6)
+                        sample_pngs = [pngs[min(len(pngs) - 1, i * step)] for i in range(6)]
+                        contact_sheet = build_contact_sheet_png(sample_pngs, out / "contact_sheet.png", cols=3)
+                        renderer_used = "blender_eevee_cycles_3d"
+                        full_frame_count = len(pngs)
+                        workers_used = len(shards)
+                    elif not fallback_reason:
+                        fallback_reason = f"blender produced {len(pngs)}/{total_f} frames"
+                        print(f"[director_3d] {fallback_reason}; falling back to parallel Three.js renderer", flush=True)
             else:
-                fallback_reason = f"blender exited rc={proc.returncode}"
-                print(f"[director_3d] {fallback_reason}; falling back to Three.js renderer", flush=True)
+                proc = subprocess.run(
+                    bcmd,
+                    capture_output=True, text=True, timeout=int(blender_budget_s) + 120,
+                )
+                pngs = sorted(frames_dir.glob("f_*.png"))
+                if proc.returncode == 0 and pngs:
+                    contact_sheet = build_contact_sheet_png(pngs[:6], out / "contact_sheet.png", cols=3)
+                    renderer_used = "blender_eevee_cycles_3d"
+                    full_frame_count = 0 if diagnostic_only else len(pngs)
+                    workers_used = 1
+                elif proc.returncode == 42:
+                    fallback_reason = (proc.stdout or "").strip().splitlines()[-1] if (proc.stdout or "").strip() else "blender cost gate exceeded budget"
+                    print(f"[director_3d] {fallback_reason}; falling back to parallel Three.js renderer", flush=True)
+                else:
+                    fallback_reason = f"blender exited rc={proc.returncode}"
+                    print(f"[director_3d] {fallback_reason}; falling back to parallel Three.js renderer", flush=True)
         except subprocess.TimeoutExpired:
             fallback_reason = f"blender timed out after {int(blender_budget_s) + 120}s on CPU"
-            print(f"[director_3d] {fallback_reason}; falling back to Three.js renderer", flush=True)
+            print(f"[director_3d] {fallback_reason}; falling back to parallel Three.js renderer", flush=True)
 
     # 2. Primary CPU/GPU Three.js + Playwright animated multi-shot renderer (`verify/web/render_video_3d.mjs`)
     node = shutil.which("node")
@@ -317,6 +405,7 @@ def render_3d_storyboard(
             "--plan", str(plan_path),
             "--outdir", str(out),
             "--scale", str(scale),
+            "--workers", str(eff_workers),
         ]
         if lipsync_path and Path(lipsync_path).is_file():
             cmd += ["--lipsync", str(lipsync_path)]
@@ -327,6 +416,13 @@ def render_3d_storyboard(
         if proc.returncode == 0 and sheet.is_file():
             contact_sheet = sheet
             renderer_used = "agentrig_threejs_video_3d"
+            workers_used = eff_workers
+            try:
+                meta = json.loads((proc.stdout or "").strip().splitlines()[-1])
+                if isinstance(meta, dict) and meta.get("workers_used"):
+                    workers_used = int(meta["workers_used"])
+            except Exception:  # noqa: BLE001
+                pass
             if not diagnostic_only:
                 full_frame_count = len(list((out / "frames").glob("f_*.png")))
 
@@ -365,4 +461,6 @@ def render_3d_storyboard(
         "full_frame_count": full_frame_count,
         "diagnostic_only": diagnostic_only,
         "fallback_reason": fallback_reason,
+        "workers_used": workers_used,
+        "elapsed_s": round(time.monotonic() - t_render0, 2),
     }
