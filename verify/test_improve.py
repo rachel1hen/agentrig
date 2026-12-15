@@ -2971,10 +2971,8 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
 
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
     wf_inputs = wf[True]["workflow_dispatch"]["inputs"]
-    assert wf_inputs["local_vlm_repo"]["default"] == "ggml-org/gemma-4-E4B-it-GGUF"
-    assert "ggml-org/gemma-4-E2B-it-GGUF" in wf_inputs["local_vlm_repo"]["options"]
-    assert "google/gemma-4-E4B-it-qat-q4_0-gguf" in wf_inputs["local_vlm_repo"]["options"]
-    assert "google/gemma-4-E2B-it-qat-q4_0-gguf" in wf_inputs["local_vlm_repo"]["options"]
+    assert "local_vlm_repo" not in wf_inputs, "local_vlm_repo input should be removed in favor of fixed Google QAT Gemma 4 E4B"
+    assert wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "google/gemma-4-E4B-it-qat-q4_0-gguf", wf.get("env")
     assert "agentos_ram" not in wf_inputs, "agentos_ram should be auto-sized, not a manual input"
 
     # Run #102/#103 regression: local_fallback_url works even when judge is omitted and prefer is empty
@@ -5080,9 +5078,15 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
     )
     assert "SURGICAL PART-EDIT MODE" in prompt, "large mesh.py prompt must advertise surgical patch mode"
 
-    search_line = '    asm.add(box_beveled("helmet_visor", (0.075, 0.195, 0.072), bevel=0.012, segs=2,'
-    replace_line = '    asm.add(box_beveled("helmet_visor", (0.088, 0.210, 0.082), bevel=0.015, segs=3,'
-    assert search_line in biped_mesh_txt, "expected helmet_visor call in biped mesh.py"
+    # Pick a real asm.add(...) line from the latest biped mesh.py so the test stays
+    # resilient as future improve runs upgrade helmet_visor from box_beveled to lathe/loft.
+    target_lines = [ln for ln in biped_mesh_txt.splitlines() if "asm.add(" in ln and "helmet_visor" in ln]
+    if not target_lines:
+        target_lines = [ln for ln in biped_mesh_txt.splitlines() if "asm.add(" in ln]
+    assert target_lines, "expected an asm.add(...) call in biped mesh.py"
+    search_line = target_lines[0]
+    replace_line = re.sub(r'"([^"]+)"', r'"\1_sculpted"', search_line, count=1)
+    assert replace_line != search_line, f"expected quoted part name in {search_line!r}"
     patch_reply = f"<<<SEARCH\n{search_line}\n===\n{replace_line}\n>>>REPLACE\n"
 
     class _PatchModel:
