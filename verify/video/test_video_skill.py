@@ -110,6 +110,34 @@ def main() -> int:
         bad_rep = run_video.run_video_pipeline({"mode": "2d_tutorial", "notes": []}, tmp / "out_bad", diagnostic_only=True)
         assert bad_rep["status"] == "FAIL" and bad_rep["errors"]
 
+        # 6. Verify Prompt-to-Movie CI director (`plan_movie.py`) + `.github/workflows/agentrig-movie.yml`
+        import plan_movie
+        movie_wf = ROOT / ".github" / "workflows" / "agentrig-movie.yml"
+        assert movie_wf.is_file(), "missing .github/workflows/agentrig-movie.yml"
+        wf_raw = movie_wf.read_text(encoding="utf-8")
+        for tok in ("workflow_dispatch", "plan_movie.py", "llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf", "output.mp4"):
+            assert tok in wf_raw, f"agentrig-movie.yml missing {tok}"
+        kind_d, glb_d = plan_movie.resolve_cast_glb("auto", "A crimson fire dragon soars above sunset peaks", repo_root=ROOT)
+        assert kind_d == "dragon" and glb_d.endswith(".glb") and (ROOT / glb_d).is_file(), (kind_d, glb_d)
+        assert plan_movie.infer_hdri("auto", "A neon cyber knight at twilight") == "neon_tech_studio"
+        movie_out = tmp / "out_plan_movie"
+        rc_movie = plan_movie.main([
+            "--prompt", "A golden sovereign knight patrols a warm sunset courtyard and welcomes AgentRig.",
+            "--mode", "3d_storyboard",
+            "--cast", "auto",
+            "--aspect", "16:9",
+            "--duration", "6",
+            "--fps", "24",
+            "--scale", "0.5",
+            "--provider-mode", "deterministic",
+            "--diagnostic-only",
+            "--outdir", str(movie_out),
+            "--summary-md", str(movie_out / "JOB_SUMMARY.md"),
+        ])
+        assert rc_movie == 0, f"plan_movie failed with rc={rc_movie}"
+        assert (movie_out / "storyboard.json").is_file() and (movie_out / "movie_report.json").is_file()
+        assert (movie_out / "contact_sheet.png").is_file() and (movie_out / "JOB_SUMMARY.md").is_file()
+
     print(json.dumps({
         "test_video_skill": "PASS",
         "video_eval_cases": v_rep["total"],

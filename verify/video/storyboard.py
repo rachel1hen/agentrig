@@ -36,6 +36,24 @@ PIANO_KEY_FREQ: dict[int, float] = {
 }
 
 
+def latest_model_glb(kind: str = "biped", repo_root: Path | None = None) -> str:
+    """Return repo-relative path to the newest `docs/assets/models/<kind>_v*.glb` (resilient to version pruning)."""
+    import re
+    root = repo_root or Path(__file__).resolve().parents[2]
+    mdir = root / "docs" / "assets" / "models"
+    if mdir.is_dir():
+        cands: list[tuple[int, Path]] = []
+        pat = re.compile(rf"^{re.escape(kind)}_v(\d+)\.glb$")
+        for fp in mdir.iterdir():
+            m = pat.match(fp.name)
+            if m and fp.is_file():
+                cands.append((int(m.group(1)), fp))
+        if cands:
+            cands.sort(key=lambda t: t[0])
+            return cands[-1][1].relative_to(root).as_posix()
+    return f"docs/assets/models/{kind}_v12.glb"
+
+
 def resolve_resolution(aspect: str = "9:16", *, scale: float = 1.0) -> tuple[int, int]:
     """Return even pixel `(width, height)` for a given aspect ratio and preview scale."""
     base_w, base_h = ASPECT_PRESETS.get(str(aspect or "9:16"), ASPECT_PRESETS["9:16"])
@@ -145,6 +163,7 @@ def validate_storyboard(spec: dict[str, Any]) -> tuple[bool, list[str], dict[str
                 "dof_focus_m": float(sh.get("dof_focus_m", 2.2)),
                 "dof_focus_end_m": float(sh.get("dof_focus_end_m", sh.get("dof_focus_m", 2.2))),
                 "f_stop": float(sh.get("f_stop", 2.8)),
+                "clip": str(sh.get("clip") or ""),
                 "caption": str(sh.get("caption") or ""),
                 "elements": list(sh.get("elements") or []) if isinstance(sh.get("elements"), list) else [],
                 "manim_formula": str(sh.get("manim_formula") or ""),
@@ -274,7 +293,7 @@ def demo_storyboard(mode: str = "2d_explainer") -> dict[str, Any]:
             "tts_engine": "auto",
             "voice": "af_heart",
             "assets": [
-                {"id": "hero", "glb": "docs/assets/models/biped_v8.glb", "role": "presenter"},
+                {"id": "hero", "glb": latest_model_glb("biped"), "role": "presenter"},
             ],
             "shots": [
                 {

@@ -22,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SHOWCASE_RECIPES = ("biped/v7", "quadruped/v4", "cat/v2", "dragon/v3")
+DEFAULT_KEEP_VERSIONS = 3
 MIN_PROMOTION_QUALITY = 50.0
 START_MARK = "<!-- AGENTRIG_SHOWCASE:START -->"
 END_MARK = "<!-- AGENTRIG_SHOWCASE:END -->"
@@ -401,18 +402,111 @@ def _numeric_versions(kind: str, repo_root: Path) -> list[tuple[int, str, Path]]
     return vers
 
 
-def _prune_old_versions(kind: str, repo_root: Path, keep_versions: int = 0) -> list[str]:
-    """Keep only the newest `keep_versions` directories under `recipes/<kind>/`."""
+def _readme_referenced_assets(repo_root: Path) -> set[str]:
+    """Return relative `docs/assets/...` paths explicitly referenced in README.md (so pruning never breaks README images)."""
+    readme = repo_root / "README.md"
+    if not readme.is_file():
+        return set()
+    content = readme.read_text(encoding="utf-8", errors="replace")
+    return set(re.findall(r"docs/assets/[A-Za-z0-9_./-]+", content))
+
+
+def _prune_old_docs_assets(
+    kind: str,
+    repo_root: Path,
+    keep_versions: int = DEFAULT_KEEP_VERSIONS,
+) -> list[str]:
+    """Keep only the newest `keep_versions` showcase PNGs & exported GLBs for `kind` under `docs/assets/`."""
     if keep_versions <= 0:
         return []
-    vers = _numeric_versions(kind, repo_root)
-    if len(vers) <= keep_versions:
+    pruned: list[str] = []
+    protected = _readme_referenced_assets(repo_root)
+    assets_dir = repo_root / "docs" / "assets"
+    models_dir = assets_dir / "models"
+    pat_png = re.compile(rf"^{re.escape(kind)}_v(\d+)(?:_.*)?\.png$")
+    pat_glb = re.compile(rf"^{re.escape(kind)}_v(\d+)\.glb$")
+
+    if assets_dir.is_dir():
+        png_by_ver: dict[int, list[Path]] = {}
+        for fp in assets_dir.iterdir():
+            if not fp.is_file():
+                continue
+            m = pat_png.match(fp.name)
+            if not m:
+                continue
+            png_by_ver.setdefault(int(m.group(1)), []).append(fp)
+        vers_sorted = sorted(png_by_ver.keys())
+        if len(vers_sorted) > keep_versions:
+            for vnum in vers_sorted[:-keep_versions]:
+                for fp in png_by_ver[vnum]:
+                    rel = fp.relative_to(repo_root).as_posix()
+                    if rel in protected:
+                        continue
+                    fp.unlink(missing_ok=True)
+                    pruned.append(rel)
+
+    if models_dir.is_dir():
+        glb_by_ver: dict[int, Path] = {}
+        for fp in models_dir.iterdir():
+            if not fp.is_file():
+                continue
+            m = pat_glb.match(fp.name)
+            if not m:
+                continue
+            glb_by_ver[int(m.group(1))] = fp
+        vers_sorted = sorted(glb_by_ver.keys())
+        if len(vers_sorted) > keep_versions:
+            for vnum in vers_sorted[:-keep_versions]:
+                fp = glb_by_ver[vnum]
+                rel = fp.relative_to(repo_root).as_posix()
+                if rel in protected:
+                    continue
+                fp.unlink(missing_ok=True)
+                pruned.append(rel)
+
+    return pruned
+
+
+def _prune_old_versions(kind: str, repo_root: Path, keep_versions: int = DEFAULT_KEEP_VERSIONS) -> list[str]:
+    """Keep only the newest `keep_versions` directories under `recipes/<kind>/` and matching `docs/assets/`."""
+    if keep_versions <= 0:
         return []
     pruned: list[str] = []
-    for _, vname, vpath in vers[:-keep_versions]:
-        shutil.rmtree(vpath, ignore_errors=True)
-        pruned.append(f"{kind}/{vname}")
+    vers = _numeric_versions(kind, repo_root)
+    if len(vers) > keep_versions:
+        for _, vname, vpath in vers[:-keep_versions]:
+            shutil.rmtree(vpath, ignore_errors=True)
+            pruned.append(f"{kind}/{vname}")
+    pruned.extend(_prune_old_docs_assets(kind, repo_root, keep_versions=keep_versions))
     return pruned
+
+
+def prune_repo_versions(
+    repo_root: Path = ROOT,
+    keep_versions: int = DEFAULT_KEEP_VERSIONS,
+) -> dict[str, list[str]]:
+    """Prune every asset kind in `recipes/` and `docs/assets/` down to the last `keep_versions`."""
+    if keep_versions <= 0:
+        return {}
+    kinds: set[str] = set()
+    recipes_root = repo_root / "recipes"
+    if recipes_root.is_dir():
+        for d in recipes_root.iterdir():
+            if d.is_dir() and not d.name.startswith((".", "_")):
+                kinds.add(d.name)
+    for folder in (repo_root / "docs" / "assets", repo_root / "docs" / "assets" / "models"):
+        if folder.is_dir():
+            for fp in folder.iterdir():
+                if fp.is_file():
+                    m = re.match(r"^([a-z][a-z0-9-]*)_v\d+", fp.name)
+                    if m:
+                        kinds.add(m.group(1))
+    summary: dict[str, list[str]] = {}
+    for kind in sorted(kinds):
+        removed = _prune_old_versions(kind, repo_root, keep_versions=keep_versions)
+        if removed:
+            summary[kind] = removed
+    return summary
 
 
 def _copy_recipe_tree(src_dir: Path, dst_dir: Path) -> None:
@@ -441,7 +535,7 @@ def apply_promoted_recipes(
     recipes: tuple[str, ...] | None = None,
     repo_root: Path = ROOT,
     bump_version: bool = False,
-    keep_versions: int = 0,
+    keep_versions: int = DEFAULT_KEEP_VERSIONS,
 ) -> list[str]:
     """Promote winning recipe source files into `recipes/`.
 
@@ -589,13 +683,19 @@ def main(argv: list[str]) -> int:
                     help="promote winning recipe source scripts (.bd / mesh.py) into recipes/")
     ap.add_argument("--bump-version", action="store_true",
                     help="create a new version directory (vN+1) on promotion instead of overwriting vN in place")
-    ap.add_argument("--keep-versions", type=int, default=0,
-                    help="rolling version buffer size per asset kind when --bump-version is enabled (0 = never prune, default: 0)")
+    ap.add_argument("--keep-versions", type=int, default=DEFAULT_KEEP_VERSIONS,
+                    help="rolling version buffer size per asset kind for recipes/ and docs/assets/ (0 = never prune, default: 3)")
+    ap.add_argument("--prune-only", action="store_true",
+                    help="prune recipes/ and docs/assets/ down to --keep-versions per asset kind and exit")
     ap.add_argument("--include-scaffolded", action="append", default=[],
                     help="newly scaffolded recipe IDs (e.g. cat/v1) to include in docs/README showcase even on v1")
     ap.add_argument("--no-render", action="store_true",
                     help="skip exporting/rendering if packs are missing")
     args = ap.parse_args(argv)
+    if args.prune_only:
+        pruned_map = prune_repo_versions(ROOT, keep_versions=args.keep_versions)
+        print(json.dumps({"keep_versions": args.keep_versions, "pruned": pruned_map}, indent=2))
+        return 0
 
     rows = collect_showcase(
         Path(args.improve_dir),
@@ -642,6 +742,10 @@ def main(argv: list[str]) -> int:
             force_recipes=force_set,
         )
         print(f"docs showcase updated: {updated}")
+    if args.keep_versions > 0 and (args.apply_recipes_if_promoted or args.apply_docs or args.apply_docs_if_promoted):
+        pruned_all = prune_repo_versions(ROOT, keep_versions=args.keep_versions)
+        if pruned_all:
+            print(f"pruned older versions across repo (keeping last {args.keep_versions}): {pruned_all}")
     return 0
 
 

@@ -138,7 +138,10 @@ async function main() {
       const buf = await page.screenshot({ path: pngPath });
       diagEntries.push({ t, b64: buf.toString('base64') });
     }
-    const sheetBuf = await stitchContactSheet(browser, diagEntries, Math.min(360, width), Math.min(640, height));
+    const tileScale = Math.min(1, 360 / Math.max(1, width), 640 / Math.max(1, height));
+    const tileW = Math.max(96, Math.round(width * tileScale));
+    const tileH = Math.max(96, Math.round(height * tileScale));
+    const sheetBuf = await stitchContactSheet(browser, diagEntries, tileW, tileH);
     await writeFile(join(outdir, 'contact_sheet.png'), sheetBuf);
 
     let frameCount = 0;
