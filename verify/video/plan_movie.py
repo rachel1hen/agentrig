@@ -298,6 +298,30 @@ def _extract_json_object(raw: str) -> dict[str, Any] | None:
         return None
 
 
+def _parse_sse_stream(raw_lines: list[str]) -> str:
+    """Assemble assistant content from OpenAI-compatible Server-Sent Events (`stream: true`)."""
+    chunks: list[str] = []
+    for line in raw_lines:
+        s = line.strip()
+        if not s or not s.startswith("data:"):
+            continue
+        data_str = s[5:].strip()
+        if data_str == "[DONE]":
+            break
+        try:
+            obj = json.loads(data_str)
+        except Exception:  # noqa: BLE001
+            continue
+        choices = obj.get("choices") or []
+        if not choices:
+            continue
+        delta = choices[0].get("delta") or choices[0].get("message") or {}
+        piece = delta.get("content")
+        if isinstance(piece, str) and piece:
+            chunks.append(piece)
+    return "".join(chunks).strip()
+
+
 def _chat_completion(
     *,
     base_url: str,
@@ -306,16 +330,21 @@ def _chat_completion(
     api_key: str = "",
     timeout_s: int = 180,
     max_tokens: int = 1800,
+    stream: bool = True,
 ) -> str:
+    """Call OpenAI-compatible chat completions with `stream: true` by default to avoid read timeouts."""
     url = base_url.rstrip("/") + "/chat/completions"
     payload = {
         "model": model,
         "messages": messages,
         "temperature": 0.4,
         "max_tokens": max_tokens,
+        "stream": bool(stream),
         "chat_template_kwargs": {"thinking": False, "enable_thinking": False},
     }
     headers = {"Content-Type": "application/json"}
+    if stream:
+        headers["Accept"] = "text/event-stream, application/json"
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(
@@ -325,7 +354,16 @@ def _chat_completion(
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        ctype = str(resp.headers.get("Content-Type") or "").lower()
+        if stream and "text/event-stream" in ctype:
+            lines: list[str] = []
+            for raw in resp:
+                lines.append(raw.decode("utf-8", errors="replace"))
+            return _parse_sse_stream(lines)
+        body = resp.read().decode("utf-8", errors="replace")
+        if body.lstrip().startswith("data:"):
+            return _parse_sse_stream(body.splitlines())
+        data = json.loads(body)
     choices = data.get("choices") or []
     if not choices:
         return ""
@@ -706,8 +744,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.workprint and not args.diagnostic_only:
         wp_scale = max(0.25, min(0.45, round(float(args.scale) * 0.55, 2)))
         wp_dir = out / "workprint"
+        # make-the-film Step 3: always keep workprint on the fast route (Three.js, <=24fps)
+        # even when master uses heavier Blender, so workprint completes in seconds on CPU.
+        wp_spec = json.loads(json.dumps(spec))
+        if wp_spec.get("mode") == "3d_storyboard" and wp_spec.get("engine") == "blender":
+            wp_spec["engine"] = "threejs"
+        print(f"[plan_movie] Step 3 workprint: mode={wp_spec.get('mode')} engine={wp_spec.get('engine')} scale={wp_scale}", flush=True)
         wp_video = run_video.run_video_pipeline(
-            spec,
+            wp_spec,
             wp_dir,
             diagnostic_only=False,
             repo_root=ROOT,
@@ -733,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
         }
 
     # Step 5: Master render + delivery measurement & decoded-frame verification
+    print(f"[plan_movie] Step 5 master: mode={spec.get('mode')} engine={spec.get('engine')} scale={args.scale} dur={spec.get('duration_s')}s@{spec.get('fps')}fps", flush=True)
     video_rep = run_video.run_video_pipeline(
         spec,
         out,

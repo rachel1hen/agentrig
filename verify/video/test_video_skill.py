@@ -97,7 +97,8 @@ def main() -> int:
                 av = rep["render"]["asset_validation"]
                 assert av["status"] == "PASS" and av["assets"][0]["triangles"] > 1000, av
                 b_py = Path(rep["render"]["blender_script"])
-                assert b_py.is_file() and "dof.use_dof = True" in b_py.read_text(encoding="utf-8")
+                b_txt = b_py.read_text(encoding="utf-8")
+                assert b_py.is_file() and "dof.use_dof = True" in b_txt and "blender_cost_gate" in b_txt and "SCALE =" in b_txt
                 plan_data = json.loads(Path(rep["render"]["shot_plan"]).read_text(encoding="utf-8"))
                 assert "camera_end" in plan_data["shots"][0] and "dof_focus_end_m" in plan_data["shots"][0]
             elif mode == "remotion":
@@ -186,6 +187,14 @@ def main() -> int:
         assert evo["runs_analyzed"] == 1 and len(evo["added_lessons"]) >= 2, evo
         sync_res = vss.sync_video_skill_doc(vstate, repo_root=ROOT, dry_run=True)
         assert sync_res["status"] == "PASS" and sync_res["hygiene_ok"] and sync_res["token_estimate"] <= 2500, sync_res
+
+        # 10. Verify OpenAI-compatible SSE stream=True parser in plan_movie.py
+        sse_sample = [
+            "data: " + json.dumps({"choices": [{"delta": {"content": '{"title": "'}}]}),
+            "data: " + json.dumps({"choices": [{"delta": {"content": 'Knight"}'}}]}),
+            "data: [DONE]",
+        ]
+        assert plan_movie._parse_sse_stream(sse_sample) == '{"title": "Knight"}'
 
     print(json.dumps({
         "test_video_skill": "PASS",
