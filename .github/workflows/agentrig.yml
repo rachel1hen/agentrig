@@ -773,16 +773,68 @@ jobs:
           echo "scaffold_name=${SCAFFOLD_NAME}" >> "$GITHUB_OUTPUT"
 
   # ------------------------------------------------------- auto-scaffold new asset (Flow A)
+  warm-gemma-cache:
+    name: warm shared Gemma GGUF cache
+    needs: [docker-publish]
+    if: >-
+      always() &&
+      (inputs.provider_mode || 'hybrid') != 'cloud' &&
+      (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
+      (github.event_name == 'push' ||
+       github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.docker-publish.outputs.image || 'ghcr.io/rachel1hen/agentrig-ci:latest' }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Restore or save shared Gemma GGUF cache
+        id: gemma-cache
+        uses: actions/cache@v5
+        with:
+          path: .llamacpp
+          key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          restore-keys: |
+            llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+            llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+      - name: Ensure Gemma GGUF weights are cached once (0 network on hit)
+        shell: bash
+        env:
+          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          bash os/scripts/debloat_runner.sh || true
+          export JOBS="$(nproc)"
+          if ! bash verify/improve/setup_llamacpp.sh .llamacpp; then
+            if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+              echo "::error::Failed to warm Gemma GGUF cache in local_gguf mode"
+              exit 1
+            fi
+            echo "::warning::Gemma GGUF cache warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — downstream jobs will use cloud NVIDIA NIM models"
+          fi
+
   scaffold-recipe:
     name: auto-scaffold (${{ needs.discover-recipes.outputs.scaffold_recipe }})
-    needs: [native, agentrig-kit, docker-publish, discover-recipes]
+    needs: [native, agentrig-kit, docker-publish, discover-recipes, warm-gemma-cache]
     if: >-
       always() &&
       needs.discover-recipes.result == 'success' &&
       needs.discover-recipes.outputs.scaffold_recipe != '' &&
       needs.native.result == 'success' &&
       needs.agentrig-kit.result == 'success' &&
-      (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+      (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
+      (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -815,7 +867,7 @@ jobs:
           chmod +x target/release/bonedry kit/target/release/agentrig-kit
       - name: Cache llama.cpp & local Gemma GGUF weights
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: .llamacpp
           key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
@@ -975,7 +1027,7 @@ jobs:
 
   improve-loop:
     name: improve loop (${{ matrix.recipe }})
-    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate, discover-recipes, scaffold-recipe]
+    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate, discover-recipes, warm-gemma-cache, scaffold-recipe]
     if: >-
       always() &&
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
@@ -986,6 +1038,7 @@ jobs:
       needs.discover-recipes.result == 'success' &&
       (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure') &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
+      (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure') &&
       (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'skipped' || (github.event_name == 'workflow_dispatch' && needs.recipe-gate.result == 'failure'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -1063,7 +1116,7 @@ jobs:
 
       - name: Cache llama.cpp build and local GGUF VLM weights
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: .llamacpp
           key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
@@ -1545,7 +1598,7 @@ jobs:
   # Runs local llama.cpp only when provider_mode != cloud.
   skill-loop:
     name: skill evolution loop
-    needs: [native, wasm, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe, improve-promote]
+    needs: [native, wasm, agentrig-kit, docker-publish, discover-recipes, warm-gemma-cache, scaffold-recipe, improve-promote]
     if: >-
       always() &&
       github.event_name == 'workflow_dispatch' &&
@@ -1555,6 +1608,7 @@ jobs:
       needs.discover-recipes.result == 'success' &&
       (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure') &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
+      (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure') &&
       (needs.improve-promote.result == 'success' || needs.improve-promote.result == 'failure' || needs.improve-promote.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -1631,7 +1685,7 @@ jobs:
 
       - name: Cache llama.cpp build and local GGUF VLM weights
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: .llamacpp
           key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}

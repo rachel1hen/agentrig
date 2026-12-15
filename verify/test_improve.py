@@ -4865,8 +4865,11 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
 
     # 1. Unified cache key & non-fatal hybrid warm-up in .github/workflows/agentrig.yml
     wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
-    assert wf_txt.count("key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}") == 3, (
-        "expected unified llamacpp-vlm-v1- cache key across auto-scaffold, improve-loop, and skill-cycle"
+    assert wf_txt.count("key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}") == 4, (
+        "expected unified llamacpp-vlm-v1- cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
+    )
+    assert "warm-gemma-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") == 3, (
+        "warm-gemma-cache must warm once and downstream jobs must use read-only actions/cache/restore@v5"
     )
     assert "hashFiles('verify/improve/setup_llamacpp.sh')" not in wf_txt, (
         "cache key must not hash setup_llamacpp.sh (causes 5 GB cache thrashing)"
@@ -5158,6 +5161,29 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
     assert 'src="docs/assets/biped_v8.png"' in rtxt, rtxt
     assert 'src="docs/assets/biped_v8_turnaround.png"' in rtxt, rtxt
     assert 'src="docs/assets/biped_v2_knight.png"' in rtxt, "historical biped_v2_knight must be preserved"
+
+    # 4. _compare_candidate_visual_diff uses real variants/base layout (never throws FileNotFoundError)
+    vd_work = tmp / "vdiff_work"
+    assert run_improve._compare_candidate_visual_diff(vd_work, "cand_missing") is None
+    assert run_improve.renders_of(vd_work / "does_not_exist") == []
+    # Minimal valid 1x1 PNG (base in variants/base/, cand in variants/cand_a/out/)
+    import struct, zlib
+    def _tiny_png(rgb: tuple[int, int, int]) -> bytes:
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        raw = b"\x00" + bytes(rgb) * 4
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
+            + _chunk(b"IDAT", zlib.compress(raw * 2))
+            + _chunk(b"IEND", b"")
+        )
+    (vd_work / "variants" / "base").mkdir(parents=True, exist_ok=True)
+    (vd_work / "variants" / "cand_a" / "out").mkdir(parents=True, exist_ok=True)
+    (vd_work / "variants" / "base" / "dragon.contact.png").write_bytes(_tiny_png((80, 90, 100)))
+    (vd_work / "variants" / "cand_a" / "out" / "dragon.contact.png").write_bytes(_tiny_png((80, 90, 100)))
+    vdiff = run_improve._compare_candidate_visual_diff(vd_work, "cand_a")
+    assert vdiff is not None and vdiff["ssim"] >= 0.999 and vdiff["mean_delta_e"] == 0.0, vdiff
 
 
 def main() -> int:

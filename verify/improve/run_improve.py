@@ -265,6 +265,8 @@ def variant_exports(outdir: Path) -> list[Path]:
 
 
 def renders_of(outdir: Path) -> list[Path]:
+    if not outdir.is_dir():
+        return []
     beauty = outdir / "renders" / "beauty.contact.png"
     shots = sorted((outdir / "renders" / "shots").glob("*.png")) if (outdir / "renders" / "shots").is_dir() else []
     pngs = [p for p in outdir.iterdir() if p.suffix == ".png"]
@@ -1420,8 +1422,13 @@ def _candidate_mesh_changed(base_dir: Path, cand_dir: Path, manifest: dict) -> b
 
 def _compare_candidate_visual_diff(workdir: Path, cand_name: str) -> dict | None:
     """Compare base vs candidate primary studio renders via deterministic SSIM / CIE Lab deltaE."""
-    base_imgs = renders_of(workdir / "variants" / "base" / "out")
-    cand_imgs = renders_of(workdir / "variants" / cand_name / "out")
+    base_dir = workdir / "variants" / "base"
+    base_out = (base_dir / "out") if (base_dir / "out").is_dir() else base_dir
+    cand_out = workdir / "variants" / cand_name / "out"
+    if not base_out.is_dir() or not cand_out.is_dir():
+        return None
+    base_imgs = renders_of(base_out)
+    cand_imgs = renders_of(cand_out)
     if not base_imgs or not cand_imgs:
         return None
     try:
