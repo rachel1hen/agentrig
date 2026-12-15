@@ -1,7 +1,7 @@
 schema_version: 1
 skill_name: agentrig-video
-runs_analyzed: 1
-delivery_passes: 1
+runs_analyzed: 2
+delivery_passes: 2
 avg_vlm_score: null
 lessons:
 - id: causal_arc_frame_one
@@ -32,7 +32,22 @@ recent_runs:
   vlm_score: null
   workprint_edits: 0
   new_lessons: 0
+- ts: '2026-12-15T18:37:06Z'
+  mode: 3d_storyboard
+  status: PASS
+  delivery_status: PASS
+  vlm_score: null
+  workprint_edits: 0
+  new_lessons: 0
 eval_history:
+- verdict: NEUTRAL
+  regression_detected: false
+  pass_rate_delta: 0.0
+  mean_score_delta: 0.0
+  regressed_cases: []
+  baseline_hash: c620ae7df6d9
+  candidate_hash: c620ae7df6d9
+  retracted: false
 - verdict: NEUTRAL
   regression_detected: false
   pass_rate_delta: 0.0
