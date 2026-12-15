@@ -18,7 +18,7 @@
 set -euo pipefail
 
 PREFIX="${1:-.llamacpp}"
-VLM_REPO="${AGENTRIG_VLM_REPO:-ggml-org/gemma-4-E4B-it-GGUF}"
+VLM_REPO="${AGENTRIG_VLM_REPO:-google/gemma-4-E4B-it-qat-q4_0-gguf}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 PREBAKED="${AGENTRIG_LLAMA_SERVER:-/opt/llamacpp/llama-server}"
 HF_AUTH_TOKEN="${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}"
@@ -128,8 +128,8 @@ add_mirror() {
 
 case "$(printf '%s' "$VLM_REPO" | tr '[:upper:]' '[:lower:]')" in
   *gemma-4-e4b*)
-    add_mirror "ggml-org/gemma-4-E4B-it-GGUF"
     add_mirror "google/gemma-4-E4B-it-qat-q4_0-gguf"
+    add_mirror "ggml-org/gemma-4-E4B-it-GGUF"
     add_mirror "unsloth/gemma-4-E4B-it-GGUF"
     ;;
   *gemma-4-e2b*)

@@ -4865,11 +4865,18 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
 
     # 1. Unified cache key & non-fatal hybrid warm-up in .github/workflows/agentrig.yml
     wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
-    assert wf_txt.count("key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}") == 4, (
-        "expected unified llamacpp-vlm-v1- cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
+    assert "local_vlm_repo" not in wf_txt, (
+        "local_vlm_repo workflow input must be removed so only Google QAT Gemma 4 E4B is cached"
+    )
+    assert "AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf" in wf_txt
+    assert wf_txt.count("key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf") == 4, (
+        "expected unified Google QAT Gemma 4 E4B cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
     )
     assert "warm-gemma-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") == 3, (
         "warm-gemma-cache must warm once and downstream jobs must use read-only actions/cache/restore@v5"
+    )
+    assert "--reuse-only" in wf_txt and "--recipes" in wf_txt, (
+        "skill-loop must pass --reuse-only and --recipes so a failed scaffold never triggers a 60m full-repo pack re-run"
     )
     assert "hashFiles('verify/improve/setup_llamacpp.sh')" not in wf_txt, (
         "cache key must not hash setup_llamacpp.sh (causes 5 GB cache thrashing)"
@@ -5023,6 +5030,32 @@ sys.exit(22)
     )
     assert res_429_hit.returncode == 0, f"second-run cache hit failed: {res_429_hit.stdout}\n{res_429_hit.stderr}"
     assert "cache hit: reusing cached GGUF weights" in res_429_hit.stdout, res_429_hit.stdout
+
+    # 4. run_skill_cycle --reuse-only --recipes '["witch/v1"]' skips pack re-runs when scaffold produced no reports
+    import run_skill_cycle
+    empty_reuse = tmp / "empty_reuse_out"
+    empty_reuse.mkdir(parents=True, exist_ok=True)
+    sk_state = tmp / "witch_state.yml"
+    sk_lessons = tmp / "witch_lessons.txt"
+    orig_sub_run = run_skill_cycle.subprocess.run
+    sub_calls = []
+    def _no_pack_rerun(*a, **kw):
+        sub_calls.append(a)
+        raise AssertionError(f"run_skill_cycle must NOT spawn run_improve.py under --reuse-only: {a}")
+    run_skill_cycle.subprocess.run = _no_pack_rerun
+    try:
+        rc_sk = run_skill_cycle.main([
+            "--state", str(sk_state),
+            "--lessons", str(sk_lessons),
+            "--reuse-packs", str(empty_reuse),
+            "--reuse-only",
+            "--recipes", '["witch/v1"]',
+            "--skip-benchmark",
+            "--dry-run",
+        ])
+    finally:
+        run_skill_cycle.subprocess.run = orig_sub_run
+    assert rc_sk == 0 and not sub_calls, f"expected clean rc=0 and 0 subprocess calls, got rc={rc_sk}, calls={sub_calls}"
 
 
 def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -> None:
