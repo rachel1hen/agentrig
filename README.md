@@ -50,10 +50,10 @@ Every image and animated `.glb` below was generated, verified, and rendered in h
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `biped/v8` | `base` | shipped (`base`) | 6/7 | 86.0 | n/a |
-| `cat/v3 -> cat/v4` | `llm_r1_step-5-preview_0` | **promoted** | 5/7 | 67.7 | n/a |
-| `dragon/v4` | `base` | shipped (`base`) | 3/5 | 59.0 | n/a |
-| `quadruped/v5 -> quadruped/v6` | `mane_length-0.46` | **promoted** | 6/7 | 86.0 | n/a |
+| `biped/v10 -> biped/v11` | `greatsword_scale-0.85` | **promoted** | 6/7 | 86.0 | n/a |
+| `cat/v4 -> cat/v5` | `llm_r1_mistral-large-4-1t-a52b_1` | **promoted** | 4/7 | 69.3 | n/a |
+| `dragon/v6` | `base` | shipped (`base`) | 3/5 | 45.5 | n/a |
+| `quadruped/v7 -> quadruped/v8` | `tuft_length-0.3` | **promoted** | 6/7 | 86.0 | n/a |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`docs/assets/models/`](docs/assets/models/) and are updated automatically whenever `improve-promote` promotes a stronger variant.
@@ -243,6 +243,7 @@ Open **Actions → AgentRig → Run workflow** and choose:
 | `verify/` | Pipeline orchestrator (`run_pipeline.py`), `glb_validate.py`, `scene_precheck.py` (pre-check + Khronos `glTF-Validator`), `image_metrics.py` (SSIM/PSNR/ΔE/IoU), `blender_asset_pipeline.py` (PBR/LOD/auto-rig), `blender_mcp_bridge.py`, `judge_vision.py`, `test_improve.py`, `test_surgical_repair.py` |
 | `verify/improve/` | Local GPU/CPU 3D routing (`local_gen3d.py`), surgical Stage-2 repair (`surgical_repair.py`), multi-signal rewards (`reward_models.py`), Open Agent Skills eval & `/hillclimb` (`skill_eval.py`), and parallel sweep/rewrite engine (`run_improve.py`, `blueprint_scaffold.py`, `providers.py`, `rewrite.py`) |
 | `docs/agentrig/` | Distilled authoring skill (`SKILL.md`, mirrored to `.claude/skills/agentrig/SKILL.md`) and Open Agent Skills benchmark suite (`evals/evals.json`) |
+| `docs/agentrig-video/` & `verify/video/` | Modular **`agentrig-video`** sub-skill (`SKILL.md` + `evals/evals.json`) for CPU-first 2D editorial explainers, beat-synced tutorials, and 3D storyboard MP4 reels built on AgentRig |
 | `docs/assets/` | CI-rendered showcase PNGs and promoted animated `.glb` models |
 | `.github/workflows/agentrig.yml` | Build, multi-engine verification, parallel per-recipe `improve-loop`, PR-based `improve-promote`, and `skill-loop` |
 | `CLAUDE.md` | Engineering handoff and architectural invariants for contributors and coding agents |
