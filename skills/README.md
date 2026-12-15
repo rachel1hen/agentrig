@@ -1,6 +1,6 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 26
+- **Run:** 27
 - **Last stage:** promote
 - **Benchmark attempts:** 0 (best score: 0/100)
 
@@ -8,6 +8,7 @@
 - `Cat`: `base` (score `None`)
 - `biped/v10`: `greatsword_scale-0.85` (score `6`)
 - `biped/v11`: `cape_length-0.78` (score `7`)
+- `biped/v12`: `llm_r1_nemotron-3-ultra-550b-a5_2` (score `6`)
 - `biped/v2`: `base` (score `None`)
 - `biped/v4`: `greatsword_scale-0.85` (score `7`)
 - `biped/v5`: `cape_width-0.9` (score `7`)
@@ -19,7 +20,7 @@
 - `cat/v2`: `llm_r1_step-5-preview_0` (score `5`)
 - `cat/v3`: `llm_r1_step-5-preview_0` (score `5`)
 - `cat/v4`: `base` (score `5`)
-- `cat/v5`: `base` (score `1`)
+- `cat/v5`: `llm_r2_nemotron-3-nano-omni-30b_2` (score `5`)
 - `dog/v1`: `base` (score `6`)
 - `dragon/v1`: `llm_r1_nemotron-3-ultra-550b-a5_0` (score `5`)
 - `dragon/v2`: `base` (score `5`)
@@ -27,6 +28,7 @@
 - `dragon/v4`: `base` (score `3`)
 - `dragon/v5`: `llm_r2_minimax-m3.1-flash_1` (score `4`)
 - `dragon/v6`: `base` (score `3`)
+- `dragon/v7`: `llm_r2_nemotron-3.5-lightning-3_0` (score `3`)
 - `orc/v1`: `base` (score `3`)
 - `quadruped/v2`: `llm_r2_nemotron-3.5-lightning-3_1` (score `7`)
 - `quadruped/v3`: `base` (score `6`)
@@ -34,7 +36,7 @@
 - `quadruped/v5`: `mane_length-0.46` (score `6`)
 - `quadruped/v6`: `mane_length-0.35` (score `6`)
 - `quadruped/v7`: `tuft_length-0.3` (score `6`)
-- `quadruped/v8`: `base` (score `5`)
+- `quadruped/v8`: `tuft_length-0.22` (score `6`)
 
 ## Proven Sweep Axes
 - `greatsword_scale=0.85`
@@ -54,27 +56,29 @@
 - `mesh rewrite by mistralai/mistral-large-4-1t-a52b`
 - `tuft_length=0.3`
 - `cape_length=0.78`
+- `mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`
+- `tuft_length=0.22`
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **26** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **27** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v10`, `biped/v11`, `biped/v2` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v10`, `biped/v11`, `biped/v12` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
 | `prop_creature` | skinned | 1 | 92.6/100 | 0/40 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `quadruped` | rigid | 5 | 94.6/100 | 0/66 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
-  - (helmet_visor-type part) Avoid The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face
-  - (helmet_crest-type part) Avoid The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker
+  - (helmet_brow_band-type part) Proactively include: beveled edge and slight overhang over visor
+  - (horn_brow_L-type part) Proactively include: better integration with head
 - **Torso, Outerwear & Layering:**
-  - (cuirass_shell-type part) Avoid The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor
-  - (tabard_front-type part) Avoid The front tabard is a flat pink rectangle with a simple cross, lacking folds or fabric texture
+  - (neck_col-type part) Proactively include: defined collar thickness where neck meets cuirass
+  - (tabard_back-type part) Proactively include: hem fold, side split, and cloth drape; back tabard hangs as a flat pink rectangle with no hem fold or side split -> add bottom hem
 - **Limbs, Joints & Footwear:**
   - (tail_spade-type part) Proactively include: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
   - (wing_membrane_L-type part) Proactively include: texture and thickness; membrane appears thin and lacks detailed texture -> add texture and thickness to wing membrane
@@ -92,7 +96,7 @@
   - (wing_finger_4_L-type part) Proactively include: segment detail
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [biped/v11 belt_buckle] missing for 100/100: tongue and frame depth
+- [biped/v12 belt_buckle] missing for 100/100: tongue and frame depth
 - [biped/v11 helmet_visor] The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face
 - [biped/v11 helmet_crest] The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker
 - [biped/v11 cuirass_shell] The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor

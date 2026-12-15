@@ -12,6 +12,7 @@ For each showcase recipe (`biped/v2`, `quadruped/v2`, `biped/v4`), inspects
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -336,17 +337,52 @@ def apply_docs(
     if readme.exists() and valid_rows:
         rows = valid_rows
         txt = readme.read_text(encoding="utf-8")
+        new_txt = txt
         table = f"{START_MARK}\n{render_showcase_table(rows)}\n{END_MARK}"
-        if START_MARK in txt and END_MARK in txt:
+        if START_MARK in new_txt and END_MARK in new_txt:
             new_txt = re.sub(
                 re.escape(START_MARK) + r".*?" + re.escape(END_MARK),
                 table,
-                txt,
+                new_txt,
                 flags=re.S,
             )
-            if new_txt != txt:
-                readme.write_text(new_txt, encoding="utf-8")
-                changed = True
+        # Keep top hero showcase <img> tags pointing at the latest genuinely promoted asset
+        # (preserving historical biped_v2_knight.png as the before/after baseline).
+        for r in rows:
+            if not r.get("promoted"):
+                continue
+            key = str(r.get("key") or "")
+            kind_k, _, ver_k = key.partition("_")
+            ver_num = int(ver_k[1:]) if ver_k.startswith("v") and ver_k[1:].isdigit() else 0
+            if kind_k == "biped" and ver_num > 4:
+                hero_p = f"docs/assets/{key}.png"
+                turn_p = f"docs/assets/{key}_turnaround.png"
+                if (repo_root / hero_p).is_file():
+                    new_txt = re.sub(
+                        r'src="docs/assets/biped_v(?!2_knight\.)(?!\d+_turnaround\.)\d+(?:_knight)?\.png"',
+                        f'src="{hero_p}"',
+                        new_txt,
+                        count=1,
+                    )
+                if (repo_root / turn_p).is_file():
+                    new_txt = re.sub(
+                        r'src="docs/assets/biped_v\d+_turnaround\.png"',
+                        f'src="{turn_p}"',
+                        new_txt,
+                        count=1,
+                    )
+            elif kind_k == "quadruped" and ver_num > 2:
+                hero_p = f"docs/assets/{key}.png"
+                if (repo_root / hero_p).is_file():
+                    new_txt = re.sub(
+                        r'src="docs/assets/quadruped_v\d+(?:_horse)?\.png"',
+                        f'src="{hero_p}"',
+                        new_txt,
+                        count=1,
+                    )
+        if new_txt != txt:
+            readme.write_text(new_txt, encoding="utf-8")
+            changed = True
     return changed
 
 
@@ -453,21 +489,25 @@ def apply_promoted_recipes(
         if not manifest_path.exists():
             continue
         manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
-        candidates = [manifest.get("script") or "pack.bd"]
+        source_candidates = [manifest.get("script") or "pack.bd"]
         if manifest.get("mesh_script"):
-            candidates.append(str(manifest["mesh_script"]))
+            source_candidates.append(str(manifest["mesh_script"]))
         if manifest.get("mesh_blueprint"):
-            candidates.append(str(manifest["mesh_blueprint"]))
+            source_candidates.append(str(manifest["mesh_blueprint"]))
         else:
             for cand in ("blueprint.yml", "blueprint.yaml", "blueprint.json"):
                 if (best_dir / cand).is_file() or (rdir / cand).is_file():
-                    candidates.append(cand)
+                    source_candidates.append(cand)
                     break
+        candidates = list(source_candidates)
         if (best_dir / "parts_state.json").is_file():
             candidates.append("parts_state.json")
 
-        # Check whether at least one candidate file actually differs from the base recipe.
+        # Check whether at least one *source* file (.bd / mesh.py / blueprint) actually differs
+        # (never bump a version if only parts_state.json score history changed).
         changed_files: list[tuple[str, bytes]] = []
+        source_changed = False
+        source_set = set(source_candidates)
         for rel in candidates:
             src = best_dir / rel
             dst = rdir / rel
@@ -476,7 +516,40 @@ def apply_promoted_recipes(
             data = src.read_bytes()
             if not dst.exists() or dst.read_bytes() != data:
                 changed_files.append((rel, data))
-        if not changed_files:
+                if rel in source_set:
+                    source_changed = True
+        if not changed_files or not source_changed:
+            continue
+
+        # Anti-oscillation: compute combined source fingerprint and reject bumping to a state
+        # that already exists in an earlier recipes/<kind>/v* version.
+        def _src_fp(base_d: Path, overrides: dict[str, bytes] | None = None) -> str:
+            h = hashlib.sha256()
+            ov = overrides or {}
+            for rel in source_candidates:
+                raw_b = ov.get(rel)
+                if raw_b is None:
+                    fp_p = base_d / rel
+                    raw_b = fp_p.read_bytes() if fp_p.is_file() else b""
+                norm = "\n".join(
+                    ln.rstrip() for ln in raw_b.decode("utf-8", errors="replace").splitlines()
+                ).strip()
+                h.update(rel.encode("utf-8") + b"\0" + norm.encode("utf-8") + b"\0")
+            return h.hexdigest()
+
+        cand_overrides = {rel: data for rel, data in changed_files if rel in source_set}
+        cand_fp = _src_fp(rdir, cand_overrides)
+        dup_ver = None
+        for _, vname, vpath in _numeric_versions(kind, repo_root):
+            if _src_fp(vpath) == cand_fp:
+                dup_ver = f"{kind}/{vname}"
+                break
+        if dup_ver is not None:
+            print(
+                f"[sync_readme_assets] skipping {rid} winner {winner}: "
+                f"source files identical to existing {dup_ver} (anti-oscillation)",
+                file=sys.stderr,
+            )
             continue
 
         if bump_version:
@@ -538,12 +611,18 @@ def main(argv: list[str]) -> int:
             keep_versions=args.keep_versions,
         )
         print(f"recipes promoted: {promoted_recipes}")
-        if args.bump_version and promoted_recipes:
-            by_kind = {rid.split("/", 1)[0]: rid for rid in promoted_recipes}
-            for r in rows:
-                k = r["recipe"].split("/", 1)[0]
-                if r.get("promoted") and k in by_kind:
-                    r["recipe"] = f"{r['recipe']} -> {by_kind[k]}"
+        by_kind = {rid.split("/", 1)[0]: rid for rid in promoted_recipes}
+        for r in rows:
+            k = r["recipe"].split("/", 1)[0]
+            if r.get("promoted"):
+                if k in by_kind:
+                    if args.bump_version:
+                        r["recipe"] = f"{r['recipe']} -> {by_kind[k]}"
+                else:
+                    # Promotion was blocked by quality floor or anti-oscillation guard.
+                    r["promoted"] = False
+                    r["source"] = "shipped"
+                    r["winner"] = "base"
 
     table_md = render_showcase_table(rows)
     (Path(args.out) / "README_SHOWCASE.md").write_text(table_md + "\n", encoding="utf-8")

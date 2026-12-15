@@ -485,6 +485,52 @@ def parse_python(text: str) -> str:
     return "\n".join(lines[start:]).strip()
 
 
+_PATCH_BLOCK_RE = re.compile(
+    r"(?:<{3,7}\s*SEARCH[^\n]*\n)(.*?)(?:\n={3,7}[^\n]*\n)(.*?)(?:\n>{3,7}\s*REPLACE[^\n]*)",
+    re.S,
+)
+
+
+def apply_python_patches(base_code: str, reply: str) -> tuple[str | None, list[str]]:
+    """Apply one or more <<<SEARCH ... === ... >>>REPLACE surgical blocks onto `base_code`.
+
+    Returns `(patched_code, notes)` when at least one hunk matches cleanly and modifies
+    `base_code`, or `(None, [])` when `reply` does not contain applicable patch blocks.
+    """
+    raw = re.sub(r"<\|?thought\|?>.*?<\|?/?thought\|?>", " ", reply or "", flags=re.S | re.I)
+    raw = re.sub(r"<think>.*?</think>", " ", raw, flags=re.S | re.I)
+    blocks = _PATCH_BLOCK_RE.findall(raw)
+    if not blocks:
+        return None, []
+    cur = base_code
+    applied: list[str] = []
+    for idx, (search_blk, replace_blk) in enumerate(blocks, 1):
+        if not search_blk.strip():
+            continue
+        if search_blk in cur:
+            cur = cur.replace(search_blk, replace_blk, 1)
+            applied.append(f"hunk_{idx}")
+            continue
+        # Tolerant match: compare right-stripped lines so trailing spaces do not break a patch.
+        cur_lines = cur.splitlines(keepends=True)
+        s_lines = [ln.rstrip() for ln in search_blk.splitlines()]
+        n = len(s_lines)
+        matched_at = -1
+        for start in range(0, len(cur_lines) - n + 1):
+            if [cur_lines[start + k].rstrip() for k in range(n)] == s_lines:
+                matched_at = start
+                break
+        if matched_at >= 0:
+            rep_text = replace_blk
+            if cur_lines[matched_at + n - 1].endswith("\n") and not rep_text.endswith("\n"):
+                rep_text += "\n"
+            cur = "".join(cur_lines[:matched_at]) + rep_text + "".join(cur_lines[matched_at + n:])
+            applied.append(f"hunk_{idx}_ws")
+    if not applied or cur.strip() == base_code.strip():
+        return None, []
+    return cur, applied
+
+
 def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
                       failures: list[dict], *, defects: list[dict] | None = None,
                       notes: list[str] | None = None,
@@ -515,6 +561,19 @@ def build_mesh_prompt(mesh_text: str, pack_text: str, manifest: dict,
     craft = skill_craft_context(extra_lessons=skill_lessons, rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]))
     if craft:
         parts += ["", craft]
+    if len(mesh_text) >= 4000 and not repair_error:
+        parts += [
+            "",
+            "SURGICAL PART-EDIT MODE (RECOMMENDED for large mesh.py files):",
+            "Instead of rewriting the entire file from scratch, you may reply with 1 to 4 targeted",
+            "patch blocks editing ONLY the focus/weak parts while preserving all other parts intact:",
+            "<<<SEARCH",
+            "<exact existing lines from mesh.py>",
+            "===",
+            "<improved replacement lines with stronger silhouette/bevels/subdiv/detail>",
+            ">>>REPLACE",
+            "Or reply with the complete valid Python mesh.py if a structural rewrite is needed.",
+        ]
     parts += ["", "Engine & meshkit spatial constraints:", registry_constraints()]
     return "\n".join(parts)
 
@@ -571,6 +630,13 @@ def propose_mesh(mesh_text: str, pack_text: str, manifest: dict, failures: list[
         if not reply:
             return None, f"model unreachable: {e}"
 
+    if not code:
+        patched, hunks = apply_python_patches(mesh_text, reply)
+        if patched is not None:
+            ok_patch, _ = validate_mesh_python_ast(patched)
+            if ok_patch:
+                code = patched
+                rescue_note = f"{rescue_note} (surgical_patch:{len(hunks)})"
     if not code:
         code = parse_python(reply)
     invalid_reason = ""

@@ -4865,8 +4865,11 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
 
     # 1. Unified cache key & non-fatal hybrid warm-up in .github/workflows/agentrig.yml
     wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
-    assert wf_txt.count("key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}") == 3, (
-        "expected unified llamacpp-vlm-v1- cache key across auto-scaffold, improve-loop, and skill-cycle"
+    assert wf_txt.count("key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}") == 4, (
+        "expected unified llamacpp-vlm-v1- cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
+    )
+    assert "warm-gemma-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") == 3, (
+        "warm-gemma-cache must warm once and downstream jobs must use read-only actions/cache/restore@v5"
     )
     assert "hashFiles('verify/improve/setup_llamacpp.sh')" not in wf_txt, (
         "cache key must not hash setup_llamacpp.sh (causes 5 GB cache thrashing)"
@@ -5022,6 +5025,167 @@ sys.exit(22)
     assert "cache hit: reusing cached GGUF weights" in res_429_hit.stdout, res_429_hit.stdout
 
 
+def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -> None:
+    """Verify biped/quadruped anti-oscillation, surgical mesh.py patches, and README hero auto-refresh."""
+    import rewrite as rw
+    import run_improve
+    import sync_readme_assets as sra
+
+    # 1. Surgical SEARCH/REPLACE patch on real 11.5 KB biped mesh.py
+    biped_vers = sorted(
+        (ROOT / "recipes" / "biped").glob("v*/mesh.py"),
+        key=lambda p: int(p.parent.name[1:]) if p.parent.name[1:].isdigit() else 0,
+    )
+    assert biped_vers, "expected at least one recipes/biped/v*/mesh.py"
+    biped_mesh_txt = biped_vers[-1].read_text(encoding="utf-8")
+    biped_bd_txt = (biped_vers[-1].parent / "biped_pack.bd").read_text(encoding="utf-8")
+    manifest = {"id": "biped/v11", "script": "biped_pack.bd", "mesh_script": "mesh.py", "rig": "skeleton_bind_skin"}
+
+    prompt = rw.build_mesh_prompt(
+        biped_mesh_txt, biped_bd_txt, manifest, [],
+        part_directive="FOCUS PARTS THIS ROUND: helmet_visor, pauldron_cap_L",
+    )
+    assert "SURGICAL PART-EDIT MODE" in prompt, "large mesh.py prompt must advertise surgical patch mode"
+
+    search_line = '    asm.add(box_beveled("helmet_visor", (0.075, 0.195, 0.072), bevel=0.012, segs=2,'
+    replace_line = '    asm.add(box_beveled("helmet_visor", (0.088, 0.210, 0.082), bevel=0.015, segs=3,'
+    assert search_line in biped_mesh_txt, "expected helmet_visor call in biped mesh.py"
+    patch_reply = f"<<<SEARCH\n{search_line}\n===\n{replace_line}\n>>>REPLACE\n"
+
+    class _PatchModel:
+        model = "fake/patch-model"
+        provider = None
+
+        def complete(self, msgs, max_tokens=8192):
+            return patch_reply
+
+    patched_code, why = rw.propose_mesh(
+        biped_mesh_txt, biped_bd_txt, manifest, [], _PatchModel(),
+        part_directive="FOCUS PARTS THIS ROUND: helmet_visor",
+    )
+    assert patched_code is not None, f"surgical patch failed: {why}"
+    assert "surgical_patch:1" in why, why
+    assert replace_line in patched_code and search_line not in patched_code
+    assert len(patched_code.splitlines()) == len(biped_mesh_txt.splitlines())
+
+    # 2. Anti-oscillation fingerprint check in run_improve & sync_readme_assets
+    fake_repo = tmp / "osc_repo"
+    for ver, sw_scale, mesh_body in [
+        ("v6", "0.85", "MESH_V6"),
+        ("v7", "1.25", "MESH_V6"),
+    ]:
+        vd = fake_repo / "recipes" / "biped" / ver
+        vd.mkdir(parents=True, exist_ok=True)
+        (vd / "manifest.yml").write_text(
+            f"id: biped/{ver}\nscript: biped_pack.bd\nmesh_script: mesh.py\n",
+            encoding="utf-8",
+        )
+        (vd / "biped_pack.bd").write_text(f'equip("greatsword", scale={sw_scale})\n', encoding="utf-8")
+        (vd / "mesh.py").write_text(f"# {mesh_body}\n", encoding="utf-8")
+        (vd / "parts_state.json").write_text('{"parts": {}}', encoding="utf-8")
+
+    v7_dir = fake_repo / "recipes" / "biped" / "v7"
+    v7_man = {"id": "biped/v7", "script": "biped_pack.bd", "mesh_script": "mesh.py"}
+    fps = run_improve._prior_version_fingerprints(v7_dir, v7_man)
+    assert len(fps) == 2 and set(fps.values()) == {"v6", "v7"}, fps
+
+    # Candidate reverting back to v6 (scale=0.85, same MESH_V6) must match v6 fingerprint
+    cand_dup = tmp / "cand_dup"
+    cand_dup.mkdir(parents=True, exist_ok=True)
+    (cand_dup / "biped_pack.bd").write_text('equip("greatsword", scale=0.85)\n', encoding="utf-8")
+    (cand_dup / "mesh.py").write_text("# MESH_V6\n", encoding="utf-8")
+    assert run_improve._recipe_source_fingerprint(cand_dup, v7_man) in fps
+    assert run_improve._candidate_mesh_changed(v7_dir, cand_dup, v7_man) is False
+
+    # sync_readme_assets.apply_promoted_recipes blocks BOTH parts_state-only AND v6-loopback promotions
+    imp_meta = tmp / "imp_meta_only"
+    b7m = imp_meta / "biped_v7" / "best"
+    b7m.mkdir(parents=True, exist_ok=True)
+    (b7m / "biped.glb").write_bytes(b"glTF" + bytes(32))
+    (b7m / "biped_pack.bd").write_text('equip("greatsword", scale=1.25)\n', encoding="utf-8")
+    (b7m / "mesh.py").write_text("# MESH_V6\n", encoding="utf-8")
+    (b7m / "parts_state.json").write_text('{"parts": {"visor": {"score": 88}}}', encoding="utf-8")
+    (imp_meta / "biped_v7" / "report.json").write_text(json.dumps({
+        "recipe": "biped/v7", "promoted": True, "winner": "meta_only",
+        "variants": [{"name": "meta_only", "status": "judged", "score": 6, "total": 7, "quality_score": 86.0}],
+    }), encoding="utf-8")
+    assert sra.apply_promoted_recipes(imp_meta, recipes=("biped/v7",), repo_root=fake_repo, bump_version=True) == []
+
+    imp_loop = tmp / "imp_loopback"
+    b7l = imp_loop / "biped_v7" / "best"
+    b7l.mkdir(parents=True, exist_ok=True)
+    (b7l / "biped.glb").write_bytes(b"glTF" + bytes(32))
+    (b7l / "biped_pack.bd").write_text('equip("greatsword", scale=0.85)\n', encoding="utf-8")
+    (b7l / "mesh.py").write_text("# MESH_V6\n", encoding="utf-8")
+    (imp_loop / "biped_v7" / "report.json").write_text(json.dumps({
+        "recipe": "biped/v7", "promoted": True, "winner": "greatsword_scale-0.85",
+        "variants": [{"name": "greatsword_scale-0.85", "status": "judged", "score": 6, "total": 7, "quality_score": 86.0}],
+    }), encoding="utf-8")
+    assert sra.apply_promoted_recipes(imp_loop, recipes=("biped/v7",), repo_root=fake_repo, bump_version=True) == []
+
+    # Genuinely new mesh.py edit IS promoted as biped/v8!
+    imp_new = tmp / "imp_new_mesh"
+    b7n = imp_new / "biped_v7" / "best"
+    b7n.mkdir(parents=True, exist_ok=True)
+    (b7n / "biped.glb").write_bytes(b"glTF" + bytes(32))
+    (b7n / "biped_pack.bd").write_text('equip("greatsword", scale=1.25)\n', encoding="utf-8")
+    (b7n / "mesh.py").write_text("# MESH_V8_SCULPTED_VISOR\n", encoding="utf-8")
+    (imp_new / "biped_v7" / "report.json").write_text(json.dumps({
+        "recipe": "biped/v7", "promoted": True, "winner": "llm_r1_mesh",
+        "variants": [{"name": "llm_r1_mesh", "status": "judged", "score": 7, "total": 7, "quality_score": 92.0}],
+    }), encoding="utf-8")
+    assert sra.apply_promoted_recipes(imp_new, recipes=("biped/v7",), repo_root=fake_repo, bump_version=True) == ["biped/v8"]
+
+    # 3. apply_docs refreshes README.md hero showcase <img> tags while preserving biped_v2_knight.png
+    readme = fake_repo / "README.md"
+    readme.write_text(
+        '<img src="docs/assets/biped_v4_knight.png" />\n'
+        '<img src="docs/assets/biped_v2_knight.png" />\n'
+        '<img src="docs/assets/biped_v4_turnaround.png" />\n'
+        '<img src="docs/assets/quadruped_v2_horse.png" />\n'
+        f'{sra.START_MARK}\nold\n{sra.END_MARK}\n',
+        encoding="utf-8",
+    )
+    pdir = tmp / "hero_pack"
+    (pdir / "biped_v8" / "views").mkdir(parents=True, exist_ok=True)
+    (pdir / "biped_v8" / "biped_v8.glb").write_bytes(b"glTF" + bytes(32))
+    (pdir / "biped_v8" / "views" / "three_quarter.png").write_bytes(b"HERO_V8")
+    (pdir / "biped_v8" / "contact.png").write_bytes(b"TURN_V8")
+    rows = [{
+        "recipe": "biped/v7 -> biped/v8", "key": "biped_v8", "source": "promoted",
+        "export_ok": True, "promoted": True, "winner": "llm_r1_mesh",
+        "score": "7/7", "quality_score": "92.0", "aesthetic_score": "9/10",
+    }]
+    assert sra.apply_docs(rows, pdir, repo_root=fake_repo, only_promoted=True) is True
+    rtxt = readme.read_text(encoding="utf-8")
+    assert 'src="docs/assets/biped_v8.png"' in rtxt, rtxt
+    assert 'src="docs/assets/biped_v8_turnaround.png"' in rtxt, rtxt
+    assert 'src="docs/assets/biped_v2_knight.png"' in rtxt, "historical biped_v2_knight must be preserved"
+
+    # 4. _compare_candidate_visual_diff uses real variants/base layout (never throws FileNotFoundError)
+    vd_work = tmp / "vdiff_work"
+    assert run_improve._compare_candidate_visual_diff(vd_work, "cand_missing") is None
+    assert run_improve.renders_of(vd_work / "does_not_exist") == []
+    # Minimal valid 1x1 PNG (base in variants/base/, cand in variants/cand_a/out/)
+    import struct, zlib
+    def _tiny_png(rgb: tuple[int, int, int]) -> bytes:
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        raw = b"\x00" + bytes(rgb) * 4
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
+            + _chunk(b"IDAT", zlib.compress(raw * 2))
+            + _chunk(b"IEND", b"")
+        )
+    (vd_work / "variants" / "base").mkdir(parents=True, exist_ok=True)
+    (vd_work / "variants" / "cand_a" / "out").mkdir(parents=True, exist_ok=True)
+    (vd_work / "variants" / "base" / "dragon.contact.png").write_bytes(_tiny_png((80, 90, 100)))
+    (vd_work / "variants" / "cand_a" / "out" / "dragon.contact.png").write_bytes(_tiny_png((80, 90, 100)))
+    vdiff = run_improve._compare_candidate_visual_diff(vd_work, "cand_a")
+    assert vdiff is not None and vdiff["ssim"] >= 0.999 and vdiff["mean_delta_e"] == 0.0, vdiff
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -5127,6 +5291,8 @@ def main() -> int:
              test_local_gpu_cpu_and_critic_upgrades, (tmp,)),
             ("Gemma unified cache fast-path, GGUF magic validation, and HF 429 mirror fallback",
              test_gemma_cache_fastpath_and_hf_429_resilience, (tmp,)),
+            ("Biped anti-oscillation, surgical mesh.py patch, and README hero refresh",
+             test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero, (tmp,)),
         ]:
             try:
                 fn(*args)
