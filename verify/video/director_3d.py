@@ -102,6 +102,7 @@ def build_3d_shot_plan(
             "dof_focus_m": float(sh.get("dof_focus_m", 2.2)),
             "dof_focus_end_m": float(sh.get("dof_focus_end_m", sh.get("dof_focus_m", 2.2))),
             "f_stop": float(sh.get("f_stop", 2.8)),
+            "clip": str(sh.get("clip") or ""),
             "caption": str(sh.get("caption") or ""),
         })
     return {
@@ -158,6 +159,20 @@ bg = world.node_tree.nodes.get("Background")
 if bg:
     bg.inputs[0].default_value = (0.09, 0.09, 0.12, 1.0)
     bg.inputs[1].default_value = 1.1
+
+# Three-point studio lighting for crisp headless renders
+for lname, loc, energy, color in (
+    ("KeyLight", (3.2, -4.0, 5.4), 600.0, (1.0, 0.96, 0.90)),
+    ("FillLight", (-3.5, -2.2, 2.8), 220.0, (0.76, 0.85, 1.0)),
+    ("RimLight", (0.0, 4.5, 3.6), 340.0, (0.88, 0.93, 1.0)),
+):
+    ldata = bpy.data.lights.new(name=lname, type="AREA")
+    ldata.energy = energy
+    ldata.color = color
+    ldata.size = 2.5
+    lobj = bpy.data.objects.new(name=lname, object_data=ldata)
+    lobj.location = loc
+    scene.collection.objects.link(lobj)
 
 if GLB_PATH and Path(GLB_PATH).is_file():
     bpy.ops.import_scene.gltf(filepath=GLB_PATH)
@@ -239,9 +254,11 @@ def render_3d_storyboard(
     # 1. Optional headless Blender EEVEE/Cycles path when explicitly requested & Blender is installed
     blender_bin = shutil.which("blender")
     if spec.get("engine") == "blender" and blender_bin and primary_glb:
+        xvfb = shutil.which("xvfb-run")
+        bcmd = ([xvfb, "-a"] if xvfb else []) + [blender_bin, "--background", "--factory-startup", "--python", str(blender_py)]
         proc = subprocess.run(
-            [blender_bin, "--background", "--factory-startup", "--python", str(blender_py)],
-            capture_output=True, text=True, timeout=600,
+            bcmd,
+            capture_output=True, text=True, timeout=1200,
         )
         pngs = sorted(frames_dir.glob("f_*.png"))
         if proc.returncode == 0 and pngs:
@@ -267,7 +284,7 @@ def render_3d_storyboard(
             cmd += ["--lipsync", str(lipsync_path)]
         if diagnostic_only:
             cmd.append("--diagnostic-only")
-        proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, timeout=1200)
         sheet = out / "contact_sheet.png"
         if proc.returncode == 0 and sheet.is_file():
             contact_sheet = sheet

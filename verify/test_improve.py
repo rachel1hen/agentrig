@@ -1120,10 +1120,39 @@ def test_socket_audit_critique_and_mesh_rewrite(tmp: Path) -> None:
     import judge_vision as jv
     import sweep as sweep_mod
 
-    probs_v2, sum_v2 = glb_validate.validate(ROOT / "docs" / "assets" / "models" / "biped_v2.glb")
-    assert not probs_v2 and sum_v2.get("socket_warnings"), f"expected socket_warnings on biped_v2: {sum_v2}"
-    probs_v4, sum_v4 = glb_validate.validate(ROOT / "docs" / "assets" / "models" / "biped_v4.glb")
-    assert not probs_v4 and not sum_v4.get("socket_warnings"), f"unexpected socket_warnings on biped_v4: {sum_v4}"
+    import struct as _struct
+    biped_glbs = sorted(
+        (ROOT / "docs" / "assets" / "models").glob("biped_v*.glb"),
+        key=lambda p: int(p.stem.split("_v")[1]) if "_v" in p.stem and p.stem.split("_v")[1].isdigit() else 0,
+    )
+    assert biped_glbs, "expected at least one shipped docs/assets/models/biped_v*.glb"
+    latest_biped_glb = biped_glbs[-1]
+    probs_clean, sum_clean = glb_validate.validate(latest_biped_glb)
+    assert not probs_clean and not sum_clean.get("socket_warnings"), f"unexpected socket_warnings on {latest_biped_glb.name}: {sum_clean}"
+    # Build a tiny cloned GLB with a backward-pointing SOCKET_test under a limb bone to verify socket_warnings detection
+    raw_glb = latest_biped_glb.read_bytes()
+    jlen = _struct.unpack_from("<I", raw_glb, 12)[0]
+    jobj = json.loads(raw_glb[20 : 20 + jlen].decode("utf-8"))
+    rest_chunks = raw_glb[20 + jlen :]
+    limb_idx = next(
+        (i for i, n in enumerate(jobj.get("nodes", [])) if "forearm" in str(n.get("name", "")).lower()),
+        0,
+    )
+    bad_idx = len(jobj["nodes"])
+    jobj["nodes"].append({"name": "SOCKET_bad_backward", "translation": [0.0, -0.25, 0.0]})
+    jobj["nodes"][limb_idx].setdefault("children", []).append(bad_idx)
+    jbytes = json.dumps(jobj, separators=(",", ":")).encode("utf-8")
+    jbytes += b" " * ((4 - (len(jbytes) % 4)) % 4)
+    total_len = 12 + 8 + len(jbytes) + len(rest_chunks)
+    bad_glb_p = tmp / "biped_bad_socket.glb"
+    bad_glb_p.write_bytes(
+        _struct.pack("<III", 0x46546C67, 2, total_len)
+        + _struct.pack("<II", len(jbytes), 0x4E4F534A)
+        + jbytes
+        + rest_chunks
+    )
+    probs_bad, sum_bad = glb_validate.validate(bad_glb_p)
+    assert not probs_bad and sum_bad.get("socket_warnings"), f"expected socket_warnings on synthetic bad socket GLB: {sum_bad}"
 
     clean_q = run_improve.quality_score({"status": "PASS", "glb": {"meshes": 40, "anim_channel_count": 220, "prim_vertex_counts": [3000]}}, 7, 7)
     warn_q = run_improve.quality_score({"status": "PASS", "glb": {"meshes": 40, "anim_channel_count": 220, "prim_vertex_counts": [3000], "socket_warnings": ["bad socket"]}}, 7, 7)
@@ -4644,10 +4673,30 @@ def test_audit_50_point_hardening(tmp: Path) -> None:
     finally:
         jv_mod.subprocess.Popen = orig_popen
 
-    # #17: default keep_versions=0 preserves all historical recipe versions
+    # #17: default keep_versions=3 prevents repo bloat across recipes/ and docs/assets/
     import inspect
-    assert inspect.signature(sra_mod._prune_old_versions).parameters["keep_versions"].default == 0
-    assert inspect.signature(sra_mod.apply_promoted_recipes).parameters["keep_versions"].default == 0
+    assert inspect.signature(sra_mod._prune_old_versions).parameters["keep_versions"].default == 3
+    assert inspect.signature(sra_mod.apply_promoted_recipes).parameters["keep_versions"].default == 3
+    assert "--bump-version --keep-versions 3" in (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+    # Verify prune_repo_versions keeps only last 3 versions per kind across recipes/, PNGs, and GLBs
+    # while protecting any baseline image explicitly referenced by README.md
+    prune_repo = tmp / "prune_repo_test"
+    (prune_repo / "README.md").write_text('<img src="docs/assets/biped_v2_knight.png" />\n', encoding="utf-8")
+    (prune_repo / "docs" / "assets" / "models").mkdir(parents=True)
+    for vn in range(1, 6):
+        (prune_repo / "recipes" / "biped" / f"v{vn}").mkdir(parents=True)
+        (prune_repo / "recipes" / "biped" / f"v{vn}" / "manifest.yml").write_text(f"id: biped/v{vn}\n", encoding="utf-8")
+        (prune_repo / "docs" / "assets" / f"biped_v{vn}.png").write_bytes(b"PNG")
+        (prune_repo / "docs" / "assets" / "models" / f"biped_v{vn}.glb").write_bytes(b"GLB")
+    (prune_repo / "docs" / "assets" / "biped_v2_knight.png").write_bytes(b"BASELINE")
+    pruned_summary = sra_mod.prune_repo_versions(prune_repo, keep_versions=3)
+    assert "biped" in pruned_summary, pruned_summary
+    kept_recipes = sorted(d.name for d in (prune_repo / "recipes" / "biped").iterdir())
+    kept_glbs = sorted(f.name for f in (prune_repo / "docs" / "assets" / "models").iterdir())
+    assert kept_recipes == ["v3", "v4", "v5"], kept_recipes
+    assert kept_glbs == ["biped_v3.glb", "biped_v4.glb", "biped_v5.glb"], kept_glbs
+    assert (prune_repo / "docs" / "assets" / "biped_v2_knight.png").is_file(), "README-referenced baseline must be preserved"
+    assert not (prune_repo / "docs" / "assets" / "biped_v1.png").exists()
 
     # #29: AST sandbox blocks unsafe imports/calls & requires real AST def main + write_glb
     bad_sub = "import subprocess\ndef main():\n    write_glb()\n"

@@ -90,12 +90,30 @@ async function boot() {
 
   // Skeletal AnimationMixer + ARKit morph target mesh discovery
   let mixer = null;
+  let activeClip = null;
+  let activeAction = null;
   let clipDur = 1.0;
-  if (gltf.animations && gltf.animations.length > 0) {
+  const allClips = gltf.animations || [];
+  function selectClip(wantedName) {
+    if (!mixer || allClips.length === 0) return;
+    const key = String(wantedName || '').trim().toLowerCase();
+    let chosen = allClips[0];
+    if (key) {
+      chosen = allClips.find((c) => (c.name || '').toLowerCase() === key)
+        || allClips.find((c) => (c.name || '').toLowerCase().includes(key))
+        || allClips[0];
+    }
+    if (chosen !== activeClip) {
+      if (activeAction) activeAction.stop();
+      activeClip = chosen;
+      clipDur = Math.max(0.1, chosen.duration || 1.0);
+      activeAction = mixer.clipAction(chosen);
+      activeAction.reset().play();
+    }
+  }
+  if (allClips.length > 0) {
     mixer = new THREE.AnimationMixer(root);
-    const clip = gltf.animations[0];
-    clipDur = Math.max(0.1, clip.duration || 1.0);
-    mixer.clipAction(clip).play();
+    selectClip('');
   }
 
   const morphMeshes = [];
@@ -146,9 +164,11 @@ async function boot() {
     );
     camera.lookAt(0, targetY, 0);
 
-    // Advance skeletal animation cleanly to timestamp `t`
+    // Advance skeletal animation cleanly to timestamp `t` (with per-shot clip switching)
     if (mixer) {
-      mixer.setTime(t % clipDur);
+      if (shot.clip) selectClip(shot.clip);
+      const localT = Math.max(0, t - (shot.start || 0));
+      mixer.setTime(localT % clipDur);
     } else {
       // Subtle presenter breathing & head-turn sway when GLB has no skeletal clip
       root.rotation.y = Math.sin(t * 1.4) * 0.14;
