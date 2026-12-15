@@ -4681,6 +4681,7 @@ def test_audit_50_point_hardening(tmp: Path) -> None:
     # Verify prune_repo_versions keeps only last 3 versions per kind across recipes/, PNGs, and GLBs
     # while protecting any baseline image explicitly referenced by README.md
     prune_repo = tmp / "prune_repo_test"
+    prune_repo.mkdir(parents=True, exist_ok=True)
     (prune_repo / "README.md").write_text('<img src="docs/assets/biped_v2_knight.png" />\n', encoding="utf-8")
     (prune_repo / "docs" / "assets" / "models").mkdir(parents=True)
     for vn in range(1, 6):
@@ -4847,7 +4848,12 @@ def test_local_gpu_cpu_and_critic_upgrades(tmp: Path) -> None:
     assert diff_gate["status"] == "FAIL" and diff_gate["metrics"]["delta_e"] > 20.0, diff_gate
 
     # 4. Programmatic pre-check, scene diff & Khronos validator
-    sample_glb = ROOT / "docs" / "assets" / "models" / "biped_v6.glb"
+    sample_glbs = sorted(
+        (ROOT / "docs" / "assets" / "models").glob("biped_v*.glb"),
+        key=lambda p: int(p.stem.split("_v")[1]) if "_v" in p.stem and p.stem.split("_v")[1].isdigit() else 0,
+    )
+    assert sample_glbs, "expected at least one biped_v*.glb in docs/assets/models"
+    sample_glb = sample_glbs[-1]
     pre_ok = scene_precheck.programmatic_precheck(sample_glb, tri_budget=25000)
     assert pre_ok["status"] == "PASS" and pre_ok["stats"]["uv_coverage_pct"] == 100.0, pre_ok
     pre_over = scene_precheck.programmatic_precheck(sample_glb, tri_budget=1000)
