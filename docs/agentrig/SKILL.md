@@ -70,24 +70,24 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **26** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **27** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v10`, `biped/v11`, `biped/v2` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v10`, `biped/v11`, `biped/v12` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
 | `prop_creature` | skinned | 1 | 92.6/100 | 0/40 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `quadruped` | rigid | 5 | 94.6/100 | 0/66 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
-  - (helmet_visor-type part) Avoid The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face
-  - (helmet_crest-type part) Avoid The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker
+  - (helmet_brow_band-type part) Proactively include: beveled edge and slight overhang over visor
+  - (horn_brow_L-type part) Proactively include: better integration with head
 - **Torso, Outerwear & Layering:**
-  - (cuirass_shell-type part) Avoid The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor
-  - (tabard_front-type part) Avoid The front tabard is a flat pink rectangle with a simple cross, lacking folds or fabric texture
+  - (neck_col-type part) Proactively include: defined collar thickness where neck meets cuirass
+  - (tabard_back-type part) Proactively include: hem fold, side split, and cloth drape; back tabard hangs as a flat pink rectangle with no hem fold or side split -> add bottom hem
 - **Limbs, Joints & Footwear:**
   - (tail_spade-type part) Proactively include: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
   - (wing_membrane_L-type part) Proactively include: texture and thickness; membrane appears thin and lacks detailed texture -> add texture and thickness to wing membrane
@@ -105,7 +105,7 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - (wing_finger_4_L-type part) Proactively include: segment detail
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [biped/v11 belt_buckle] missing for 100/100: tongue and frame depth
+- [biped/v12 belt_buckle] missing for 100/100: tongue and frame depth
 - [biped/v11 helmet_visor] The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face
 - [biped/v11 helmet_crest] The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker
 - [biped/v11 cuirass_shell] The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor

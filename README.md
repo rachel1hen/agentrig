@@ -35,25 +35,25 @@ AgentRig turns procedural 3D character and prop authoring into a closed, automat
 Every image and animated `.glb` below was generated, verified, and rendered in headless Chromium ([`verify/web/render_shots.mjs`](verify/web/render_shots.mjs)) by CI — never exported by hand.
 
 <p align="center">
-  <img src="docs/assets/biped_v4_knight.png" alt="biped/v4 Sovereign Knight — sculpted, PBR-grafted, rendered on CI" width="45%" />
+  <img src="docs/assets/biped_v12.png" alt="biped/v4 Sovereign Knight — sculpted, PBR-grafted, rendered on CI" width="45%" />
   <img src="docs/assets/biped_v2_knight.png" alt="biped/v2 Armored Knight — judged PASS, 7/7" width="45%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/biped_v4_turnaround.png" alt="biped/v4 eight-view studio turnaround" width="90%" />
+  <img src="docs/assets/biped_v12_turnaround.png" alt="biped/v4 eight-view studio turnaround" width="90%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/quadruped_v2_horse.png" alt="quadruped/v2 Horse — standing target for the improve loop" width="45%" />
+  <img src="docs/assets/quadruped_v8.png" alt="quadruped/v2 Horse — standing target for the improve loop" width="45%" />
 </p>
 
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `biped/v11 -> biped/v12` | `cape_length-0.78` | **promoted** | 7/7 | 94.6 | n/a |
-| `cat/v5` | `base` | shipped (`base`) | 1/7 | 43.6 | n/a |
-| `dragon/v6 -> dragon/v7` | `llm_r2_nemotron-3-ultra-550b-a5_0` | **promoted** | 3/5 | 51.5 | n/a |
-| `quadruped/v8` | `base` | shipped (`base`) | 5/7 | 77.5 | n/a |
+| `biped/v12 -> biped/v13` | `llm_r1_nemotron-3-ultra-550b-a5_2` | **promoted** | 6/7 | 86.0 | n/a |
+| `cat/v5 -> cat/v6` | `llm_r2_nemotron-3-nano-omni-30b_2` | **promoted** | 5/7 | 77.9 | n/a |
+| `dragon/v7 -> dragon/v8` | `llm_r2_nemotron-3.5-lightning-3_0` | **promoted** | 3/5 | 57.5 | n/a |
+| `quadruped/v8 -> quadruped/v9` | `tuft_length-0.22` | **promoted** | 6/7 | 86.0 | n/a |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`docs/assets/models/`](docs/assets/models/) and are updated automatically whenever `improve-promote` promotes a stronger variant.

@@ -16,6 +16,8 @@ axes_proven:
 - mesh rewrite by mistralai/mistral-large-4-1t-a52b
 - tuft_length=0.3
 - cape_length=0.78
+- mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+- tuft_length=0.22
 castle:
   attempts: 0
   best_score: 0
@@ -85,10 +87,10 @@ lessons:
   slit or grill. -> Add recessed slit geometry or alpha-masked grill detail.'
 - '[biped/v7 tabard_front] Cross emblem is a flat decal with no embroidery or relief.
   -> Add slight bevel or normal-map detail to the cross.'
-- '[dragon/v6 nostril_L] missing for 100/100: defined nostril openings'
-- '[dragon/v6 tail_spade] missing for 100/100: distinct spade shape; tail tip is not
+- '[dragon/v7 nostril_L] missing for 100/100: defined nostril openings'
+- '[dragon/v7 tail_spade] missing for 100/100: distinct spade shape; tail tip is not
   clearly defined as a spade -> sculpt a distinct spade shape at tail end'
-- '[dragon/v6 eye_L] missing for 100/100: pupil and reflection'
+- '[dragon/v7 eye_L] missing for 100/100: pupil and reflection'
 - '[biped/v10 helmet_visor] missing for 100/100: extruded depth and dark eye cavity;
   visor reads as a flat slit with no depth or eye recess -> extrude visor plate and
   add dark eye cavity'
@@ -106,13 +108,13 @@ lessons:
   or rivet seams -> add plate border loops and subtle bevels'
 - '[biped/v9 helmet_crest] red crest is a thin spike rather than a volumetric plume
   -> replace with layered feather/plume geometry'
-- '[biped/v11 helmet_visor] missing for 100/100: The visor is a flat white rectangle
+- '[biped/v12 helmet_visor] missing for 100/100: The visor is a flat white rectangle
   with no sculpted geometry or depth, making the face appear as a blank mask rather
   than a human face. ->'
-- '[biped/v11 cuirass_shell] missing for 100/100: The chest plate is a flat, untextured
+- '[biped/v12 cuirass_shell] missing for 100/100: The chest plate is a flat, untextured
   white oval with no curvature, seams, or articulation, making it look like a raw
   block rather than armo'
-- '[biped/v11 belt_buckle] missing for 100/100: tongue and frame depth'
+- '[biped/v12 belt_buckle] missing for 100/100: tongue and frame depth'
 - '[biped/v11 helmet_visor] The visor is a flat white rectangle with no sculpted geometry
   or depth, making the face appear as a blank mask rather than a human face. -> Add
   a curved, recessed visor with a slight lip to creat'
@@ -135,12 +137,10 @@ part_craft_rules:
   - '(tail_loft-type part) Proactively include: tapered segments'
   - '(torso_loft-type part) Proactively include: more defined muscle structure'
   - '(wing_finger_4_L-type part) Proactively include: segment detail'
-  - Floating/disconnected part 'hind_claw_3_L_R' is 0.063m away from nearest body
-    part 'hind_paw_L_R'. -> Translate 'hind_claw_3_L_R' by [-0.021, +0.000, +0.059]m
-    (or bridge it with a connector) to attach to 'hind_paw_L_R'
+  - Floating/disconnected part 'hind_claw_3_L_R' is 0.270m away from nearest body
+    part 'hind_knee_L_R'. -> Translate 'hind_claw_3_L_R' by [-0.005, +0.000, +0.270]m
+    (or bridge it with a connector) to attach to 'hind_knee_L_R'
   head_and_crown:
-  - '(horn_brow_L-type part) Proactively include: better integration with head'
-  - '(neck_loft-type part) Proactively include: smoother transition to head'
   - 'Proactively include: Mesh ''ear_L_L'' has 466 degenerate triangles. -> Check
     bevel or cap rings for collapsed vertices.; Mesh ''ear_L_R'' has 466 degenerate
     triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh ''ear_inner_L_L''
@@ -160,6 +160,9 @@ part_craft_rules:
   - (helmet_crest-type part) Avoid The crest is a simple red cone shape with no taper
     or attachment detail, appearing as a floating sticker. — Model the crest with
     a tapered base and attach it to the helmet with a visible band or rivet detail
+  - '(helmet_brow_band-type part) Proactively include: beveled edge and slight overhang
+    over visor'
+  - '(horn_brow_L-type part) Proactively include: better integration with head'
   held_props_and_attachments:
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
@@ -207,9 +210,6 @@ part_craft_rules:
   - '(knight-type part) Proactively include: tighter joint weighting at elbows and
     knees for cleaner deformation'
   torso_and_outerwear:
-  - '(torso_mail-type part) Proactively include: chainmail link detail under arm openings
-    and at collar'
-  - '(waist_belt-type part) Proactively include: belt thickness and punch holes'
   - (tabard_front-type part) Avoid tabard hangs as a flat rectangular plane with no
     fold or hem weight — add vertical center fold and bottom hem thickness
   - '(cuirass_shell-type part) Proactively include: The chest plate is a flat, untextured
@@ -228,6 +228,11 @@ part_craft_rules:
   - (tabard_front-type part) Avoid The front tabard is a flat pink rectangle with
     a simple cross, lacking folds or fabric texture. — Add fabric folds, creases,
     and a slightly draped appearance to the tabard for better visual fidelity
+  - '(neck_col-type part) Proactively include: defined collar thickness where neck
+    meets cuirass'
+  - '(tabard_back-type part) Proactively include: hem fold, side split, and cloth
+    drape; back tabard hangs as a flat pink rectangle with no hem fold or side split
+    -> add bottom hem edge and slight side split for cloth drape'
 promotion_log:
 - '[biped/v7] promoted greatsword_scale-1.0 (quality 86.05): greatsword_scale=1.0'
 - '[cat/v2] promoted llm_r1_step-5-preview_0 (quality 77.86): mesh rewrite by stepfun-ai/step-5-preview'
@@ -247,6 +252,13 @@ promotion_log:
 - '[biped/v11] promoted cape_length-0.78 (quality 94.62): cape_length=0.78'
 - '[dragon/v6] promoted llm_r2_nemotron-3-ultra-550b-a5_0 (quality 51.5): mesh rewrite
   by nvidia/nemotron-3-ultra-550b-a55b'
+- '[biped/v12] promoted llm_r1_nemotron-3-ultra-550b-a5_2 (quality 86.05): mesh rewrite
+  by nvidia/nemotron-3-ultra-550b-a55b'
+- '[cat/v5] promoted llm_r2_nemotron-3-nano-omni-30b_2 (quality 77.86): mesh rewrite
+  by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'
+- '[dragon/v7] promoted llm_r2_nemotron-3.5-lightning-3_0 (quality 57.5): mesh rewrite
+  by nvidia/nemotron-3.5-lightning-30b-a3b'
+- '[quadruped/v8] promoted tuft_length-0.22 (quality 86.05): tuft_length=0.22'
 recipes:
   Cat:
     score: null
@@ -261,6 +273,11 @@ recipes:
     judge_model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
     score: 7
     winner: cape_length-0.78
+  biped/v12:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 6
+    winner: llm_r1_nemotron-3-ultra-550b-a5_2
   biped/v2:
     score: null
     winner: base
@@ -308,9 +325,9 @@ recipes:
     winner: base
   cat/v5:
     judge_class: cloud_vlm
-    judge_model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-    score: 1
-    winner: base
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 5
+    winner: llm_r2_nemotron-3-nano-omni-30b_2
   dog/v1:
     score: 6
     winner: base
@@ -340,6 +357,11 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 3
     winner: base
+  dragon/v7:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 3
+    winner: llm_r2_nemotron-3.5-lightning-3_0
   orc/v1:
     score: 3
     winner: base
@@ -371,14 +393,14 @@ recipes:
     winner: tuft_length-0.3
   quadruped/v8:
     judge_class: cloud_vlm
-    judge_model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-    score: 5
-    winner: base
-run: 26
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 6
+    winner: tuft_length-0.22
+run: 27
 skeleton_archetypes:
   biped:
     best_quality: 94.62
-    best_score: 7/7
+    best_score: 6/7
     clips_count: 8
     locked_parts: 0
     rig_mode: skinned
@@ -389,6 +411,7 @@ skeleton_archetypes:
     verified_recipes:
     - biped/v10
     - biped/v11
+    - biped/v12
     - biped/v2
     - biped/v4
     - biped/v5
@@ -425,9 +448,10 @@ skeleton_archetypes:
     - dragon/v4
     - dragon/v5
     - dragon/v6
+    - dragon/v7
   quadruped:
     best_quality: 94.62
-    best_score: 5/7
+    best_score: 6/7
     clips_count: 5
     locked_parts: 0
     rig_mode: rigid
