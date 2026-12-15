@@ -21,6 +21,7 @@ VALID_MODES = (
     "remotion",
     "manim",
     "rive",
+    "custom_code",
 )
 
 # Frequency map (Hz) for default 8-key diatonic piano tutorials (keys 1..8 = C5..C6)
@@ -34,6 +35,24 @@ PIANO_KEY_FREQ: dict[int, float] = {
     7: 987.77,  # B5
     8: 1046.50, # C6
 }
+
+
+def latest_model_glb(kind: str = "biped", repo_root: Path | None = None) -> str:
+    """Return repo-relative path to the newest `docs/assets/models/<kind>_v*.glb` (resilient to version pruning)."""
+    import re
+    root = repo_root or Path(__file__).resolve().parents[2]
+    mdir = root / "docs" / "assets" / "models"
+    if mdir.is_dir():
+        cands: list[tuple[int, Path]] = []
+        pat = re.compile(rf"^{re.escape(kind)}_v(\d+)\.glb$")
+        for fp in mdir.iterdir():
+            m = pat.match(fp.name)
+            if m and fp.is_file():
+                cands.append((int(m.group(1)), fp))
+        if cands:
+            cands.sort(key=lambda t: t[0])
+            return cands[-1][1].relative_to(root).as_posix()
+    return f"docs/assets/models/{kind}_v12.glb"
 
 
 def resolve_resolution(aspect: str = "9:16", *, scale: float = 1.0) -> tuple[int, int]:
@@ -145,6 +164,7 @@ def validate_storyboard(spec: dict[str, Any]) -> tuple[bool, list[str], dict[str
                 "dof_focus_m": float(sh.get("dof_focus_m", 2.2)),
                 "dof_focus_end_m": float(sh.get("dof_focus_end_m", sh.get("dof_focus_m", 2.2))),
                 "f_stop": float(sh.get("f_stop", 2.8)),
+                "clip": str(sh.get("clip") or ""),
                 "caption": str(sh.get("caption") or ""),
                 "elements": list(sh.get("elements") or []) if isinstance(sh.get("elements"), list) else [],
                 "manim_formula": str(sh.get("manim_formula") or ""),
@@ -189,6 +209,8 @@ def validate_storyboard(spec: dict[str, Any]) -> tuple[bool, list[str], dict[str
         "captions": norm_captions,
         "hdri": str(spec.get("hdri") or "studio_softbox"),
         "rive_file": str(spec.get("rive_file") or ""),
+        "causal_arc": str(spec.get("causal_arc") or "").strip(),
+        "custom_code": str(spec.get("custom_code") or ""),
     }
     return len(errors) == 0, errors, normalized
 
@@ -274,7 +296,7 @@ def demo_storyboard(mode: str = "2d_explainer") -> dict[str, Any]:
             "tts_engine": "auto",
             "voice": "af_heart",
             "assets": [
-                {"id": "hero", "glb": "docs/assets/models/biped_v8.glb", "role": "presenter"},
+                {"id": "hero", "glb": latest_model_glb("biped"), "role": "presenter"},
             ],
             "shots": [
                 {
@@ -407,6 +429,43 @@ def demo_storyboard(mode: str = "2d_explainer") -> dict[str, Any]:
                     "manim_formula": "SSIM >= 0.95",
                     "rive_state": "celebrate",
                     "caption": "Deterministic contact sheet verification before final render.",
+                },
+            ],
+        }
+
+    if mode == "custom_code":
+        return {
+            "mode": "custom_code",
+            "title": "Resonant Pendulum — Procedural Kinetic Film",
+            "causal_arc": (
+                "A luminous pendulum coils back and strikes the crystal core, so shockwave rings "
+                "ignite every orbiting chime in turn until the chamber settles in harmonic glow."
+            ),
+            "aspect": "16:9",
+            "fps": 24,
+            "duration_s": 6.0,
+            "hdri": "neon_tech_studio",
+            "shots": [
+                {
+                    "id": "coil",
+                    "start": 0.0, "end": 2.0,
+                    "headline": "Coil & Tension",
+                    "emphasis": "frame-one hook",
+                    "caption": "The striker draws back as energy builds in the chamber.",
+                },
+                {
+                    "id": "impact",
+                    "start": 2.0, "end": 4.2,
+                    "headline": "Strike & Cascade",
+                    "emphasis": "causal ripple",
+                    "caption": "Impact launches harmonic shockwaves across the orbiting chimes.",
+                },
+                {
+                    "id": "resolve",
+                    "start": 4.2, "end": 6.0,
+                    "headline": "Harmonic Resolve",
+                    "emphasis": "clean payoff",
+                    "caption": "Every ring settles into warm resonant equilibrium.",
                 },
             ],
         }

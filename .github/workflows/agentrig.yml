@@ -308,6 +308,7 @@ jobs:
         run: |
           python3 verify/improve/skill_eval.py eval --skill docs/agentrig-video/SKILL.md --evals docs/agentrig-video/evals/evals.json
           python3 verify/video/test_video_skill.py
+          python3 verify/video/video_skill_state.py --verify-evals --state skills/video_state.yml
 
   # ------------------------------------------------------- recipe gate (parallel, latest per kind)
   recipe-gate:
@@ -1514,7 +1515,7 @@ jobs:
             --improve-dir improve-out --out pack-assets \
             --apply-docs-if-promoted \
             --apply-recipes-if-promoted \
-            --bump-version --keep-versions 0 \
+            --bump-version --keep-versions 3 \
             "${INCLUDE_ARGS[@]}" \
             --no-render
           # Structural re-gate on every newly added or modified recipe before opening a PR (#22)
@@ -1751,6 +1752,14 @@ jobs:
             ARGS+=(--checkpoint)
           fi
           python3 -u verify/improve/run_skill_cycle.py "${ARGS[@]}"
+
+      - name: Verify agentrig-video sub-skill hygiene, evals & self-evolution state
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 verify/video/video_skill_state.py --verify-evals --state skills/video_state.yml
+          python3 verify/video/video_skill_state.py --sync-skill-doc --state skills/video_state.yml
 
       - name: Checkpoint the skill onto skill/auto and open/update PR to main
         if: success() && inputs.dry_run != true

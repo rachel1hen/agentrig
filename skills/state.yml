@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 21
+  attempts: 22
   best_score: 0
   history:
   - lessons: []
@@ -145,6 +145,14 @@ castle:
     run: 25
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unexpected character ''<''
+      in DSL'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 26
+    score: 0
+    target: castle
 eval_history: []
 lessons:
 - '[biped/v4 cloth_cape] missing for 100/100: Run agentrig-kit graft or generate UVs
@@ -156,7 +164,7 @@ lessons:
   in blueprint/mesh script.'
 - '[biped/v4] promoted greatsword_scale-0.85 (quality 94.62): greatsword_scale=0.85'
 - '[biped/v6] promoted cape_width-0.58 (quality 86.05): cape_width=0.58'
-- 'engine rejected the script: eval failed rc=1: error: unexpected character ''?''
+- 'engine rejected the script: eval failed rc=1: error: unexpected character ''<''
   in DSL'
 - godot measurement produced nothing — check the glb exports
 - '[biped/v6 gorget_ring] missing for 100/100: Thickness variation and neck-contact
@@ -437,7 +445,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 25
+run: 26
 skeleton_archetypes:
   biped:
     best_quality: 94.62

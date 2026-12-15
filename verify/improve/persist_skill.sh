@@ -37,16 +37,20 @@ load() {
     git checkout --quiet -B "$BRANCH" "$base_ref"
     echo "no $BRANCH yet; initialized skill branch from $base_ref"
   fi
-  if [ -f skills/state.yml ]; then
+  local src_state="skills/state.yml"
+  if [ -f "$STATE" ]; then
+    src_state="$STATE"
+  fi
+  if [ -f "$src_state" ]; then
     local src_abs dst_abs
-    src_abs="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' skills/state.yml)"
+    src_abs="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$src_state")"
     dst_abs="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$STATE")"
     if [ "$src_abs" != "$dst_abs" ]; then
       mkdir -p "$(dirname "$STATE")"
-      cp skills/state.yml "$STATE"
+      cp "$src_state" "$STATE"
     fi
   else
-    echo "no skills/state.yml yet; starting fresh state"
+    echo "no $STATE yet; starting fresh state"
     mkdir -p "$(dirname "$STATE")"
   fi
 }
@@ -56,7 +60,7 @@ commit() {
   git checkout --quiet -B "$BRANCH" >/dev/null 2>&1 || true
   mkdir -p skills
   git add -A skills/ >/dev/null
-  for sf in docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md; do
+  for sf in docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md docs/agentrig-video/SKILL.md .claude/skills/agentrig-video/SKILL.md; do
     if [ -f "$sf" ]; then
       git add "$sf" >/dev/null
     fi

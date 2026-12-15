@@ -102,6 +102,7 @@ def build_3d_shot_plan(
             "dof_focus_m": float(sh.get("dof_focus_m", 2.2)),
             "dof_focus_end_m": float(sh.get("dof_focus_end_m", sh.get("dof_focus_m", 2.2))),
             "f_stop": float(sh.get("f_stop", 2.8)),
+            "clip": str(sh.get("clip") or ""),
             "caption": str(sh.get("caption") or ""),
         })
     return {
@@ -124,6 +125,8 @@ def generate_blender_director_script(
     *,
     frames_dir: Path,
     diagnostic_only: bool = True,
+    scale: float = 1.0,
+    budget_s: float = 600.0,
 ) -> Path:
     """Emit a self-contained headless Blender EEVEE/Cycles multi-shot camera + DOF rack-focus script."""
     script = f'''#!/usr/bin/env python3
@@ -131,7 +134,7 @@ def generate_blender_director_script(
 Run locally or in Colab:
   blender --background --factory-startup --python {out_py.name}
 """
-import json, math
+import json, math, sys, time
 from pathlib import Path
 import bpy
 from mathutils import Vector
@@ -140,13 +143,23 @@ PLAN = {json.dumps(plan, indent=2)}
 GLB_PATH = {json.dumps(str(primary_glb or ""))}
 FRAMES_DIR = Path({json.dumps(str(frames_dir))})
 DIAGNOSTIC_ONLY = {repr(bool(diagnostic_only))}
+SCALE = {round(max(0.15, min(1.0, float(scale))), 3)}
+BUDGET_S = {round(max(60.0, float(budget_s)), 1)}
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in [e.identifier for e in scene.render.bl_rna.properties["engine"].enum_items] else "CYCLES"
+if scene.render.engine == "BLENDER_EEVEE_NEXT" and hasattr(scene, "eevee"):
+    scene.eevee.taa_render_samples = 8 if DIAGNOSTIC_ONLY else 16
+    if hasattr(scene.eevee, "use_raytracing"):
+        scene.eevee.use_raytracing = False
+elif scene.render.engine == "CYCLES" and hasattr(scene, "cycles"):
+    scene.cycles.samples = 8 if DIAGNOSTIC_ONLY else 16
+    scene.cycles.use_denoising = True
 w, h = PLAN.get("resolution", [1080, 1920])
-scene.render.resolution_x = int(w // 2 if DIAGNOSTIC_ONLY else w)
-scene.render.resolution_y = int(h // 2 if DIAGNOSTIC_ONLY else h)
+eff_scale = min(0.5, SCALE) if DIAGNOSTIC_ONLY else SCALE
+scene.render.resolution_x = max(120, int(round(w * eff_scale)) // 2 * 2)
+scene.render.resolution_y = max(120, int(round(h * eff_scale)) // 2 * 2)
 scene.render.fps = int(PLAN.get("fps", 30))
 scene.render.image_settings.file_format = "PNG"
 
@@ -158,6 +171,20 @@ bg = world.node_tree.nodes.get("Background")
 if bg:
     bg.inputs[0].default_value = (0.09, 0.09, 0.12, 1.0)
     bg.inputs[1].default_value = 1.1
+
+# Three-point studio lighting for crisp headless renders
+for lname, loc, energy, color in (
+    ("KeyLight", (3.2, -4.0, 5.4), 600.0, (1.0, 0.96, 0.90)),
+    ("FillLight", (-3.5, -2.2, 2.8), 220.0, (0.76, 0.85, 1.0)),
+    ("RimLight", (0.0, 4.5, 3.6), 340.0, (0.88, 0.93, 1.0)),
+):
+    ldata = bpy.data.lights.new(name=lname, type="AREA")
+    ldata.energy = energy
+    ldata.color = color
+    ldata.size = 2.5
+    lobj = bpy.data.objects.new(name=lname, object_data=ldata)
+    lobj.location = loc
+    scene.collection.objects.link(lobj)
 
 if GLB_PATH and Path(GLB_PATH).is_file():
     bpy.ops.import_scene.gltf(filepath=GLB_PATH)
@@ -194,10 +221,23 @@ for sh in PLAN.get("shots", []):
 FRAMES_DIR.mkdir(parents=True, exist_ok=True)
 total_f = max(1, int(round(float(PLAN.get("duration_s", 6.0)) * fps)))
 render_frames = [max(1, int(round((i + 0.5) * total_f / 6))) for i in range(6)] if DIAGNOSTIC_ONLY else list(range(1, total_f + 1))
+t_start = time.monotonic()
 for idx, fnum in enumerate(render_frames, start=1):
+    t0 = time.monotonic()
     scene.frame_set(fnum)
     scene.render.filepath = str(FRAMES_DIR / f"f_{{idx:04d}}.png")
     bpy.ops.render.render(write_still=True)
+    dt_frame = time.monotonic() - t0
+    if idx == 1 and not DIAGNOSTIC_ONLY and len(render_frames) > 12:
+        # make-the-film TOOLING.md Step 3 ("Cost it"): abort early if CPU Blender will exceed budget
+        projected_s = dt_frame * len(render_frames)
+        print(f"[blender_cost_gate] frame 1 took {{dt_frame:.2f}}s -> projected {{projected_s:.0f}}s for {{len(render_frames)}} frames (budget={{BUDGET_S:.0f}}s)", flush=True)
+        if projected_s > BUDGET_S:
+            print(f"[blender_cost_gate] EXCEEDS BUDGET ({{projected_s:.0f}}s > {{BUDGET_S:.0f}}s); handing off to fast Three.js renderer", flush=True)
+            sys.exit(42)
+    elif idx % 60 == 0:
+        elapsed = time.monotonic() - t_start
+        print(f"[blender] rendered {{idx}}/{{len(render_frames)}} frames in {{elapsed:.1f}}s", flush=True)
 '''
     out_py.parent.mkdir(parents=True, exist_ok=True)
     out_py.write_text(script, encoding="utf-8")
@@ -227,27 +267,42 @@ def render_3d_storyboard(
             break
 
     frames_dir = out / ("diagnostic_stills" if diagnostic_only else "frames")
+    blender_budget_s = 600.0
     blender_py = generate_blender_director_script(
         plan, primary_glb, out / "blender_render_3d.py",
         frames_dir=frames_dir, diagnostic_only=diagnostic_only,
+        scale=scale, budget_s=blender_budget_s,
     )
 
     contact_sheet: Path | None = None
     renderer_used = "diagnostic_plan_fallback"
     full_frame_count = 0
+    fallback_reason = ""
 
     # 1. Optional headless Blender EEVEE/Cycles path when explicitly requested & Blender is installed
     blender_bin = shutil.which("blender")
     if spec.get("engine") == "blender" and blender_bin and primary_glb:
-        proc = subprocess.run(
-            [blender_bin, "--background", "--factory-startup", "--python", str(blender_py)],
-            capture_output=True, text=True, timeout=600,
-        )
-        pngs = sorted(frames_dir.glob("f_*.png"))
-        if proc.returncode == 0 and pngs:
-            contact_sheet = build_contact_sheet_png(pngs[:6], out / "contact_sheet.png", cols=3)
-            renderer_used = "blender_eevee_cycles_3d"
-            full_frame_count = 0 if diagnostic_only else len(pngs)
+        xvfb = shutil.which("xvfb-run")
+        bcmd = ([xvfb, "-a"] if xvfb else []) + [blender_bin, "--background", "--factory-startup", "--python", str(blender_py)]
+        try:
+            proc = subprocess.run(
+                bcmd,
+                capture_output=True, text=True, timeout=int(blender_budget_s) + 120,
+            )
+            pngs = sorted(frames_dir.glob("f_*.png"))
+            if proc.returncode == 0 and pngs:
+                contact_sheet = build_contact_sheet_png(pngs[:6], out / "contact_sheet.png", cols=3)
+                renderer_used = "blender_eevee_cycles_3d"
+                full_frame_count = 0 if diagnostic_only else len(pngs)
+            elif proc.returncode == 42:
+                fallback_reason = (proc.stdout or "").strip().splitlines()[-1] if (proc.stdout or "").strip() else "blender cost gate exceeded budget"
+                print(f"[director_3d] {fallback_reason}; falling back to Three.js renderer", flush=True)
+            else:
+                fallback_reason = f"blender exited rc={proc.returncode}"
+                print(f"[director_3d] {fallback_reason}; falling back to Three.js renderer", flush=True)
+        except subprocess.TimeoutExpired:
+            fallback_reason = f"blender timed out after {int(blender_budget_s) + 120}s on CPU"
+            print(f"[director_3d] {fallback_reason}; falling back to Three.js renderer", flush=True)
 
     # 2. Primary CPU/GPU Three.js + Playwright animated multi-shot renderer (`verify/web/render_video_3d.mjs`)
     node = shutil.which("node")
@@ -267,7 +322,7 @@ def render_3d_storyboard(
             cmd += ["--lipsync", str(lipsync_path)]
         if diagnostic_only:
             cmd.append("--diagnostic-only")
-        proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, timeout=1200)
         sheet = out / "contact_sheet.png"
         if proc.returncode == 0 and sheet.is_file():
             contact_sheet = sheet
@@ -309,4 +364,5 @@ def render_3d_storyboard(
         "contact_sheet": str(contact_sheet) if contact_sheet else None,
         "full_frame_count": full_frame_count,
         "diagnostic_only": diagnostic_only,
+        "fallback_reason": fallback_reason,
     }

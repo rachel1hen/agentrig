@@ -77,7 +77,11 @@ def _run_executable_verifier(
     v = str(verifier_name or "").strip().lower()
     if v == "glb_precheck":
         import scene_precheck  # noqa: E402
-        glb = repo_root / "docs" / "assets" / "models" / "biped_v8.glb"
+        biped_glbs = sorted(
+            (repo_root / "docs" / "assets" / "models").glob("biped_v*.glb"),
+            key=lambda p: int(p.stem.split("_v")[1]) if "_v" in p.stem and p.stem.split("_v")[1].isdigit() else 0,
+        )
+        glb = biped_glbs[-1] if biped_glbs else (repo_root / "docs" / "assets" / "models" / "biped_v12.glb")
         if not glb.is_file():
             glbs = sorted((repo_root / "docs" / "assets" / "models").glob("*.glb"))
             if not glbs:

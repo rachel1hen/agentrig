@@ -1,0 +1,269 @@
+# AgentRig Movie — On-demand CI/CD Prompt-to-Movie & Self-Evolving Video Skill Pipeline.
+#
+# Takes a natural-language movie prompt + style/cast/aspect inputs via workflow_dispatch,
+# runs the 5-step `make-the-film` × `agentrig-video` loop:
+#   1. Causal storyboard (`this happens, so that happens`) via NVIDIA NIM / cached Gemma 4 E4B
+#   2. Proof check (GLB pre-check or AST-sandboxed `custom_code` proof frame)
+#   3. Fast low-res workprint (`workprint.mp4`) on synced clock (optional via `workprint`)
+#   4. Step 4 VLM "Look, name, change" critique & storyboard refinement
+#   5. Master render (`output.mp4`) + `deliver_check.py` (decode, A/V sync, EBU R128 true peak,
+#      paginated decoded contact sheets, honest unheard-audio report) + self-evolving `agentrig-video`
+#      skill update on `skill/video-auto` (A/B regression-guarded).
+
+name: AgentRig Movie
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Movie prompt / story concept (1-2 sentences with a clear cause-and-effect beat)"
+        required: true
+        type: string
+        default: "A golden sovereign knight stands guard in a warm sunset citadel, steps forward with a crisp sword slash, and salutes the forge."
+      mode:
+        description: "Video pipeline mode from the agentrig-video skill"
+        required: false
+        type: choice
+        default: 3d_storyboard
+        options:
+          - 3d_storyboard
+          - custom_code
+          - 2d_explainer
+          - 2d_scene
+          - 2d_tutorial
+      cast:
+        description: "3D hero asset to star in 3d_storyboard mode ('auto' matches prompt keywords to latest shipped GLB)"
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - biped
+          - dragon
+          - cat
+          - quadruped
+      aspect:
+        description: "Frame aspect ratio"
+        required: false
+        type: choice
+        default: "16:9"
+        options:
+          - "16:9"
+          - "9:16"
+          - "1:1"
+      duration_s:
+        description: "Movie duration in seconds (3 to 30; 8s renders quickly on CPU)"
+        required: false
+        type: string
+        default: "8"
+      fps:
+        description: "Frames per second"
+        required: false
+        type: choice
+        default: "24"
+        options:
+          - "24"
+          - "30"
+      scale:
+        description: "Master resolution scale (0.5 = 540p fast, 0.75 = 810p crisp, 1.0 = full 1080p)"
+        required: false
+        type: choice
+        default: "0.75"
+        options:
+          - "0.5"
+          - "0.75"
+          - "1.0"
+      mood:
+        description: "Lighting / HDRI mood ('auto' infers from prompt)"
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - studio_softbox
+          - warm_cafe_hdri
+          - neon_tech_studio
+      render_engine:
+        description: "3D renderer backend (threejs = fast WebGL PBR + skeletal clips; blender = headless Blender 4.5)"
+        required: false
+        type: choice
+        default: threejs
+        options:
+          - threejs
+          - blender
+      workprint:
+        description: "Step 3-4 make-the-film loop: render fast low-res workprint + VLM 'Look, name, change' pass before master"
+        required: false
+        type: boolean
+        default: true
+      evolve_skill:
+        description: "Self-evolve `agentrig-video` skill rules from this movie run onto `skill/video-auto` PR (A/B regression-guarded)"
+        required: false
+        type: boolean
+        default: true
+      provider_mode:
+        description: "LLM/VLM director backend (hybrid = NIM + cached local Gemma QAT; local_gguf = 100% local; deterministic = no LLM)"
+        required: false
+        type: choice
+        default: hybrid
+        options:
+          - hybrid
+          - local_gguf
+          - cloud
+          - deterministic
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+
+jobs:
+  generate-movie:
+    name: Generate movie (${{ inputs.mode }}, ${{ inputs.aspect }}, ${{ inputs.duration_s }}s)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: ghcr.io/rachel1hen/agentrig-ci:latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Load accumulated agentrig-video skill state (if evolving)
+        if: inputs.evolve_skill == true
+        env:
+          AGENTRIG_SKILL_BRANCH: skill/video-auto
+        run: |
+          set -euo pipefail
+          bash verify/improve/persist_skill.sh load skills/video_state.yml || true
+
+      - name: Link pre-baked three.js & Playwright Chromium lane
+        run: |
+          if [ -d "${AGENTRIG_WEB_MODULES:-/opt/verify-web/node_modules}" ]; then
+            rm -rf verify/web/node_modules
+            ln -s "${AGENTRIG_WEB_MODULES:-/opt/verify-web/node_modules}" verify/web/node_modules
+          fi
+
+      - name: Restore shared Google QAT Gemma 4 E4B cache (read-only)
+        if: inputs.provider_mode == 'hybrid' || inputs.provider_mode == 'local_gguf'
+        uses: actions/cache/restore@v5
+        with:
+          path: .llamacpp
+          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+          restore-keys: |
+            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+
+      - name: Start local Google QAT Gemma 4 E4B server (when cached)
+        if: inputs.provider_mode == 'hybrid' || inputs.provider_mode == 'local_gguf'
+        env:
+          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -f .llamacpp/models/.repo ] || [ "${{ inputs.provider_mode }}" = "local_gguf" ]; then
+            if bash verify/improve/setup_llamacpp.sh .llamacpp; then
+              bash verify/improve/start_llamacpp.sh .llamacpp 8080 ||                 echo "::warning::Local Gemma server did not become ready; proceeding with NIM / deterministic director"
+            else
+              echo "::warning::Gemma cache warm-up skipped; proceeding with NIM / deterministic director"
+            fi
+          else
+            echo "Local Gemma cache not warm yet — using NVIDIA NIM / deterministic director (run AgentRig once to warm cache)"
+          fi
+
+      - name: Direct, workprint, refine, render, and verify movie via agentrig-video skill
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          MOVIE_PROMPT: ${{ inputs.prompt }}
+          MOVIE_MODE: ${{ inputs.mode }}
+          MOVIE_CAST: ${{ inputs.cast }}
+          MOVIE_ASPECT: ${{ inputs.aspect }}
+          MOVIE_DURATION: ${{ inputs.duration_s }}
+          MOVIE_FPS: ${{ inputs.fps }}
+          MOVIE_SCALE: ${{ inputs.scale }}
+          MOVIE_MOOD: ${{ inputs.mood }}
+          MOVIE_ENGINE: ${{ inputs.render_engine }}
+          MOVIE_WORKPRINT: ${{ inputs.workprint == true && '1' || '0' }}
+          MOVIE_PROVIDER_MODE: ${{ inputs.provider_mode }}
+        run: |
+          set -euo pipefail
+          ARGS=(
+            --prompt "${MOVIE_PROMPT}"
+            --mode "${MOVIE_MODE}"
+            --cast "${MOVIE_CAST}"
+            --aspect "${MOVIE_ASPECT}"
+            --duration "${MOVIE_DURATION}"
+            --fps "${MOVIE_FPS}"
+            --scale "${MOVIE_SCALE}"
+            --mood "${MOVIE_MOOD}"
+            --render-engine "${MOVIE_ENGINE}"
+            --provider-mode "${MOVIE_PROVIDER_MODE}"
+            --outdir out/movie
+            --summary-md out/movie/SUMMARY.md
+          )
+          if [ "${MOVIE_WORKPRINT}" = "1" ]; then
+            ARGS+=(--workprint)
+          fi
+          python3 verify/video/plan_movie.py "${ARGS[@]}"
+          ls -lh out/movie/
+          cat out/movie/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Self-evolve agentrig-video skill from run & open/update PR (A/B guarded)
+        if: success() && inputs.evolve_skill == true
+        env:
+          AGENTRIG_SKILL_BRANCH: skill/video-auto
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 verify/video/video_skill_state.py             --evolve-from out/movie             --state skills/video_state.yml             --sync-skill-doc | tee out/movie/video_evolution_report.json
+          python3 verify/video/video_skill_state.py --verify-evals --state skills/video_state.yml
+          bash verify/improve/persist_skill.sh commit "skill(video): evolve agentrig-video from movie run #${GITHUB_RUN_NUMBER}"
+          if git ls-remote --exit-code --heads origin skill/video-auto >/dev/null 2>&1; then
+            if command -v gh >/dev/null 2>&1; then
+              open_pr="$(gh pr list --head skill/video-auto --base main --state open --json number --jq '.[0].number' 2>/dev/null || true)"
+              if [ -z "${open_pr}" ]; then
+                gh pr create --base main --head skill/video-auto                   --title "chore(video-skill): sync self-evolved agentrig-video learnings into main"                   --body "Automated rolling PR syncing A/B regression-guarded \`skills/video_state.yml\` and \`docs/agentrig-video/SKILL.md\` learnings from AgentRig Movie runs." || true
+              fi
+            else
+              curl -fsS -X POST "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls"                 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json"                 -d '{"title":"chore(video-skill): sync self-evolved agentrig-video learnings into main","head":"skill/video-auto","base":"main","body":"Automated rolling PR syncing self-evolved agentrig-video learnings."}' >/dev/null || true
+            fi
+          fi
+
+      - name: Stop local llama-server cleanly
+        if: always()
+        run: |
+          if [ -f .llamacpp/llama-server.pid ]; then
+            kill "$(cat .llamacpp/llama-server.pid)" 2>/dev/null || true
+          fi
+          if [ -f .llamacpp/server.pid ]; then
+            kill "$(cat .llamacpp/server.pid)" 2>/dev/null || true
+          fi
+
+      - name: Upload generated movie, workprint, decoded sheets & reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: agentrig-movie-${{ github.run_number }}
+          retention-days: 14
+          path: |
+            out/movie/output.mp4
+            out/movie/workprint.mp4
+            out/movie/workprint_contact_sheet.png
+            out/movie/contact_sheet.png
+            out/movie/delivered_sheet-*.png
+            out/movie/delivered_breakpoints/
+            out/movie/proof_frame.png
+            out/movie/storyboard.json
+            out/movie/film_renderer.py
+            out/movie/captions.srt
+            out/movie/audio.wav
+            out/movie/lipsync.json
+            out/movie/blender_render_3d.py
+            out/movie/delivery_report.json
+            out/movie/movie_report.json
+            out/movie/video_evolution_report.json
+            out/movie/SUMMARY.md
