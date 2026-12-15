@@ -220,9 +220,9 @@ pub fn generate_swing_attack_3d(
     let head = rig.link_id("head");
     let pelvis = rig.link_id("pelvis").unwrap_or(rig.root);
 
-    let t_wind = 0.28;
-    let t_strike = 0.46;
-    let t_hitstop = 0.56;
+    let t_wind = 0.24;
+    let t_strike = 0.54;
+    let t_hitstop = 0.64;
 
     for fi in 0..n {
         let u = (fi as f64) / ((n - 1).max(1) as f64);
@@ -274,8 +274,8 @@ pub fn generate_swing_attack_3d(
             d.insert(h, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Z, -sign * 0.52 * swing)));
         }
         if let Some(ua) = strike_uarm {
-            let pitch = -1.35 * swing - 0.35;
-            let yaw = sign * (0.65 * swing);
+            let pitch = -1.20 * swing - 0.35;
+            let yaw = sign * (0.55 * swing);
             d.insert(
                 ua,
                 (
@@ -286,7 +286,7 @@ pub fn generate_swing_attack_3d(
             );
         }
         if let Some(fa) = strike_farm {
-            let elbow = -0.75 * (1.0 - swing.clamp(0.0, 1.0)) - 0.20;
+            let elbow = -0.70 * (1.0 - smoothstep5(swing)) - 0.20;
             d.insert(fa, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, elbow)));
         }
         if let Some(oa) = off_uarm {
@@ -808,8 +808,8 @@ mod tests {
         let ua_track = clip.link_tracks.iter().find(|t| t.link_name == "upper_arm_R").unwrap();
         let hand_track = clip.link_tracks.iter().find(|t| t.link_name == "hand_R").unwrap();
         let n = clip.num_frames();
-        let windup_fi = ((n - 1) as f64 * 0.28).round() as usize;
-        let strike_fi = ((n - 1) as f64 * 0.46).round() as usize;
+        let windup_fi = ((n - 1) as f64 * 0.24).round() as usize;
+        let strike_fi = ((n - 1) as f64 * 0.54).round() as usize;
 
         let windup_dx = hand_track.positions[windup_fi].x - ua_track.positions[windup_fi].x;
         let strike_dx = hand_track.positions[strike_fi].x - ua_track.positions[strike_fi].x;
