@@ -28,6 +28,8 @@ for _p in (str(HERE), str(VERIFY_DIR)):
         sys.path.insert(0, _p)
 
 import audio_synth  # noqa: E402
+import custom_film  # noqa: E402
+import deliver_check  # noqa: E402
 import director_3d  # noqa: E402
 import engines  # noqa: E402
 import render_2d  # noqa: E402
@@ -85,6 +87,17 @@ def run_video_pipeline(
             scale=scale, lipsync_path=lipsync_path,
         )
         status = render_rep.get("status", "PASS")
+    elif mode == "custom_code":
+        render_rep = custom_film.render_custom_film(
+            norm, out,
+            custom_code=norm.get("custom_code") or None,
+            diagnostic_only=diagnostic_only,
+            scale=scale,
+            wav_path=wav_path,
+            out_mp4=out / "output.mp4",
+        )
+        engine_rep = {"engine": "custom_code", "script_path": render_rep.get("script_path"), "status": render_rep.get("status")}
+        status = render_rep.get("status", "PASS")
     else:
         if mode == "remotion":
             engine_rep = engines.generate_remotion_project(norm, out, lipsync=lipsync_rep, audio_wav=wav_path)
@@ -102,12 +115,28 @@ def run_video_pipeline(
         )
         status = "PASS" if render_rep.get("contact_sheet") else "FAIL"
 
-    # 4. Optional MP4 mux via ffmpeg when full frames were rendered
+    # 4. Optional MP4 mux via ffmpeg when full frames were rendered (custom_code pipes directly)
     mp4_rep: dict[str, Any] = {"status": "SKIPPED", "reason": "diagnostic_only=True"}
-    if not diagnostic_only and (out / "frames").is_dir() and list((out / "frames").glob("f_*.png")):
+    if mode == "custom_code":
+        mp4_rep = dict(render_rep.get("mp4") or mp4_rep)
+    elif not diagnostic_only and (out / "frames").is_dir() and list((out / "frames").glob("f_*.png")):
         mp4_rep = render_2d.mux_mp4_ffmpeg(
             out / "frames", wav_path, out / "output.mp4", fps=int(norm["fps"]),
         )
+
+    # 5. Step 5 Delivery Verification ("Deliver what you saw") whenever output.mp4 exists
+    shot_joins = [round(float(s.get("end", 0.0)), 3) for s in (norm.get("shots") or [])[:-1]]
+    delivery_rep = (
+        deliver_check.verify_delivered_mp4(
+            out / "output.mp4",
+            expected_duration_s=float(norm["duration_s"]),
+            shot_joins=shot_joins,
+            fps=float(norm["fps"]),
+            outdir=out,
+        )
+        if (not diagnostic_only and (out / "output.mp4").is_file())
+        else {"status": "SKIPPED", "reason": "diagnostic_only or no output.mp4"}
+    )
 
     report = {
         "status": status,
@@ -121,6 +150,7 @@ def run_video_pipeline(
         "engine_bridge": engine_rep,
         "render": render_rep,
         "mp4": mp4_rep,
+        "delivery_check": delivery_rep,
         "detected_backends": {
             "audio": audio_synth.detect_audio_backends(),
             "engines": engines.detect_video_engines(),

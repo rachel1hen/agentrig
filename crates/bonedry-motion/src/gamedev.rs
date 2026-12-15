@@ -38,16 +38,22 @@ fn eval_tree_world_3d(rig: &RigGraph, local_deltas: &HashMap<LinkId, (Vec3, Quat
         let cur_w = if let Some(&pid) = parent_of.get(&lid) {
             let parent_rest = rig.links[pid.0].rest_world;
             let rest_local = parent_rest.inverse_rigid().compose(&rest_w);
+            // Apply world-space rotation delta `dq` around the joint's rest pivot by
+            // conjugating into the parent rest frame and pre-multiplying onto `rest_local.rot`.
+            // Post-multiplying in the child's local frame inverts world Y/Z axes on downward-
+            // hanging limb bones (whose rest rotation is ~150-180 deg around X), causing
+            // forward swings (`-Y` pitch) to slash backward behind the shoulder.
+            let dq_in_parent = parent_rest.rot.conjugate().mul(dq).mul(parent_rest.rot);
             let mod_local = Transform {
                 pos: rest_local.pos + dp,
-                rot: rest_local.rot.mul(dq).normalize(),
+                rot: dq_in_parent.mul(rest_local.rot).normalize(),
                 scale: rest_local.scale,
             };
             poses[pid.0].compose(&mod_local)
         } else {
             Transform {
                 pos: rest_w.pos + dp,
-                rot: rest_w.rot.mul(dq).normalize(),
+                rot: dq.mul(rest_w.rot).normalize(),
                 scale: rest_w.scale,
             }
         };
@@ -739,5 +745,82 @@ pub fn apply_two_hand_grip_3d(
         clip.link_tracks[ua_ti].rotations[fi] = Quat::from_rotation_arc(ua_axis, u_dir).normalize();
         clip.link_tracks[fa_ti].positions[fi] = elbow;
         clip.link_tracks[fa_ti].rotations[fi] = Quat::from_rotation_arc(fa_axis, f_dir).normalize();
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bonedry_core::{JointKind, Link, MassProperties, SkinBinding};
+
+    fn make_biped_with_hanging_right_arm() -> RigGraph {
+        let mut rig = RigGraph::new("test_knight");
+        let add_link = |rig: &mut RigGraph, name: &str, pos: Vec3, rot: Quat| -> LinkId {
+            let id = LinkId(rig.links.len());
+            rig.links.push(Link {
+                id,
+                name: name.into(),
+                rest_world: Transform::from_pos_rot(pos, rot),
+                inertial: MassProperties::default(),
+                mesh: None,
+                collision_hulls: Vec::new(),
+                lod_meshes: Vec::new(),
+                is_static: false,
+                bone_tail_local: None,
+                tags: Vec::new(),
+                skin: SkinBinding::Rigid { link_id: id },
+            });
+            id
+        };
+
+        // Mirrors biped_v12/v13 rest pose: Z-up, +X forward, -Y right, downward-hanging arm bones
+        // whose local +Z points down-outward (~150 deg around +X).
+        let hanging_rot = Quat::from_axis_angle(Vec3::X, 2.60);
+        let pelvis = add_link(&mut rig, "pelvis", Vec3::new(0.0, 0.0, 0.95), Quat::IDENTITY);
+        let spine = add_link(&mut rig, "spine", Vec3::new(0.0, 0.0, 1.15), Quat::IDENTITY);
+        let chest = add_link(&mut rig, "chest", Vec3::new(0.0, 0.0, 1.38), Quat::IDENTITY);
+        let head = add_link(&mut rig, "head", Vec3::new(0.0, 0.0, 1.62), Quat::IDENTITY);
+        let ua_r = add_link(&mut rig, "upper_arm_R", Vec3::new(0.0, -0.22, 1.42), hanging_rot);
+        let fa_r = add_link(&mut rig, "forearm_R", Vec3::new(0.0, -0.34, 1.14), hanging_rot);
+        let hand_r = add_link(&mut rig, "hand_R", Vec3::new(0.0, -0.44, 0.88), hanging_rot);
+        let ua_l = add_link(
+            &mut rig,
+            "upper_arm_L",
+            Vec3::new(0.0, 0.22, 1.42),
+            Quat::from_axis_angle(Vec3::X, -2.60),
+        );
+
+        rig.root = pelvis;
+        let ball = JointKind::Ball { swing_limit: Some(2.5), twist_limit: None };
+        rig.add_joint_world("j_spine", pelvis, spine, ball.clone(), Vec3::new(0.0, 0.0, 1.05), Vec3::Z, 0.1);
+        rig.add_joint_world("j_chest", spine, chest, ball.clone(), Vec3::new(0.0, 0.0, 1.26), Vec3::Z, 0.1);
+        rig.add_joint_world("j_head", chest, head, ball.clone(), Vec3::new(0.0, 0.0, 1.52), Vec3::Z, 0.1);
+        rig.add_joint_world("j_sh_r", chest, ua_r, ball.clone(), Vec3::new(0.0, -0.22, 1.42), Vec3::Z, 0.1);
+        rig.add_joint_world("j_el_r", ua_r, fa_r, ball.clone(), Vec3::new(0.0, -0.34, 1.14), Vec3::Z, 0.1);
+        rig.add_joint_world("j_wr_r", fa_r, hand_r, ball.clone(), Vec3::new(0.0, -0.44, 0.88), Vec3::Z, 0.1);
+        rig.add_joint_world("j_sh_l", chest, ua_l, ball, Vec3::new(0.0, 0.22, 1.42), Vec3::Z, 0.1);
+        rig
+    }
+
+    #[test]
+    fn swing_attack_slashes_forward_not_backward_on_hanging_arm() {
+        let rig = make_biped_with_hanging_right_arm();
+        let clip = generate_swing_attack_3d(&rig, "slash", 0.8, 30.0, "right", 25.0, 1.1);
+        let ua_track = clip.link_tracks.iter().find(|t| t.link_name == "upper_arm_R").unwrap();
+        let hand_track = clip.link_tracks.iter().find(|t| t.link_name == "hand_R").unwrap();
+        let n = clip.num_frames();
+        let windup_fi = ((n - 1) as f64 * 0.28).round() as usize;
+        let strike_fi = ((n - 1) as f64 * 0.46).round() as usize;
+
+        let windup_dx = hand_track.positions[windup_fi].x - ua_track.positions[windup_fi].x;
+        let strike_dx = hand_track.positions[strike_fi].x - ua_track.positions[strike_fi].x;
+
+        assert!(
+            windup_dx < -0.15,
+            "windup should coil behind shoulder (-X), got hand_dx={windup_dx:.3}"
+        );
+        assert!(
+            strike_dx > 0.20,
+            "active strike must slash FORWARD (+X) in front of the character, got hand_dx={strike_dx:.3}"
+        );
     }
 }

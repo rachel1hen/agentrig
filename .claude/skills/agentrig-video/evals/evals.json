@@ -1,6 +1,6 @@
 {
   "skill_name": "agentrig-video",
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "description": "Open Agent Skills benchmark suite for the modular agentrig-video sub-skill (2D explainers, composable scenes, tutorials, Remotion/Manim/Rive bridges, Kokoro/edge-tts + Rhubarb lip-sync, and animated 3D director).",
   "evals": [
     {
@@ -11,7 +11,11 @@
       "expectations": [
         {
           "type": "doc_contains_all",
-          "terms": ["requires:", "agentrig", "verify/scene_precheck.py"],
+          "terms": [
+            "requires:",
+            "agentrig",
+            "verify/scene_precheck.py"
+          ],
           "weight": 1.0,
           "description": "Sub-skill declares agentrig dependency and reuses scene_precheck.py"
         },
@@ -23,7 +27,10 @@
         },
         {
           "type": "doc_excludes",
-          "terms": ["RUNWAY_API_KEY", "ELEVENLABS_API_KEY"],
+          "terms": [
+            "RUNWAY_API_KEY",
+            "ELEVENLABS_API_KEY"
+          ],
           "weight": 1.0,
           "description": "Remains 100% local-first with zero required paid video/TTS cloud API keys"
         }
@@ -37,7 +44,13 @@
       "expectations": [
         {
           "type": "doc_contains_all",
-          "terms": ["Remotion", "remotion-dev/skills", "Manim", "Rive", "2d_scene"],
+          "terms": [
+            "Remotion",
+            "remotion-dev/skills",
+            "Manim",
+            "Rive",
+            "2d_scene"
+          ],
           "weight": 1.0,
           "description": "Sub-skill documents Remotion, Official Agent Skills, Manim, Rive, and composable 2d_scene"
         },
@@ -57,7 +70,13 @@
       "expectations": [
         {
           "type": "doc_contains_all",
-          "terms": ["Kokoro-82M", "edge-tts", "Rhubarb", "lipsync.json", "ARKit"],
+          "terms": [
+            "Kokoro-82M",
+            "edge-tts",
+            "Rhubarb",
+            "lipsync.json",
+            "ARKit"
+          ],
           "weight": 1.0,
           "description": "Sub-skill documents Kokoro-82M, edge-tts, Rhubarb Lip Sync, and ARKit visemes"
         },
@@ -77,7 +96,12 @@
       "expectations": [
         {
           "type": "doc_contains_all",
-          "terms": ["director_3d.py", "render_video_3d.mjs", "blender_render_3d.py", "rack-focus"],
+          "terms": [
+            "director_3d.py",
+            "render_video_3d.mjs",
+            "blender_render_3d.py",
+            "rack-focus"
+          ],
           "weight": 1.0,
           "description": "Sub-skill documents animated Three.js + Blender 3D director with DOF rack-focus"
         },
@@ -97,7 +121,11 @@
       "expectations": [
         {
           "type": "doc_contains_all",
-          "terms": ["contact_sheet.png", "--diagnostic-only", "image_metrics.py"],
+          "terms": [
+            "contact_sheet.png",
+            "--diagnostic-only",
+            "image_metrics.py"
+          ],
           "weight": 1.0,
           "description": "Sub-skill enforces diagnostic contact sheet verification before full render"
         },
@@ -106,6 +134,92 @@
           "path": "verify/video/test_video_skill.py",
           "weight": 1.0,
           "description": "Hermetic video sub-skill test suite exists"
+        }
+      ]
+    },
+    {
+      "id": "make_the_film_five_step_and_delivery",
+      "category": "filmmaking_delivery",
+      "prompt": "Follow the 5-step make-the-film loop (causal arc, proof, workprint, look-name-change, deliver-what-you-saw) with EBU R128 AAC headroom and honest unheard-audio reporting.",
+      "expected_output": "Documents TOOLING.md, deliver_check.py, workprint, ebur128=peak=true, and unheard audio reporting.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": [
+            "TOOLING.md",
+            "deliver_check.py",
+            "workprint",
+            "ebur128=peak=true",
+            "unheard"
+          ],
+          "weight": 1.0,
+          "description": "Sub-skill integrates make-the-film 5-step loop and Step 5 delivery verification"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/deliver_check.py",
+          "weight": 1.0,
+          "description": "Delivery measurement & decoded contact sheet checker exists"
+        },
+        {
+          "type": "file_exists",
+          "path": "docs/agentrig-video/TOOLING.md",
+          "weight": 1.0,
+          "description": "Progressive-disclosure TOOLING.md reference exists"
+        }
+      ]
+    },
+    {
+      "id": "custom_code_procedural_film",
+      "category": "engines",
+      "prompt": "Render a procedural short film with self-contained AST-sandboxed Python code and synced stereo sound on one shared clock.",
+      "expected_output": "Supports custom_code mode via verify/video/custom_film.py and preserves editable film_renderer.py.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": [
+            "custom_code",
+            "custom_film.py",
+            "film_renderer.py"
+          ],
+          "weight": 1.0,
+          "description": "Sub-skill documents custom_code procedural film mode and editable source handover"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/custom_film.py",
+          "weight": 1.0,
+          "description": "AST-sandboxed custom_code film renderer exists"
+        }
+      ]
+    },
+    {
+      "id": "video_skill_self_evolution",
+      "category": "self_evolution",
+      "prompt": "Distill film-agnostic lessons from movie runs into skills/video_state.yml and update SKILL.md behind an A/B regression gate.",
+      "expected_output": "Documents video_skill_state.py, skills/video_state.yml, and AGENTRIG_VIDEO_SKILL_EVOLVED markers.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": [
+            "video_skill_state.py",
+            "skills/video_state.yml",
+            "AGENTRIG_VIDEO_SKILL_EVOLVED"
+          ],
+          "weight": 1.0,
+          "description": "Sub-skill wires self-evolving video skill state and bounded evolved rules section"
+        },
+        {
+          "type": "file_exists",
+          "path": "verify/video/video_skill_state.py",
+          "weight": 1.0,
+          "description": "Self-evolving video skill manager exists"
+        },
+        {
+          "type": "file_exists",
+          "path": "skills/video_state.yml",
+          "weight": 1.0,
+          "description": "Persistent video skill state file exists"
         }
       ]
     }
