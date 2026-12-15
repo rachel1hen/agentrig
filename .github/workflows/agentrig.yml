@@ -818,21 +818,30 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
           restore-keys: |
+            llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+            llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
             llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-
+            llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
       - name: Start local Gemma llama.cpp server
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
           AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -euo pipefail
           bash os/scripts/debloat_runner.sh || true
           export JOBS="$(nproc)"
-          bash verify/improve/setup_llamacpp.sh .llamacpp
-          bash verify/improve/start_llamacpp.sh .llamacpp
+          if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
+            if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+              echo "::error::Local Gemma setup failed in local_gguf mode"
+              exit 1
+            fi
+            echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+          fi
       - name: Auto-scaffold sculpted PBR Blueprint recipe
         shell: bash
         env:
@@ -1057,21 +1066,30 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
           restore-keys: |
+            llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
             llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-
+            llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
 
       - name: Build and start local llama.cpp GGUF server (dedicated VM)
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
           AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"
-          bash verify/improve/setup_llamacpp.sh .llamacpp
-          bash verify/improve/start_llamacpp.sh .llamacpp
+          if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
+            if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+              echo "::error::Local Gemma setup failed in local_gguf mode"
+              exit 1
+            fi
+            echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+          fi
 
       - name: Configure providers.ci.yml for ${{ inputs.provider_mode || 'hybrid' }} mode
         shell: bash
@@ -1262,6 +1280,7 @@ jobs:
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -uo pipefail
           LOOP_PID=""
@@ -1615,21 +1634,30 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-${{ hashFiles('verify/improve/setup_llamacpp.sh') }}
+          key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
           restore-keys: |
+            llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+            llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
             llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-
 
       - name: Build and start the local llama.cpp judge rung
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
           AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"
-          bash verify/improve/setup_llamacpp.sh .llamacpp
-          bash verify/improve/start_llamacpp.sh .llamacpp
+          if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
+            if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
+              echo "::error::Local Gemma setup failed in local_gguf mode"
+              exit 1
+            fi
+            echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+          fi
 
       - name: Overlay newly scaffolded recipe (if created this run)
         if: needs.scaffold-recipe.result == 'success' && needs.discover-recipes.outputs.scaffold_recipe != ''

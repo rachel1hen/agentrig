@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -4857,6 +4858,170 @@ def test_local_gpu_cpu_and_critic_upgrades(tmp: Path) -> None:
     assert "test_improve.py" in vt_sec and "skill_eval.py --self-test" in vt_sec, "verifier-tests must run test_improve.py & skill_eval"
 
 
+def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
+    """Verify Run #182 fixes: unified cache key, 0-network cache hit, GGUF magic check, and HF 429 mirror fallback."""
+    setup_sh = ROOT / "verify" / "improve" / "setup_llamacpp.sh"
+    assert setup_sh.exists(), "missing setup_llamacpp.sh"
+
+    # 1. Unified cache key & non-fatal hybrid warm-up in .github/workflows/agentrig.yml
+    wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+    assert wf_txt.count("key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}") == 3, (
+        "expected unified llamacpp-vlm-v1- cache key across auto-scaffold, improve-loop, and skill-cycle"
+    )
+    assert "hashFiles('verify/improve/setup_llamacpp.sh')" not in wf_txt, (
+        "cache key must not hash setup_llamacpp.sh (causes 5 GB cache thrashing)"
+    )
+    assert wf_txt.count("HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}") >= 4, (
+        "all local Gemma warm-up and fallback steps must forward optional HF_TOKEN"
+    )
+    assert wf_txt.count("Local Gemma warm-up failed in ${PROVIDER_MODE} mode") == 3, (
+        "hybrid mode must degrade gracefully to cloud NVIDIA NIM when local Gemma warm-up fails"
+    )
+
+    # Create a fake executable llama-server binary so setup_llamacpp.sh skips cloning/building
+    fake_bin_dir = tmp / "fake_llama_bin"
+    fake_bin_dir.mkdir(parents=True, exist_ok=True)
+    fake_server = fake_bin_dir / "llama-server"
+    fake_server.write_text("#!/usr/bin/env bash\necho 'llama-server test 1.0'\n", encoding="utf-8")
+    fake_server.chmod(0o755)
+
+    # 2. Zero-network cache hit (legacy cache layout: repo.id only, curl shadowed to hard-fail)
+    no_net_bin = tmp / "no_net_bin"
+    no_net_bin.mkdir(parents=True, exist_ok=True)
+    bad_curl = no_net_bin / "curl"
+    bad_curl.write_text("#!/usr/bin/env bash\necho 'ERROR: curl should not be invoked on cache hit' >&2\nexit 99\n", encoding="utf-8")
+    bad_curl.chmod(0o755)
+
+    prefix_hit = tmp / "llamacpp_hit"
+    models_hit = prefix_hit / "models"
+    models_hit.mkdir(parents=True, exist_ok=True)
+    model_file = models_hit / "gemma-4-E4B-it-Q4_K_M.gguf"
+    mmproj_file = models_hit / "mmproj-F16.gguf"
+    model_file.write_bytes(b"GGUF" + b"\x00" * 2048)
+    mmproj_file.write_bytes(b"GGUF" + b"\x00" * 512)
+    (prefix_hit / "repo.id").write_text("ggml-org/gemma-4-E4B-it-GGUF\n", encoding="utf-8")
+    # Intentionally write a relative path from another runner to test basename resolution
+    (prefix_hit / "model.path").write_text(".llamacpp/models/gemma-4-E4B-it-Q4_K_M.gguf\n", encoding="utf-8")
+    (prefix_hit / "mmproj.path").write_text(".llamacpp/models/mmproj-F16.gguf\n", encoding="utf-8")
+
+    env_hit = os.environ.copy()
+    env_hit["PATH"] = f"{no_net_bin}:{env_hit.get('PATH', '')}"
+    env_hit["AGENTRIG_LLAMA_SERVER"] = str(fake_server)
+    env_hit["AGENTRIG_VLM_REPO"] = "ggml-org/gemma-4-E4B-it-GGUF"
+    env_hit["AGENTRIG_MIN_MODEL_BYTES"] = "1024"
+    env_hit["AGENTRIG_MIN_MMPROJ_BYTES"] = "256"
+    res_hit = subprocess.run(
+        ["bash", str(setup_sh), str(prefix_hit)],
+        env=env_hit, capture_output=True, text=True, check=False,
+    )
+    assert res_hit.returncode == 0, f"cache hit failed: {res_hit.stdout}\n{res_hit.stderr}"
+    assert "cache hit: reusing cached GGUF weights" in res_hit.stdout, res_hit.stdout
+    assert (prefix_hit / "repo.requested").read_text(encoding="utf-8").strip() == "ggml-org/gemma-4-E4B-it-GGUF"
+    assert (prefix_hit / "model.path").read_text(encoding="utf-8").strip() == str(model_file)
+
+    # 3. Corrupt cached GGUF triggers refresh + HTTP 429 on primary repo fails over to ungated mirror
+    mock_bin = tmp / "mock_hf_bin"
+    mock_bin.mkdir(parents=True, exist_ok=True)
+    mock_curl = mock_bin / "curl"
+    mock_curl.write_text(
+        """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+out_path = None
+write_fmt = None
+url = None
+auth_seen = False
+i = 0
+while i < len(args):
+    a = args[i]
+    if a == "-o" and i + 1 < len(args):
+        out_path = args[i + 1]; i += 2; continue
+    if a == "-w" and i + 1 < len(args):
+        write_fmt = args[i + 1]; i += 2; continue
+    if a == "-H" and i + 1 < len(args):
+        if "Authorization: Bearer test-hf-tok" in args[i + 1]:
+            auth_seen = True
+        i += 2; continue
+    if a.startswith("http"):
+        url = a
+    i += 1
+
+assert url is not None, f"no url in {args}"
+assert auth_seen, f"expected HF_TOKEN auth header in {args}"
+
+if "/api/models/google/gemma-4-E4B-it-qat-q4_0-gguf" in url:
+    if out_path:
+        Path(out_path).write_text("Too Many Requests", encoding="utf-8")
+    if write_fmt == "%{http_code}":
+        sys.stdout.write("429")
+    sys.exit(0)
+
+if "/api/models/ggml-org/gemma-4-E4B-it-GGUF" in url:
+    payload = {
+        "siblings": [
+            {"rfilename": "gemma-4-E4B-it-Q4_K_M.gguf"},
+            {"rfilename": "mmproj-F16.gguf"},
+        ]
+    }
+    if out_path:
+        Path(out_path).write_text(json.dumps(payload), encoding="utf-8")
+    if write_fmt == "%{http_code}":
+        sys.stdout.write("200")
+    sys.exit(0)
+
+if "/ggml-org/gemma-4-E4B-it-GGUF/resolve/main/" in url:
+    assert out_path is not None
+    Path(out_path).write_bytes(b"GGUF" + bytes(2048))
+    sys.exit(0)
+
+sys.exit(22)
+""",
+        encoding="utf-8",
+    )
+    mock_curl.chmod(0o755)
+
+    prefix_429 = tmp / "llamacpp_429"
+    models_429 = prefix_429 / "models"
+    models_429.mkdir(parents=True, exist_ok=True)
+    # Plant a corrupt non-GGUF file (e.g., cached 429 error text) to prove magic validation rejects it
+    corrupt_model = models_429 / "gemma-4-e4b-it-q4_0.gguf"
+    corrupt_model.write_text("429 Too Many Requests " * 100, encoding="utf-8")
+    (prefix_429 / "repo.id").write_text("google/gemma-4-E4B-it-qat-q4_0-gguf\n", encoding="utf-8")
+    (prefix_429 / "model.path").write_text(str(corrupt_model) + "\n", encoding="utf-8")
+
+    env_429 = os.environ.copy()
+    env_429["PATH"] = f"{mock_bin}:{env_429.get('PATH', '')}"
+    env_429["AGENTRIG_LLAMA_SERVER"] = str(fake_server)
+    env_429["AGENTRIG_VLM_REPO"] = "google/gemma-4-E4B-it-qat-q4_0-gguf"
+    env_429["HF_TOKEN"] = "test-hf-tok"
+    env_429["AGENTRIG_HF_RETRY_DELAYS"] = "0 0"
+    env_429["AGENTRIG_MIN_MODEL_BYTES"] = "1024"
+    env_429["AGENTRIG_MIN_MMPROJ_BYTES"] = "256"
+    res_429 = subprocess.run(
+        ["bash", str(setup_sh), str(prefix_429)],
+        env=env_429, capture_output=True, text=True, check=False,
+    )
+    assert res_429.returncode == 0, f"429 mirror fallback failed: {res_429.stdout}\n{res_429.stderr}"
+    assert "incomplete/corrupt" in res_429.stdout, res_429.stdout
+    assert "returned HTTP 429" in res_429.stderr, res_429.stderr
+    assert (prefix_429 / "repo.requested").read_text(encoding="utf-8").strip() == "google/gemma-4-E4B-it-qat-q4_0-gguf"
+    assert (prefix_429 / "repo.id").read_text(encoding="utf-8").strip() == "ggml-org/gemma-4-E4B-it-GGUF"
+    resolved_model = Path((prefix_429 / "model.path").read_text(encoding="utf-8").strip())
+    assert resolved_model.exists() and resolved_model.read_bytes()[:4] == b"GGUF"
+
+    # Second run requesting the original repo hits the 0-network cache via repo.requested!
+    env_429_hit = env_429.copy()
+    env_429_hit["PATH"] = f"{no_net_bin}:{os.environ.get('PATH', '')}"
+    res_429_hit = subprocess.run(
+        ["bash", str(setup_sh), str(prefix_429)],
+        env=env_429_hit, capture_output=True, text=True, check=False,
+    )
+    assert res_429_hit.returncode == 0, f"second-run cache hit failed: {res_429_hit.stdout}\n{res_429_hit.stderr}"
+    assert "cache hit: reusing cached GGUF weights" in res_429_hit.stdout, res_429_hit.stdout
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -4960,6 +5125,8 @@ def main() -> int:
              test_audit_50_point_hardening, (tmp,)),
             ("Local GPU/CPU 3D pipeline, Blender PBR/LOD/auto-rig, evals, and CI boundaries",
              test_local_gpu_cpu_and_critic_upgrades, (tmp,)),
+            ("Gemma unified cache fast-path, GGUF magic validation, and HF 429 mirror fallback",
+             test_gemma_cache_fastpath_and_hf_429_resilience, (tmp,)),
         ]:
             try:
                 fn(*args)

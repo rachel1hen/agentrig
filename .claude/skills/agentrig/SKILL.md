@@ -70,24 +70,24 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **25** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **26** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v10`, `biped/v2`, `biped/v4` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v10`, `biped/v11`, `biped/v2` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
 | `prop_creature` | skinned | 1 | 92.6/100 | 0/40 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `quadruped` | rigid | 5 | 94.6/100 | 0/54 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `quadruped` | rigid | 5 | 94.6/100 | 0/66 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
-  - (horn_brow_L-type part) Proactively include: better integration with head
-  - (neck_loft-type part) Proactively include: smoother transition to head
+  - (helmet_visor-type part) Avoid The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face
+  - (helmet_crest-type part) Avoid The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker
 - **Torso, Outerwear & Layering:**
-  - (waist_belt-type part) Proactively include: belt thickness and punch holes
-  - (tabard_front-type part) Avoid tabard hangs as a flat rectangular plane with no fold or hem weight — add vertical center fold and bottom hem thickness
+  - (cuirass_shell-type part) Avoid The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor
+  - (tabard_front-type part) Avoid The front tabard is a flat pink rectangle with a simple cross, lacking folds or fabric texture
 - **Limbs, Joints & Footwear:**
   - (tail_spade-type part) Proactively include: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
   - (wing_membrane_L-type part) Proactively include: texture and thickness; membrane appears thin and lacks detailed texture -> add texture and thickness to wing membrane
@@ -95,8 +95,8 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - (helmet_bevor-type part) Proactively include: Clear chin/neck guard separation
   - (helmet_nasal-type part) Proactively include: Defined nasal guard protrusion
 - **Materials, PBR Contrast & Surface Detail:**
-  - (cuirass_shell-type part) Avoid breastplate is a smooth block lacking defined plate edges or rivet seams — add plate border loops and subtle bevels
   - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt via agentrig-kit or graft baked PBR maps from mesh.glb
+  - (helmet_bevor-type part) Proactively include: defined chin plate seam and throat overlap
 - **Rigging, Grounding & Silhouette Hygiene:**
   - (wing_arm_L-type part) Proactively include: joint definition
   - (knight-type part) Proactively include: tighter joint weighting at elbows and knees for cleaner deformation
@@ -105,9 +105,9 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - (wing_finger_4_L-type part) Proactively include: segment detail
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [biped/v10 cuirass_keel] missing for 100/100: sharp center ridge and flanking plate seams; center keel is a subtle ridge lacking defined plate separation -> sharpen keel edge and
-- [biped/v9 helmet_visor] visor reads as a flat slit with no depth or articulation -> extrude visor plate and add hinge detail
-- [biped/v9 tabard_front] tabard hangs as a flat rectangular plane with no fold or hem weight -> add vertical center fold and bottom hem thickness
-- [biped/v9 cuirass_shell] breastplate is a smooth block lacking defined plate edges or rivet seams -> add plate border loops and subtle bevels
-- [biped/v9 helmet_crest] red crest is a thin spike rather than a volumetric plume -> replace with layered feather/plume geometry
+- [biped/v11 belt_buckle] missing for 100/100: tongue and frame depth
+- [biped/v11 helmet_visor] The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face
+- [biped/v11 helmet_crest] The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker
+- [biped/v11 cuirass_shell] The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor
+- [biped/v11 waist_belt] The belt is a thin, flat band with no buckle detail or texture, appearing as a simple line. -> Add a textured belt with a visible buckle and slight
 <!-- AGENTRIG_SKILL_EVOLVED:END -->
