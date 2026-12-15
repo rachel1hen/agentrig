@@ -12,6 +12,7 @@ Run: python verify/test_improve.py
 from __future__ import annotations
 
 import json
+import re
 import os
 import struct
 import subprocess
@@ -2971,10 +2972,8 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
 
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
     wf_inputs = wf[True]["workflow_dispatch"]["inputs"]
-    assert wf_inputs["local_vlm_repo"]["default"] == "ggml-org/gemma-4-E4B-it-GGUF"
-    assert "ggml-org/gemma-4-E2B-it-GGUF" in wf_inputs["local_vlm_repo"]["options"]
-    assert "google/gemma-4-E4B-it-qat-q4_0-gguf" in wf_inputs["local_vlm_repo"]["options"]
-    assert "google/gemma-4-E2B-it-qat-q4_0-gguf" in wf_inputs["local_vlm_repo"]["options"]
+    assert "local_vlm_repo" not in wf_inputs, "local_vlm_repo input should be removed in favor of fixed Google QAT Gemma 4 E4B"
+    assert wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "google/gemma-4-E4B-it-qat-q4_0-gguf", wf.get("env")
     assert "agentos_ram" not in wf_inputs, "agentos_ram should be auto-sized, not a manual input"
 
     # Run #102/#103 regression: local_fallback_url works even when judge is omitted and prefer is empty
@@ -4865,11 +4864,18 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
 
     # 1. Unified cache key & non-fatal hybrid warm-up in .github/workflows/agentrig.yml
     wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
-    assert wf_txt.count("key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}") == 4, (
-        "expected unified llamacpp-vlm-v1- cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
+    assert "local_vlm_repo" not in wf_txt, (
+        "local_vlm_repo workflow input must be removed so only Google QAT Gemma 4 E4B is cached"
+    )
+    assert "AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf" in wf_txt
+    assert wf_txt.count("key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf") == 4, (
+        "expected unified Google QAT Gemma 4 E4B cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
     )
     assert "warm-gemma-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") == 3, (
         "warm-gemma-cache must warm once and downstream jobs must use read-only actions/cache/restore@v5"
+    )
+    assert "--reuse-only" in wf_txt and "--recipes" in wf_txt, (
+        "skill-loop must pass --reuse-only and --recipes so a failed scaffold never triggers a 60m full-repo pack re-run"
     )
     assert "hashFiles('verify/improve/setup_llamacpp.sh')" not in wf_txt, (
         "cache key must not hash setup_llamacpp.sh (causes 5 GB cache thrashing)"
@@ -5024,6 +5030,32 @@ sys.exit(22)
     assert res_429_hit.returncode == 0, f"second-run cache hit failed: {res_429_hit.stdout}\n{res_429_hit.stderr}"
     assert "cache hit: reusing cached GGUF weights" in res_429_hit.stdout, res_429_hit.stdout
 
+    # 4. run_skill_cycle --reuse-only --recipes '["witch/v1"]' skips pack re-runs when scaffold produced no reports
+    import run_skill_cycle
+    empty_reuse = tmp / "empty_reuse_out"
+    empty_reuse.mkdir(parents=True, exist_ok=True)
+    sk_state = tmp / "witch_state.yml"
+    sk_lessons = tmp / "witch_lessons.txt"
+    orig_sub_run = run_skill_cycle.subprocess.run
+    sub_calls = []
+    def _no_pack_rerun(*a, **kw):
+        sub_calls.append(a)
+        raise AssertionError(f"run_skill_cycle must NOT spawn run_improve.py under --reuse-only: {a}")
+    run_skill_cycle.subprocess.run = _no_pack_rerun
+    try:
+        rc_sk = run_skill_cycle.main([
+            "--state", str(sk_state),
+            "--lessons", str(sk_lessons),
+            "--reuse-packs", str(empty_reuse),
+            "--reuse-only",
+            "--recipes", '["witch/v1"]',
+            "--skip-benchmark",
+            "--dry-run",
+        ])
+    finally:
+        run_skill_cycle.subprocess.run = orig_sub_run
+    assert rc_sk == 0 and not sub_calls, f"expected clean rc=0 and 0 subprocess calls, got rc={rc_sk}, calls={sub_calls}"
+
 
 def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -> None:
     """Verify biped/quadruped anti-oscillation, surgical mesh.py patches, and README hero auto-refresh."""
@@ -5047,9 +5079,15 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
     )
     assert "SURGICAL PART-EDIT MODE" in prompt, "large mesh.py prompt must advertise surgical patch mode"
 
-    search_line = '    asm.add(box_beveled("helmet_visor", (0.075, 0.195, 0.072), bevel=0.012, segs=2,'
-    replace_line = '    asm.add(box_beveled("helmet_visor", (0.088, 0.210, 0.082), bevel=0.015, segs=3,'
-    assert search_line in biped_mesh_txt, "expected helmet_visor call in biped mesh.py"
+    # Pick a real asm.add(...) line from the latest biped mesh.py so the test stays
+    # resilient as future improve runs upgrade helmet_visor from box_beveled to lathe/loft.
+    target_lines = [ln for ln in biped_mesh_txt.splitlines() if "asm.add(" in ln and "helmet_visor" in ln]
+    if not target_lines:
+        target_lines = [ln for ln in biped_mesh_txt.splitlines() if "asm.add(" in ln]
+    assert target_lines, "expected an asm.add(...) call in biped mesh.py"
+    search_line = target_lines[0]
+    replace_line = re.sub(r'"([^"]+)"', r'"\1_sculpted"', search_line, count=1)
+    assert replace_line != search_line, f"expected quoted part name in {search_line!r}"
     patch_reply = f"<<<SEARCH\n{search_line}\n===\n{replace_line}\n>>>REPLACE\n"
 
     class _PatchModel:

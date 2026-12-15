@@ -77,17 +77,6 @@ on:
           - hybrid
           - local_gguf
           - cloud
-      local_vlm_repo:
-        description: "Official Hugging Face Gemma GGUF vision repo for local llama.cpp runners"
-        required: false
-        default: "ggml-org/gemma-4-E4B-it-GGUF"
-        type: choice
-        options:
-          - ggml-org/gemma-4-E4B-it-GGUF
-          - ggml-org/gemma-4-E2B-it-GGUF
-          - google/gemma-4-E4B-it-qat-q4_0-gguf
-          - google/gemma-4-E2B-it-qat-q4_0-gguf
-          - ggml-org/gemma-3-4b-it-GGUF
       agentos_mode:
         description: "AgentOS bare-metal Rust kernel workload (selftest, gguf_infer, or simd_bench)"
         required: false
@@ -108,6 +97,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   PYTHONUNBUFFERED: "1"
+  AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
 
 jobs:
   # -------------------------------------------------------------- build
@@ -800,16 +790,16 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
           restore-keys: |
-            llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
-            llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
       - name: Ensure Gemma GGUF weights are cached once (0 network on hit)
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
@@ -870,17 +860,17 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
           restore-keys: |
-            llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
-            llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
       - name: Start local Gemma llama.cpp server
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
@@ -1119,18 +1109,18 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
           restore-keys: |
-            llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
-            llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
 
       - name: Build and start local llama.cpp GGUF server (dedicated VM)
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
@@ -1390,7 +1380,7 @@ jobs:
             echo "::warning::All NVIDIA cloud vision judges failed (exit 2) — starting on-demand local Qwen3-VL fallback while keeping cloud text models"
             bash os/scripts/debloat_runner.sh || true
             export JOBS="$(nproc)"
-            export AGENTRIG_VLM_REPO="${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}"
+            export AGENTRIG_VLM_REPO="google/gemma-4-E4B-it-qat-q4_0-gguf"
             bash verify/improve/setup_llamacpp.sh .llamacpp
             bash verify/improve/start_llamacpp.sh .llamacpp
             python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_gemma", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "gemma-local", "extra_body": {"chat_template_kwargs": {"enable_thinking": False, "thinking": False}}}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
@@ -1611,7 +1601,7 @@ jobs:
       (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure') &&
       (needs.improve-promote.result == 'success' || needs.improve-promote.result == 'failure' || needs.improve-promote.result == 'skipped')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write
       pull-requests: write
@@ -1688,18 +1678,18 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
           restore-keys: |
-            llamacpp-vlm-v1-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
-            llamacpp-improve-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-scaffold-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
-            llamacpp-skill-${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}-
+            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
 
       - name: Build and start the local llama.cpp judge rung
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: ${{ inputs.local_vlm_repo || 'ggml-org/gemma-4-E4B-it-GGUF' }}
+          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
@@ -1741,6 +1731,8 @@ jobs:
             --state skills/state.yml --lessons lessons.txt
             --workdir improve-run --publish improve-out
             --reuse-packs improve-out
+            --reuse-only
+            --recipes "${{ needs.discover-recipes.outputs.recipes }}"
             --rounds "${{ inputs.rounds || '2' }}"
             --max-variants "${{ inputs.max_variants || '6' }}"
             --workers 3 --max-rpm 34
