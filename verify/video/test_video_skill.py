@@ -20,7 +20,10 @@ import engines  # noqa: E402
 import image_metrics  # noqa: E402
 import run_video  # noqa: E402
 import skill_eval  # noqa: E402
+import custom_film  # noqa: E402
+import deliver_check  # noqa: E402
 import storyboard as sb  # noqa: E402
+import video_skill_state as vss  # noqa: E402
 
 
 def main() -> int:
@@ -32,7 +35,9 @@ def main() -> int:
     assert v_skill.read_text(encoding="utf-8") == v_claude.read_text(encoding="utf-8"), "Claude sub-skill mirror drifted"
 
     v_rep = skill_eval.evaluate_skill(v_skill, v_evals, repo_root=ROOT)
-    assert v_rep["total"] >= 5 and v_rep["pass_rate"] == 1.0, f"agentrig-video eval failed: {v_rep}"
+    hyg_ok, hyg_errs = vss.check_video_skill_hygiene(ROOT)
+    assert hyg_ok and not hyg_errs, f"agentrig-video hygiene failed: {hyg_errs}"
+    assert v_rep["total"] >= 8 and v_rep["pass_rate"] == 1.0, f"agentrig-video eval failed: {v_rep}"
 
     core_rep = skill_eval.evaluate_skill(
         ROOT / "docs" / "agentrig" / "SKILL.md",
@@ -62,7 +67,7 @@ def main() -> int:
         assert hc["rounds"][0]["retracted"] is True and base_copy.read_text(encoding="utf-8") == base_txt
 
         # 4. Verify ALL 7 modes end-to-end on CPU (WAV + Rhubarb/PCM lipsync + SRT + contact_sheet + engine scaffolds)
-        all_modes = ("2d_explainer", "2d_tutorial", "2d_scene", "3d_storyboard", "remotion", "manim", "rive")
+        all_modes = ("2d_explainer", "2d_tutorial", "2d_scene", "3d_storyboard", "remotion", "manim", "rive", "custom_code")
         for mode in all_modes:
             spec = sb.demo_storyboard(mode)
             ok, errs, _ = sb.validate_storyboard(spec)
@@ -76,7 +81,7 @@ def main() -> int:
             wav_p = Path(rep["audio"]["wav_path"])
             assert wav_p.is_file() and rep["audio"]["peak"] > 0.05, f"{mode} silent/missing WAV: {rep['audio']}"
             with wave.open(str(wav_p), "rb") as wf:
-                assert wf.getnchannels() == 1 and wf.getnframes() > 1000
+                assert wf.getnchannels() in (1, 2) and wf.getnframes() > 1000
 
             lip_p = Path(rep["lipsync"]["json_path"])
             assert lip_p.is_file() and rep["lipsync"]["cue_count"] >= 1, f"{mode} missing lipsync.json"
@@ -105,6 +110,10 @@ def main() -> int:
             elif mode == "rive":
                 r_html = Path(rep["engine_bridge"]["stage_html"])
                 assert r_html.is_file() and "__RIVE_STAGE__" in r_html.read_text(encoding="utf-8")
+            elif mode == "custom_code":
+                sc_py = Path(rep["render"]["script_path"])
+                assert sc_py.is_file() and "def render_frame(" in sc_py.read_text(encoding="utf-8")
+                assert Path(rep["render"]["proof_frame"]).is_file()
 
         # 5. Verify invalid storyboard is cleanly rejected
         bad_rep = run_video.run_video_pipeline({"mode": "2d_tutorial", "notes": []}, tmp / "out_bad", diagnostic_only=True)
@@ -115,7 +124,7 @@ def main() -> int:
         movie_wf = ROOT / ".github" / "workflows" / "agentrig-movie.yml"
         assert movie_wf.is_file(), "missing .github/workflows/agentrig-movie.yml"
         wf_raw = movie_wf.read_text(encoding="utf-8")
-        for tok in ("workflow_dispatch", "plan_movie.py", "llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf", "output.mp4"):
+        for tok in ("workflow_dispatch", "plan_movie.py", "llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf", "output.mp4", "custom_code", "workprint", "video_skill_state.py"):
             assert tok in wf_raw, f"agentrig-movie.yml missing {tok}"
         kind_d, glb_d = plan_movie.resolve_cast_glb("auto", "A crimson fire dragon soars above sunset peaks", repo_root=ROOT)
         assert kind_d == "dragon" and glb_d.endswith(".glb") and (ROOT / glb_d).is_file(), (kind_d, glb_d)
@@ -137,6 +146,46 @@ def main() -> int:
         assert rc_movie == 0, f"plan_movie failed with rc={rc_movie}"
         assert (movie_out / "storyboard.json").is_file() and (movie_out / "movie_report.json").is_file()
         assert (movie_out / "contact_sheet.png").is_file() and (movie_out / "JOB_SUMMARY.md").is_file()
+        mrep = json.loads((movie_out / "movie_report.json").read_text(encoding="utf-8"))
+        assert mrep["storyboard"].get("causal_arc"), "missing Step 1 causal_arc"
+
+        # 7. Verify custom_code AST sandbox rejects unsafe code + falls back cleanly
+        bad_ast_ok, bad_ast_errs = custom_film.validate_film_code_ast("import os\ndef render_frame(t,d,w,h,m): return os.system('id')")
+        assert not bad_ast_ok and bad_ast_errs, "AST sandbox must block import os"
+        custom_movie_out = tmp / "out_custom_movie"
+        rc_custom = plan_movie.main([
+            "--prompt", "A luminous pendulum strikes a crystal core so rings cascade into light.",
+            "--mode", "custom_code",
+            "--aspect", "16:9",
+            "--duration", "4",
+            "--fps", "24",
+            "--scale", "0.25",
+            "--provider-mode", "deterministic",
+            "--diagnostic-only",
+            "--outdir", str(custom_movie_out),
+            "--summary-md", str(custom_movie_out / "SUMMARY.md"),
+        ])
+        assert rc_custom == 0 and (custom_movie_out / "film_renderer.py").is_file() and (custom_movie_out / "proof_frame.png").is_file()
+
+        # 8. Verify Step 5 deliver_check EBU R128 parser + honest unheard audio report
+        sample_ebur = "Summary:\n  Integrated loudness:\n    I:         -16.4 LUFS\n  Loudness range:\n    LRA:         4.2 LU\n  True peak:\n    Peak:       -1.2 dBFS\n"
+        parsed_ebur = deliver_check.parse_ebur128_output(sample_ebur)
+        assert parsed_ebur["integrated_lufs"] == -16.4 and parsed_ebur["true_peak_dbtp"] == -1.2, parsed_ebur
+        assert "unheard" in deliver_check.UNHEARD_AUDIO_STATEMENT.lower()
+
+        # 9. Verify self-evolving video_skill_state distills lessons and preserves <2500 token budget
+        vstate = vss.default_video_state()
+        synth_report = {
+            "status": "PASS",
+            "storyboard": {"mode": "3d_storyboard"},
+            "delivery_check": {"status": "WARN", "warnings": ["A/V stream duration drift: 0.45s"]},
+            "vlm_review": {"status": "OK", "score": 8.4, "defects": ["Opening shot looks slightly dark in shadow"]},
+            "look_name_change_edits": ["hdri: studio_softbox -> warm_cafe_hdri"],
+        }
+        evo = vss.evolve_from_movie_report(vstate, synth_report)
+        assert evo["runs_analyzed"] == 1 and len(evo["added_lessons"]) >= 2, evo
+        sync_res = vss.sync_video_skill_doc(vstate, repo_root=ROOT, dry_run=True)
+        assert sync_res["status"] == "PASS" and sync_res["hygiene_ok"] and sync_res["token_estimate"] <= 2500, sync_res
 
     print(json.dumps({
         "test_video_skill": "PASS",

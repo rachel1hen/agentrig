@@ -37,6 +37,8 @@ for _p in (str(HERE), str(VERIFY_DIR)):
         sys.path.insert(0, _p)
 
 import director_3d  # noqa: E402
+import custom_film  # noqa: E402
+import deliver_check  # noqa: E402
 import run_video  # noqa: E402
 import storyboard as sb  # noqa: E402
 
@@ -250,9 +252,15 @@ def build_deterministic_storyboard(
         shots.append(sh)
 
     narration = " ".join(b.rstrip(".!?") + "." for b in beats)
+    causal_arc = (
+        f"{beats[0].rstrip('.!?')}, so {beats[-1].rstrip('.!?').lower()}."
+        if len(beats) >= 2
+        else f"{clean_prompt.rstrip('.!?')}, resolving in one clear visual payoff."
+    )
     spec = {
         "mode": mode,
         "title": title,
+        "causal_arc": causal_arc,
         "aspect": aspect,
         "fps": int(fps),
         "duration_s": round(dur, 2),
@@ -384,7 +392,8 @@ def plan_storyboard_with_llm(
     sys_msg = (
         "You are the AgentRig Video Director following the `agentrig-video` skill.\n"
         "Return ONLY valid JSON (no prose, no markdown outside JSON) matching this storyboard schema:\n"
-        '{"title": "...", "hdri": "studio_softbox|warm_cafe_hdri|neon_tech_studio", '
+        '{"title": "...", "causal_arc": "2 sentences: this happens, so that happens and what is different at the end", '
+        '"hdri": "studio_softbox|warm_cafe_hdri|neon_tech_studio", '
         '"narration": "concise voiceover fitting duration_s", '
         '"shots": [{"id": "shot_1", "start": 0.0, "end": 2.5, '
         '"camera": "three_quarter_wide|hero_closeup|rack_focus_orbit|profile_side|low_hero", '
@@ -425,6 +434,8 @@ def plan_storyboard_with_llm(
                 continue
             merged = dict(fallback)
             merged["title"] = str(obj.get("title") or fallback["title"])[:100]
+            if str(obj.get("causal_arc") or "").strip():
+                merged["causal_arc"] = str(obj["causal_arc"]).strip()[:280]
             cand_hdri = str(obj.get("hdri") or hdri).strip()
             merged["hdri"] = cand_hdri if cand_hdri in VALID_HDRI else hdri
             if str(obj.get("narration") or "").strip():
@@ -477,10 +488,12 @@ def review_contact_sheet_vlm(
     contact_sheet: Path | None,
     prompt: str,
     provider_mode: str,
+    *,
+    stage: str = "master",
 ) -> dict[str, Any]:
-    """Optional non-blocking VLM cinematographer review of `contact_sheet.png`."""
+    """Step 4 ('Look, name, change') VLM cinematographer critique of contact sheet break points."""
     if not contact_sheet or not contact_sheet.is_file() or (provider_mode or "").lower() == "deterministic":
-        return {"status": "SKIPPED", "provider": None, "notes": ""}
+        return {"status": "SKIPPED", "provider": None, "notes": "", "score": None, "defects": [], "refinements": {}}
     b64 = base64.b64encode(contact_sheet.read_bytes()).decode("ascii")
     messages = [
         {
@@ -489,9 +502,13 @@ def review_contact_sheet_vlm(
                 {
                     "type": "text",
                     "text": (
-                        f"Review this 6-frame movie contact sheet generated for the prompt: {prompt!r}. "
-                        "Reply in 2 concise sentences: rate framing/lighting/camera variety out of 10 "
-                        "and note one visual highlight or suggested refinement."
+                        f"Inspect this {stage} contact sheet for the film brief: {prompt!r}. "
+                        "Apply the make-the-film Step 4 'Look, name, change' method across the first frame, "
+                        "last frame, shot joins, and fastest motion. Reply as compact JSON ONLY: "
+                        '{"score": 8.0, "notes": "2 concise sentences naming what works and what a viewer would miss/misread", '
+                        '"defects": ["specific visual defect if any"], '
+                        '"refinements": {"hdri": "", "shot_1_camera": "", "shot_2_camera": ""}} '
+                        f"(valid cameras: {', '.join(VALID_CAMERAS)}; valid hdri: {', '.join(VALID_HDRI)}; leave refinement strings empty if already strong)."
                     ),
                 },
                 {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
@@ -500,19 +517,61 @@ def review_contact_sheet_vlm(
     ]
     for label, base_url, model, api_key in _vlm_candidates(provider_mode):
         try:
-            notes = _chat_completion(
+            raw = _chat_completion(
                 base_url=base_url,
                 model=model,
                 messages=messages,
                 api_key=api_key,
                 timeout_s=240 if label == "local_gemma_qat" else 60,
-                max_tokens=220,
+                max_tokens=300,
             )
-            if notes:
-                return {"status": "OK", "provider": f"{label}:{model}", "notes": notes}
+            if not raw:
+                continue
+            parsed = _extract_json_object(raw) or {}
+            notes = str(parsed.get("notes") or raw).strip()
+            score = None
+            try:
+                if parsed.get("score") is not None:
+                    score = round(max(0.0, min(10.0, float(parsed["score"]))), 2)
+            except Exception:  # noqa: BLE001
+                score = None
+            defects = [str(d).strip() for d in (parsed.get("defects") or []) if str(d).strip()][:5]
+            refs = parsed.get("refinements") if isinstance(parsed.get("refinements"), dict) else {}
+            return {
+                "status": "OK",
+                "stage": stage,
+                "provider": f"{label}:{model}",
+                "score": score,
+                "notes": notes,
+                "defects": defects,
+                "refinements": refs,
+            }
         except Exception as exc:  # noqa: BLE001
             print(f"[plan_movie] VLM review {label} skipped: {exc}", file=sys.stderr)
-    return {"status": "SKIPPED", "provider": None, "notes": ""}
+    return {"status": "SKIPPED", "provider": None, "notes": "", "score": None, "defects": [], "refinements": {}}
+
+
+def apply_look_name_change_refinements(
+    spec: dict[str, Any],
+    critique: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """Apply validated Step 4 ('Look, name, change') adjustments from workprint review onto master storyboard."""
+    updated = json.loads(json.dumps(spec))
+    changes: list[str] = []
+    refs = critique.get("refinements") if isinstance(critique, dict) else None
+    if not isinstance(refs, dict):
+        return updated, changes
+    new_hdri = str(refs.get("hdri") or "").strip()
+    if new_hdri in VALID_HDRI and new_hdri != updated.get("hdri"):
+        changes.append(f"hdri: {updated.get('hdri')} -> {new_hdri}")
+        updated["hdri"] = new_hdri
+    for idx, sh in enumerate(updated.get("shots") or [], start=1):
+        key = f"shot_{idx}_camera"
+        cand_cam = str(refs.get(key) or "").strip()
+        if cand_cam in VALID_CAMERAS and cand_cam != sh.get("camera"):
+            changes.append(f"shot_{idx}.camera: {sh.get('camera')} -> {cand_cam}")
+            sh["camera"] = cand_cam
+    return updated, changes
 
 
 def probe_mp4(mp4_path: Path) -> dict[str, Any]:
@@ -561,8 +620,23 @@ def render_summary_markdown(movie_rep: dict[str, Any]) -> str:
         lines.append(f"- **MP4 Output:** `output.mp4` ({mb:.2f} MB) — download from the workflow **Artifacts** panel below.")
     else:
         lines.append(f"- **MP4 Output:** `{((vrep.get('mp4') or {}).get('status') or 'NOT_GENERATED')}` ({((vrep.get('mp4') or {}).get('reason') or '')})")
+    if spec.get("causal_arc"):
+        lines.append(f"- **Step 1 Causal Arc:** {spec.get('causal_arc')}")
+    wp = movie_rep.get("workprint") or {}
+    if wp.get("status") == "PASS":
+        lines.append(f"- **Step 3 Workprint:** `workprint.mp4` rendered at scale `{wp.get('scale')}` (Step 4 changes applied: `{len(movie_rep.get('look_name_change_edits') or [])}`)")
+    dc = movie_rep.get("delivery_check") or {}
+    if dc.get("status") in ("PASS", "WARN", "FAIL"):
+        ld = dc.get("loudness") or {}
+        lines.append(
+            f"- **Step 5 Delivery Check:** `{dc.get('status')}` · decode=`{(dc.get('decode') or {}).get('status')}` "
+            f"· A/V delta=`{dc.get('av_sync_delta_s')}s` · loudness=`{ld.get('integrated_lufs')} LUFS` "
+            f"· true peak=`{ld.get('true_peak_dbtp')} dBTP` · decoded sheets=`{len(dc.get('delivered_sheets') or [])}`"
+        )
+        lines.append(f"- **Audio Feel:** {dc.get('audio_feel')}")
     if vlm.get("status") == "OK" and vlm.get("notes"):
-        lines += ["", f"### VLM Cinematography Review (`{vlm.get('provider')}`)", "", f"> {vlm['notes']}"]
+        score_s = f" — score `{vlm.get('score')}/10`" if vlm.get("score") is not None else ""
+        lines += ["", f"### Step 4 VLM 'Look, Name, Change' Review (`{vlm.get('provider')}`{score_s})", "", f"> {vlm['notes']}"]
     lines += [
         "",
         "### Shot Breakdown",
@@ -584,7 +658,8 @@ def render_summary_markdown(movie_rep: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Prompt-to-Movie CI/CD generator powered by `agentrig-video`.")
     ap.add_argument("--prompt", required=True, help="Natural-language movie concept or script prompt")
-    ap.add_argument("--mode", default="3d_storyboard", choices=("3d_storyboard", "2d_explainer", "2d_scene", "2d_tutorial"))
+    ap.add_argument("--mode", default="3d_storyboard", choices=("3d_storyboard", "2d_explainer", "2d_scene", "2d_tutorial", "custom_code"))
+    ap.add_argument("--workprint", action="store_true", help="Step 3 make-the-film loop: render low-res workprint, critique & refine before master")
     ap.add_argument("--cast", default="auto", help="3D cast character (`auto`, `biped`, `dragon`, `cat`, `quadruped`, or `.glb` path)")
     ap.add_argument("--aspect", default="16:9", choices=("16:9", "9:16", "1:1"))
     ap.add_argument("--duration", type=float, default=8.0, help="Movie duration in seconds (3..30, default 8)")
@@ -624,6 +699,40 @@ def main(argv: list[str] | None = None) -> int:
     )
     (out / "storyboard.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
 
+    # Step 3 & 4 (make-the-film): Optional low-res workprint -> "Look, name, change" critique -> refine storyboard
+    workprint_rep: dict[str, Any] = {"status": "SKIPPED"}
+    workprint_review: dict[str, Any] = {"status": "SKIPPED", "notes": ""}
+    look_name_change_edits: list[str] = []
+    if args.workprint and not args.diagnostic_only:
+        wp_scale = max(0.25, min(0.45, round(float(args.scale) * 0.55, 2)))
+        wp_dir = out / "workprint"
+        wp_video = run_video.run_video_pipeline(
+            spec,
+            wp_dir,
+            diagnostic_only=False,
+            repo_root=ROOT,
+            scale=wp_scale,
+        )
+        if (wp_dir / "output.mp4").is_file():
+            shutil.copy2(wp_dir / "output.mp4", out / "workprint.mp4")
+        wp_sheet_raw = (wp_video.get("render") or {}).get("contact_sheet")
+        wp_sheet = Path(wp_sheet_raw) if wp_sheet_raw else None
+        if wp_sheet and wp_sheet.is_file():
+            shutil.copy2(wp_sheet, out / "workprint_contact_sheet.png")
+        workprint_review = review_contact_sheet_vlm(wp_sheet, args.prompt, args.provider_mode, stage="workprint")
+        spec, look_name_change_edits = apply_look_name_change_refinements(spec, workprint_review)
+        if look_name_change_edits:
+            (out / "storyboard.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
+        workprint_rep = {
+            "status": wp_video.get("status", "PASS"),
+            "scale": wp_scale,
+            "mp4_path": str(out / "workprint.mp4") if (out / "workprint.mp4").is_file() else None,
+            "contact_sheet": str(out / "workprint_contact_sheet.png") if (out / "workprint_contact_sheet.png").is_file() else None,
+            "review": workprint_review,
+            "edits_applied": look_name_change_edits,
+        }
+
+    # Step 5: Master render + delivery measurement & decoded-frame verification
     video_rep = run_video.run_video_pipeline(
         spec,
         out,
@@ -632,9 +741,22 @@ def main(argv: list[str] | None = None) -> int:
         scale=float(args.scale),
     )
 
-    sheet_raw = (video_rep.get("render") or {}).get("contact_sheet")
+    delivery_check = video_rep.get("delivery_check") or {}
+    if not delivery_check and not args.diagnostic_only and (out / "output.mp4").is_file():
+        shot_joins = [round(float(s.get("end", 0.0)), 3) for s in (spec.get("shots") or [])[:-1]]
+        delivery_check = deliver_check.verify_delivered_mp4(
+            out / "output.mp4",
+            expected_duration_s=float(spec.get("duration_s") or dur),
+            shot_joins=shot_joins,
+            fps=float(spec.get("fps") or args.fps),
+            outdir=out,
+        )
+
+    # Prefer reviewing decoded delivered contact sheet (Step 5: "By eye: frames decoded from the delivered file")
+    delivered_sheets = delivery_check.get("delivered_sheets") or []
+    sheet_raw = delivered_sheets[0] if delivered_sheets else (video_rep.get("render") or {}).get("contact_sheet")
     sheet_path = Path(sheet_raw) if sheet_raw else None
-    vlm_review = review_contact_sheet_vlm(sheet_path, args.prompt, args.provider_mode)
+    vlm_review = review_contact_sheet_vlm(sheet_path, args.prompt, args.provider_mode, stage="delivered_master")
     mp4_probe = probe_mp4(out / "output.mp4")
 
     movie_rep = {
@@ -645,7 +767,10 @@ def main(argv: list[str] | None = None) -> int:
         "cast_glb": cast_glb if args.mode == "3d_storyboard" else None,
         "cast_clips": cast_clips,
         "storyboard": spec,
+        "workprint": workprint_rep,
+        "look_name_change_edits": look_name_change_edits,
         "video_report": video_rep,
+        "delivery_check": delivery_check,
         "mp4_probe": mp4_probe,
         "vlm_review": vlm_review,
     }

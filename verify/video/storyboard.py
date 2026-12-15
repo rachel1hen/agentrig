@@ -21,6 +21,7 @@ VALID_MODES = (
     "remotion",
     "manim",
     "rive",
+    "custom_code",
 )
 
 # Frequency map (Hz) for default 8-key diatonic piano tutorials (keys 1..8 = C5..C6)
@@ -208,6 +209,8 @@ def validate_storyboard(spec: dict[str, Any]) -> tuple[bool, list[str], dict[str
         "captions": norm_captions,
         "hdri": str(spec.get("hdri") or "studio_softbox"),
         "rive_file": str(spec.get("rive_file") or ""),
+        "causal_arc": str(spec.get("causal_arc") or "").strip(),
+        "custom_code": str(spec.get("custom_code") or ""),
     }
     return len(errors) == 0, errors, normalized
 
@@ -426,6 +429,43 @@ def demo_storyboard(mode: str = "2d_explainer") -> dict[str, Any]:
                     "manim_formula": "SSIM >= 0.95",
                     "rive_state": "celebrate",
                     "caption": "Deterministic contact sheet verification before final render.",
+                },
+            ],
+        }
+
+    if mode == "custom_code":
+        return {
+            "mode": "custom_code",
+            "title": "Resonant Pendulum — Procedural Kinetic Film",
+            "causal_arc": (
+                "A luminous pendulum coils back and strikes the crystal core, so shockwave rings "
+                "ignite every orbiting chime in turn until the chamber settles in harmonic glow."
+            ),
+            "aspect": "16:9",
+            "fps": 24,
+            "duration_s": 6.0,
+            "hdri": "neon_tech_studio",
+            "shots": [
+                {
+                    "id": "coil",
+                    "start": 0.0, "end": 2.0,
+                    "headline": "Coil & Tension",
+                    "emphasis": "frame-one hook",
+                    "caption": "The striker draws back as energy builds in the chamber.",
+                },
+                {
+                    "id": "impact",
+                    "start": 2.0, "end": 4.2,
+                    "headline": "Strike & Cascade",
+                    "emphasis": "causal ripple",
+                    "caption": "Impact launches harmonic shockwaves across the orbiting chimes.",
+                },
+                {
+                    "id": "resolve",
+                    "start": 4.2, "end": 6.0,
+                    "headline": "Harmonic Resolve",
+                    "emphasis": "clean payoff",
+                    "caption": "Every ring settles into warm resonant equilibrium.",
                 },
             ],
         }
