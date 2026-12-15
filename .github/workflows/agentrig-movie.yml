@@ -84,13 +84,23 @@ on:
           - warm_cafe_hdri
           - neon_tech_studio
       render_engine:
-        description: "3D renderer backend (threejs = fast WebGL PBR + skeletal clips; blender = headless Blender 4.5)"
+        description: "3D renderer backend (threejs = fast parallel WebGL PBR; blender = parallel headless Blender 4.5)"
         required: false
         type: choice
         default: threejs
         options:
           - threejs
           - blender
+      workers:
+        description: "Parallel render workers across CPU cores (auto = up to 4 cores)"
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - "4"
+          - "2"
+          - "1"
       workprint:
         description: "Step 3-4 make-the-film loop: render fast low-res workprint + VLM 'Look, name, change' pass before master"
         required: false
@@ -187,6 +197,7 @@ jobs:
           MOVIE_SCALE: ${{ inputs.scale }}
           MOVIE_MOOD: ${{ inputs.mood }}
           MOVIE_ENGINE: ${{ inputs.render_engine }}
+          MOVIE_WORKERS: ${{ inputs.workers == 'auto' && '0' || inputs.workers }}
           MOVIE_WORKPRINT: ${{ inputs.workprint == true && '1' || '0' }}
           MOVIE_PROVIDER_MODE: ${{ inputs.provider_mode }}
         run: |
@@ -201,6 +212,7 @@ jobs:
             --scale "${MOVIE_SCALE}"
             --mood "${MOVIE_MOOD}"
             --render-engine "${MOVIE_ENGINE}"
+            --workers "${MOVIE_WORKERS}"
             --provider-mode "${MOVIE_PROVIDER_MODE}"
             --outdir out/movie
             --summary-md out/movie/SUMMARY.md

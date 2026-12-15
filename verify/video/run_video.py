@@ -43,6 +43,8 @@ def run_video_pipeline(
     diagnostic_only: bool = True,
     repo_root: Path = ROOT,
     scale: float = 0.5,
+    workers: int = 0,
+    skip_delivery_check: bool = False,
 ) -> dict[str, Any]:
     """Execute one complete `agentrig-video` pipeline pass and write `video_report.json`."""
     ok, errors, norm = sb.validate_storyboard(spec)
@@ -84,7 +86,7 @@ def run_video_pipeline(
     if mode == "3d_storyboard":
         render_rep = director_3d.render_3d_storyboard(
             norm, out, repo_root=repo_root, diagnostic_only=diagnostic_only,
-            scale=scale, lipsync_path=lipsync_path,
+            scale=scale, lipsync_path=lipsync_path, workers=workers,
         )
         status = render_rep.get("status", "PASS")
     elif mode == "custom_code":
@@ -95,6 +97,7 @@ def run_video_pipeline(
             scale=scale,
             wav_path=wav_path,
             out_mp4=out / "output.mp4",
+            workers=workers,
         )
         engine_rep = {"engine": "custom_code", "script_path": render_rep.get("script_path"), "status": render_rep.get("status")}
         status = render_rep.get("status", "PASS")
@@ -111,7 +114,7 @@ def run_video_pipeline(
             engine_rep = engines.generate_rive_stage(norm, out, lipsync=lipsync_rep)
 
         render_rep = render_2d.render_2d_storyboard(
-            norm, out, diagnostic_only=diagnostic_only, scale=scale, lipsync=lipsync_rep,
+            norm, out, diagnostic_only=diagnostic_only, scale=scale, lipsync=lipsync_rep, workers=workers,
         )
         status = "PASS" if render_rep.get("contact_sheet") else "FAIL"
 
@@ -134,8 +137,8 @@ def run_video_pipeline(
             fps=float(norm["fps"]),
             outdir=out,
         )
-        if (not diagnostic_only and (out / "output.mp4").is_file())
-        else {"status": "SKIPPED", "reason": "diagnostic_only or no output.mp4"}
+        if (not diagnostic_only and not skip_delivery_check and (out / "output.mp4").is_file())
+        else {"status": "SKIPPED", "reason": "skip_delivery_check, diagnostic_only, or no output.mp4"}
     )
 
     report = {
@@ -167,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--outdir", default="out/agentrig_video", help="Output directory")
     ap.add_argument("--diagnostic-only", action="store_true", help="Render diagnostic beat stills + contact_sheet.png only")
     ap.add_argument("--scale", type=float, default=0.5, help="Resolution scale factor (default 0.5 = 540x960 preview)")
+    ap.add_argument("--workers", type=int, default=0, help="Parallel render workers (0 = auto up to 4 CPU cores)")
     ap.add_argument("--tts-engine", default="", help="Override TTS engine (auto|kokoro|edge_tts|piper|espeak|fallback)")
     ap.add_argument("--voice", default="", help="Override TTS voice (e.g. af_heart for Kokoro, en-US-AndrewNeural for edge-tts)")
     args = ap.parse_args(argv)
@@ -183,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.voice:
         spec["voice"] = args.voice
 
-    rep = run_video_pipeline(spec, Path(args.outdir), diagnostic_only=bool(args.diagnostic_only), scale=args.scale)
+    rep = run_video_pipeline(spec, Path(args.outdir), diagnostic_only=bool(args.diagnostic_only), scale=args.scale, workers=int(args.workers))
     print(json.dumps(rep, indent=2))
     return 0 if rep.get("status") == "PASS" else 1
 

@@ -196,6 +196,19 @@ def main() -> int:
         ]
         assert plan_movie._parse_sse_stream(sse_sample) == '{"title": "Knight"}'
 
+        # 11. Verify parallel rendering wiring across 3D/Blender/2D/custom/delivery/workflow
+        assert "workers" in wf_raw and "--workers" in wf_raw, "agentrig-movie.yml missing --workers input"
+        assert mrep.get("timings_s") and "total_s" in mrep["timings_s"], mrep.get("timings_s")
+        assert (movie_out / "blender_render_3d.py").is_file()
+        bscript = (movie_out / "blender_render_3d.py").read_text(encoding="utf-8")
+        for btok in ("FRAME_START", "FRAME_END", "BLENDER_THREADS", "BLENDER_WORKERS"):
+            assert btok in bscript, f"blender_render_3d.py missing {btok}"
+        r3_js = (ROOT / "verify" / "web" / "render_video_3d.mjs").read_text(encoding="utf-8")
+        assert "--workers" in r3_js and "Promise.all" in r3_js, "render_video_3d.mjs missing parallel worker pool"
+        par_out = tmp / "out_parallel_2d"
+        par_rep = run_video.run_video_pipeline(sb.demo_storyboard("2d_explainer"), par_out, diagnostic_only=True, workers=2)
+        assert par_rep["status"] == "PASS" and (par_rep.get("render") or {}).get("workers_used") == 2, par_rep
+
     print(json.dumps({
         "test_video_skill": "PASS",
         "video_eval_cases": v_rep["total"],

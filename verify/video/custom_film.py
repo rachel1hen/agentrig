@@ -15,14 +15,36 @@ from __future__ import annotations
 import ast
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
 import sys
 import wave
 import zlib
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
+
+_WORKER_NS: dict[str, Any] | None = None
+
+
+def _init_custom_worker(source: str) -> None:
+    global _WORKER_NS
+    ns, _ = _load_sandboxed_module(source)
+    _WORKER_NS = ns
+
+
+def _render_custom_frame_worker(args: tuple[float, float, int, int]) -> bytes:
+    ts, duration, w, h = args
+    assert _WORKER_NS is not None
+    return _WORKER_NS["render_frame"](ts, duration, w, h, _WORKER_NS.get("DEFAULT_META"))
+
+
+def _resolve_workers(workers: int | None = None) -> int:
+    if workers is not None and int(workers) > 0:
+        return max(1, min(4, int(workers)))
+    return max(1, min(4, os.cpu_count() or 2))
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -531,8 +553,10 @@ def render_custom_film(
     scale: float = 0.5,
     wav_path: Path | None = None,
     out_mp4: Path | None = None,
+    workers: int = 0,
 ) -> dict[str, Any]:
-    """Execute the `custom_code` pipeline: AST check -> Step 2 proof frame -> contact sheet -> optional MP4 pipe."""
+    """Execute the `custom_code` pipeline: AST check -> Step 2 proof frame -> contact sheet -> parallel MP4 pipe."""
+    eff_workers = _resolve_workers(workers)
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     duration = max(1.0, float(spec.get("duration_s") or 6.0))
@@ -615,16 +639,33 @@ def render_custom_film(
                 "-f", "rawvideo", "-pix_fmt", "rgb24",
                 "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
                 "-i", str(dest_wav),
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20", "-threads", "0",
                 "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                 "-c:a", "aac", "-b:a", "192k", "-shortest",
                 str(target_mp4),
             ]
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
             assert proc.stdin is not None
-            for fi in range(total_frames):
-                ts = fi / float(fps)
-                proc.stdin.write(ns["render_frame"](ts, duration, w, h, meta))
+            if eff_workers > 1 and total_frames >= 8:
+                try:
+                    batch_sz = eff_workers * 4
+                    with ProcessPoolExecutor(
+                        max_workers=eff_workers,
+                        initializer=_init_custom_worker,
+                        initargs=(source,),
+                    ) as pool:
+                        for start_fi in range(0, total_frames, batch_sz):
+                            end_fi = min(total_frames, start_fi + batch_sz)
+                            tasks = [(fi / float(fps), duration, w, h) for fi in range(start_fi, end_fi)]
+                            for rgb_frame in pool.map(_render_custom_frame_worker, tasks):
+                                proc.stdin.write(rgb_frame)
+                except Exception:  # noqa: BLE001
+                    for fi in range(total_frames):
+                        proc.stdin.write(ns["render_frame"](fi / float(fps), duration, w, h, meta))
+            else:
+                for fi in range(total_frames):
+                    ts = fi / float(fps)
+                    proc.stdin.write(ns["render_frame"](ts, duration, w, h, meta))
             proc.stdin.close()
             stderr = (proc.stderr.read() if proc.stderr else b"").decode("utf-8", errors="replace").strip()
             rc = proc.wait(timeout=300)
@@ -654,4 +695,5 @@ def render_custom_film(
         "mp4": mp4_rep,
         "width": w,
         "height": h,
+        "workers_used": eff_workers,
     }

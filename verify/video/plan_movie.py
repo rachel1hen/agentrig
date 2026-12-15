@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -662,7 +663,18 @@ def render_summary_markdown(movie_rep: dict[str, Any]) -> str:
         lines.append(f"- **Step 1 Causal Arc:** {spec.get('causal_arc')}")
     wp = movie_rep.get("workprint") or {}
     if wp.get("status") == "PASS":
-        lines.append(f"- **Step 3 Workprint:** `workprint.mp4` rendered at scale `{wp.get('scale')}` (Step 4 changes applied: `{len(movie_rep.get('look_name_change_edits') or [])}`)")
+        lines.append(f"- **Step 3 Workprint:** `workprint.mp4` rendered at scale `{wp.get('scale')}` @ `{wp.get('fps', spec.get('fps'))}fps` (Step 4 changes applied: `{len(movie_rep.get('look_name_change_edits') or [])}`)")
+    timings = movie_rep.get("timings_s") or {}
+    workers_used = (vrep.get("render") or {}).get("workers_used")
+    if timings or workers_used:
+        t_parts = []
+        if workers_used:
+            t_parts.append(f"workers=`{workers_used}`")
+        for k, label in (("director_s", "director"), ("workprint_s", "workprint"), ("master_s", "master"), ("vlm_review_s", "vlm"), ("total_s", "total")):
+            if timings.get(k) is not None:
+                t_parts.append(f"{label}=`{timings[k]}s`")
+        if t_parts:
+            lines.append("- **Parallel Performance:** " + " · ".join(t_parts))
     dc = movie_rep.get("delivery_check") or {}
     if dc.get("status") in ("PASS", "WARN", "FAIL"):
         ld = dc.get("loudness") or {}
@@ -705,6 +717,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scale", type=float, default=0.75, help="Resolution scale factor (0.25..1.0, default 0.75)")
     ap.add_argument("--mood", default="auto", choices=("auto", "studio_softbox", "warm_cafe_hdri", "neon_tech_studio"))
     ap.add_argument("--render-engine", default="threejs", choices=("threejs", "blender"))
+    ap.add_argument("--workers", type=int, default=0, help="Parallel render workers (0 = auto up to 4 CPU cores)")
     ap.add_argument("--tts-engine", default="auto", help="Audio engine (auto|kokoro|edge_tts|piper|espeak|fallback)")
     ap.add_argument("--voice", default="", help="Optional TTS voice id")
     ap.add_argument("--provider-mode", default="hybrid", choices=("hybrid", "local_gguf", "cloud", "deterministic"))
@@ -713,13 +726,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--summary-md", default="", help="Optional path to write GitHub Step Summary Markdown")
     args = ap.parse_args(argv)
 
+    t_all0 = time.monotonic()
     out = Path(args.outdir)
     out.mkdir(parents=True, exist_ok=True)
     dur = max(3.0, min(30.0, float(args.duration)))
+    eff_workers = int(args.workers)
     cast_kind, cast_glb = resolve_cast_glb(args.cast, args.prompt, repo_root=ROOT)
     cast_clips = inspect_glb_clips(cast_glb, repo_root=ROOT) if args.mode == "3d_storyboard" else []
     hdri = infer_hdri(args.mood, args.prompt)
 
+    t_dir0 = time.monotonic()
     spec, director_provider = plan_storyboard_with_llm(
         prompt=args.prompt,
         mode=args.mode,
@@ -735,27 +751,34 @@ def main(argv: list[str] | None = None) -> int:
         voice=args.voice,
         provider_mode=args.provider_mode,
     )
+    director_s = round(time.monotonic() - t_dir0, 2)
     (out / "storyboard.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
 
-    # Step 3 & 4 (make-the-film): Optional low-res workprint -> "Look, name, change" critique -> refine storyboard
+    # Step 3 & 4 (make-the-film): Optional low-res fast workprint -> "Look, name, change" critique -> refine storyboard
     workprint_rep: dict[str, Any] = {"status": "SKIPPED"}
     workprint_review: dict[str, Any] = {"status": "SKIPPED", "notes": ""}
     look_name_change_edits: list[str] = []
+    workprint_s: float | None = None
     if args.workprint and not args.diagnostic_only:
+        t_wp0 = time.monotonic()
         wp_scale = max(0.25, min(0.45, round(float(args.scale) * 0.55, 2)))
         wp_dir = out / "workprint"
-        # make-the-film Step 3: always keep workprint on the fast route (Three.js, <=24fps)
-        # even when master uses heavier Blender, so workprint completes in seconds on CPU.
+        # make-the-film Step 3: always keep workprint on the fast route (Three.js, <=12fps, parallel workers)
+        # even when master uses 24/30fps or heavier Blender, so workprint finishes in seconds on CPU.
         wp_spec = json.loads(json.dumps(spec))
         if wp_spec.get("mode") == "3d_storyboard" and wp_spec.get("engine") == "blender":
             wp_spec["engine"] = "threejs"
-        print(f"[plan_movie] Step 3 workprint: mode={wp_spec.get('mode')} engine={wp_spec.get('engine')} scale={wp_scale}", flush=True)
+        wp_fps = min(int(wp_spec.get("fps") or args.fps), 12)
+        wp_spec["fps"] = wp_fps
+        print(f"[plan_movie] Step 3 workprint: mode={wp_spec.get('mode')} engine={wp_spec.get('engine')} scale={wp_scale} fps={wp_fps} workers={eff_workers or 'auto'}", flush=True)
         wp_video = run_video.run_video_pipeline(
             wp_spec,
             wp_dir,
             diagnostic_only=False,
             repo_root=ROOT,
             scale=wp_scale,
+            workers=eff_workers,
+            skip_delivery_check=True,
         )
         if (wp_dir / "output.mp4").is_file():
             shutil.copy2(wp_dir / "output.mp4", out / "workprint.mp4")
@@ -767,24 +790,31 @@ def main(argv: list[str] | None = None) -> int:
         spec, look_name_change_edits = apply_look_name_change_refinements(spec, workprint_review)
         if look_name_change_edits:
             (out / "storyboard.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
+        workprint_s = round(time.monotonic() - t_wp0, 2)
         workprint_rep = {
             "status": wp_video.get("status", "PASS"),
             "scale": wp_scale,
+            "fps": wp_fps,
+            "workers_used": (wp_video.get("render") or {}).get("workers_used"),
+            "elapsed_s": workprint_s,
             "mp4_path": str(out / "workprint.mp4") if (out / "workprint.mp4").is_file() else None,
             "contact_sheet": str(out / "workprint_contact_sheet.png") if (out / "workprint_contact_sheet.png").is_file() else None,
             "review": workprint_review,
             "edits_applied": look_name_change_edits,
         }
 
-    # Step 5: Master render + delivery measurement & decoded-frame verification
-    print(f"[plan_movie] Step 5 master: mode={spec.get('mode')} engine={spec.get('engine')} scale={args.scale} dur={spec.get('duration_s')}s@{spec.get('fps')}fps", flush=True)
+    # Step 5: Master render + parallel delivery measurement & decoded-frame verification
+    t_master0 = time.monotonic()
+    print(f"[plan_movie] Step 5 master: mode={spec.get('mode')} engine={spec.get('engine')} scale={args.scale} dur={spec.get('duration_s')}s@{spec.get('fps')}fps workers={eff_workers or 'auto'}", flush=True)
     video_rep = run_video.run_video_pipeline(
         spec,
         out,
         diagnostic_only=bool(args.diagnostic_only),
         repo_root=ROOT,
         scale=float(args.scale),
+        workers=eff_workers,
     )
+    master_s = round(time.monotonic() - t_master0, 2)
 
     delivery_check = video_rep.get("delivery_check") or {}
     if not delivery_check and not args.diagnostic_only and (out / "output.mp4").is_file():
@@ -798,11 +828,22 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     # Prefer reviewing decoded delivered contact sheet (Step 5: "By eye: frames decoded from the delivered file")
+    t_vlm0 = time.monotonic()
     delivered_sheets = delivery_check.get("delivered_sheets") or []
     sheet_raw = delivered_sheets[0] if delivered_sheets else (video_rep.get("render") or {}).get("contact_sheet")
     sheet_path = Path(sheet_raw) if sheet_raw else None
     vlm_review = review_contact_sheet_vlm(sheet_path, args.prompt, args.provider_mode, stage="delivered_master")
+    vlm_review_s = round(time.monotonic() - t_vlm0, 2)
     mp4_probe = probe_mp4(out / "output.mp4")
+
+    timings_s = {
+        "director_s": director_s,
+        "workprint_s": workprint_s,
+        "master_s": master_s,
+        "delivery_s": delivery_check.get("elapsed_s"),
+        "vlm_review_s": vlm_review_s,
+        "total_s": round(time.monotonic() - t_all0, 2),
+    }
 
     movie_rep = {
         "status": video_rep.get("status", "FAIL"),
@@ -818,6 +859,8 @@ def main(argv: list[str] | None = None) -> int:
         "delivery_check": delivery_check,
         "mp4_probe": mp4_probe,
         "vlm_review": vlm_review,
+        "workers_used": (video_rep.get("render") or {}).get("workers_used"),
+        "timings_s": timings_s,
     }
     (out / "movie_report.json").write_text(json.dumps(movie_rep, indent=2), encoding="utf-8")
 
@@ -832,6 +875,8 @@ def main(argv: list[str] | None = None) -> int:
         "director_provider": director_provider,
         "cast_glb": movie_rep["cast_glb"],
         "renderer": (video_rep.get("render") or {}).get("renderer"),
+        "workers_used": movie_rep["workers_used"],
+        "timings_s": timings_s,
         "mp4": mp4_probe,
         "vlm_review_status": vlm_review.get("status"),
     }, indent=2))
