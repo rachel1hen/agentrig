@@ -12,6 +12,7 @@ Run: python verify/test_improve.py
 from __future__ import annotations
 
 import json
+import re
 import os
 import struct
 import subprocess
