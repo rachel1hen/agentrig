@@ -108,6 +108,9 @@ jobs:
     name: Generate movie (${{ inputs.mode }}, ${{ inputs.aspect }}, ${{ inputs.duration_s }}s)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     container:
       image: ghcr.io/rachel1hen/agentrig-ci:latest
     steps:
