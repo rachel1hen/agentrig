@@ -129,6 +129,10 @@ def _detect_khronos_validator() -> bool:
     return False
 
 
+def _detect_gen3d_endpoint() -> str:
+    return os.environ.get("AGENTRIG_GEN3D_ENDPOINT", "").strip()
+
+
 def _detect_local_generators(device: str) -> list[str]:
     """Detect locally installed open-weight 3D generative models (no remote APIs)."""
     found: list[str] = []
@@ -147,7 +151,9 @@ def _detect_local_generators(device: str) -> list[str]:
         has_cli = bool(shutil.which(f"agentrig-{name}"))
         if has_dir or has_mod or has_cli:
             found.append(name)
-    # Procedural Blender + BoneDry is always available locally on both CPU and GPU
+    if _detect_gen3d_endpoint():
+        found.insert(0, "isolated_http_endpoint")
+    # Procedural Pure-Rust (agentrig-kit + BoneDry) / optional Blender is always available locally
     found.append("local_blender_procedural")
     return found
 

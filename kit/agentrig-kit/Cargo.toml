@@ -3,7 +3,10 @@ name = "agentrig-kit"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Standalone Rust procedural 3D sculptor, PBR baker, UV/tangent grafter, and geometric critic for AgentRig"
+repository = "https://github.com/rachel1hen/agentrig"
+description = "Standalone Rust procedural 3D sculptor (CSG/SDF + crease-aware subdiv), PBR baker, position-verified UV/tangent grafter, and <10ms geometric critic"
+keywords = ["3d", "gltf", "procedural", "mesh", "sdf"]
+categories = ["command-line-utilities", "graphics", "rendering"]
 
 [[bin]]
 name = "agentrig-kit"
