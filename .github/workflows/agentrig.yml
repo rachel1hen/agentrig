@@ -890,12 +890,12 @@ jobs:
             fi
             echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
           fi
-      - name: Restore cached TripoSR CPU runtime
+      - name: Cache optional TripoSR CPU runtime
         if: inputs.use_triposr_front != false
-        uses: actions/cache/restore@v5
+        uses: actions/cache@v4
         with:
           path: .triposr
-          key: triposr-cpu-v1-${{ runner.os }}
+          key: triposr-cpu-v1-${{ runner.os }}-${{ hashFiles('verify/improve/setup_triposr.sh') }}
           restore-keys: |
             triposr-cpu-v1-${{ runner.os }}-
       - name: Prepare optional TripoSR front focal reconstructor
@@ -973,13 +973,6 @@ jobs:
           fi
           python3 -u verify/improve/blueprint_scaffold.py "${ARGS[@]}"
           ls -la "recipes/${SCAFFOLD_RECIPE}"
-      - name: Save TripoSR CPU cache (best-effort)
-        if: inputs.use_triposr_front != false && hashFiles('.triposr/venv/bin/python') != ''
-        uses: actions/cache/save@v5
-        continue-on-error: true
-        with:
-          path: .triposr
-          key: triposr-cpu-v1-${{ runner.os }}-${{ github.run_id }}
       - name: Upload scaffold skill state delta (for single-writer merge in improve-promote)
         if: always()
         uses: actions/upload-artifact@v6

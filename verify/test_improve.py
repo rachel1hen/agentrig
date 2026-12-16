@@ -5341,6 +5341,7 @@ def test_reconcile_locked_parts_and_promotion_quality_floor(tmp: Path) -> None:
 
 def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
     import base64
+    import shutil
     import struct
     import zlib
     from http.server import BaseHTTPRequestHandler
