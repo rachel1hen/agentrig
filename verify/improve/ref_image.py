@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -73,7 +74,29 @@ def _save_normalized_png(raw_bytes: bytes, out_path: Path) -> tuple[bool, tuple[
             w, h = struct.unpack(">II", raw_bytes[16:24])
             out_path.write_bytes(raw_bytes)
             return True, (int(w), int(h)), f"saved png ({w}x{h})"
-        return False, None, f"cannot decode {kind} without Pillow"
+        # Container fallback: ffmpeg CLI (baked into CI Dockerfile) converts JPEG/WEBP/GIF -> PNG
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if ffmpeg_bin:
+            tmp_in = out_path.with_name(f".tmp_ref_{os.getpid()}.{kind}")
+            try:
+                tmp_in.write_bytes(raw_bytes)
+                proc = subprocess.run(
+                    [
+                        ffmpeg_bin, "-y", "-v", "error", "-i", str(tmp_in),
+                        "-vf", "scale='min(1024,iw)':-1", "-frames:v", "1", str(out_path),
+                    ],
+                    capture_output=True, text=True, timeout=20,
+                )
+                if proc.returncode == 0 and out_path.is_file():
+                    hdr = out_path.read_bytes()[:24]
+                    if len(hdr) >= 24 and hdr[:8] == b"\x89PNG\r\n\x1a\n":
+                        w, h = struct.unpack(">II", hdr[16:24])
+                        return True, (int(w), int(h)), f"ffmpeg {kind}->png ({w}x{h})"
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                tmp_in.unlink(missing_ok=True)
+        return False, None, f"cannot decode {kind} without Pillow or ffmpeg"
 
 
 def download_reference_url(url: str, out_path: Path, *, timeout: float = 20.0) -> tuple[bool, tuple[int, int] | None, str]:
@@ -169,20 +192,27 @@ def _fetch_nvidia_nim_t2i(
     return False, "NVIDIA NIM T2I unavailable"
 
 
+_SEARCH_STOPWORDS = frozenset({
+    "a", "an", "the", "on", "in", "at", "of", "for", "to", "with", "and", "or",
+    "by", "from", "into", "onto", "stylized", "low", "poly", "game", "asset",
+    "character", "model", "3d", "figure", "creature", "concept", "turnaround",
+})
+
+
 def _build_search_queries(name: str, brief: str = "") -> list[str]:
     clean = re.sub(r"[^A-Za-z0-9\s-]+", " ", name).strip()
-    tokens = [t for t in clean.split() if len(t) > 1][:4]
-    base = " ".join(tokens) or clean or "character"
+    raw_tokens = [t.lower() for t in clean.split() if len(t) > 1]
+    core = [t for t in raw_tokens if t not in _SEARCH_STOPWORDS][:3]
+    if not core:
+        core = raw_tokens[:3] or ["character"]
+    phrase = " ".join(core)
+    lead = core[0]
     queries = [
-        f"{base} figurine sculpture front",
-        f"{base} 3d model render",
-        base,
+        phrase,
+        f"{phrase} sculpture" if len(core) <= 2 else f"{lead} sculpture",
+        f"{lead} figurine",
+        lead,
     ]
-    if brief.strip():
-        btoks = [t for t in re.sub(r"[^A-Za-z0-9\s]+", " ", brief).split() if len(t) > 2][:3]
-        if btoks:
-            bphrase = " ".join(btoks[:2])
-            queries.insert(0, f"{base} {bphrase}")
     seen: set[str] = set()
     out: list[str] = []
     for q in queries:
@@ -476,19 +506,22 @@ def resolve_or_fetch_reference(
     queries = _build_search_queries(name, brief)
     candidates: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
-    for q in queries[:2]:
+    for q in queries:
         for c in _search_openverse(q, timeout=min(12.0, timeout)) + _search_wikimedia_commons(q, timeout=min(12.0, timeout)):
             u = c["url"]
             if u not in seen_urls:
                 seen_urls.add(u)
                 candidates.append(c)
+        if len(candidates) >= 8:
+            break
 
     best_score = -999.0
     best_meta: dict[str, Any] | None = None
+    valid_checked = 0
     temp_dir = dest.parent / "_ref_candidates"
     temp_dir.mkdir(parents=True, exist_ok=True)
     try:
-        for idx, cand in enumerate(candidates[:4]):
+        for idx, cand in enumerate(candidates[:8]):
             tmp_p = temp_dir / f"cand_{idx}.png"
             ok, dims, msg = download_reference_url(cand["url"], tmp_p, timeout=min(15.0, timeout))
             if not ok or dims is None:
@@ -509,6 +542,9 @@ def resolve_or_fetch_reference(
                     "title": cand.get("title", ""),
                     "note": f"{cand.get('source', 'web')}: {msg}",
                 }
+            valid_checked += 1
+            if valid_checked >= 3:
+                break
         if best_meta is not None:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(best_meta["tmp"], dest)
