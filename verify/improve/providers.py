@@ -537,6 +537,16 @@ def _is_capacity(message: str) -> bool:
 
 
 _HEALTH: dict[tuple[str, str], str] = {}
+
+
+def is_model_healthy(model: Any) -> bool:
+    """Return False when `model` has already been marked `bad` (404 / curl-28 timeout) in `_HEALTH`."""
+    prov = getattr(model, "provider", None)
+    if prov is None:
+        return True
+    key = (prov.base_url.rstrip("/"), str(getattr(model, "model", "") or ""))
+    with _HEALTH_LOCK:
+        return _HEALTH.get(key) != "bad"
 _HEALTH_LOCK = threading.Lock()
 _ACTIVE_TEXT_MODELS: list[Any] = []
 _CLOUD_TIMEOUTS: int = 0
