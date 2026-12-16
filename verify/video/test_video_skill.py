@@ -209,6 +209,45 @@ def main() -> int:
         par_rep = run_video.run_video_pipeline(sb.demo_storyboard("2d_explainer"), par_out, diagnostic_only=True, workers=2)
         assert par_rep["status"] == "PASS" and (par_rep.get("render") or {}).get("workers_used") == 2, par_rep
 
+        # 12. Verify parallel multi-actor + procedural environment scene builder & workflow fan-out
+        import scene_builder
+        for tok in ("plan-scene:", "prep-actors:", "prep-environment:", "prep-audio:", "extra_cast:", "environment:"):
+            assert tok in wf_raw, f"agentrig-movie.yml missing parallel scene job/input {tok}"
+        forest_manifest = scene_builder.plan_scene_manifest(
+            "A knight runs through a sunlit forest grassland and slashes attacking monsters",
+            duration_s=10.0,
+            repo_root=ROOT,
+        )
+        assert forest_manifest["environment"] == "forest", forest_manifest
+        assert len(forest_manifest["actors"]) >= 2, forest_manifest["actors"]
+        assert forest_manifest["actors"][0]["kind"] == "biped"
+        assert any(a["role"] == "enemy" for a in forest_manifest["actors"])
+        assert len(forest_manifest["impacts"]) >= 1
+        prep_bundle = scene_builder.run_parallel_scene_prep(forest_manifest, tmp / "scene_prep", repo_root=ROOT)
+        assert prep_bundle["status"] == "PASS", prep_bundle
+        assert (prep_bundle["environment"]["counts"]["trees"] or 0) > 20
+        assert Path(prep_bundle["audio"]["audio_wav"]).is_file()
+
+        forest_out = tmp / "out_forest_movie"
+        rc_forest = plan_movie.main([
+            "--prompt", "A sovereign knight sprints across a forest trail and slashes attacking monsters.",
+            "--mode", "3d_storyboard",
+            "--environment", "forest",
+            "--extra-cast", "orc",
+            "--duration", "8",
+            "--fps", "24",
+            "--scale", "0.5",
+            "--provider-mode", "deterministic",
+            "--diagnostic-only",
+            "--outdir", str(forest_out),
+        ])
+        assert rc_forest == 0
+        shot_plan = json.loads((forest_out / "shot_plan.json").read_text(encoding="utf-8"))
+        assert shot_plan["environment_spec"]["biome"] == "forest"
+        assert len(shot_plan["actors"]) >= 2 and len(shot_plan["impacts"]) >= 1
+        stage_js = (ROOT / "verify" / "web" / "video_stage_page.mjs").read_text(encoding="utf-8")
+        assert "buildProceduralEnvironment" in stage_js and "impactVfx" in stage_js
+
     print(json.dumps({
         "test_video_skill": "PASS",
         "video_eval_cases": v_rep["total"],

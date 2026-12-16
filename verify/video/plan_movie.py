@@ -41,6 +41,7 @@ import director_3d  # noqa: E402
 import custom_film  # noqa: E402
 import deliver_check  # noqa: E402
 import run_video  # noqa: E402
+import scene_builder  # noqa: E402
 import storyboard as sb  # noqa: E402
 
 SKILL_PATH = ROOT / ".claude" / "skills" / "agentrig-video" / "SKILL.md"
@@ -207,12 +208,24 @@ def build_deterministic_storyboard(
         ("rack_focus_orbit", "three_quarter_wide", "orbit", 1.9, 2.5, 2.8),
         ("profile_side", "three_quarter_wide", "dolly", 2.1, 2.6, 2.8),
     ]
-    preferred_clip_order = ["idle", "walk", "run", "attack", "jump"]
+    has_run = scene_builder._prompt_has_running(prompt)
+    has_fight = scene_builder._prompt_has_combat(prompt)
+    if has_run and has_fight:
+        preferred_clip_order = ["run", "sprint", "slash", "slash_heavy", "walk_guard"]
+    elif has_run:
+        preferred_clip_order = ["run", "sprint", "walk", "run", "idle"]
+    elif has_fight:
+        preferred_clip_order = ["walk_guard", "run", "slash", "slash_heavy", "idle"]
+    else:
+        preferred_clip_order = ["idle", "walk", "run", "slash", "walk_guard"]
 
     def _pick_clip(idx: int) -> str:
         if not clips:
             return ""
         want = preferred_clip_order[idx % len(preferred_clip_order)]
+        for c in clips:
+            if c.lower() == want:
+                return c
         for c in clips:
             if want in c.lower():
                 return c
@@ -243,6 +256,7 @@ def build_deterministic_storyboard(
             "gesture": ("point_up", "open_hands", "thumbs_up")[idx % 3],
             "card_title": title[:38],
             "card_progress": round((idx + 1) / n_shots, 2),
+            "track_target": "midpoint" if (has_fight and idx >= max(1, n_shots // 2 - 1)) else "hero",
         }
         if mode == "2d_scene":
             sh["elements"] = [
@@ -654,6 +668,10 @@ def render_summary_markdown(movie_rep: dict[str, Any]) -> str:
     ]
     if movie_rep.get("cast_glb"):
         lines.append(f"- **Cast GLB:** `{movie_rep.get('cast_glb')}` (clips: `{', '.join(movie_rep.get('cast_clips') or ['default'])}`)")
+    scene_info = movie_rep.get("scene") or {}
+    if scene_info.get("environment") or scene_info.get("actors"):
+        act_desc = ", ".join(f"{a.get('id')}={a.get('kind')}" for a in (scene_info.get("actors") or []))
+        lines.append(f"- **3D Scene & Biome:** `{scene_info.get('environment')}` · **Actors:** `{act_desc}` · **Parallel Scene Prep:** `{scene_info.get('prep_source', 'local')}`")
     if mp4.get("exists"):
         mb = float(mp4.get("bytes", 0)) / (1024 * 1024)
         lines.append(f"- **MP4 Output:** `output.mp4` ({mb:.2f} MB) — download from the workflow **Artifacts** panel below.")
@@ -710,7 +728,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--prompt", required=True, help="Natural-language movie concept or script prompt")
     ap.add_argument("--mode", default="3d_storyboard", choices=("3d_storyboard", "2d_explainer", "2d_scene", "2d_tutorial", "custom_code"))
     ap.add_argument("--workprint", action="store_true", help="Step 3 make-the-film loop: render low-res workprint, critique & refine before master")
-    ap.add_argument("--cast", default="auto", help="3D cast character (`auto`, `biped`, `dragon`, `cat`, `quadruped`, or `.glb` path)")
+    ap.add_argument("--cast", default="auto", help="3D hero cast (`auto`, `biped`, `dragon`, `cat`, `dog`, `orc`, `quadruped`, or `.glb` path)")
+    ap.add_argument("--extra-cast", default="auto", help="Enemy/co-star cast (`auto`, `none`, `orc`, `dragon`, `dog`, `cat`, `quadruped`)")
+    ap.add_argument("--environment", default="auto", choices=scene_builder.VALID_ENVIRONMENTS, help="Procedural 3D biome (`auto`, `forest`, `grassland`, `citadel`, `volcanic`, `desert`, `snow`, `studio`)")
+    ap.add_argument("--manifest", default="", help="Optional pre-planned scene_manifest.json from parallel `plan-scene` job")
+    ap.add_argument("--env-spec", default="", help="Optional pre-built environment_prep.json from parallel `prep-environment` job")
+    ap.add_argument("--actors-spec", default="", help="Optional pre-validated actors_prep.json from parallel `prep-actors` job")
+    ap.add_argument("--audio-dir", default="", help="Optional directory containing prepped `audio.wav` & `lipsync.json`")
     ap.add_argument("--aspect", default="16:9", choices=("16:9", "9:16", "1:1"))
     ap.add_argument("--duration", type=float, default=8.0, help="Movie duration in seconds (3..30, default 8)")
     ap.add_argument("--fps", type=int, default=24, choices=(24, 30))
@@ -731,9 +755,66 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     dur = max(3.0, min(30.0, float(args.duration)))
     eff_workers = int(args.workers)
-    cast_kind, cast_glb = resolve_cast_glb(args.cast, args.prompt, repo_root=ROOT)
-    cast_clips = inspect_glb_clips(cast_glb, repo_root=ROOT) if args.mode == "3d_storyboard" else []
-    hdri = infer_hdri(args.mood, args.prompt)
+    t_prep0 = time.monotonic()
+    if args.manifest and Path(args.manifest).is_file():
+        manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+        prep_source = "github_actions_parallel_fanout"
+    else:
+        manifest = scene_builder.plan_scene_manifest(
+            args.prompt,
+            mode=args.mode,
+            hero_cast=args.cast,
+            extra_cast=args.extra_cast,
+            environment=args.environment,
+            duration_s=dur,
+            fps=args.fps,
+            tts_engine=args.tts_engine,
+            voice=args.voice,
+            repo_root=ROOT,
+        )
+        prep_source = "local_parallel_threads"
+
+    actors_list = manifest.get("actors") or []
+    env_spec: dict[str, Any] = {}
+    prepped_audio_wav: Path | None = None
+    prepped_lipsync_json: Path | None = None
+
+    if args.actors_spec and Path(args.actors_spec).is_file():
+        act_data = json.loads(Path(args.actors_spec).read_text(encoding="utf-8"))
+        if act_data.get("actors"):
+            actors_list = act_data["actors"]
+    if args.env_spec and Path(args.env_spec).is_file():
+        env_data = json.loads(Path(args.env_spec).read_text(encoding="utf-8"))
+        env_spec = env_data.get("environment_spec") or env_data
+    if args.audio_dir and Path(args.audio_dir).is_dir():
+        cand_wav = Path(args.audio_dir) / "audio.wav"
+        cand_lip = Path(args.audio_dir) / "lipsync.json"
+        if cand_wav.is_file():
+            prepped_audio_wav = cand_wav
+        if cand_lip.is_file():
+            prepped_lipsync_json = cand_lip
+
+    # If any scene pieces weren't pre-built by parallel CI jobs, build them in parallel threads right now!
+    if not env_spec or (not args.actors_spec and args.mode == "3d_storyboard"):
+        local_prep = scene_builder.run_parallel_scene_prep(manifest, out / "scene_prep", repo_root=ROOT)
+        if not env_spec:
+            env_spec = (local_prep.get("environment") or {}).get("environment_spec") or {}
+        if not args.actors_spec and (local_prep.get("actors") or {}).get("actors"):
+            actors_list = local_prep["actors"]["actors"]
+        if prepped_audio_wav is None and not args.diagnostic_only:
+            cand_w = Path((local_prep.get("audio") or {}).get("audio_wav") or "")
+            cand_l = Path((local_prep.get("audio") or {}).get("lipsync_json") or "")
+            if cand_w.is_file():
+                prepped_audio_wav = cand_w
+            if cand_l.is_file():
+                prepped_lipsync_json = cand_l
+    scene_prep_s = round(time.monotonic() - t_prep0, 2)
+
+    hero_actor = actors_list[0] if actors_list else {}
+    cast_kind = str(hero_actor.get("kind") or "biped")
+    cast_glb = str(hero_actor.get("glb") or resolve_cast_glb(args.cast, args.prompt, repo_root=ROOT)[1])
+    cast_clips = list(hero_actor.get("clips") or (inspect_glb_clips(cast_glb, repo_root=ROOT) if args.mode == "3d_storyboard" else []))
+    hdri = infer_hdri(args.mood, args.prompt) if args.mood != "auto" else str(manifest.get("hdri_recommended") or infer_hdri("auto", args.prompt))
 
     t_dir0 = time.monotonic()
     spec, director_provider = plan_storyboard_with_llm(
@@ -751,6 +832,15 @@ def main(argv: list[str] | None = None) -> int:
         voice=args.voice,
         provider_mode=args.provider_mode,
     )
+    if args.mode == "3d_storyboard":
+        # Attach validated multi-actor cast, procedural biome environment, and combat FX
+        spec["assets"] = [
+            {"id": str(a.get("id") or f"actor_{i}"), "glb": str(a.get("glb")), "role": str(a.get("role") or "hero")}
+            for i, a in enumerate(actors_list) if a.get("glb")
+        ] or spec.get("assets", [])
+        spec["actors"] = actors_list
+        spec["environment"] = env_spec or {"biome": manifest.get("environment", "studio")}
+        spec["impacts"] = manifest.get("impacts") or []
     director_s = round(time.monotonic() - t_dir0, 2)
     (out / "storyboard.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
 
@@ -779,6 +869,8 @@ def main(argv: list[str] | None = None) -> int:
             scale=wp_scale,
             workers=eff_workers,
             skip_delivery_check=True,
+            prepped_audio=prepped_audio_wav,
+            prepped_lipsync=prepped_lipsync_json,
         )
         if (wp_dir / "output.mp4").is_file():
             shutil.copy2(wp_dir / "output.mp4", out / "workprint.mp4")
@@ -813,6 +905,8 @@ def main(argv: list[str] | None = None) -> int:
         repo_root=ROOT,
         scale=float(args.scale),
         workers=eff_workers,
+        prepped_audio=prepped_audio_wav,
+        prepped_lipsync=prepped_lipsync_json,
     )
     master_s = round(time.monotonic() - t_master0, 2)
 
@@ -837,6 +931,7 @@ def main(argv: list[str] | None = None) -> int:
     mp4_probe = probe_mp4(out / "output.mp4")
 
     timings_s = {
+        "scene_prep_s": scene_prep_s,
         "director_s": director_s,
         "workprint_s": workprint_s,
         "master_s": master_s,
@@ -852,6 +947,12 @@ def main(argv: list[str] | None = None) -> int:
         "cast_kind": cast_kind,
         "cast_glb": cast_glb if args.mode == "3d_storyboard" else None,
         "cast_clips": cast_clips,
+        "scene": {
+            "environment": manifest.get("environment", "studio"),
+            "prep_source": prep_source,
+            "actors": [{"id": a.get("id"), "role": a.get("role"), "kind": a.get("kind"), "glb": a.get("glb")} for a in actors_list],
+            "impacts": len(manifest.get("impacts") or []),
+        },
         "storyboard": spec,
         "workprint": workprint_rep,
         "look_name_change_edits": look_name_change_edits,

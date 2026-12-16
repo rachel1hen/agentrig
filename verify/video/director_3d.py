@@ -113,7 +113,24 @@ def build_3d_shot_plan(
             "f_stop": float(sh.get("f_stop", 2.8)),
             "clip": str(sh.get("clip") or ""),
             "caption": str(sh.get("caption") or ""),
+            "track_target": str(sh.get("track_target") or "hero"),
         })
+
+    env_raw = spec.get("environment")
+    if isinstance(env_raw, dict) and env_raw.get("biome"):
+        env_spec = env_raw
+    else:
+        import scene_builder as _sb_mod
+        env_spec = _sb_mod.build_environment_spec(str(env_raw or "studio"), prompt=str(spec.get("title") or ""))
+
+    actors_out: list[dict[str, Any]] = []
+    for a in (spec.get("actors") or []):
+        if isinstance(a, dict) and a.get("glb"):
+            gp = Path(str(a["glb"]))
+            if not gp.is_absolute():
+                gp = repo_root / gp
+            actors_out.append({**a, "glb": str(gp)})
+
     return {
         "mode": "3d_storyboard",
         "title": str(spec.get("title") or "AgentRig 3D Short"),
@@ -121,6 +138,9 @@ def build_3d_shot_plan(
         "fps": int(spec.get("fps") or 30),
         "duration_s": float(spec.get("duration_s") or 6.0),
         "hdri": str(spec.get("hdri") or "studio_softbox"),
+        "environment_spec": env_spec,
+        "actors": actors_out,
+        "impacts": list(spec.get("impacts") or []),
         "lipsync_json": str(lipsync_path) if lipsync_path else None,
         "asset_validation": asset_check,
         "shots": compiled_shots,
@@ -204,6 +224,10 @@ for lname, loc, energy, color in (
 
 if GLB_PATH and Path(GLB_PATH).is_file():
     bpy.ops.import_scene.gltf(filepath=GLB_PATH)
+for _act in (PLAN.get("actors") or [])[1:]:
+    _aglb = str(_act.get("glb") or "")
+    if _aglb and Path(_aglb).is_file():
+        bpy.ops.import_scene.gltf(filepath=_aglb)
 
 # Camera with physical optical depth-of-field bokeh & rack-focus keyframes
 cam_data = bpy.data.cameras.new("DirectorCam")
