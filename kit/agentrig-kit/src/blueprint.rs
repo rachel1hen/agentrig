@@ -80,8 +80,58 @@ pub struct PartSpec {
     pub smooth_passes: u8,
     #[serde(default)]
     pub attach_to: Option<String>,
+    #[serde(default)]
+    pub repeat: Option<RepeatSpec>,
     #[serde(flatten)]
     pub shape: PrimitiveSpec,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepeatSpec {
+    pub count: usize,
+    #[serde(default)]
+    pub offset: [f32; 3],
+    #[serde(default)]
+    pub rot: [f32; 3],
+    #[serde(default = "default_vec3_one")]
+    pub scale_step: [f32; 3],
+    #[serde(default)]
+    pub radial_axis: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum SdfOp {
+    Sphere {
+        #[serde(default)]
+        at: [f32; 3],
+        r: f32,
+        #[serde(default)]
+        subtract: bool,
+        #[serde(default)]
+        smooth_k: Option<f32>,
+    },
+    Capsule {
+        a: [f32; 3],
+        b: [f32; 3],
+        r: f32,
+        #[serde(default)]
+        subtract: bool,
+        #[serde(default)]
+        smooth_k: Option<f32>,
+    },
+    #[serde(alias = "box")]
+    Box {
+        #[serde(default)]
+        at: [f32; 3],
+        size: [f32; 3],
+        #[serde(default)]
+        bevel: f32,
+        #[serde(default)]
+        subtract: bool,
+        #[serde(default)]
+        smooth_k: Option<f32>,
+    },
 }
 
 fn default_tier() -> String {
@@ -169,6 +219,21 @@ pub enum PrimitiveSpec {
         #[serde(default = "default_tube_segs")]
         tube_segments: usize,
     },
+    #[serde(alias = "sdf")]
+    SdfBlend {
+        ops: Vec<SdfOp>,
+        #[serde(default = "default_sdf_k")]
+        smooth_k: f32,
+        #[serde(default = "default_sdf_res")]
+        resolution: usize,
+    },
+}
+
+fn default_sdf_k() -> f32 {
+    0.04
+}
+fn default_sdf_res() -> usize {
+    28
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -359,17 +424,39 @@ impl Blueprint {
             if part.name.trim().is_empty() {
                 errs.push(format!("parts[{idx}]: name must be non-empty"));
             }
-            if part.mirror_y {
-                let l = format!("{}_L", part.name);
-                let r = format!("{}_R", part.name);
-                if !names.insert(l.clone()) {
-                    errs.push(format!("duplicate part name '{l}'"));
+            let rep_count = match &part.repeat {
+                Some(rep) => {
+                    if rep.count == 0 || rep.count > 64 {
+                        errs.push(format!("part '{}': repeat.count must be 1..=64 (got {})", part.name, rep.count));
+                    }
+                    if let Some(ax) = &rep.radial_axis {
+                        let a = ax.trim().to_ascii_lowercase();
+                        if !matches!(a.as_str(), "x" | "y" | "z") {
+                            errs.push(format!("part '{}': repeat.radial_axis must be x|y|z", part.name));
+                        }
+                    }
+                    rep.count.clamp(1, 64)
                 }
-                if !names.insert(r.clone()) {
-                    errs.push(format!("duplicate part name '{r}'"));
+                None => 1,
+            };
+            for ri in 0..rep_count {
+                let base_nm = if part.repeat.is_some() {
+                    format!("{}_{}", part.name, ri)
+                } else {
+                    part.name.clone()
+                };
+                if part.mirror_y {
+                    let l = format!("{base_nm}_L");
+                    let r = format!("{base_nm}_R");
+                    if !names.insert(l.clone()) {
+                        errs.push(format!("duplicate part name '{l}'"));
+                    }
+                    if !names.insert(r.clone()) {
+                        errs.push(format!("duplicate part name '{r}'"));
+                    }
+                } else if !names.insert(base_nm.clone()) {
+                    errs.push(format!("duplicate part name '{base_nm}'"));
                 }
-            } else if !names.insert(part.name.clone()) {
-                errs.push(format!("duplicate part name '{}'", part.name));
             }
             for c in part.at.iter().chain(part.rot.iter()).chain(part.scale.iter()) {
                 if !c.is_finite() {
@@ -463,6 +550,38 @@ impl Blueprint {
                         errs.push(format!("part '{}': torus needs major_r > 0 and minor_r > 0", part.name));
                     }
                 }
+                PrimitiveSpec::SdfBlend { ops, smooth_k, resolution } => {
+                    if ops.is_empty() {
+                        errs.push(format!("part '{}': sdf_blend needs at least 1 op", part.name));
+                    }
+                    if !ops.iter().any(|op| match op {
+                        SdfOp::Sphere { subtract, .. }
+                        | SdfOp::Capsule { subtract, .. }
+                        | SdfOp::Box { subtract, .. } => !subtract,
+                    }) {
+                        errs.push(format!("part '{}': sdf_blend needs at least 1 additive op", part.name));
+                    }
+                    if !smooth_k.is_finite() || *smooth_k < 0.0 {
+                        errs.push(format!("part '{}': sdf_blend smooth_k must be >= 0", part.name));
+                    }
+                    if *resolution < 10 || *resolution > 64 {
+                        errs.push(format!("part '{}': sdf_blend resolution must be 10..=64", part.name));
+                    }
+                    for (oi, op) in ops.iter().enumerate() {
+                        match op {
+                            SdfOp::Sphere { r, .. } | SdfOp::Capsule { r, .. } => {
+                                if !r.is_finite() || *r <= 0.0 {
+                                    errs.push(format!("part '{}': sdf_blend op[{oi}] radius must be > 0", part.name));
+                                }
+                            }
+                            SdfOp::Box { size, bevel, .. } => {
+                                if size.iter().any(|&v| !v.is_finite() || v <= 0.0) || *bevel < 0.0 {
+                                    errs.push(format!("part '{}': sdf_blend box op[{oi}] invalid size/bevel", part.name));
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         if !errs.is_empty() {
@@ -487,7 +606,7 @@ Top-level keys:
     - name: <unique_mesh_name>
       tier: primary|secondary|tertiary
       material: <mat_name>
-      primitive: beveled_box|loft|lathe|extrude_poly|capsule|sphere|cone|torus
+      primitive: beveled_box|loft|lathe|extrude_poly|capsule|sphere|cone|torus|sdf_blend
       at: [x, y, z]       # meters
       rot: [rx, ry, rz]   # Euler XYZ degrees
       mirror_y: true|false # emits <name>_L and <name>_R with outward winding
@@ -504,6 +623,8 @@ Primitives:
   sphere:       r: 0.12
   cone:         r_bottom: 0.12, r_top: 0.04, h: 0.30
   torus:        major_r: 0.14, minor_r: 0.025
+  sdf_blend:    smooth_k: 0.04, resolution: 28, ops: [{{ op: sphere|capsule|box, subtract: false, ... }}]
+  repeat:       count: 4, offset: [0,0,0], rot: [0,0,90], radial_axis: z  # optional parametric array
 
 Built-in PBR presets:
   {}
@@ -557,7 +678,7 @@ pub fn json_schema() -> serde_json::Value {
                         "material": { "type": "string" },
                         "primitive": {
                             "type": "string",
-                            "enum": ["beveled_box", "loft", "lathe", "extrude_poly", "capsule", "sphere", "cone", "torus"]
+                            "enum": ["beveled_box", "loft", "lathe", "extrude_poly", "capsule", "sphere", "cone", "torus", "sdf_blend"]
                         },
                         "at": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
                         "rot": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },

@@ -5279,6 +5279,64 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
     assert vdiff is not None and vdiff["ssim"] >= 0.999 and vdiff["mean_delta_e"] == 0.0, vdiff
 
 
+
+def test_reconcile_locked_parts_and_promotion_quality_floor(tmp: Path) -> None:
+    import part_climb
+    import run_improve as ri_mod
+    import sync_readme_assets as sra_mod
+    import local_gen3d
+
+    # 1. Boundary-aware proportion unlock when locked part has gap/proportion defect
+    ledger = {
+        "torso": {"score": 99.5, "locked": True, "major_defects": 0, "missing": ""},
+        "arm_L": {"score": 99.0, "locked": True, "major_defects": 0, "missing": ""},
+        "helmet": {"score": 99.2, "locked": True, "major_defects": 0, "missing": ""},
+        "boots": {"score": 82.0, "locked": False, "major_defects": 0, "missing": "sole tread"},
+    }
+    defects = [{"part": "arm_L", "severity": "minor", "issue": "small shoulder attach gap", "fix_hint": "shift arm_L inward"}]
+    eff_locked, rec_unlocked, why = part_climb.reconcile_locked_parts(ledger, defects, round_no=1)
+    assert rec_unlocked == ["arm_L"], (eff_locked, rec_unlocked)
+    assert set(eff_locked) == {"helmet", "torso"}, eff_locked
+    assert "joint/proportion" in why
+
+    # Periodic round-3 harmony pass when unlocked work remains
+    eff3, rec3, why3 = part_climb.reconcile_locked_parts(ledger, [], round_no=3, reconcile_interval=3)
+    assert len(rec3) >= 1 and "harmony" in why3, (eff3, rec3, why3)
+
+    # 2. Hardened promotion quality floor (>=70.0 & >=0.75 vision ratio) + no Aesthetic n/a when scored
+    assert ri_mod.MIN_PROMOTION_QUALITY >= 70.0
+    assert sra_mod.MIN_PROMOTION_QUALITY >= 70.0
+    low_repo = tmp / "margin_repo"
+    (low_repo / "recipes" / "dragon" / "v7").mkdir(parents=True)
+    (low_repo / "recipes" / "dragon" / "v7" / "manifest.yml").write_text("id: dragon/v7\nscript: pack.bd\n", encoding="utf-8")
+    (low_repo / "recipes" / "dragon" / "v7" / "pack.bd").write_text("OLD", encoding="utf-8")
+    low_imp = tmp / "margin_imp"
+    (low_imp / "dragon_v7" / "best").mkdir(parents=True)
+    (low_imp / "dragon_v7" / "best" / "dragon.glb").write_bytes(b"glTF" + b"\x00" * 32)
+    (low_imp / "dragon_v7" / "best" / "pack.bd").write_text("NEW_WEAK", encoding="utf-8")
+    (low_imp / "dragon_v7" / "report.json").write_text(json.dumps({
+        "recipe": "dragon/v7", "promoted": True, "winner": "weak_3_5",
+        "variants": [{"name": "weak_3_5", "status": "judged", "score": 3, "total": 5, "quality_score": 57.5}],
+    }), encoding="utf-8")
+    assert sra_mod.apply_promoted_recipes(low_imp, recipes=("dragon/v7",), repo_root=low_repo) == []
+
+    # Calibrated aesthetic fallback in collect_showcase when VLM omitted aesthetic_score
+    rows = sra_mod.collect_showcase(low_imp, tmp / "pack_fallback", recipes=("dragon/v7",), render_missing=False)
+    assert rows[0]["aesthetic_score"] != "n/a", rows[0]
+
+    # 3. Decoupled HTTP/container Gen3D endpoint adapter probe
+    prev_ep = os.environ.get("AGENTRIG_GEN3D_ENDPOINT")
+    try:
+        os.environ["AGENTRIG_GEN3D_ENDPOINT"] = "http://127.0.0.1:9999/gen3d"
+        prof = local_gen3d.detect_local_compute()
+        assert "isolated_http_endpoint" in prof.available_generators, prof.available_generators
+    finally:
+        if prev_ep is None:
+            os.environ.pop("AGENTRIG_GEN3D_ENDPOINT", None)
+        else:
+            os.environ["AGENTRIG_GEN3D_ENDPOINT"] = prev_ep
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -5386,6 +5444,8 @@ def main() -> int:
              test_gemma_cache_fastpath_and_hf_429_resilience, (tmp,)),
             ("Biped anti-oscillation, surgical mesh.py patch, and README hero refresh",
              test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero, (tmp,)),
+            ("Boundary-aware part unlock, >=70/75% promotion gate, aesthetic fallback, & Gen3D HTTP adapter",
+             test_reconcile_locked_parts_and_promotion_quality_floor, (tmp,)),
         ]:
             try:
                 fn(*args)

@@ -1,4 +1,4 @@
-use crate::blueprint::{Blueprint, LoftStation, PartSpec, PrimitiveSpec};
+use crate::blueprint::{Blueprint, LoftStation, PartSpec, PrimitiveSpec, SdfOp};
 use std::collections::HashMap;
 use std::f32::consts::PI;
 
@@ -964,6 +964,274 @@ pub fn compute_tangents(
     out
 }
 
+
+#[inline]
+fn sdf_smin(a: f32, b: f32, k: f32) -> f32 {
+    if k <= 1e-6 {
+        return a.min(b);
+    }
+    let h = (k - (a - b).abs()).max(0.0) / k;
+    a.min(b) - h * h * k * 0.25
+}
+
+#[inline]
+fn sdf_capsule_dist(p: [f32; 3], a: [f32; 3], b: [f32; 3], r: f32) -> f32 {
+    let pa = v3_sub(p, a);
+    let ba = v3_sub(b, a);
+    let denom = v3_dot(ba, ba).max(1e-12);
+    let h = (v3_dot(pa, ba) / denom).clamp(0.0, 1.0);
+    let d = v3_sub(pa, v3_scale(ba, h));
+    v3_dot(d, d).sqrt() - r
+}
+
+#[inline]
+fn sdf_box_dist(p: [f32; 3], at: [f32; 3], size: [f32; 3], bevel: f32) -> f32 {
+    let b = bevel.min(size[0].min(size[1]).min(size[2]) * 0.45).max(0.0);
+    let hx = (size[0] * 0.5 - b).max(1e-5);
+    let hy = (size[1] * 0.5 - b).max(1e-5);
+    let hz = (size[2] * 0.5 - b).max(1e-5);
+    let qx = (p[0] - at[0]).abs() - hx;
+    let qy = (p[1] - at[1]).abs() - hy;
+    let qz = (p[2] - at[2]).abs() - hz;
+    let out_d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2) + qz.max(0.0).powi(2)).sqrt();
+    let in_d = qx.max(qy.max(qz)).min(0.0);
+    out_d + in_d - b
+}
+
+fn eval_sdf_ops(p: [f32; 3], ops: &[SdfOp], default_k: f32) -> f32 {
+    let mut d = f32::INFINITY;
+    let mut has_add = false;
+    for op in ops {
+        let (prim_d, subtract, k_opt) = match op {
+            SdfOp::Sphere { at, r, subtract, smooth_k } => {
+                let dv = v3_sub(p, *at);
+                (v3_dot(dv, dv).sqrt() - *r, *subtract, *smooth_k)
+            }
+            SdfOp::Capsule { a, b, r, subtract, smooth_k } => {
+                (sdf_capsule_dist(p, *a, *b, *r), *subtract, *smooth_k)
+            }
+            SdfOp::Box { at, size, bevel, subtract, smooth_k } => {
+                (sdf_box_dist(p, *at, *size, *bevel), *subtract, *smooth_k)
+            }
+        };
+        let k = k_opt.unwrap_or(default_k).max(0.0);
+        if subtract {
+            if has_add {
+                d = -sdf_smin(-d, prim_d, k);
+            }
+        } else if !has_add {
+            d = prim_d;
+            has_add = true;
+        } else {
+            d = sdf_smin(d, prim_d, k);
+        }
+    }
+    d
+}
+
+fn build_sdf_blend(ops: &[SdfOp], smooth_k: f32, resolution: usize) -> RawMesh {
+    let mut mn = [f32::INFINITY; 3];
+    let mut mx = [f32::NEG_INFINITY; 3];
+    for op in ops {
+        match op {
+            SdfOp::Sphere { at, r, subtract, .. } if !*subtract => {
+                for k in 0..3 {
+                    mn[k] = mn[k].min(at[k] - *r);
+                    mx[k] = mx[k].max(at[k] + *r);
+                }
+            }
+            SdfOp::Capsule { a, b, r, subtract, .. } if !*subtract => {
+                for k in 0..3 {
+                    mn[k] = mn[k].min(a[k].min(b[k]) - *r);
+                    mx[k] = mx[k].max(a[k].max(b[k]) + *r);
+                }
+            }
+            SdfOp::Box { at, size, subtract, .. } if !*subtract => {
+                for k in 0..3 {
+                    mn[k] = mn[k].min(at[k] - size[k] * 0.5);
+                    mx[k] = mx[k].max(at[k] + size[k] * 0.5);
+                }
+            }
+            _ => {}
+        }
+    }
+    let res = resolution.clamp(10, 64);
+    let span = (mx[0] - mn[0]).max(mx[1] - mn[1]).max(mx[2] - mn[2]).max(0.05);
+    let pad = (smooth_k * 0.75 + span * 0.14).max(0.02);
+    for k in 0..3 {
+        mn[k] -= pad;
+        mx[k] += pad;
+    }
+    let ext = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+    let voxel = ext[0].max(ext[1]).max(ext[2]) / (res as f32);
+    let nx = ((ext[0] / voxel).ceil() as usize).clamp(8, 64);
+    let ny = ((ext[1] / voxel).ceil() as usize).clamp(8, 64);
+    let nz = ((ext[2] / voxel).ceil() as usize).clamp(8, 64);
+    let dx = ext[0] / (nx as f32);
+    let dy = ext[1] / (ny as f32);
+    let dz = ext[2] / (nz as f32);
+
+    let sx = nx + 1;
+    let sy = ny + 1;
+    let sz = nz + 1;
+    let gidx = |x: usize, y: usize, z: usize| -> usize { (x * sy + y) * sz + z };
+    let mut vals = vec![0.0f32; sx * sy * sz];
+    for ix in 0..sx {
+        let px = mn[0] + (ix as f32) * dx;
+        for iy in 0..sy {
+            let py = mn[1] + (iy as f32) * dy;
+            for iz in 0..sz {
+                let pz = mn[2] + (iz as f32) * dz;
+                let border = ix == 0 || ix == nx || iy == 0 || iy == ny || iz == 0 || iz == nz;
+                let v = eval_sdf_ops([px, py, pz], ops, smooth_k);
+                vals[gidx(ix, iy, iz)] = if border { v.max(voxel * 0.25) } else { v };
+            }
+        }
+    }
+
+    let cidx = |x: usize, y: usize, z: usize| -> usize { (x * ny + y) * nz + z };
+    let mut cell_vert = vec![u32::MAX; nx * ny * nz];
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let edges: [(usize, usize); 12] = [
+        (0, 1), (2, 3), (4, 5), (6, 7),
+        (0, 2), (1, 3), (4, 6), (5, 7),
+        (0, 4), (1, 5), (2, 6), (3, 7),
+    ];
+    let corners: [(usize, usize, usize); 8] = [
+        (0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0),
+        (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1),
+    ];
+
+    let eps = voxel * 0.25;
+    for ix in 0..nx {
+        for iy in 0..ny {
+            for iz in 0..nz {
+                let mut cv = [0.0f32; 8];
+                let mut neg = 0u8;
+                for (ci, &(ox, oy, oz)) in corners.iter().enumerate() {
+                    let v = vals[gidx(ix + ox, iy + oy, iz + oz)];
+                    cv[ci] = v;
+                    if v < 0.0 {
+                        neg += 1;
+                    }
+                }
+                if neg == 0 || neg == 8 {
+                    continue;
+                }
+                let mut sum = [0.0f32; 3];
+                let mut cnt = 0.0f32;
+                for &(a, b) in &edges {
+                    let va = cv[a];
+                    let vb = cv[b];
+                    if (va < 0.0) != (vb < 0.0) {
+                        let t = (va / (va - vb)).clamp(0.0, 1.0);
+                        let ca = corners[a];
+                        let cb = corners[b];
+                        sum[0] += ((ix + ca.0) as f32 * (1.0 - t) + (ix + cb.0) as f32 * t) * dx + mn[0];
+                        sum[1] += ((iy + ca.1) as f32 * (1.0 - t) + (iy + cb.1) as f32 * t) * dy + mn[1];
+                        sum[2] += ((iz + ca.2) as f32 * (1.0 - t) + (iz + cb.2) as f32 * t) * dz + mn[2];
+                        cnt += 1.0;
+                    }
+                }
+                let mut p = [sum[0] / cnt, sum[1] / cnt, sum[2] / cnt];
+                // Project toward iso-surface along gradient
+                let f0 = eval_sdf_ops(p, ops, smooth_k);
+                let gx = eval_sdf_ops([p[0] + eps, p[1], p[2]], ops, smooth_k) - eval_sdf_ops([p[0] - eps, p[1], p[2]], ops, smooth_k);
+                let gy = eval_sdf_ops([p[0], p[1] + eps, p[2]], ops, smooth_k) - eval_sdf_ops([p[0], p[1] - eps, p[2]], ops, smooth_k);
+                let gz = eval_sdf_ops([p[0], p[1], p[2] + eps], ops, smooth_k) - eval_sdf_ops([p[0], p[1], p[2] - eps], ops, smooth_k);
+                let glen = (gx * gx + gy * gy + gz * gz).sqrt();
+                let (nx_u, ny_u, nz_u) = if glen > 1e-6 {
+                    let s = f0.clamp(-voxel * 0.45, voxel * 0.45) / glen;
+                    p[0] -= gx * s;
+                    p[1] -= gy * s;
+                    p[2] -= gz * s;
+                    (gx / glen, gy / glen, gz / glen)
+                } else {
+                    (0.0, 0.0, 1.0)
+                };
+                // Continuous triplanar UV matching dominant axis
+                let uv = if nx_u.abs() >= ny_u.abs() && nx_u.abs() >= nz_u.abs() {
+                    [p[1] * 2.0, p[2] * 2.0]
+                } else if ny_u.abs() >= nx_u.abs() && ny_u.abs() >= nz_u.abs() {
+                    [p[0] * 2.0, p[2] * 2.0]
+                } else {
+                    [p[0] * 2.0, p[1] * 2.0]
+                };
+                cell_vert[cidx(ix, iy, iz)] = positions.len() as u32;
+                positions.push(p);
+                uvs.push(uv);
+            }
+        }
+    }
+
+    let mut indices: Vec<u32> = Vec::new();
+    let mut emit_quad = |c0: u32, c1: u32, c2: u32, c3: u32, flip: bool| {
+        if c0 == u32::MAX || c1 == u32::MAX || c2 == u32::MAX || c3 == u32::MAX {
+            return;
+        }
+        if !flip {
+            indices.extend_from_slice(&[c0, c1, c2, c0, c2, c3]);
+        } else {
+            indices.extend_from_slice(&[c0, c2, c1, c0, c3, c2]);
+        }
+    };
+
+    for ix in 0..nx {
+        for iy in 1..ny {
+            for iz in 1..nz {
+                let s0 = vals[gidx(ix, iy, iz)] < 0.0;
+                let s1 = vals[gidx(ix + 1, iy, iz)] < 0.0;
+                if s0 != s1 {
+                    emit_quad(
+                        cell_vert[cidx(ix, iy - 1, iz - 1)],
+                        cell_vert[cidx(ix, iy, iz - 1)],
+                        cell_vert[cidx(ix, iy, iz)],
+                        cell_vert[cidx(ix, iy - 1, iz)],
+                        !s0,
+                    );
+                }
+            }
+        }
+    }
+    for ix in 1..nx {
+        for iy in 0..ny {
+            for iz in 1..nz {
+                let s0 = vals[gidx(ix, iy, iz)] < 0.0;
+                let s1 = vals[gidx(ix, iy + 1, iz)] < 0.0;
+                if s0 != s1 {
+                    emit_quad(
+                        cell_vert[cidx(ix - 1, iy, iz - 1)],
+                        cell_vert[cidx(ix - 1, iy, iz)],
+                        cell_vert[cidx(ix, iy, iz)],
+                        cell_vert[cidx(ix, iy, iz - 1)],
+                        !s0,
+                    );
+                }
+            }
+        }
+    }
+    for ix in 1..nx {
+        for iy in 1..ny {
+            for iz in 0..nz {
+                let s0 = vals[gidx(ix, iy, iz)] < 0.0;
+                let s1 = vals[gidx(ix, iy, iz + 1)] < 0.0;
+                if s0 != s1 {
+                    emit_quad(
+                        cell_vert[cidx(ix - 1, iy - 1, iz)],
+                        cell_vert[cidx(ix, iy - 1, iz)],
+                        cell_vert[cidx(ix, iy, iz)],
+                        cell_vert[cidx(ix - 1, iy, iz)],
+                        !s0,
+                    );
+                }
+            }
+        }
+    }
+
+    RawMesh { positions, uvs, indices }
+}
+
 fn build_part_raw(part: &PartSpec) -> RawMesh {
     match &part.shape {
         PrimitiveSpec::BeveledBox { size, bevel, segments } => build_beveled_box(*size, *bevel, *segments),
@@ -1002,47 +1270,96 @@ fn build_part_raw(part: &PartSpec) -> RawMesh {
             segments,
             tube_segments,
         } => build_torus(*major_r, *minor_r, *segments, *tube_segments),
+        PrimitiveSpec::SdfBlend {
+            ops,
+            smooth_k,
+            resolution,
+        } => build_sdf_blend(ops, *smooth_k, *resolution),
     }
+}
+
+fn rot_pt_deg(p: [f32; 3], rot_deg: [f32; 3]) -> [f32; 3] {
+    let (rx, ry, rz) = (
+        rot_deg[0].to_radians(),
+        rot_deg[1].to_radians(),
+        rot_deg[2].to_radians(),
+    );
+    let (sx, cx) = rx.sin_cos();
+    let (sy, cy) = ry.sin_cos();
+    let (sz, cz) = rz.sin_cos();
+    let (x1, y1, z1) = (p[0], p[1] * cx - p[2] * sx, p[1] * sx + p[2] * cx);
+    let (x2, y2, z2) = (x1 * cy + z1 * sy, y1, -x1 * sy + z1 * cy);
+    [x2 * cz - y2 * sz, x2 * sz + y2 * cz, z2]
 }
 
 pub fn sculpt_blueprint(bp: &Blueprint) -> Vec<MeshData> {
     let mut out = Vec::new();
     let gscale = bp.asset.scale;
     for part in &bp.parts {
-        let mut raw = build_part_raw(part);
-        raw.transform(part.scale, part.rot, part.at, gscale);
-        if part.subdiv_levels > 0 {
-            subdivide_loop_creased(&mut raw, part.subdiv_levels, part.crease_deg);
-        }
-        if part.smooth_passes > 0 {
-            taubin_smooth_creased(&mut raw, part.smooth_passes, part.crease_deg);
-        }
-        if part.mirror_y {
-            let mut mirrored = RawMesh {
-                positions: raw.positions.clone(),
-                uvs: raw.uvs.clone(),
-                indices: raw.indices.clone(),
+        let rep_count = part.repeat.as_ref().map(|r| r.count.clamp(1, 64)).unwrap_or(1);
+        for ri in 0..rep_count {
+            let mut at = part.at;
+            let mut rot = part.rot;
+            let mut scale = part.scale;
+            if let Some(rep) = &part.repeat {
+                let rf = ri as f32;
+                let step_rot = [rep.rot[0] * rf, rep.rot[1] * rf, rep.rot[2] * rf];
+                for k in 0..3 {
+                    scale[k] *= rep.scale_step[k].powf(rf);
+                    rot[k] += step_rot[k];
+                    at[k] += rep.offset[k] * rf;
+                }
+                if let Some(ax) = &rep.radial_axis {
+                    let ang = 360.0 * rf / (rep_count as f32);
+                    let rvec = match ax.trim().to_ascii_lowercase().as_str() {
+                        "x" => [ang, 0.0, 0.0],
+                        "y" => [0.0, ang, 0.0],
+                        _ => [0.0, 0.0, ang],
+                    };
+                    at = rot_pt_deg(at, rvec);
+                    rot = [rot[0] + rvec[0], rot[1] + rvec[1], rot[2] + rvec[2]];
+                }
+            }
+            let inst_name = if part.repeat.is_some() {
+                format!("{}_{}", part.name, ri)
+            } else {
+                part.name.clone()
             };
-            mirrored.mirror_y();
-            out.push(finalize_mesh(
-                format!("{}_L", part.name),
-                part.material.clone(),
-                raw,
-                part.crease_deg,
-            ));
-            out.push(finalize_mesh(
-                format!("{}_R", part.name),
-                part.material.clone(),
-                mirrored,
-                part.crease_deg,
-            ));
-        } else {
-            out.push(finalize_mesh(
-                part.name.clone(),
-                part.material.clone(),
-                raw,
-                part.crease_deg,
-            ));
+            let mut raw = build_part_raw(part);
+            raw.transform(scale, rot, at, gscale);
+            if part.subdiv_levels > 0 {
+                subdivide_loop_creased(&mut raw, part.subdiv_levels, part.crease_deg);
+            }
+            if part.smooth_passes > 0 {
+                taubin_smooth_creased(&mut raw, part.smooth_passes, part.crease_deg);
+            }
+            if part.mirror_y {
+                let mut mirrored = RawMesh {
+                    positions: raw.positions.clone(),
+                    uvs: raw.uvs.clone(),
+                    indices: raw.indices.clone(),
+                };
+                mirrored.mirror_y();
+                out.push(finalize_mesh(
+                    format!("{inst_name}_L"),
+                    part.material.clone(),
+                    raw,
+                    part.crease_deg,
+                ));
+                out.push(finalize_mesh(
+                    format!("{inst_name}_R"),
+                    part.material.clone(),
+                    mirrored,
+                    part.crease_deg,
+                ));
+            } else {
+                out.push(finalize_mesh(
+                    inst_name,
+                    part.material.clone(),
+                    raw,
+                    part.crease_deg,
+                ));
+            }
         }
     }
     out

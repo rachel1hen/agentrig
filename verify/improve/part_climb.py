@@ -302,6 +302,75 @@ def update_ledger(
     return ledger
 
 
+_JOINT_RECONCILE_KEYWORDS = (
+    "gap", "floating", "detach", "attach", "seam", "proportion",
+    "scale", "oversize", "undersize", "intersect", "clip", "penetrat",
+    "alignment", "offset", "ground", "disconnect",
+)
+
+
+def reconcile_locked_parts(
+    ledger: dict[str, dict[str, Any]] | None,
+    defects: list[dict[str, Any]] | None = None,
+    *,
+    round_no: int = 1,
+    reconcile_interval: int = 3,
+) -> tuple[list[str], list[str], str]:
+    """Guard against greedy part-locking trapping global proportions or socket joints.
+
+    Returns `(effective_locked, temporarily_unlocked, reason)`.
+    - Unlocks specific locked parts referenced by socket/gap/proportion defects.
+    - Every `reconcile_interval` rounds when unlocked work remains, opens a global
+      proportion-reconciliation pass across locked structural hubs if needed.
+    """
+    locked = locked_part_names(ledger)
+    if not locked:
+        return [], [], ""
+
+    unlocked_norms: set[str] = set()
+    reasons: list[str] = []
+    for d in defects or []:
+        if not isinstance(d, dict):
+            continue
+        part_s = str(d.get("part") or "").strip()
+        txt = f"{part_s} {d.get('issue') or ''} {d.get('fix_hint') or ''}".lower()
+        if not any(kw in txt for kw in _JOINT_RECONCILE_KEYWORDS):
+            continue
+        matched = False
+        pnk = _norm_key(part_s)
+        for lp in locked:
+            lnk = _norm_key(lp)
+            if (pnk and (pnk == lnk or lnk in pnk or pnk in lnk)) or (lp.lower() in txt) or (lnk.replace("_", " ") in txt):
+                unlocked_norms.add(lnk)
+                matched = True
+        if not matched and ("proportion" in txt or "floating" in txt or "gap" in txt):
+            # Whole-asset junction/proportion issue: allow anchor hubs to adjust
+            for lp in locked:
+                lnk = _norm_key(lp)
+                if any(hub in lnk for hub in ("torso", "pelvis", "chest", "root", "body", "spine", "head")):
+                    unlocked_norms.add(lnk)
+            reasons.append("global proportion/socket defect")
+
+    if unlocked_norms:
+        reasons.append("joint/proportion defect overlap")
+    elif reconcile_interval > 0 and round_no >= reconcile_interval and (round_no % reconcile_interval == 0):
+        has_unlocked = any(
+            isinstance(v, dict) and not v.get("locked")
+            for v in (ledger or {}).values()
+        )
+        if has_unlocked:
+            for lp in locked[:2]:
+                unlocked_norms.add(_norm_key(lp))
+            reasons.append(f"periodic global harmony pass (round {round_no})")
+
+    if not unlocked_norms:
+        return locked, [], ""
+
+    eff_locked = [p for p in locked if _norm_key(p) not in unlocked_norms]
+    reconciled = [p for p in locked if _norm_key(p) in unlocked_norms]
+    return eff_locked, reconciled, "; ".join(dict.fromkeys(reasons))
+
+
 def locked_part_names(ledger: dict[str, dict[str, Any]] | None) -> list[str]:
     if not ledger:
         return []
