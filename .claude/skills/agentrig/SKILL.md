@@ -104,9 +104,9 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - (wing_finger_4_L-type part) Proactively include: segment detail
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [biped/v7 sword] blade is a flat white slab with no hilt crossguard detail -> add crossguard and slight blade taper
 - engine rejected the script: eval failed rc=1: error: undefined variable 'part_tower1_shaft'
 - [dragon/v8 nostril_L] missing for 100/100: defined nostril openings
 - [dragon/v8 tail_spade] missing for 100/100: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
 - [dragon/v8 eye_L] missing for 100/100: pupil and reflection
+- engine rejected the script: eval failed rc=1: error: expected ')' closing call to 'assembly'
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

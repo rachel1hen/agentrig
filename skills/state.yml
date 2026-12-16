@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 22
+  attempts: 23
   best_score: 0
   history:
   - lessons: []
@@ -153,6 +153,14 @@ castle:
     run: 26
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: expected '')'' closing
+      call to ''assembly'''
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 28
+    score: 0
+    target: castle
 eval_history: []
 lessons:
 - '[biped/v4 cloth_cape] missing for 100/100: Run agentrig-kit graft or generate UVs
@@ -279,6 +287,8 @@ lessons:
 - '[dragon/v8 tail_spade] missing for 100/100: distinct spade shape; tail tip is not
   clearly defined as a spade -> sculpt a distinct spade shape at tail end'
 - '[dragon/v8 eye_L] missing for 100/100: pupil and reflection'
+- 'engine rejected the script: eval failed rc=1: error: expected '')'' closing call
+  to ''assembly'''
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
@@ -495,5 +505,5 @@ skeleton_archetypes:
     - quadruped/v2
     - quadruped/v3
     - quadruped/v4
-stage: packs
+stage: castle
 version: 2
