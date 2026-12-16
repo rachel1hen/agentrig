@@ -5566,6 +5566,52 @@ def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
         sr.apply_audit_repairs(bad_witch, w_findings)
         w_after = bs.audit_blueprint_structure(bad_witch)
         assert not any(f["code"] == "LEG_COLLAPSED_INWARD" for f in w_after), w_after
+
+        # 7. Witch outerwear (cloak_body) must NOT trigger BLOATED_BLOB_TORSO, and dead models are skipped/fallback in surgical repair
+        cloak_witch = {
+            "name": "Witch On A Broom",
+            "materials": {"cloth": {"preset": "cloth_wool"}},
+            "parts": [
+                {"name": "pelvis", "primitive": "box", "size": [0.28, 0.38, 0.22], "at": [0.0, 0.0, 0.92], "material": "cloth"},
+                {"name": "torso", "primitive": "box", "size": [0.30, 0.44, 0.52], "at": [0.0, 0.0, 1.30], "material": "cloth"},
+                {"name": "cloak_body", "primitive": "box", "size": [0.80, 1.00, 0.30], "at": [-0.15, 0.0, 1.15], "material": "cloth"},
+                {"name": "head", "primitive": "sphere", "radius": 0.14, "at": [0.0, 0.0, 1.72], "material": "cloth"},
+                {"name": "thigh_L", "primitive": "capsule", "radius": 0.08, "length": 0.45, "at": [0.0, 0.15, 0.65], "mirror_y": True, "material": "cloth"},
+                {"name": "shin_L", "primitive": "capsule", "radius": 0.07, "length": 0.45, "at": [0.0, 0.15, 0.24], "mirror_y": True, "material": "cloth"},
+            ],
+        }
+        cw_findings = bs.audit_blueprint_structure(cloak_witch)
+        assert not any(f["code"] == "BLOATED_BLOB_TORSO" for f in cw_findings), cw_findings
+
+        import providers as prov_mod
+        bad_p = prov_mod.Provider(id="badp", kind="openai", base_url="https://dead.invalid/v1", model="dead-model")
+        good_p = prov_mod.Provider(id="goodp", kind="openai", base_url="https://alive.invalid/v1", model="good-model")
+        class _DeadM:
+            provider = bad_p
+            model = "dead-model"
+            def complete(self, *a, **kw):
+                raise AssertionError("dead model should be skipped when unhealthy")
+        class _GoodM:
+            provider = good_p
+            model = "good-model"
+            def complete(self, *a, **kw):
+                return json.dumps(cloak_witch)
+        with prov_mod._HEALTH_LOCK:
+            prov_mod._HEALTH[(bad_p.base_url, "dead-model")] = "bad"
+        try:
+            assert not prov_mod.is_model_healthy(_DeadM())
+            assert prov_mod.is_model_healthy(_GoodM())
+            rb, rnote = bs._surgical_llm_repair_blueprint(
+                cloak_witch, "test err",
+                name="Witch On A Broom", archetype="biped",
+                repair_models=[_DeadM(), _GoodM()],
+                formatter_models=[_GoodM()],
+                stage_label="stage-2",
+            )
+            assert rb is not None and "good-model" in rnote, (rb, rnote)
+        finally:
+            with prov_mod._HEALTH_LOCK:
+                prov_mod._HEALTH.pop((bad_p.base_url, "dead-model"), None)
     finally:
         srv.shutdown()
         srv.server_close()

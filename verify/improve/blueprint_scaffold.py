@@ -883,6 +883,7 @@ _PLANAR_NAME_RE = re.compile(
 _TAIL_NAME_RE = re.compile(r"(?:^|_)tail(?:_|$|\d)", re.I)
 _WING_NAME_RE = re.compile(r"(?:^|_)wing(?:_|$|\d)", re.I)
 _TORSO_NAME_RE = re.compile(r"(?:^|_)(?:torso|body|chest|ribcage|spine_guard|belly|abdomen|chassis|hull|fuselage)(?:_|$|\d)", re.I)
+_OUTERWEAR_NAME_RE = re.compile(r"(?:cloak|cape|robe|skirt|dress|coat|mantle|poncho|drape|gown|shawl|sleeve|brim|hat|wing|broom)", re.I)
 _LEG_NAME_RE = re.compile(r"(?:^|_)(?:leg|thigh|shin|shank|calf|femur|tibia|foreleg|hindleg|hind_leg|front_leg|back_leg|paw|hoof|foot|hock|ankle)(?:_|$|\d)", re.I)
 _HEAD_NECK_RE = re.compile(r"(?:^|_)(?:head|neck|skull|snout|jaw|muzzle|cranium)(?:_|$|\d)", re.I)
 
@@ -916,7 +917,7 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
     has_tail = False
     for p, pboxes in boxes_by_part:
         nm = str(p.get("name") or "")
-        if _TORSO_NAME_RE.search(nm):
+        if _TORSO_NAME_RE.search(nm) and not _OUTERWEAR_NAME_RE.search(nm):
             torso_boxes.extend(pboxes)
         if _LEG_NAME_RE.search(nm):
             leg_boxes.extend(pboxes)
@@ -991,14 +992,14 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                     ),
                 })
 
-        if _TORSO_NAME_RE.search(nm) and (has_head_or_neck or has_tail) and len(parts) >= 6:
+        if _TORSO_NAME_RE.search(nm) and not _OUTERWEAR_NAME_RE.search(nm) and (has_head_or_neck or has_tail) and len(parts) >= 6:
             asset_cat = str((bp.get("asset") or {}).get("category") or "").strip().lower()
             # Measure combined torso stack across pelvis/waist/abdomen/spine/ribcage/chest so
             # anatomically segmented skeletons (e.g. pelvis + spine + ribcage) are not falsely
             # flagged because a single upper ribcage sub-segment has shorter span_z than shoulders.
             torso_all_boxes = [
                 b for p_t, b_list in boxes_by_part
-                if _TORSO_NAME_RE.search(str(p_t.get("name") or "").lower())
+                if _TORSO_NAME_RE.search(str(p_t.get("name") or "").lower()) and not _OUTERWEAR_NAME_RE.search(str(p_t.get("name") or "").lower())
                 for b in b_list
             ]
             if torso_all_boxes:
@@ -2562,7 +2563,7 @@ Build ONLY a clean, lightweight bare structural skeleton in strict raw JSON (`ag
 Hard rules:
 1. Build 10-16 core primary structural blocks (pelvis, spine/ribcage frame, neck/skull/muzzle block, articulated thighs/shins/paws or feet, shoulders/upper arms/forearms/hands, tail/wing spars as applicable) matching EVERY Stage-1 landmark.
 2. Use simple neutral bone/joint materials (`bone_frame` preset `bone_horn`, `joint_marker` preset `carved_stone`) — DO NOT include tiny decorative props (flowers, collars, whiskers, fluff, jewelry, armor plates, trims) or skin textures in Stage 2; save props for Stage 3.
-3. GROUNDING, LEG STACKING & LOFT LOCAL-ZERO: Ground paws/feet cleanly at Z=0.0 (`at[2] = paw_height / 2`), stack lower legs strictly below upper legs using UPRIGHT `rot: [0, 0, 0]` (or slight pitch +/-15 deg — NEVER `rot: [0, 180, 0]`!), lift legged torsos cleanly off the ground (quadruped belly clearance >= 35% of shoulder height — NEVER stubby mouse/wheel legs!), keep `loft` `stations[].z` LOCAL starting at `0.0` (NEVER world coords + non-zero `at`!), overlap every connected segment by >=0.02m, and set `mirror_y: true` ONLY on left (`+Y`) paired parts.
+3. GROUNDING, LEG STACKING & LOFT LOCAL-ZERO: Ground standing paws/feet cleanly at Z=0.0 (`at[2] = paw_height / 2`); for mounted/riding subjects (e.g. sitting on a broomstick/steed), ALWAYS keep thigh -> shin -> foot physically connected end-to-end with >=0.02m joint overlap (NEVER leave a foot on Z=0.0 disconnected from an elevated horizontal leg!), and ground the lowest foot or mount support cleanly at Z=0.0. stack lower legs strictly below upper legs using UPRIGHT `rot: [0, 0, 0]` (or slight pitch +/-15 deg — NEVER `rot: [0, 180, 0]`!), lift legged torsos cleanly off the ground (quadruped belly clearance >= 35% of shoulder height — NEVER stubby mouse/wheel legs!), keep `loft` `stations[].z` LOCAL starting at `0.0` (NEVER world coords + non-zero `at`!), overlap every connected segment by >=0.02m, and set `mirror_y: true` ONLY on left (`+Y`) paired parts.
 4. BILATERAL SYMMETRY & LIMB SEPARATION: Unpaired midline parts (`pelvis`, `spine`, `ribcage`, `torso`, `neck`, `skull`, `muzzle`, `nose`, `tail`) MUST have `at[1] = 0.0`, `rot[0] = 0`, and `rot[2] = 0` (use Y pitch only — NEVER tilt sideways!). For bipeds, place left arms (`humerus_L`, `forearm_L`, `hand_L`, `mirror_y: true`) OUTSIDE shoulder/ribcage width (`y >= torso_half_y + 0.08m`), NEVER inside the thigh/leg space."""
 
 MESH_COVER_SYSTEM = """You are a Lead 3D Character & Prop Sculptor executing Stage 3 (Mesh Covering Pass) for AgentRig.
@@ -2685,28 +2686,35 @@ def _surgical_llm_repair_blueprint(
         f"{bp_json}\n\n"
         "Return ONLY the repaired complete raw JSON blueprint object."
     )
-    # Prefer smart cloud models first for surgical coordinate fixes
+    # Prefer healthy smart cloud models first for surgical coordinate fixes, falling back across healthy candidates
+    healthy_fn = getattr(providers, "is_model_healthy", lambda _m: True)
     ordered = [
         m for m in repair_models
-        if getattr(m, "provider", None) and providers.judge_vision.is_remote_endpoint(m.provider.base_url)
-    ] or list(repair_models)
-    rep_model = ordered[0]
-    mname = str(getattr(rep_model, "model", None) or getattr(rep_model, "id", "model"))
-    is_local = bool(getattr(rep_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(rep_model.provider.base_url))
-    print(f"[scaffold:{slugify_asset(name)}] {stage_label} surgical LLM repair via {mname}...")
-    repaired_bp, rstatus, _ = _invoke_blueprint_with_rescue(
-        rep_model,
-        SURGICAL_REPAIR_SYSTEM,
-        user_prompt,
-        name=name,
-        archetype=archetype,
-        formatter_models=formatter_models,
-        context_label=f"{stage_label}_surgical_repair:{slugify_asset(name)}",
-        is_local_cpu=is_local,
-    )
-    if repaired_bp is None:
-        return None, f"surgical repair via {mname} failed: {rstatus}"
-    return repaired_bp, f"repaired via {mname}"
+        if healthy_fn(m) and getattr(m, "provider", None) and providers.judge_vision.is_remote_endpoint(m.provider.base_url)
+    ] or [m for m in repair_models if healthy_fn(m)] or list(repair_models)
+    last_mname = "model"
+    last_err = "all surgical repair models failed"
+    for rep_model in ordered[:3]:
+        if not healthy_fn(rep_model) and len(ordered) > 1:
+            continue
+        mname = str(getattr(rep_model, "model", None) or getattr(rep_model, "id", "model"))
+        is_local = bool(getattr(rep_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(rep_model.provider.base_url))
+        print(f"[scaffold:{slugify_asset(name)}] {stage_label} surgical LLM repair via {mname}...")
+        repaired_bp, rstatus, _ = _invoke_blueprint_with_rescue(
+            rep_model,
+            SURGICAL_REPAIR_SYSTEM,
+            user_prompt,
+            name=name,
+            archetype=archetype,
+            formatter_models=formatter_models,
+            context_label=f"{stage_label}_surgical_repair:{slugify_asset(name)}",
+            is_local_cpu=is_local,
+        )
+        if repaired_bp is not None:
+            return repaired_bp, f"repaired via {mname}"
+        last_mname, last_err = mname, rstatus
+        print(f"[scaffold:{slugify_asset(name)}] {stage_label} surgical LLM repair via {mname} failed ({rstatus}); trying next healthy fallback...")
+    return None, f"surgical repair via {last_mname} failed: {last_err}"
 
 
 
@@ -3516,8 +3524,22 @@ def _run_five_stage_once(
     skel_attempts: list[dict[str, Any]] = []
     repair_history: list[dict[str, Any]] = []
     consec_unreachable_s2 = 0
+    def _healthy_pool(cands: list[Any], fallback: list[Any] | None = None) -> list[Any]:
+        h_fn = getattr(providers, "is_model_healthy", lambda _m: True)
+        ok = [m for m in cands if h_fn(m)]
+        if ok:
+            return ok
+        if fallback:
+            fb = [m for m in fallback if h_fn(m)]
+            if fb:
+                return fb
+        return list(cands)
+
     for attempt in range(skel_tries):
-        use_pool = local_pool if (consec_unreachable_s2 >= len(active_pool) and local_pool) else active_pool
+        healthy_cloud = _healthy_pool(active_pool)
+        # Only stay on active_pool if at least one cloud model is still healthy
+        cloud_alive = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
+        use_pool = local_pool if ((consec_unreachable_s2 >= len(active_pool) or not cloud_alive) and local_pool) else healthy_cloud
         model = use_pool[attempt % len(use_pool)]
         mname = getattr(model, "model", None) or getattr(model, "id", "model")
         is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
@@ -3592,7 +3614,7 @@ def _run_five_stage_once(
                     sbp = det_bp
                     audit_findings = list(audit_blueprint_structure(sbp))
             # 2) LLM SURGICAL REPAIR: only for the findings that are still open.
-            repair_order = [m for m in active_pool if m is not model] + [model]
+            repair_order = _healthy_pool([m for m in active_pool if m is not model] + [model], local_pool + active_pool)
             rep_bp, rep_note = _surgical_llm_repair_blueprint(
                 sbp, vmsg,
                 name=f"{name} skeleton", archetype=archetype,
@@ -3657,7 +3679,8 @@ def _run_five_stage_once(
     stage3_critic_score = 100.0
     consec_unreachable_s3 = 0
     for attempt in range(mesh_tries):
-        use_pool = local_pool if (consec_unreachable_s3 >= len(active_pool) and local_pool) else active_pool
+        cloud_alive3 = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
+        use_pool = local_pool if ((consec_unreachable_s3 >= len(active_pool) or not cloud_alive3) and local_pool) else cloud_alive3
         model = use_pool[attempt % len(use_pool)]
         mname = getattr(model, "model", None) or getattr(model, "id", "model")
         is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
@@ -3691,7 +3714,7 @@ def _run_five_stage_once(
             rep_bp, _rnote = _surgical_llm_repair_blueprint(
                 mbp, lock_err,
                 name=name, archetype=archetype,
-                repair_models=[m for m in active_pool if m is not model] + [model],
+                repair_models=_healthy_pool([m for m in active_pool if m is not model] + [model], local_pool + active_pool),
                 formatter_models=ordered_attempts,
                 stage_label="stage-3",
             )
@@ -3753,8 +3776,8 @@ def _run_five_stage_once(
     # STAGE 4: Dedicated Skin & Tone / PBR Material Pass (Geometry Preservation Guard)
     stage4_bp = stage3_bp
     stage4_note = "kept stage-3 materials (stage-4 model unavailable)"
-    for s4_idx in range(min(2, len(ordered_attempts))):
-        s4_model = ordered_attempts[s4_idx]
+    s4_pool = _healthy_pool(ordered_attempts)[:2]
+    for s4_model in s4_pool:
         mname = getattr(s4_model, "model", None) or getattr(s4_model, "id", "model")
         is_local = bool(getattr(s4_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(s4_model.provider.base_url))
         print(f"[scaffold:{slug}] stage-4 skin & tone polish via {mname}...")
@@ -3814,7 +3837,7 @@ def _run_five_stage_once(
         miss_txt = "; ".join(f"[{m['category']}] {m['question']} (got {m['got']})" for m in missed_pts[:4])
         if comp_report.get("guidance"):
             miss_txt += " | Vision guidance: " + "; ".join(comp_report["guidance"][:3])
-        rep_model = ordered_attempts[0]
+        rep_model = _healthy_pool(active_pool + local_pool, ordered_attempts)[0]
         mname = getattr(rep_model, "model", None) or getattr(rep_model, "id", "model")
         is_local = bool(getattr(rep_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(rep_model.provider.base_url))
         try:
