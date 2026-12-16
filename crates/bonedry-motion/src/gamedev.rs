@@ -1,4 +1,8 @@
 //! 3D Gamedev Action, Combat, Pose-Mirroring, Upper-Body Layering & Root-Motion Generators.
+//!
+//! LOCAL PATCH (agentrig fork) - see `LOCAL_PATCHES.md` at the repo root. `eval_tree_world_3d`
+//! in this file diverges from upstream `wrong-nebula/bonedry` and must stay in sync with the
+//! copy in `traversal.rs`. Do not open a pull request against the upstream repository.
 
 use crate::locomotion::{generate_walk_cycle, StrideWheelConfig};
 use bonedry_core::{
@@ -44,8 +48,13 @@ fn eval_tree_world_3d(rig: &RigGraph, local_deltas: &HashMap<LinkId, (Vec3, Quat
             // hanging limb bones (whose rest rotation is ~150-180 deg around X), causing
             // forward swings (`-Y` pitch) to slash backward behind the shoulder.
             let dq_in_parent = parent_rest.rot.conjugate().mul(dq).mul(parent_rest.rot);
+            // LOCAL PATCH (agentrig fork) - the translation delta is authored in the same
+            // character/world frame as the rotation delta, so it gets the same conjugation.
+            // Without it the two halves of the delta would be read in different frames and
+            // a link under a rotated parent would drift sideways instead of forward.
+            let dp_in_parent = parent_rest.rot.conjugate().rotate_vec3(dp);
             let mod_local = Transform {
-                pos: rest_local.pos + dp,
+                pos: rest_local.pos + dp_in_parent,
                 rot: dq_in_parent.mul(rest_local.rot).normalize(),
                 scale: rest_local.scale,
             };

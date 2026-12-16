@@ -213,6 +213,31 @@ session/model picking up `dev/agentrig-skill-loop` or `main` knows the live stat
 - **Work stays on CI:** Do not run `cargo build` or long improve/castle loops
   locally; push to `dev/agentrig-skill-loop` (only when no CI run is active on
   the branch) and verify via GitHub Actions.
+- **`crates/` is vendored upstream, and we now patch it on purpose:** every
+  divergence from `wrong-nebula/bonedry` is recorded in `LOCAL_PATCHES.md`
+  (repo root) and carries a `LOCAL PATCH (agentrig fork)` header comment in the
+  file. **Owner decision (2026-12-16): an engine defect is fixed here, in this
+  fork - do not open a PR against the upstream repo and do not push to it.** The
+  `upstream` remote is for reading only (`git diff upstream/main -- crates/`
+  shows everything that is ours). Current divergence: the 3D delta frame in
+  `crates/bonedry-motion/src/{gamedev,traversal}.rs`. Upstream shipped two
+  disagreeing copies of `eval_tree_world_3d` (child-local in `gamedev.rs`,
+  unconjugated parent-frame in `traversal.rs`) while every generator authors its
+  deltas in character/world axes, so a bone under a rotated parent swung the
+  wrong way. Both copies now conjugate the rotation *and* translation delta into
+  the parent's rest frame; `traversal.rs` gained
+  `eval_tree_keeps_deltas_in_the_character_frame_under_a_rotated_parent`.
+  The engine's own tests were never wired into CI, so those regression tests
+  never ran - the new `engine-tests` job runs `cargo test -p bonedry-motion`.
+  The 2D layer (`crates/bonedry-motion/src/d2/`) is deliberately left alone.
+- **Known open defects on `main` (as of 2026-12-16, not fixed by this change):**
+  PR #31's `_OUTERWEAR_NAME_RE` in `verify/improve/blueprint_scaffold.py` also
+  matches `ribcage` and `chest`, so a blueprint whose torso part is named
+  `ribcage`/`chest`/`torso_ribcage` loses `ARM_COLLAPSED_INWARD`,
+  `LEG_COLLAPSED_INWARD` and `BURIED_LEGS` (the `torso_boxes` set comes back
+  empty). That breaks `verify/test_improve.py` (quality-gate check) and
+  `verify/test_surgical_repair.py` (2 checks) and is why the `verifier self-tests`
+  job is red. PR #32's auto-promotion is gated by `... or True`.
 
 ## Judging rules
 

@@ -218,6 +218,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # ------------------------------------------------------- engine tests (vendored upstream)
+  # `crates/` is a vendored copy of wrong-nebula/bonedry with local patches recorded in
+  # LOCAL_PATCHES.md. The engine's own unit tests were never wired into CI, so the
+  # regression tests that guard those patches never ran. This job runs them.
+  engine-tests:
+    name: engine tests (bonedry-motion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: engine-tests
+      - name: Test the vendored engine crates we patch
+        run: cargo test -p bonedry-motion
+
   # ------------------------------------------------ verifier self-tests
   # The verifier is code, so it needs its own gate. This job needs no engine
   # binary and therefore cannot be blocked by a build failure.
