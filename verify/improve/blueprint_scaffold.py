@@ -1589,6 +1589,8 @@ def synthesize_manifest(
     design_spec_file: str | None = None,
     stage_comparison_file: str | None = None,
     stage5_gaps: list[str] | None = None,
+    hybrid_front_glb: str | None = None,
+    reference_image_file: str | None = None,
 ) -> dict[str, Any]:
     """Build a complete, gate-ready `manifest.yml` with tailored discriminative vision-judge checks."""
     label = name.strip() or slug.replace("_", " ").title()
@@ -1822,6 +1824,10 @@ def synthesize_manifest(
         manifest["stage_comparison"] = stage_comparison_file
     if stage5_gaps:
         manifest["stage5_gaps"] = [str(g).strip()[:240] for g in stage5_gaps if str(g).strip()][:8]
+    if hybrid_front_glb:
+        manifest["hybrid_front_glb"] = hybrid_front_glb
+    if reference_image_file:
+        manifest["reference_image"] = reference_image_file
     return manifest
 
 
@@ -2375,6 +2381,15 @@ def verify_scaffold_dir(
                     return None
             return None
 
+        front_sculpt_p = recipe_dir / "assets" / "front_sculpt.glb"
+        if front_sculpt_p.is_file() and mesh_out.is_file():
+            try:
+                import hybrid_front
+
+                details["hybrid_front"] = hybrid_front.compose_hybrid_glb(mesh_out, front_sculpt_p, mesh_out)
+            except Exception as _hf_exc:  # noqa: BLE001
+                details["hybrid_front_note"] = f"skipped: {type(_hf_exc).__name__}: {_hf_exc}"[:160]
+
         cdata = _run_critic()
         # If exact vertex-level GLB min_z differs from ground_z (e.g. due to subdiv/smooth shrinkage or
         # complex loft rotations), deterministically re-snap `at[2]` in blueprint.yml and re-sculpt once.
@@ -2403,6 +2418,13 @@ def verify_scaffold_dir(
                                 capture_output=True, text=True,
                             )
                             if resculpt.returncode == 0:
+                                if front_sculpt_p.is_file() and mesh_out.is_file():
+                                    try:
+                                        import hybrid_front
+
+                                        details["hybrid_front"] = hybrid_front.compose_hybrid_glb(mesh_out, front_sculpt_p, mesh_out)
+                                    except Exception:  # noqa: BLE001
+                                        pass
                                 details["auto_regrounded_dz"] = round(dz_err, 4)
                                 cdata2 = _run_critic()
                                 if isinstance(cdata2, dict):
@@ -2478,6 +2500,8 @@ def write_scaffold_files(
     bd_path = out_dir / f"{slug}_pack.bd"
     bd_path.write_text(bd_text, encoding="utf-8")
 
+    hf_rel = "assets/front_sculpt.glb" if (out_dir / "assets" / "front_sculpt.glb").is_file() else None
+    ref_rel = "ref_front.png" if (out_dir / "ref_front.png").is_file() else None
     manifest = synthesize_manifest(
         name, slug, archetype, clips, sm_name,
         brief=brief,
@@ -2485,6 +2509,8 @@ def write_scaffold_files(
         design_spec_file=design_spec_file,
         stage_comparison_file=stage_comparison_file,
         stage5_gaps=stage5_gaps,
+        hybrid_front_glb=hf_rel,
+        reference_image_file=ref_rel,
     )
     man_path = out_dir / "manifest.yml"
     man_path.write_text(
@@ -3277,7 +3303,8 @@ def compare_final_against_spec(
             sys.path.insert(0, str(ROOT / "verify"))
             import image_metrics
 
-            report["reference_metrics"] = image_metrics.compare_images(imgs[0], Path(reference_image))
+            front_img = next((im for im in imgs if im.name.lower() == "front.png"), imgs[0])
+            report["reference_metrics"] = image_metrics.compare_images(front_img, Path(reference_image))
         except Exception as e:  # noqa: BLE001
             report["reference_metrics_note"] = f"skipped: {type(e).__name__}: {e}"[:160]
     if judge_provider is None:
@@ -4045,26 +4072,88 @@ def scaffold_new_recipe(
     max_generation_retries: int = 1,
     reference_image: str | Path | None = None,
     tri_budget: int | None = None,
+    auto_reference: bool = True,
+    hybrid_front: bool = True,
+    front_sculpt_mode: str = "auto",
 ) -> dict[str, Any]:
     """End-to-end LLM Blueprint authoring + normalization + gate verification with self-repair retries."""
     slug = slugify_asset(name)
     archetype = classify_archetype(name, brief)
     ref_img_path: Path | None = None
-    local_gen_meta: dict[str, Any] | None = None
-    if reference_image:
+    ref_meta: dict[str, Any] = {"status": "skipped", "source": "none"}
+    hybrid_meta: dict[str, Any] | None = None
+    effective_brief = (brief or "").strip()
+
+    if str(reference_image or "").strip().lower() in ("none", "off", "false", "disabled"):
+        reference_image = None
+        auto_reference = False
+
+    try:
+        import ref_image
+
+        ref_meta = ref_image.resolve_or_fetch_reference(
+            name,
+            effective_brief,
+            reference_image=reference_image,
+            out_path=out_dir / "ref_front.png",
+            repo_root=repo_root,
+            auto_reference=auto_reference,
+            providers_path=providers_path,
+            timeout=22.0,
+        )
+        if ref_meta.get("status") == "ok" and ref_meta.get("path"):
+            ref_img_path = Path(ref_meta["path"])
+            pal = ref_meta.get("palette_hint") or {}
+            print(f"[scaffold:{slug}] reference image ready ({ref_meta.get('source')}): {ref_img_path}")
+            hint_bits = []
+            if pal.get("hex_swatches"):
+                hint_bits.append("front swatches " + ", ".join(str(x) for x in pal["hex_swatches"][:3]))
+            if pal.get("foreground_aspect_w_over_h"):
+                hint_bits.append(f"front width/height ~{pal['foreground_aspect_w_over_h']}")
+            if hint_bits:
+                effective_brief = f"{effective_brief} [Reference guidance ({ref_meta.get('source')}): {'; '.join(hint_bits)}]".strip()
+    except Exception as e:  # noqa: BLE001
+        ref_meta = {"status": "skipped", "source": "error", "note": f"{type(e).__name__}: {e}"[:160]}
+
+    if hybrid_front and ref_img_path is not None and ref_img_path.is_file():
         try:
             import local_gen3d
+            import hybrid_front as hf_mod
 
-            ref_img_path = local_gen3d.resolve_reference_image(str(reference_image))
-            if ref_img_path is not None:
-                local_gen_meta = local_gen3d.generate_local_mesh(
-                    prompt=f"{name}. {brief}".strip(),
-                    out_glb=out_dir / "build" / "local_gen3d_raw.glb",
-                    reference_image=ref_img_path,
-                    poly_budget=tri_budget,
+            raw_gen_glb = out_dir / "build" / "local_gen3d_raw.glb"
+            gen_res = local_gen3d.generate_local_mesh(
+                prompt=f"{name}. {brief}".strip(),
+                out_glb=raw_gen_glb,
+                reference_image=ref_img_path,
+                poly_budget=tri_budget,
+            )
+            if gen_res.ok and not gen_res.fallback_to_procedural and raw_gen_glb.is_file():
+                resolved_mode = (
+                    ("head_bust" if archetype in ("biped", "quadruped", "character", "creature") else "front_shell")
+                    if front_sculpt_mode == "auto"
+                    else front_sculpt_mode
                 )
+                pal = ref_meta.get("palette_hint") or {}
+                fb_rgb = tuple(pal.get("primary_rgb") or [0.68, 0.64, 0.60])
+                hybrid_meta = hf_mod.extract_front_focal_mesh(
+                    raw_gen_glb,
+                    out_dir / "assets" / "front_sculpt.glb",
+                    mode=resolved_mode,
+                    fallback_rgb=(float(fb_rgb[0]), float(fb_rgb[1]), float(fb_rgb[2])),
+                )
+                hybrid_meta["backend"] = gen_res.backend_used
+                hybrid_meta["device"] = gen_res.device
+                ft = hybrid_meta.get("front_tint")
+                if isinstance(ft, list) and len(ft) >= 3:
+                    effective_brief = f"{effective_brief} [Hybrid TripoSR front_focal tint RGB={ft}]".strip()
+                print(
+                    f"[scaffold:{slug}] hybrid front focal shell ready via {gen_res.backend_used}: "
+                    f"{hybrid_meta.get('triangle_count')} tris -> assets/front_sculpt.glb"
+                )
+            else:
+                hybrid_meta = {"status": "procedural_only", "backend": gen_res.backend_used, "notes": gen_res.notes[:2]}
         except Exception as e:  # noqa: BLE001
-            local_gen_meta = {"status": "fallback_cpu_procedural", "note": f"{type(e).__name__}: {e}"[:160]}
+            hybrid_meta = {"status": "skipped", "note": f"{type(e).__name__}: {e}"[:160]}
 
     if models is None:
         models = providers.text_models("text", providers_path)
@@ -4102,9 +4191,9 @@ def scaffold_new_recipe(
     has_real_provider = any(getattr(m, "provider", None) is not None for m in models)
     use_staged = has_real_provider if staged_pipeline is None else bool(staged_pipeline)
     if use_staged and ordered_attempts:
-        return _run_five_stage_scaffold(
+        res_5 = _run_five_stage_scaffold(
             name, slug, archetype, out_dir,
-            brief=brief,
+            brief=effective_brief,
             ordered_attempts=ordered_attempts,
             remote_ms=remote_ms,
             skill_lessons=skill_lessons,
@@ -4119,6 +4208,10 @@ def scaffold_new_recipe(
             reference_image=ref_img_path,
             tri_budget=tri_budget,
         )
+        res_5["reference"] = {k: (str(v) if isinstance(v, Path) else v) for k, v in ref_meta.items()}
+        if hybrid_meta is not None:
+            res_5["hybrid_front"] = hybrid_meta
+        return res_5
 
     skeleton_plan: dict[str, Any] | None = None
     do_plan = bool(remote_ms) if enable_planning is None else bool(enable_planning)
@@ -4145,7 +4238,7 @@ def scaffold_new_recipe(
         prompt = build_scaffold_prompt(
             name,
             archetype,
-            brief=brief,
+            brief=effective_brief,
             skill_lessons=skill_lessons,
             previous_yaml=last_yaml,
             repair_error=last_error,
@@ -4237,6 +4330,7 @@ def scaffold_new_recipe(
                 "parts": len(bp["parts"]),
                 "materials": len(bp["materials"]),
                 "attempts": attempts + [{"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "status": "ok"}],
+                "reference": {k: (str(v) if isinstance(v, Path) else v) for k, v in ref_meta.items()},
                 "details": details,
             }
 
@@ -4319,7 +4413,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--sync-skill-doc", action="store_true", help="Distill Stage-1/Stage-5 knowledge into SKILL.md")
     ap.add_argument("--min-score", type=float, default=50.0, help="Minimum Stage-5 overall score (0-100); below this retries then stops")
     ap.add_argument("--max-generations", type=int, default=2, help="Max full 5-stage generations before stopping on score < min-score")
-    ap.add_argument("--reference-image", default=None, help="Optional local reference image (for local GPU image-to-3D and Stage-5 SSIM/IoU diff)")
+    ap.add_argument("--reference-image", default=None, help="Optional local path or http(s) URL reference image (auto-fetched from NIM/internet if omitted)")
+    ap.add_argument("--auto-reference", dest="auto_reference", action="store_true", default=True, help="Auto-fetch front reference image via NIM/Wikimedia/Openverse when --reference-image is omitted (default: true)")
+    ap.add_argument("--no-auto-reference", dest="auto_reference", action="store_false", help="Disable automatic internet/NIM reference image fetching")
+    ap.add_argument("--hybrid-front", dest="hybrid_front", action="store_true", default=True, help="Extract & attach TripoSR/Gen3D front focal shell onto sculpted body when backend is available (default: true)")
+    ap.add_argument("--no-hybrid-front", dest="hybrid_front", action="store_false", help="Disable hybrid TripoSR/Gen3D front mesh composition")
+    ap.add_argument("--front-sculpt-mode", default="auto", choices=["auto", "head_bust", "front_shell"], help="Front focal extraction mode (auto, head_bust, front_shell)")
     ap.add_argument("--tri-budget", "--poly-budget", dest="tri_budget", default=None, help="Optional target triangle budget (e.g. 8000, 8k, lowpoly, hero)")
     ap.add_argument("--target-platform", default="", help="Optional target engine/platform (e.g. mobile, unity, ue5, godot, web)")
     args = ap.parse_args(argv)
@@ -4361,6 +4460,9 @@ def main(argv: list[str]) -> int:
             max_generation_retries=max(0, args.max_generations - 1),
             reference_image=args.reference_image,
             tri_budget=parsed_budget,
+            auto_reference=args.auto_reference,
+            hybrid_front=args.hybrid_front,
+            front_sculpt_mode=args.front_sculpt_mode,
         )
     except ScaffoldQualityError as qe:
         if args.report:

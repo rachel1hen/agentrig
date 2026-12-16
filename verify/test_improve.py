@@ -5337,6 +5337,201 @@ def test_reconcile_locked_parts_and_promotion_quality_floor(tmp: Path) -> None:
             os.environ["AGENTRIG_GEN3D_ENDPOINT"] = prev_ep
 
 
+
+
+def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
+    import base64
+    import struct
+    import zlib
+    from http.server import BaseHTTPRequestHandler
+    import numpy as np
+    import ref_image
+    import hybrid_front
+    import local_gen3d
+    import run_pipeline
+
+    # Build a synthetic 300x300 RGB PNG with neutral gray border and bright green foreground center
+    def _make_png(w: int, h: int, fg: tuple[int, int, int]) -> bytes:
+        rows = bytearray()
+        for y in range(h):
+            rows.append(0)
+            for x in range(w):
+                in_fg = (w * 0.25 <= x <= w * 0.75) and (h * 0.18 <= y <= h * 0.85)
+                rows.extend(fg if in_fg else (235, 235, 235))
+        comp = zlib.compress(bytes(rows))
+        def _ck(t: bytes, d: bytes) -> bytes:
+            return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + _ck(b"IHDR", ihdr) + _ck(b"IDAT", comp) + _ck(b"IEND", b"")
+
+    ref_png_bytes = _make_png(300, 300, (55, 165, 72))
+
+    # Build a tiny valid synthetic GLB with Y-up vertices (height Y=[0..2], front +Z) & COLOR_0
+    def _make_box_glb(out_p: Path, *, min_y: float, max_y: float, node_name: str, with_color: bool) -> None:
+        v = np.array([
+            [-0.2, min_y, -0.2], [0.2, min_y, -0.2], [0.2, min_y, 0.2], [-0.2, min_y, 0.2],
+            [-0.2, max_y, -0.2], [0.2, max_y, -0.2], [0.2, max_y, 0.2], [-0.2, max_y, 0.2],
+        ], dtype=np.float32)
+        idx = np.array([
+            0,1,2, 0,2,3, 4,6,5, 4,7,6,
+            0,4,5, 0,5,1, 1,5,6, 1,6,2,
+            2,6,7, 2,7,3, 3,7,4, 3,4,0,
+        ], dtype=np.uint32)
+        nrm = np.tile(np.array([[0.0, 0.0, 1.0]], dtype=np.float32), (8, 1))
+        col = np.tile(np.array([[0.22, 0.65, 0.28]], dtype=np.float32), (8, 1))
+        buf = bytearray()
+        bvs, accs = [], []
+        def _add(arr, tp, ct, tgt, mm=False):
+            while len(buf) % 4:
+                buf.append(0)
+            off = len(buf)
+            raw = arr.tobytes()
+            buf.extend(raw)
+            bv_i = len(bvs)
+            bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw), "target": tgt})
+            ac = {"bufferView": bv_i, "componentType": ct, "count": int(arr.shape[0]), "type": tp}
+            if mm:
+                ac["min"] = [float(x) for x in arr.min(axis=0)]
+                ac["max"] = [float(x) for x in arr.max(axis=0)]
+            accs.append(ac)
+            return len(accs) - 1
+        pa = _add(v, "VEC3", 5126, 34962, True)
+        na = _add(nrm, "VEC3", 5126, 34962)
+        ia = _add(idx, "SCALAR", 5125, 34963)
+        attrs = {"POSITION": pa, "NORMAL": na}
+        if with_color:
+            attrs["COLOR_0"] = _add(col, "VEC3", 5126, 34962)
+        gltf = {
+            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": node_name, "mesh": 0}],
+            "meshes": [{"name": node_name, "primitives": [{"attributes": attrs, "indices": ia}]}],
+            "accessors": accs, "bufferViews": bvs, "buffers": [{"byteLength": len(buf)}],
+        }
+        hybrid_front.write_glb_raw(out_p, gltf, buf)
+
+    raw_gen_p = tmp / "mock_triposr_raw.glb"
+    _make_box_glb(raw_gen_p, min_y=0.0, max_y=2.0, node_name="triposr_mesh", with_color=True)
+    raw_gen_bytes = raw_gen_p.read_bytes()
+
+    class MockHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *a):
+            return
+        def do_GET(self):
+            if self.path.startswith("/img/green_witch.png"):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.end_headers()
+                self.wfile.write(ref_png_bytes)
+            elif self.path.startswith("/openverse"):
+                payload = {"results": [{
+                    "url": f"http://127.0.0.1:{self.server.server_address[1]}/img/green_witch.png",
+                    "title": "Green Witch Figurine",
+                    "width": 300,
+                    "height": 300,
+                }]}
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path.startswith("/wikimedia"):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"query":{"pages":{}}}')
+            else:
+                self.send_response(404)
+                self.end_headers()
+        def do_POST(self):
+            ln = int(self.headers.get("Content-Length") or "0")
+            _ = self.rfile.read(ln)
+            if self.path.startswith("/nim_t2i"):
+                body = json.dumps({"image": base64.b64encode(ref_png_bytes).decode("ascii")}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path.startswith("/gen3d"):
+                self.send_response(200)
+                self.send_header("Content-Type", "model/gltf-binary")
+                self.end_headers()
+                self.wfile.write(raw_gen_bytes)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), MockHandler)
+    mport = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    prev_env = {k: os.environ.get(k) for k in ("AGENTRIG_OPENVERSE_API", "AGENTRIG_WIKIMEDIA_API", "AGENTRIG_T2I_ENDPOINT", "AGENTRIG_GEN3D_ENDPOINT", "NVIDIA_API_KEY")}
+    try:
+        # 1. Explicit URL download + palette extraction
+        url_out = tmp / "ref_url.png"
+        r1 = ref_image.resolve_or_fetch_reference(
+            "Forest Witch",
+            reference_image=f"http://127.0.0.1:{mport}/img/green_witch.png",
+            out_path=url_out,
+        )
+        assert r1["status"] == "ok" and r1["source"] == "url" and url_out.is_file(), r1
+        assert (r1.get("palette_hint") or {}).get("primary_rgb"), r1
+
+        # 2. Free internet Openverse fallback (when NIM key empty & no explicit URL)
+        os.environ["NVIDIA_API_KEY"] = ""
+        os.environ["AGENTRIG_T2I_ENDPOINT"] = f"http://127.0.0.1:{mport}/unavailable_t2i"
+        os.environ["AGENTRIG_OPENVERSE_API"] = f"http://127.0.0.1:{mport}/openverse"
+        os.environ["AGENTRIG_WIKIMEDIA_API"] = f"http://127.0.0.1:{mport}/wikimedia"
+        web_out = tmp / "ref_web.png"
+        r2 = ref_image.resolve_or_fetch_reference("Forest Witch", out_path=web_out)
+        assert r2["status"] == "ok" and r2["source"] == "openverse" and web_out.is_file(), r2
+
+        # 3. NVIDIA NIM Text-to-Image auto-fetch
+        os.environ["NVIDIA_API_KEY"] = "test-nim-key"
+        os.environ["AGENTRIG_T2I_ENDPOINT"] = f"http://127.0.0.1:{mport}/nim_t2i"
+        nim_out = tmp / "ref_nim.png"
+        r3 = ref_image.resolve_or_fetch_reference("Forest Witch", out_path=nim_out)
+        assert r3["status"] == "ok" and r3["source"] == "nvidia_nim_t2i" and nim_out.is_file(), r3
+
+        # 4. Isolated Gen3D HTTP endpoint (works on CPU) -> TripoSR front focal extraction -> compose on body
+        os.environ["AGENTRIG_GEN3D_ENDPOINT"] = f"http://127.0.0.1:{mport}/gen3d"
+        gen_raw = tmp / "gen_raw.glb"
+        gres = local_gen3d.generate_local_mesh(prompt="Forest Witch", out_glb=gen_raw, reference_image=web_out)
+        assert gres.ok and not gres.fallback_to_procedural and gen_raw.is_file(), gres
+
+        front_glb = tmp / "front_sculpt.glb"
+        ext_meta = hybrid_front.extract_front_focal_mesh(gen_raw, front_glb, mode="head_bust", z_min_frac=0.5)
+        assert ext_meta["status"] == "ok" and ext_meta["triangle_count"] > 0 and front_glb.is_file(), ext_meta
+        assert len(ext_meta["front_tint"]) == 3 and ext_meta["front_tint"][1] > ext_meta["front_tint"][0], ext_meta
+
+        body_glb = tmp / "body_mesh.glb"
+        _make_box_glb(body_glb, min_y=1.45, max_y=1.80, node_name="head", with_color=False)
+        comp_glb = tmp / "hybrid_composed.glb"
+        cmeta = hybrid_front.compose_hybrid_glb(body_glb, front_glb, comp_glb)
+        assert cmeta["status"] == "composed" and comp_glb.is_file(), cmeta
+
+        cgltf, _cbin, _ = hybrid_front.load_glb_raw(comp_glb)
+        node_names = [n.get("name") for n in (cgltf.get("nodes") or [])]
+        assert "head" in node_names and "front_focal" in node_names, node_names
+        assert len(cgltf.get("textures") or []) >= 1 and len(cgltf.get("images") or []) >= 1, cgltf
+
+        # 5. run_pipeline._maybe_compose_hybrid_front hook
+        mdir = tmp / "recipe_dir"
+        (mdir / "assets").mkdir(parents=True)
+        shutil.copy2(front_glb, mdir / "assets" / "front_sculpt.glb")
+        m_out = mdir / "build" / "witch_mesh.glb"
+        _make_box_glb(m_out, min_y=1.40, max_y=1.75, node_name="head", with_color=False)
+        run_pipeline._maybe_compose_hybrid_front({"hybrid_front_glb": "assets/front_sculpt.glb"}, mdir, m_out)
+        rgltf, _, _ = hybrid_front.load_glb_raw(m_out)
+        assert any(n.get("name") == "front_focal" for n in (rgltf.get("nodes") or [])), rgltf.get("nodes")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        for k, v in prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -5446,6 +5641,8 @@ def main() -> int:
              test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero, (tmp,)),
             ("Boundary-aware part unlock, >=70/75% promotion gate, aesthetic fallback, & Gen3D HTTP adapter",
              test_reconcile_locked_parts_and_promotion_quality_floor, (tmp,)),
+            ("Auto NIM/web reference image fetcher & TripoSR front focal hybrid body composer",
+             test_auto_ref_image_and_hybrid_triposr_front, (tmp,)),
         ]:
             try:
                 fn(*args)
