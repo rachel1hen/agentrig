@@ -1,5 +1,9 @@
 //! 3D Action-Game Traversal & Quadruped Locomotion Suite:
 //! `jump_arc`, `dodge_roll`, `crouch_walk`, `strafe_pack` (4/8-way blendspace), and `quadruped_gait`.
+//!
+//! LOCAL PATCH (agentrig fork) - see `LOCAL_PATCHES.md` at the repo root. `eval_tree_world_3d`
+//! in this file diverges from upstream `wrong-nebula/bonedry` and must stay in sync with the
+//! copy in `gamedev.rs`. Do not open a pull request against the upstream repository.
 
 use crate::locomotion::{generate_walk_cycle, StrideWheelConfig};
 use bonedry_core::{
@@ -55,9 +59,23 @@ fn eval_tree_world_3d(rig: &RigGraph, deltas: &HashMap<LinkId, (Vec3, Quat)>) ->
             solve(pid, rig, parent_of, deltas, world, done);
             let p_rest = rig.links[pid.0].rest_world;
             let rel_rest = p_rest.inverse_rigid().compose(&rest);
+            // LOCAL PATCH (agentrig fork) - see `LOCAL_PATCHES.md`.
+            //
+            // Rotation and translation deltas are authored in character/world axes
+            // (`Quat::from_axis_angle(Vec3::Y, ..)`, a forward lunge along +X, ...). Conjugating
+            // them into the parent's rest frame keeps them in that frame instead of letting the
+            // parent's own rest rotation reinterpret them. Without this, a bone under a
+            // rotated parent (a downward-hanging arm, a tilted neck) swings around the wrong
+            // axis - the sword slash that motivated the patch.
+            //
+            // `gamedev.rs::eval_tree_world_3d` implements the same convention: the two copies
+            // of this evaluator MUST agree, otherwise the same authored delta means two
+            // different things depending on which generator produced the clip.
+            let dr_in_parent = p_rest.rot.conjugate().mul(dr).mul(p_rest.rot);
+            let dp_in_parent = p_rest.rot.conjugate().rotate_vec3(dp);
             let rel = Transform {
-                pos: rel_rest.pos + dp,
-                rot: dr.mul(rel_rest.rot).normalize(),
+                pos: rel_rest.pos + dp_in_parent,
+                rot: dr_in_parent.mul(rel_rest.rot).normalize(),
                 scale: rel_rest.scale,
             };
             world[pid.0].compose(&rel)
@@ -591,4 +609,144 @@ pub fn generate_quadruped_gait_3d(
         value: Some(gait.to_string()),
     });
     clip
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bonedry_core::{JointKind, Link, MassProperties, SkinBinding};
+
+    /// A biped whose right arm hangs down: the upper arm's rest rotation is ~150 deg around X,
+    /// so the forearm sits under a rotated parent. The same fixture shape is used by
+    /// `gamedev.rs`'s swing-attack regression test.
+    fn make_biped_with_hanging_right_arm() -> RigGraph {
+        let mut rig = RigGraph::new("test_knight");
+        let add_link = |rig: &mut RigGraph, name: &str, pos: Vec3, rot: Quat| -> LinkId {
+            let id = LinkId(rig.links.len());
+            rig.links.push(Link {
+                id,
+                name: name.into(),
+                rest_world: Transform::from_pos_rot(pos, rot),
+                inertial: MassProperties::default(),
+                mesh: None,
+                collision_hulls: Vec::new(),
+                lod_meshes: Vec::new(),
+                is_static: false,
+                bone_tail_local: None,
+                tags: Vec::new(),
+                skin: SkinBinding::Rigid { link_id: id },
+            });
+            id
+        };
+
+        let hanging_rot = Quat::from_axis_angle(Vec3::X, 2.60);
+        let pelvis = add_link(&mut rig, "pelvis", Vec3::new(0.0, 0.0, 0.95), Quat::IDENTITY);
+        let spine = add_link(&mut rig, "spine", Vec3::new(0.0, 0.0, 1.15), Quat::IDENTITY);
+        let chest = add_link(&mut rig, "chest", Vec3::new(0.0, 0.0, 1.38), Quat::IDENTITY);
+        let head = add_link(&mut rig, "head", Vec3::new(0.0, 0.0, 1.62), Quat::IDENTITY);
+        let ua_r = add_link(&mut rig, "upper_arm_R", Vec3::new(0.0, -0.22, 1.42), hanging_rot);
+        let fa_r = add_link(&mut rig, "forearm_R", Vec3::new(0.0, -0.34, 1.14), hanging_rot);
+        let hand_r = add_link(&mut rig, "hand_R", Vec3::new(0.0, -0.44, 0.88), hanging_rot);
+
+        rig.root = pelvis;
+        let ball = JointKind::Ball {
+            swing_limit: Some(2.5),
+            twist_limit: None,
+        };
+        rig.add_joint_world(
+            "j_spine",
+            pelvis,
+            spine,
+            ball.clone(),
+            Vec3::new(0.0, 0.0, 1.05),
+            Vec3::Z,
+            0.1,
+        );
+        rig.add_joint_world(
+            "j_chest",
+            spine,
+            chest,
+            ball.clone(),
+            Vec3::new(0.0, 0.0, 1.26),
+            Vec3::Z,
+            0.1,
+        );
+        rig.add_joint_world(
+            "j_head",
+            chest,
+            head,
+            ball.clone(),
+            Vec3::new(0.0, 0.0, 1.52),
+            Vec3::Z,
+            0.1,
+        );
+        rig.add_joint_world(
+            "j_sh_r",
+            chest,
+            ua_r,
+            ball.clone(),
+            Vec3::new(0.0, -0.22, 1.42),
+            Vec3::Z,
+            0.1,
+        );
+        rig.add_joint_world(
+            "j_el_r",
+            ua_r,
+            fa_r,
+            ball.clone(),
+            Vec3::new(0.0, -0.34, 1.14),
+            Vec3::Z,
+            0.1,
+        );
+        rig.add_joint_world(
+            "j_wr_r",
+            fa_r,
+            hand_r,
+            ball,
+            Vec3::new(0.0, -0.44, 0.88),
+            Vec3::Z,
+            0.1,
+        );
+        rig
+    }
+
+    /// The delta frame must not depend on which generator produced the clip.
+    ///
+    /// `gamedev.rs::eval_tree_world_3d` reads a rotation/translation delta as
+    /// *character-frame* (world axes) and conjugates it into the parent's rest frame.
+    /// This evaluator must do exactly the same, otherwise the same authored delta swings
+    /// one way in a swing attack and another way in a jump or dodge roll.
+    #[test]
+    fn eval_tree_keeps_deltas_in_the_character_frame_under_a_rotated_parent() {
+        let rig = make_biped_with_hanging_right_arm();
+        let forearm = rig.link_id("forearm_R").expect("forearm_R");
+
+        let dq = Quat::from_axis_angle(Vec3::Y, 0.5);
+        let mut deltas: HashMap<LinkId, (Vec3, Quat)> = HashMap::new();
+        deltas.insert(forearm, (Vec3::new(0.10, 0.0, 0.0), dq));
+
+        let rest = eval_tree_world_3d(&rig, &HashMap::new());
+        let moved = eval_tree_world_3d(&rig, &deltas);
+
+        // 1. Translation: a +X (character forward) offset must stay +X in world space, even
+        //    though the parent bone's rest rotation is ~150 deg around X.
+        let shift = moved[forearm.0].pos - rest[forearm.0].pos;
+        assert!(
+            (shift.x - 0.10).abs() < 1e-3 && shift.y.abs() < 1e-3 && shift.z.abs() < 1e-3,
+            "translation delta must stay in the character frame, got {shift:?}"
+        );
+
+        // 2. Rotation: the delta is authored around the character's +Y, so the resulting world
+        //    rotation must be `dq * rest_world_rotation`, not the parent's frame.
+        let rest_world_rot = rig.links[forearm.0].rest_world.rot;
+        let probe = Vec3::new(0.0, 1.0, 0.0);
+        let got = moved[forearm.0].rot.rotate_vec3(probe);
+        let want = dq.mul(rest_world_rot).rotate_vec3(probe);
+        assert!(
+            (got.x - want.x).abs() < 1e-3
+                && (got.y - want.y).abs() < 1e-3
+                && (got.z - want.z).abs() < 1e-3,
+            "rotation delta must stay in the character frame, got {got:?} want {want:?}"
+        );
+    }
 }

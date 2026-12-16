@@ -213,6 +213,33 @@ session/model picking up `dev/agentrig-skill-loop` or `main` knows the live stat
 - **Work stays on CI:** Do not run `cargo build` or long improve/castle loops
   locally; push to `dev/agentrig-skill-loop` (only when no CI run is active on
   the branch) and verify via GitHub Actions.
+- **`crates/` is vendored upstream, and we now patch it on purpose:** every
+  divergence from `wrong-nebula/bonedry` is recorded in `LOCAL_PATCHES.md`
+  (repo root) and carries a `LOCAL PATCH (agentrig fork)` header comment in the
+  file. **Owner decision (2026-12-16): an engine defect is fixed here, in this
+  fork - do not open a PR against the upstream repo and do not push to it.** The
+  `upstream` remote is for reading only (`git diff upstream/main -- crates/`
+  shows everything that is ours). Current divergence: the 3D delta frame in
+  `crates/bonedry-motion/src/{gamedev,traversal}.rs`. Upstream shipped two
+  disagreeing copies of `eval_tree_world_3d` (child-local in `gamedev.rs`,
+  unconjugated parent-frame in `traversal.rs`) while every generator authors its
+  deltas in character/world axes, so a bone under a rotated parent swung the
+  wrong way. Both copies now conjugate the rotation *and* translation delta into
+  the parent's rest frame; `traversal.rs` gained
+  `eval_tree_keeps_deltas_in_the_character_frame_under_a_rotated_parent`.
+  The engine's own tests were never wired into CI, so those regression tests
+  never ran - the new `engine-tests` job runs `cargo test -p bonedry-motion`.
+  The 2D layer (`crates/bonedry-motion/src/d2/`) is deliberately left alone.
+- **Known open defects on `main` (as of 2026-12-16):** the `auto-scaffold` job treats a
+  *content* verdict as a *build* failure: when the vision judge rejects a freshly
+  scaffolded asset, `blueprint_scaffold.py` exits 1 and the whole push-to-main workflow goes
+  red. A quality outcome has to be a report, not an exit code. The promote/showcase job
+  depends on the scaffold artifact, so the fix needs both halves (a non-fatal scaffold step
+  *and* a tolerant artifact overlay) - it is not a one-liner.
+- **PR #31's audit regression is fixed (PR #34) and the promotion gate is fixed (PR #36):**
+  `_OUTERWEAR_NAME_RE` no longer contains `ribcage`/`chest` (a garment may never empty the
+  audit's torso set), and the scaffold promotion is gated on a real pass and carries the
+  recipe's mesh with it.
 
 ## Judging rules
 
