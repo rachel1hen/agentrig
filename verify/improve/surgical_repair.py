@@ -59,6 +59,8 @@ import blueprint_scaffold as bs  # noqa: E402
 
 # The auditor's own name patterns are the single source of truth for "which parts are the
 # torso / the legs", so a repair can never disagree with the audit about what it is fixing.
+# The torso set itself comes from `bs.blueprint_torso_indexes()` - it applies the auditor's
+# garment exclusion too, which a bare name regex cannot express.
 _TORSO_RE = bs._TORSO_NAME_RE
 _LEG_RE = bs._LEG_NAME_RE
 _HEAD_NECK_RE = bs._HEAD_NECK_RE
@@ -202,10 +204,12 @@ def _build_ctx(bp: dict[str, Any]) -> _Ctx:
         ctx.by_name.setdefault(_name(p), p)
     for i, p in enumerate(parts):
         nm = _name(p)
-        if _TORSO_RE.search(nm):
-            ctx.torso_idx.add(i)
         if _LEG_RE.search(nm):
             ctx.leg_idx.add(i)
+    # The auditor decides which parts are the torso (`blueprint_torso_indexes`), including its
+    # garment exclusion - use the same set, or a repair could compute its target from a
+    # different torso than the audit measures.
+    ctx.torso_idx = bs.blueprint_torso_indexes(bp)
     ctx.body_idx, ctx.leg_group_idx = _split_body_and_legs(ctx)
     return ctx
 

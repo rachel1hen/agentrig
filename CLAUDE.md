@@ -116,7 +116,7 @@ to `main` (`skills/state.yml` + `skills/README.md`: run counter incremented
 once per cycle, lessons, castle history, per-stage `--checkpoint` commits via
 `persist_skill.sh`). The bot never merges `skill/auto`.
 
-## Cross-model handoff log (updated 2026-12-10)
+## Cross-model handoff log (updated 2026-12-16)
 
 Keep this section updated whenever you change CI, `verify/`, or recipes so any
 session/model picking up `dev/agentrig-skill-loop` or `main` knows the live state:
@@ -177,6 +177,21 @@ session/model picking up `dev/agentrig-skill-loop` or `main` knows the live stat
   (`_FINDING_PRIORITY`): the stance (`MISPLACED_PAW`) is corrected before anything is
   welded into the body, because a paw that floats at mid-leg is a stance problem and
   welding it first only moves it further from the floor.
+- **The audit's torso set is one function, and a garment never empties it:**
+  `blueprint_torso_indexes()` in `verify/improve/blueprint_scaffold.py` is the single
+  source of truth for "which parts are the torso"; the audit and `surgical_repair.py`
+  both call it, so a repair can never compute its target from a different torso than
+  the audit measures. `_OUTERWEAR_NAME_RE` lists **garments only** and must never
+  contain a body part name. PR #31 put `ribcage` and `chest` in that list, which
+  removed the torso from the measurement set and silently disabled
+  `ARM_COLLAPSED_INWARD`, `LEG_COLLAPSED_INWARD` and `BURIED_LEGS` for every
+  blueprint whose torso part is named `ribcage`/`chest`/`torso_ribcage` - and it
+  contradicted the audit's own comment about measuring the torso stack "across
+  pelvis/waist/abdomen/spine/ribcage/chest". A segmented ribcage/chest is now
+  handled by `_SEGMENTED_TORSO_NAME_RE`, which exempts it from
+  `BLOATED_BLOB_TORSO` only (PR #31's actual intent) while still counting as
+  torso mass. If the only torso-named part is a garment, the garment parts are
+  used as a fallback: a worse measurement beats no measurement.
 - **3D Sculpt + PBR Texture Graft + Beauty Renders:** Added `verify/meshkit/`
   (pure-Python/NumPy beveled/lathed/lofted meshes + procedural albedo/MR/normal
   PNG textures), `verify/glb_graft.py` (restores `TEXCOORD_0`, native-space
