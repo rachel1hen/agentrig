@@ -5523,6 +5523,49 @@ def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
         run_pipeline._maybe_compose_hybrid_front({"hybrid_front_glb": "assets/front_sculpt.glb"}, mdir, m_out)
         rgltf, _, _ = hybrid_front.load_glb_raw(m_out)
         assert any(n.get("name") == "front_focal" for n in (rgltf.get("nodes") or [])), rgltf.get("nodes")
+
+        # 6. Regression guards: VAST-AI-Research/TripoSR URL, concise witch queries, Stage-5 slug GLB lookup & LEG_COLLAPSED_INWARD
+        setup_sh = (ROOT / "verify" / "improve" / "setup_triposr.sh").read_text(encoding="utf-8")
+        assert "https://github.com/VAST-AI-Research/TripoSR.git" in setup_sh
+        assert "stabilityai/TripoSR" not in setup_sh
+        wf_yml = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+        assert "triposr-cpu-v2-" in wf_yml
+
+        wq = ref_image._build_search_queries("Witch On A Broom", "Stylized green-skinned witch riding a wooden broom")
+        assert "witch broom" in wq and "witch" in wq, wq
+
+        if shutil.which("ffmpeg"):
+            import subprocess
+            jpg_in = tmp / "sample_ref.jpg"
+            src_png = tmp / "sample_src.png"
+            src_png.write_bytes(ref_png_bytes)
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src_png), str(jpg_in)], check=True)
+            jpg_out = tmp / "decoded_from_jpg.png"
+            ok_j, dims_j, msg_j = ref_image._save_normalized_png(jpg_in.read_bytes(), jpg_out)
+            assert ok_j and dims_j == (300, 300) and jpg_out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", (ok_j, dims_j, msg_j)
+
+        import inspect
+        import blueprint_scaffold as bs
+        import surgical_repair as sr
+        stage5_src = inspect.getsource(bs.compare_final_against_spec)
+        assert "{slug}_mesh.glb" in stage5_src and "mesh_out" in stage5_src
+
+        bad_witch = {
+            "name": "Witch On A Broom",
+            "materials": {"cloth": {"preset": "cloth_wool"}},
+            "parts": [
+                {"name": "pelvis", "primitive": "box", "size": [0.28, 0.38, 0.22], "at": [0.0, 0.0, 0.92], "material": "cloth"},
+                {"name": "torso", "primitive": "box", "size": [0.30, 0.44, 0.52], "at": [0.0, 0.0, 1.30], "material": "cloth"},
+                {"name": "head", "primitive": "sphere", "radius": 0.14, "at": [0.0, 0.0, 1.72], "material": "cloth"},
+                {"name": "thigh_L", "primitive": "capsule", "radius": 0.08, "length": 0.45, "at": [0.0, 0.0, 0.65], "mirror_y": True, "material": "cloth"},
+                {"name": "shin_L", "primitive": "capsule", "radius": 0.07, "length": 0.45, "at": [0.0, 0.14, 0.24], "mirror_y": True, "material": "cloth"},
+            ],
+        }
+        w_findings = bs.audit_blueprint_structure(bad_witch)
+        assert any(f["code"] == "LEG_COLLAPSED_INWARD" for f in w_findings), w_findings
+        sr.apply_audit_repairs(bad_witch, w_findings)
+        w_after = bs.audit_blueprint_structure(bad_witch)
+        assert not any(f["code"] == "LEG_COLLAPSED_INWARD" for f in w_after), w_after
     finally:
         srv.shutdown()
         srv.server_close()

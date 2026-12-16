@@ -895,9 +895,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .triposr
-          key: triposr-cpu-v1-${{ runner.os }}-${{ hashFiles('verify/improve/setup_triposr.sh') }}
+          key: triposr-cpu-v2-${{ runner.os }}-${{ hashFiles('verify/improve/setup_triposr.sh') }}
           restore-keys: |
-            triposr-cpu-v1-${{ runner.os }}-
+            triposr-cpu-v2-${{ runner.os }}-
       - name: Prepare optional TripoSR front focal reconstructor
         if: inputs.use_triposr_front != false
         shell: bash

@@ -1095,6 +1095,23 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                                 f"Shift `{nm}` outward along +Y so its center Y >= {torso_half_y + 0.08:.2f}m outside the shoulder/ribcage."
                             ),
                         })
+                if re.search(r"(?:femur|thigh|shin|calf|lower_?leg|upper_?leg|tibia)", nm, re.I) and p.get("mirror_y"):
+                    lo, hi = pboxes[0]
+                    leg_center_y = 0.5 * (lo[1] + hi[1])
+                    if abs(leg_center_y) < 0.055:
+                        findings.append({
+                            "code": "LEG_COLLAPSED_INWARD",
+                            "severity": "major",
+                            "part": nm,
+                            "issue": (
+                                f"Paired leg part '{nm}' sits on the Y=0 midline (center Y={leg_center_y:.2f}m), "
+                                "collapsing left and right legs together into one fused pillar."
+                            ),
+                            "fix_hint": (
+                                f"Separate `{nm}` laterally along +Y so its center Y >= {max(0.11, torso_half_y * 0.42):.2f}m "
+                                "for two distinct left/right hips."
+                            ),
+                        })
 
     if torso_boxes and leg_boxes and total_z >= 0.25:
         leg_min_z = min(b[0][2] for b in leg_boxes)
@@ -3275,7 +3292,20 @@ def compare_final_against_spec(
     reference_image: Path | None = None,
 ) -> tuple[dict[str, Any], Any | None]:
     """Stage-5 Final Comparison Gate: render final GLB and compare against every Stage-1 saved_point."""
-    glb_path = out_dir / "build" / "mesh.glb"
+    slug = slugify_asset(name)
+    cand_glbs = [
+        out_dir / "build" / f"{slug}_mesh.glb",
+        out_dir / "build" / "mesh.glb",
+    ]
+    manifest_p = out_dir / "manifest.yml"
+    if manifest_p.is_file():
+        try:
+            m_doc = yaml.safe_load(manifest_p.read_text(encoding="utf-8")) or {}
+            if isinstance(m_doc, dict) and m_doc.get("mesh_out"):
+                cand_glbs.insert(0, out_dir / str(m_doc["mesh_out"]))
+        except Exception:  # noqa: BLE001
+            pass
+    glb_path = next((p for p in cand_glbs if p.is_file()), cand_glbs[0])
     imgs = render_glb_turnaround(glb_path, out_dir / "stage5_renders", archetype=archetype, repo_root=repo_root)
     saved_points = [sp for sp in (design_spec.get("saved_points") or []) if isinstance(sp, dict) and sp.get("q")]
     report: dict[str, Any] = {

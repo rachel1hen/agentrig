@@ -17,8 +17,11 @@ if [ "${FREE_MB:-0}" -lt 4200 ] && [ ! -x "${VENV_DIR}/bin/python" ]; then
   exit 1
 fi
 
+if [ -d "${REPO_DIR}" ] && [ ! -f "${REPO_DIR}/run.py" ]; then
+  rm -rf "${REPO_DIR}"
+fi
 if [ ! -d "${REPO_DIR}/.git" ]; then
-  git clone --depth 1 https://github.com/stabilityai/TripoSR.git "${REPO_DIR}"
+  GIT_TERMINAL_PROMPT=0 git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git "${REPO_DIR}"
 fi
 
 if [ ! -x "${VENV_DIR}/bin/python" ]; then
