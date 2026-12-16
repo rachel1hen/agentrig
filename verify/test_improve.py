@@ -5544,6 +5544,7 @@ def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
             ok_j, dims_j, msg_j = ref_image._save_normalized_png(jpg_in.read_bytes(), jpg_out)
             assert ok_j and dims_j == (300, 300) and jpg_out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", (ok_j, dims_j, msg_j)
 
+        import inspect
         import blueprint_scaffold as bs
         import surgical_repair as sr
         stage5_src = inspect.getsource(bs.compare_final_against_spec)
