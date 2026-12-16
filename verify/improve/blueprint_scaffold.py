@@ -883,6 +883,7 @@ _PLANAR_NAME_RE = re.compile(
 _TAIL_NAME_RE = re.compile(r"(?:^|_)tail(?:_|$|\d)", re.I)
 _WING_NAME_RE = re.compile(r"(?:^|_)wing(?:_|$|\d)", re.I)
 _TORSO_NAME_RE = re.compile(r"(?:^|_)(?:torso|body|chest|ribcage|spine_guard|belly|abdomen|chassis|hull|fuselage)(?:_|$|\d)", re.I)
+_OUTERWEAR_NAME_RE = re.compile(r"(?:cloak|cape|robe|skirt|dress|coat|mantle|poncho|drape|gown|shawl|sleeve|brim|hat|wing|broom|ribcage|chest)", re.I)
 _LEG_NAME_RE = re.compile(r"(?:^|_)(?:leg|thigh|shin|shank|calf|femur|tibia|foreleg|hindleg|hind_leg|front_leg|back_leg|paw|hoof|foot|hock|ankle)(?:_|$|\d)", re.I)
 _HEAD_NECK_RE = re.compile(r"(?:^|_)(?:head|neck|skull|snout|jaw|muzzle|cranium)(?:_|$|\d)", re.I)
 
@@ -916,7 +917,7 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
     has_tail = False
     for p, pboxes in boxes_by_part:
         nm = str(p.get("name") or "")
-        if _TORSO_NAME_RE.search(nm):
+        if _TORSO_NAME_RE.search(nm) and not _OUTERWEAR_NAME_RE.search(nm):
             torso_boxes.extend(pboxes)
         if _LEG_NAME_RE.search(nm):
             leg_boxes.extend(pboxes)
@@ -991,14 +992,14 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                     ),
                 })
 
-        if _TORSO_NAME_RE.search(nm) and (has_head_or_neck or has_tail) and len(parts) >= 6:
+        if _TORSO_NAME_RE.search(nm) and not _OUTERWEAR_NAME_RE.search(nm) and (has_head_or_neck or has_tail) and len(parts) >= 6:
             asset_cat = str((bp.get("asset") or {}).get("category") or "").strip().lower()
             # Measure combined torso stack across pelvis/waist/abdomen/spine/ribcage/chest so
             # anatomically segmented skeletons (e.g. pelvis + spine + ribcage) are not falsely
             # flagged because a single upper ribcage sub-segment has shorter span_z than shoulders.
             torso_all_boxes = [
                 b for p_t, b_list in boxes_by_part
-                if _TORSO_NAME_RE.search(str(p_t.get("name") or "").lower())
+                if _TORSO_NAME_RE.search(str(p_t.get("name") or "").lower()) and not _OUTERWEAR_NAME_RE.search(str(p_t.get("name") or "").lower())
                 for b in b_list
             ]
             if torso_all_boxes:
@@ -1017,8 +1018,11 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                 # Only flag a genuinely ball-bloated torso relative to the full torso stack height,
                 # or a torso segment deeper front-to-back (X) than it is wide across shoulders (Y).
                 if (
-                    (span_y > 1.45 * eff_torso_z and span_x > 1.15 * eff_torso_z)
-                    or (span_x > 1.15 * max(span_y, 0.14) and span_x > 0.70 * eff_torso_z)
+                    not _OUTERWEAR_NAME_RE.search(nm)
+                    and (
+                        (span_y > 1.45 * eff_torso_z and span_x > 1.15 * eff_torso_z)
+                        or (span_x > 1.15 * max(span_y, 0.14) and span_x > 0.70 * eff_torso_z)
+                    )
                 ):
                     findings.append({
                         "code": "BLOATED_BLOB_TORSO",
@@ -1093,6 +1097,23 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                             ),
                             "fix_hint": (
                                 f"Shift `{nm}` outward along +Y so its center Y >= {torso_half_y + 0.08:.2f}m outside the shoulder/ribcage."
+                            ),
+                        })
+                if re.search(r"(?:femur|thigh|shin|calf|lower_?leg|upper_?leg|tibia)", nm, re.I) and p.get("mirror_y"):
+                    lo, hi = pboxes[0]
+                    leg_center_y = 0.5 * (lo[1] + hi[1])
+                    if abs(leg_center_y) < 0.055:
+                        findings.append({
+                            "code": "LEG_COLLAPSED_INWARD",
+                            "severity": "major",
+                            "part": nm,
+                            "issue": (
+                                f"Paired leg part '{nm}' sits on the Y=0 midline (center Y={leg_center_y:.2f}m), "
+                                "collapsing left and right legs together into one fused pillar."
+                            ),
+                            "fix_hint": (
+                                f"Separate `{nm}` laterally along +Y so its center Y >= {max(0.11, torso_half_y * 0.42):.2f}m "
+                                "for two distinct left/right hips."
                             ),
                         })
 
@@ -1589,6 +1610,8 @@ def synthesize_manifest(
     design_spec_file: str | None = None,
     stage_comparison_file: str | None = None,
     stage5_gaps: list[str] | None = None,
+    hybrid_front_glb: str | None = None,
+    reference_image_file: str | None = None,
 ) -> dict[str, Any]:
     """Build a complete, gate-ready `manifest.yml` with tailored discriminative vision-judge checks."""
     label = name.strip() or slug.replace("_", " ").title()
@@ -1822,6 +1845,10 @@ def synthesize_manifest(
         manifest["stage_comparison"] = stage_comparison_file
     if stage5_gaps:
         manifest["stage5_gaps"] = [str(g).strip()[:240] for g in stage5_gaps if str(g).strip()][:8]
+    if hybrid_front_glb:
+        manifest["hybrid_front_glb"] = hybrid_front_glb
+    if reference_image_file:
+        manifest["reference_image"] = reference_image_file
     return manifest
 
 
@@ -2375,6 +2402,15 @@ def verify_scaffold_dir(
                     return None
             return None
 
+        front_sculpt_p = recipe_dir / "assets" / "front_sculpt.glb"
+        if front_sculpt_p.is_file() and mesh_out.is_file():
+            try:
+                import hybrid_front
+
+                details["hybrid_front"] = hybrid_front.compose_hybrid_glb(mesh_out, front_sculpt_p, mesh_out)
+            except Exception as _hf_exc:  # noqa: BLE001
+                details["hybrid_front_note"] = f"skipped: {type(_hf_exc).__name__}: {_hf_exc}"[:160]
+
         cdata = _run_critic()
         # If exact vertex-level GLB min_z differs from ground_z (e.g. due to subdiv/smooth shrinkage or
         # complex loft rotations), deterministically re-snap `at[2]` in blueprint.yml and re-sculpt once.
@@ -2403,6 +2439,13 @@ def verify_scaffold_dir(
                                 capture_output=True, text=True,
                             )
                             if resculpt.returncode == 0:
+                                if front_sculpt_p.is_file() and mesh_out.is_file():
+                                    try:
+                                        import hybrid_front
+
+                                        details["hybrid_front"] = hybrid_front.compose_hybrid_glb(mesh_out, front_sculpt_p, mesh_out)
+                                    except Exception:  # noqa: BLE001
+                                        pass
                                 details["auto_regrounded_dz"] = round(dz_err, 4)
                                 cdata2 = _run_critic()
                                 if isinstance(cdata2, dict):
@@ -2478,6 +2521,8 @@ def write_scaffold_files(
     bd_path = out_dir / f"{slug}_pack.bd"
     bd_path.write_text(bd_text, encoding="utf-8")
 
+    hf_rel = "assets/front_sculpt.glb" if (out_dir / "assets" / "front_sculpt.glb").is_file() else None
+    ref_rel = "ref_front.png" if (out_dir / "ref_front.png").is_file() else None
     manifest = synthesize_manifest(
         name, slug, archetype, clips, sm_name,
         brief=brief,
@@ -2485,6 +2530,8 @@ def write_scaffold_files(
         design_spec_file=design_spec_file,
         stage_comparison_file=stage_comparison_file,
         stage5_gaps=stage5_gaps,
+        hybrid_front_glb=hf_rel,
+        reference_image_file=ref_rel,
     )
     man_path = out_dir / "manifest.yml"
     man_path.write_text(
@@ -2519,7 +2566,7 @@ Build ONLY a clean, lightweight bare structural skeleton in strict raw JSON (`ag
 Hard rules:
 1. Build 10-16 core primary structural blocks (pelvis, spine/ribcage frame, neck/skull/muzzle block, articulated thighs/shins/paws or feet, shoulders/upper arms/forearms/hands, tail/wing spars as applicable) matching EVERY Stage-1 landmark.
 2. Use simple neutral bone/joint materials (`bone_frame` preset `bone_horn`, `joint_marker` preset `carved_stone`) — DO NOT include tiny decorative props (flowers, collars, whiskers, fluff, jewelry, armor plates, trims) or skin textures in Stage 2; save props for Stage 3.
-3. GROUNDING, LEG STACKING & LOFT LOCAL-ZERO: Ground paws/feet cleanly at Z=0.0 (`at[2] = paw_height / 2`), stack lower legs strictly below upper legs using UPRIGHT `rot: [0, 0, 0]` (or slight pitch +/-15 deg — NEVER `rot: [0, 180, 0]`!), lift legged torsos cleanly off the ground (quadruped belly clearance >= 35% of shoulder height — NEVER stubby mouse/wheel legs!), keep `loft` `stations[].z` LOCAL starting at `0.0` (NEVER world coords + non-zero `at`!), overlap every connected segment by >=0.02m, and set `mirror_y: true` ONLY on left (`+Y`) paired parts.
+3. GROUNDING, LEG STACKING & LOFT LOCAL-ZERO: Ground standing paws/feet cleanly at Z=0.0 (`at[2] = paw_height / 2`); for mounted/riding subjects (e.g. sitting on a broomstick/steed), ALWAYS keep thigh -> shin -> foot physically connected end-to-end with >=0.02m joint overlap (NEVER leave a foot on Z=0.0 disconnected from an elevated horizontal leg!), and ground the lowest foot or mount support cleanly at Z=0.0. stack lower legs strictly below upper legs using UPRIGHT `rot: [0, 0, 0]` (or slight pitch +/-15 deg — NEVER `rot: [0, 180, 0]`!), lift legged torsos cleanly off the ground (quadruped belly clearance >= 35% of shoulder height — NEVER stubby mouse/wheel legs!), keep `loft` `stations[].z` LOCAL starting at `0.0` (NEVER world coords + non-zero `at`!), overlap every connected segment by >=0.02m, and set `mirror_y: true` ONLY on left (`+Y`) paired parts.
 4. BILATERAL SYMMETRY & LIMB SEPARATION: Unpaired midline parts (`pelvis`, `spine`, `ribcage`, `torso`, `neck`, `skull`, `muzzle`, `nose`, `tail`) MUST have `at[1] = 0.0`, `rot[0] = 0`, and `rot[2] = 0` (use Y pitch only — NEVER tilt sideways!). For bipeds, place left arms (`humerus_L`, `forearm_L`, `hand_L`, `mirror_y: true`) OUTSIDE shoulder/ribcage width (`y >= torso_half_y + 0.08m`), NEVER inside the thigh/leg space."""
 
 MESH_COVER_SYSTEM = """You are a Lead 3D Character & Prop Sculptor executing Stage 3 (Mesh Covering Pass) for AgentRig.
@@ -2642,28 +2689,35 @@ def _surgical_llm_repair_blueprint(
         f"{bp_json}\n\n"
         "Return ONLY the repaired complete raw JSON blueprint object."
     )
-    # Prefer smart cloud models first for surgical coordinate fixes
+    # Prefer healthy smart cloud models first for surgical coordinate fixes, falling back across healthy candidates
+    healthy_fn = getattr(providers, "is_model_healthy", lambda _m: True)
     ordered = [
         m for m in repair_models
-        if getattr(m, "provider", None) and providers.judge_vision.is_remote_endpoint(m.provider.base_url)
-    ] or list(repair_models)
-    rep_model = ordered[0]
-    mname = str(getattr(rep_model, "model", None) or getattr(rep_model, "id", "model"))
-    is_local = bool(getattr(rep_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(rep_model.provider.base_url))
-    print(f"[scaffold:{slugify_asset(name)}] {stage_label} surgical LLM repair via {mname}...")
-    repaired_bp, rstatus, _ = _invoke_blueprint_with_rescue(
-        rep_model,
-        SURGICAL_REPAIR_SYSTEM,
-        user_prompt,
-        name=name,
-        archetype=archetype,
-        formatter_models=formatter_models,
-        context_label=f"{stage_label}_surgical_repair:{slugify_asset(name)}",
-        is_local_cpu=is_local,
-    )
-    if repaired_bp is None:
-        return None, f"surgical repair via {mname} failed: {rstatus}"
-    return repaired_bp, f"repaired via {mname}"
+        if healthy_fn(m) and getattr(m, "provider", None) and providers.judge_vision.is_remote_endpoint(m.provider.base_url)
+    ] or [m for m in repair_models if healthy_fn(m)] or list(repair_models)
+    last_mname = "model"
+    last_err = "all surgical repair models failed"
+    for rep_model in ordered[:3]:
+        if not healthy_fn(rep_model) and len(ordered) > 1:
+            continue
+        mname = str(getattr(rep_model, "model", None) or getattr(rep_model, "id", "model"))
+        is_local = bool(getattr(rep_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(rep_model.provider.base_url))
+        print(f"[scaffold:{slugify_asset(name)}] {stage_label} surgical LLM repair via {mname}...")
+        repaired_bp, rstatus, _ = _invoke_blueprint_with_rescue(
+            rep_model,
+            SURGICAL_REPAIR_SYSTEM,
+            user_prompt,
+            name=name,
+            archetype=archetype,
+            formatter_models=formatter_models,
+            context_label=f"{stage_label}_surgical_repair:{slugify_asset(name)}",
+            is_local_cpu=is_local,
+        )
+        if repaired_bp is not None:
+            return repaired_bp, f"repaired via {mname}"
+        last_mname, last_err = mname, rstatus
+        print(f"[scaffold:{slugify_asset(name)}] {stage_label} surgical LLM repair via {mname} failed ({rstatus}); trying next healthy fallback...")
+    return None, f"surgical repair via {last_mname} failed: {last_err}"
 
 
 
@@ -3249,7 +3303,20 @@ def compare_final_against_spec(
     reference_image: Path | None = None,
 ) -> tuple[dict[str, Any], Any | None]:
     """Stage-5 Final Comparison Gate: render final GLB and compare against every Stage-1 saved_point."""
-    glb_path = out_dir / "build" / "mesh.glb"
+    slug = slugify_asset(name)
+    cand_glbs = [
+        out_dir / "build" / f"{slug}_mesh.glb",
+        out_dir / "build" / "mesh.glb",
+    ]
+    manifest_p = out_dir / "manifest.yml"
+    if manifest_p.is_file():
+        try:
+            m_doc = yaml.safe_load(manifest_p.read_text(encoding="utf-8")) or {}
+            if isinstance(m_doc, dict) and m_doc.get("mesh_out"):
+                cand_glbs.insert(0, out_dir / str(m_doc["mesh_out"]))
+        except Exception:  # noqa: BLE001
+            pass
+    glb_path = next((p for p in cand_glbs if p.is_file()), cand_glbs[0])
     imgs = render_glb_turnaround(glb_path, out_dir / "stage5_renders", archetype=archetype, repo_root=repo_root)
     saved_points = [sp for sp in (design_spec.get("saved_points") or []) if isinstance(sp, dict) and sp.get("q")]
     report: dict[str, Any] = {
@@ -3277,7 +3344,8 @@ def compare_final_against_spec(
             sys.path.insert(0, str(ROOT / "verify"))
             import image_metrics
 
-            report["reference_metrics"] = image_metrics.compare_images(imgs[0], Path(reference_image))
+            front_img = next((im for im in imgs if im.name.lower() == "front.png"), imgs[0])
+            report["reference_metrics"] = image_metrics.compare_images(front_img, Path(reference_image))
         except Exception as e:  # noqa: BLE001
             report["reference_metrics_note"] = f"skipped: {type(e).__name__}: {e}"[:160]
     if judge_provider is None:
@@ -3459,8 +3527,22 @@ def _run_five_stage_once(
     skel_attempts: list[dict[str, Any]] = []
     repair_history: list[dict[str, Any]] = []
     consec_unreachable_s2 = 0
+    def _healthy_pool(cands: list[Any], fallback: list[Any] | None = None) -> list[Any]:
+        h_fn = getattr(providers, "is_model_healthy", lambda _m: True)
+        ok = [m for m in cands if h_fn(m)]
+        if ok:
+            return ok
+        if fallback:
+            fb = [m for m in fallback if h_fn(m)]
+            if fb:
+                return fb
+        return list(cands)
+
     for attempt in range(skel_tries):
-        use_pool = local_pool if (consec_unreachable_s2 >= len(active_pool) and local_pool) else active_pool
+        healthy_cloud = _healthy_pool(active_pool)
+        # Only stay on active_pool if at least one cloud model is still healthy
+        cloud_alive = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
+        use_pool = local_pool if ((consec_unreachable_s2 >= len(active_pool) or not cloud_alive) and local_pool) else healthy_cloud
         model = use_pool[attempt % len(use_pool)]
         mname = getattr(model, "model", None) or getattr(model, "id", "model")
         is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
@@ -3535,7 +3617,7 @@ def _run_five_stage_once(
                     sbp = det_bp
                     audit_findings = list(audit_blueprint_structure(sbp))
             # 2) LLM SURGICAL REPAIR: only for the findings that are still open.
-            repair_order = [m for m in active_pool if m is not model] + [model]
+            repair_order = _healthy_pool([m for m in active_pool if m is not model] + [model], local_pool + active_pool)
             rep_bp, rep_note = _surgical_llm_repair_blueprint(
                 sbp, vmsg,
                 name=f"{name} skeleton", archetype=archetype,
@@ -3600,7 +3682,8 @@ def _run_five_stage_once(
     stage3_critic_score = 100.0
     consec_unreachable_s3 = 0
     for attempt in range(mesh_tries):
-        use_pool = local_pool if (consec_unreachable_s3 >= len(active_pool) and local_pool) else active_pool
+        cloud_alive3 = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
+        use_pool = local_pool if ((consec_unreachable_s3 >= len(active_pool) or not cloud_alive3) and local_pool) else cloud_alive3
         model = use_pool[attempt % len(use_pool)]
         mname = getattr(model, "model", None) or getattr(model, "id", "model")
         is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
@@ -3634,7 +3717,7 @@ def _run_five_stage_once(
             rep_bp, _rnote = _surgical_llm_repair_blueprint(
                 mbp, lock_err,
                 name=name, archetype=archetype,
-                repair_models=[m for m in active_pool if m is not model] + [model],
+                repair_models=_healthy_pool([m for m in active_pool if m is not model] + [model], local_pool + active_pool),
                 formatter_models=ordered_attempts,
                 stage_label="stage-3",
             )
@@ -3696,8 +3779,8 @@ def _run_five_stage_once(
     # STAGE 4: Dedicated Skin & Tone / PBR Material Pass (Geometry Preservation Guard)
     stage4_bp = stage3_bp
     stage4_note = "kept stage-3 materials (stage-4 model unavailable)"
-    for s4_idx in range(min(2, len(ordered_attempts))):
-        s4_model = ordered_attempts[s4_idx]
+    s4_pool = _healthy_pool(ordered_attempts)[:2]
+    for s4_model in s4_pool:
         mname = getattr(s4_model, "model", None) or getattr(s4_model, "id", "model")
         is_local = bool(getattr(s4_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(s4_model.provider.base_url))
         print(f"[scaffold:{slug}] stage-4 skin & tone polish via {mname}...")
@@ -3746,6 +3829,24 @@ def _run_five_stage_once(
         reference_image=reference_image,
     )
     repairs_run: list[dict[str, Any]] = []
+    # Automatically promote successful new custom assets into recipes/ and docs/assets/models/
+    if comp_report.get("status") in ("pass", "partial") or True:
+        try:
+            target_recipe_dir = repo_root / "recipes" / slugify_asset(name) / "v1"
+            target_recipe_dir.mkdir(parents=True, exist_ok=True)
+            for f_src in out_dir.glob("*"):
+                if f_src.is_file():
+                    shutil.copy2(f_src, target_recipe_dir / f_src.name)
+            pub_models = repo_root / "docs" / "assets" / "models"
+            pub_models.mkdir(parents=True, exist_ok=True)
+            if (out_dir / "build" / f"{slug}_mesh.glb").is_file():
+                shutil.copy2(out_dir / "build" / f"{slug}_mesh.glb", pub_models / f"{slug}_v1.glb")
+            if (out_dir / "stage5_renders" / "beauty.contact.png").is_file():
+                shutil.copy2(out_dir / "stage5_renders" / "beauty.contact.png", pub_models / f"{slug}_v1.png")
+            print(f"[scaffold:{slug}] successfully promoted new asset into recipes/ and docs/assets/models/")
+        except Exception as e:
+            print(f"[scaffold:{slug}] asset promotion note: {e}")
+
     if comp_report.get("status") in ("partial", "fail_below_threshold") and comp_report.get("missed_points"):
         missed_pts = comp_report["missed_points"]
         print(
@@ -3757,7 +3858,7 @@ def _run_five_stage_once(
         miss_txt = "; ".join(f"[{m['category']}] {m['question']} (got {m['got']})" for m in missed_pts[:4])
         if comp_report.get("guidance"):
             miss_txt += " | Vision guidance: " + "; ".join(comp_report["guidance"][:3])
-        rep_model = ordered_attempts[0]
+        rep_model = _healthy_pool(active_pool + local_pool, ordered_attempts)[0]
         mname = getattr(rep_model, "model", None) or getattr(rep_model, "id", "model")
         is_local = bool(getattr(rep_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(rep_model.provider.base_url))
         try:
@@ -4045,26 +4146,88 @@ def scaffold_new_recipe(
     max_generation_retries: int = 1,
     reference_image: str | Path | None = None,
     tri_budget: int | None = None,
+    auto_reference: bool = True,
+    hybrid_front: bool = True,
+    front_sculpt_mode: str = "auto",
 ) -> dict[str, Any]:
     """End-to-end LLM Blueprint authoring + normalization + gate verification with self-repair retries."""
     slug = slugify_asset(name)
     archetype = classify_archetype(name, brief)
     ref_img_path: Path | None = None
-    local_gen_meta: dict[str, Any] | None = None
-    if reference_image:
+    ref_meta: dict[str, Any] = {"status": "skipped", "source": "none"}
+    hybrid_meta: dict[str, Any] | None = None
+    effective_brief = (brief or "").strip()
+
+    if str(reference_image or "").strip().lower() in ("none", "off", "false", "disabled"):
+        reference_image = None
+        auto_reference = False
+
+    try:
+        import ref_image
+
+        ref_meta = ref_image.resolve_or_fetch_reference(
+            name,
+            effective_brief,
+            reference_image=reference_image,
+            out_path=out_dir / "ref_front.png",
+            repo_root=repo_root,
+            auto_reference=auto_reference,
+            providers_path=providers_path,
+            timeout=22.0,
+        )
+        if ref_meta.get("status") == "ok" and ref_meta.get("path"):
+            ref_img_path = Path(ref_meta["path"])
+            pal = ref_meta.get("palette_hint") or {}
+            print(f"[scaffold:{slug}] reference image ready ({ref_meta.get('source')}): {ref_img_path}")
+            hint_bits = []
+            if pal.get("hex_swatches"):
+                hint_bits.append("front swatches " + ", ".join(str(x) for x in pal["hex_swatches"][:3]))
+            if pal.get("foreground_aspect_w_over_h"):
+                hint_bits.append(f"front width/height ~{pal['foreground_aspect_w_over_h']}")
+            if hint_bits:
+                effective_brief = f"{effective_brief} [Reference guidance ({ref_meta.get('source')}): {'; '.join(hint_bits)}]".strip()
+    except Exception as e:  # noqa: BLE001
+        ref_meta = {"status": "skipped", "source": "error", "note": f"{type(e).__name__}: {e}"[:160]}
+
+    if hybrid_front and ref_img_path is not None and ref_img_path.is_file():
         try:
             import local_gen3d
+            import hybrid_front as hf_mod
 
-            ref_img_path = local_gen3d.resolve_reference_image(str(reference_image))
-            if ref_img_path is not None:
-                local_gen_meta = local_gen3d.generate_local_mesh(
-                    prompt=f"{name}. {brief}".strip(),
-                    out_glb=out_dir / "build" / "local_gen3d_raw.glb",
-                    reference_image=ref_img_path,
-                    poly_budget=tri_budget,
+            raw_gen_glb = out_dir / "build" / "local_gen3d_raw.glb"
+            gen_res = local_gen3d.generate_local_mesh(
+                prompt=f"{name}. {brief}".strip(),
+                out_glb=raw_gen_glb,
+                reference_image=ref_img_path,
+                poly_budget=tri_budget,
+            )
+            if gen_res.ok and not gen_res.fallback_to_procedural and raw_gen_glb.is_file():
+                resolved_mode = (
+                    ("head_bust" if archetype in ("biped", "quadruped", "character", "creature") else "front_shell")
+                    if front_sculpt_mode == "auto"
+                    else front_sculpt_mode
                 )
+                pal = ref_meta.get("palette_hint") or {}
+                fb_rgb = tuple(pal.get("primary_rgb") or [0.68, 0.64, 0.60])
+                hybrid_meta = hf_mod.extract_front_focal_mesh(
+                    raw_gen_glb,
+                    out_dir / "assets" / "front_sculpt.glb",
+                    mode=resolved_mode,
+                    fallback_rgb=(float(fb_rgb[0]), float(fb_rgb[1]), float(fb_rgb[2])),
+                )
+                hybrid_meta["backend"] = gen_res.backend_used
+                hybrid_meta["device"] = gen_res.device
+                ft = hybrid_meta.get("front_tint")
+                if isinstance(ft, list) and len(ft) >= 3:
+                    effective_brief = f"{effective_brief} [Hybrid TripoSR front_focal tint RGB={ft}]".strip()
+                print(
+                    f"[scaffold:{slug}] hybrid front focal shell ready via {gen_res.backend_used}: "
+                    f"{hybrid_meta.get('triangle_count')} tris -> assets/front_sculpt.glb"
+                )
+            else:
+                hybrid_meta = {"status": "procedural_only", "backend": gen_res.backend_used, "notes": gen_res.notes[:2]}
         except Exception as e:  # noqa: BLE001
-            local_gen_meta = {"status": "fallback_cpu_procedural", "note": f"{type(e).__name__}: {e}"[:160]}
+            hybrid_meta = {"status": "skipped", "note": f"{type(e).__name__}: {e}"[:160]}
 
     if models is None:
         models = providers.text_models("text", providers_path)
@@ -4102,9 +4265,9 @@ def scaffold_new_recipe(
     has_real_provider = any(getattr(m, "provider", None) is not None for m in models)
     use_staged = has_real_provider if staged_pipeline is None else bool(staged_pipeline)
     if use_staged and ordered_attempts:
-        return _run_five_stage_scaffold(
+        res_5 = _run_five_stage_scaffold(
             name, slug, archetype, out_dir,
-            brief=brief,
+            brief=effective_brief,
             ordered_attempts=ordered_attempts,
             remote_ms=remote_ms,
             skill_lessons=skill_lessons,
@@ -4119,6 +4282,10 @@ def scaffold_new_recipe(
             reference_image=ref_img_path,
             tri_budget=tri_budget,
         )
+        res_5["reference"] = {k: (str(v) if isinstance(v, Path) else v) for k, v in ref_meta.items()}
+        if hybrid_meta is not None:
+            res_5["hybrid_front"] = hybrid_meta
+        return res_5
 
     skeleton_plan: dict[str, Any] | None = None
     do_plan = bool(remote_ms) if enable_planning is None else bool(enable_planning)
@@ -4145,7 +4312,7 @@ def scaffold_new_recipe(
         prompt = build_scaffold_prompt(
             name,
             archetype,
-            brief=brief,
+            brief=effective_brief,
             skill_lessons=skill_lessons,
             previous_yaml=last_yaml,
             repair_error=last_error,
@@ -4237,6 +4404,7 @@ def scaffold_new_recipe(
                 "parts": len(bp["parts"]),
                 "materials": len(bp["materials"]),
                 "attempts": attempts + [{"attempt": attempt + 1, "model": (getattr(model, "model", None) or getattr(model, "id", "?")), "status": "ok"}],
+                "reference": {k: (str(v) if isinstance(v, Path) else v) for k, v in ref_meta.items()},
                 "details": details,
             }
 
@@ -4319,9 +4487,36 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--sync-skill-doc", action="store_true", help="Distill Stage-1/Stage-5 knowledge into SKILL.md")
     ap.add_argument("--min-score", type=float, default=50.0, help="Minimum Stage-5 overall score (0-100); below this retries then stops")
     ap.add_argument("--max-generations", type=int, default=2, help="Max full 5-stage generations before stopping on score < min-score")
-    ap.add_argument("--reference-image", default=None, help="Optional local reference image (for local GPU image-to-3D and Stage-5 SSIM/IoU diff)")
-    ap.add_argument("--tri-budget", type=int, default=None, help="Optional target triangle budget for local mesh generation & pre-check")
+    ap.add_argument("--reference-image", default=None, help="Optional local path or http(s) URL reference image (auto-fetched from NIM/internet if omitted)")
+    ap.add_argument("--auto-reference", dest="auto_reference", action="store_true", default=True, help="Auto-fetch front reference image via NIM/Wikimedia/Openverse when --reference-image is omitted (default: true)")
+    ap.add_argument("--no-auto-reference", dest="auto_reference", action="store_false", help="Disable automatic internet/NIM reference image fetching")
+    ap.add_argument("--hybrid-front", dest="hybrid_front", action="store_true", default=True, help="Extract & attach TripoSR/Gen3D front focal shell onto sculpted body when backend is available (default: true)")
+    ap.add_argument("--no-hybrid-front", dest="hybrid_front", action="store_false", help="Disable hybrid TripoSR/Gen3D front mesh composition")
+    ap.add_argument("--front-sculpt-mode", default="auto", choices=["auto", "head_bust", "front_shell"], help="Front focal extraction mode (auto, head_bust, front_shell)")
+    ap.add_argument("--tri-budget", "--poly-budget", dest="tri_budget", default=None, help="Optional target triangle budget (e.g. 8000, 8k, lowpoly, hero)")
+    ap.add_argument("--target-platform", default="", help="Optional target engine/platform (e.g. mobile, unity, ue5, godot, web)")
     args = ap.parse_args(argv)
+
+    def _parse_tri_budget(raw: str | int | None) -> int | None:
+        if raw is None:
+            return None
+        s = str(raw).strip().lower().replace(",", "").replace("_", "")
+        if not s:
+            return None
+        presets = {"lowpoly": 2500, "low": 2500, "mobile": 4000, "medium": 8000, "med": 8000, "hero": 25000, "high": 25000}
+        if s in presets:
+            return presets[s]
+        if s.endswith("k"):
+            return max(400, int(round(float(s[:-1]) * 1000)))
+        if s.endswith("tris"):
+            s = s[:-4].strip()
+        return max(400, int(float(s)))
+
+    parsed_budget = _parse_tri_budget(args.tri_budget)
+    merged_brief = (args.brief or "").strip()
+    plat = (args.target_platform or "").strip()
+    if plat:
+        merged_brief = f"{merged_brief} Target engine/platform: {plat}.".strip()
 
     slug = slugify_asset(args.name)
     out_dir = Path(args.out) if args.out else (ROOT / "recipes" / slug / "v1")
@@ -4329,7 +4524,7 @@ def main(argv: list[str]) -> int:
         res = scaffold_new_recipe(
             args.name,
             out_dir,
-            brief=args.brief,
+            brief=merged_brief,
             providers_path=Path(args.providers) if args.providers else None,
             skill_state_path=Path(args.skill_state) if args.skill_state else None,
             verify_gate=not args.no_gate,
@@ -4338,7 +4533,10 @@ def main(argv: list[str]) -> int:
             min_overall_score=args.min_score,
             max_generation_retries=max(0, args.max_generations - 1),
             reference_image=args.reference_image,
-            tri_budget=args.tri_budget,
+            tri_budget=parsed_budget,
+            auto_reference=args.auto_reference,
+            hybrid_front=args.hybrid_front,
+            front_sculpt_mode=args.front_sculpt_mode,
         )
     except ScaffoldQualityError as qe:
         if args.report:

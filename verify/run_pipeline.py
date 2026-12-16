@@ -156,6 +156,23 @@ def run_kit_critic(glb_path: Path, blueprint_path: Path | None = None) -> dict |
     return None
 
 
+def _maybe_compose_hybrid_front(manifest: dict, mdir: Path, mesh_out: Path) -> None:
+    """Attach optional extracted TripoSR/Gen3D front focal shell (`front_sculpt.glb`) onto sculpted mesh."""
+    raw_front = manifest.get("hybrid_front_glb")
+    front_p = (mdir / str(raw_front)) if raw_front else (mdir / "assets" / "front_sculpt.glb")
+    if not front_p.is_file() or not mesh_out.is_file():
+        return
+    try:
+        imp_dir = str(ROOT / "verify" / "improve")
+        if imp_dir not in sys.path:
+            sys.path.insert(0, imp_dir)
+        import hybrid_front
+
+        hybrid_front.compose_hybrid_glb(mesh_out, front_p, mesh_out)
+    except Exception as exc:  # noqa: BLE001
+        print(f"warning: hybrid_front composition skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
+
+
 def run_mesh_script(manifest: dict, mdir: Path) -> tuple[bool, Path | None, str]:
     """Generate the intermediate sculpted/textured .glb from a blueprint or `mesh_script`."""
     bp = resolve_mesh_blueprint(manifest, mdir)
@@ -179,6 +196,7 @@ def run_mesh_script(manifest: dict, mdir: Path) -> tuple[bool, Path | None, str]
             return False, None, f"agentrig-kit sculpt failed rc={proc.returncode}: {err}"
         if not mesh_out.exists() or mesh_out.stat().st_size == 0:
             return False, None, f"agentrig-kit sculpt did not write {mesh_out}"
+        _maybe_compose_hybrid_front(manifest, mdir, mesh_out)
         return True, mesh_out, ""
 
     raw = manifest.get("mesh_script")

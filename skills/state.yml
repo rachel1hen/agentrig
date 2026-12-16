@@ -445,7 +445,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 26
+run: 27
 skeleton_archetypes:
   biped:
     best_quality: 94.62
@@ -496,5 +496,5 @@ skeleton_archetypes:
     - quadruped/v2
     - quadruped/v3
     - quadruped/v4
-stage: castle
+stage: packs
 version: 2

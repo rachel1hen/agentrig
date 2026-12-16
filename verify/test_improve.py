@@ -5279,6 +5279,349 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
     assert vdiff is not None and vdiff["ssim"] >= 0.999 and vdiff["mean_delta_e"] == 0.0, vdiff
 
 
+
+def test_reconcile_locked_parts_and_promotion_quality_floor(tmp: Path) -> None:
+    import part_climb
+    import run_improve as ri_mod
+    import sync_readme_assets as sra_mod
+    import local_gen3d
+
+    # 1. Boundary-aware proportion unlock when locked part has gap/proportion defect
+    ledger = {
+        "torso": {"score": 99.5, "locked": True, "major_defects": 0, "missing": ""},
+        "arm_L": {"score": 99.0, "locked": True, "major_defects": 0, "missing": ""},
+        "helmet": {"score": 99.2, "locked": True, "major_defects": 0, "missing": ""},
+        "boots": {"score": 82.0, "locked": False, "major_defects": 0, "missing": "sole tread"},
+    }
+    defects = [{"part": "arm_L", "severity": "minor", "issue": "small shoulder attach gap", "fix_hint": "shift arm_L inward"}]
+    eff_locked, rec_unlocked, why = part_climb.reconcile_locked_parts(ledger, defects, round_no=1)
+    assert rec_unlocked == ["arm_L"], (eff_locked, rec_unlocked)
+    assert set(eff_locked) == {"helmet", "torso"}, eff_locked
+    assert "joint/proportion" in why
+
+    # Periodic round-3 harmony pass when unlocked work remains
+    eff3, rec3, why3 = part_climb.reconcile_locked_parts(ledger, [], round_no=3, reconcile_interval=3)
+    assert len(rec3) >= 1 and "harmony" in why3, (eff3, rec3, why3)
+
+    # 2. Hardened promotion quality floor (>=70.0 & >=0.75 vision ratio) + no Aesthetic n/a when scored
+    assert ri_mod.MIN_PROMOTION_QUALITY >= 70.0
+    assert sra_mod.MIN_PROMOTION_QUALITY >= 70.0
+    low_repo = tmp / "margin_repo"
+    (low_repo / "recipes" / "dragon" / "v7").mkdir(parents=True)
+    (low_repo / "recipes" / "dragon" / "v7" / "manifest.yml").write_text("id: dragon/v7\nscript: pack.bd\n", encoding="utf-8")
+    (low_repo / "recipes" / "dragon" / "v7" / "pack.bd").write_text("OLD", encoding="utf-8")
+    low_imp = tmp / "margin_imp"
+    (low_imp / "dragon_v7" / "best").mkdir(parents=True)
+    (low_imp / "dragon_v7" / "best" / "dragon.glb").write_bytes(b"glTF" + b"\x00" * 32)
+    (low_imp / "dragon_v7" / "best" / "pack.bd").write_text("NEW_WEAK", encoding="utf-8")
+    (low_imp / "dragon_v7" / "report.json").write_text(json.dumps({
+        "recipe": "dragon/v7", "promoted": True, "winner": "weak_3_5",
+        "variants": [{"name": "weak_3_5", "status": "judged", "score": 3, "total": 5, "quality_score": 57.5}],
+    }), encoding="utf-8")
+    assert sra_mod.apply_promoted_recipes(low_imp, recipes=("dragon/v7",), repo_root=low_repo) == []
+
+    # Calibrated aesthetic fallback in collect_showcase when VLM omitted aesthetic_score
+    rows = sra_mod.collect_showcase(low_imp, tmp / "pack_fallback", recipes=("dragon/v7",), render_missing=False)
+    assert rows[0]["aesthetic_score"] != "n/a", rows[0]
+
+    # 3. Decoupled HTTP/container Gen3D endpoint adapter probe
+    prev_ep = os.environ.get("AGENTRIG_GEN3D_ENDPOINT")
+    try:
+        os.environ["AGENTRIG_GEN3D_ENDPOINT"] = "http://127.0.0.1:9999/gen3d"
+        prof = local_gen3d.detect_local_compute()
+        assert "isolated_http_endpoint" in prof.available_generators, prof.available_generators
+    finally:
+        if prev_ep is None:
+            os.environ.pop("AGENTRIG_GEN3D_ENDPOINT", None)
+        else:
+            os.environ["AGENTRIG_GEN3D_ENDPOINT"] = prev_ep
+
+
+
+
+def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
+    import base64
+    import shutil
+    import struct
+    import zlib
+    from http.server import BaseHTTPRequestHandler
+    import numpy as np
+    import ref_image
+    import hybrid_front
+    import local_gen3d
+    import run_pipeline
+
+    # Build a synthetic 300x300 RGB PNG with neutral gray border and bright green foreground center
+    def _make_png(w: int, h: int, fg: tuple[int, int, int]) -> bytes:
+        rows = bytearray()
+        for y in range(h):
+            rows.append(0)
+            for x in range(w):
+                in_fg = (w * 0.25 <= x <= w * 0.75) and (h * 0.18 <= y <= h * 0.85)
+                rows.extend(fg if in_fg else (235, 235, 235))
+        comp = zlib.compress(bytes(rows))
+        def _ck(t: bytes, d: bytes) -> bytes:
+            return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + _ck(b"IHDR", ihdr) + _ck(b"IDAT", comp) + _ck(b"IEND", b"")
+
+    ref_png_bytes = _make_png(300, 300, (55, 165, 72))
+
+    # Build a tiny valid synthetic GLB with Y-up vertices (height Y=[0..2], front +Z) & COLOR_0
+    def _make_box_glb(out_p: Path, *, min_y: float, max_y: float, node_name: str, with_color: bool) -> None:
+        v = np.array([
+            [-0.2, min_y, -0.2], [0.2, min_y, -0.2], [0.2, min_y, 0.2], [-0.2, min_y, 0.2],
+            [-0.2, max_y, -0.2], [0.2, max_y, -0.2], [0.2, max_y, 0.2], [-0.2, max_y, 0.2],
+        ], dtype=np.float32)
+        idx = np.array([
+            0,1,2, 0,2,3, 4,6,5, 4,7,6,
+            0,4,5, 0,5,1, 1,5,6, 1,6,2,
+            2,6,7, 2,7,3, 3,7,4, 3,4,0,
+        ], dtype=np.uint32)
+        nrm = np.tile(np.array([[0.0, 0.0, 1.0]], dtype=np.float32), (8, 1))
+        col = np.tile(np.array([[0.22, 0.65, 0.28]], dtype=np.float32), (8, 1))
+        buf = bytearray()
+        bvs, accs = [], []
+        def _add(arr, tp, ct, tgt, mm=False):
+            while len(buf) % 4:
+                buf.append(0)
+            off = len(buf)
+            raw = arr.tobytes()
+            buf.extend(raw)
+            bv_i = len(bvs)
+            bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw), "target": tgt})
+            ac = {"bufferView": bv_i, "componentType": ct, "count": int(arr.shape[0]), "type": tp}
+            if mm:
+                ac["min"] = [float(x) for x in arr.min(axis=0)]
+                ac["max"] = [float(x) for x in arr.max(axis=0)]
+            accs.append(ac)
+            return len(accs) - 1
+        pa = _add(v, "VEC3", 5126, 34962, True)
+        na = _add(nrm, "VEC3", 5126, 34962)
+        ia = _add(idx, "SCALAR", 5125, 34963)
+        attrs = {"POSITION": pa, "NORMAL": na}
+        if with_color:
+            attrs["COLOR_0"] = _add(col, "VEC3", 5126, 34962)
+        gltf = {
+            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": node_name, "mesh": 0}],
+            "meshes": [{"name": node_name, "primitives": [{"attributes": attrs, "indices": ia}]}],
+            "accessors": accs, "bufferViews": bvs, "buffers": [{"byteLength": len(buf)}],
+        }
+        hybrid_front.write_glb_raw(out_p, gltf, buf)
+
+    raw_gen_p = tmp / "mock_triposr_raw.glb"
+    _make_box_glb(raw_gen_p, min_y=0.0, max_y=2.0, node_name="triposr_mesh", with_color=True)
+    raw_gen_bytes = raw_gen_p.read_bytes()
+
+    class MockHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *a):
+            return
+        def do_GET(self):
+            if self.path.startswith("/img/green_witch.png"):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.end_headers()
+                self.wfile.write(ref_png_bytes)
+            elif self.path.startswith("/openverse"):
+                payload = {"results": [{
+                    "url": f"http://127.0.0.1:{self.server.server_address[1]}/img/green_witch.png",
+                    "title": "Green Witch Figurine",
+                    "width": 300,
+                    "height": 300,
+                }]}
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path.startswith("/wikimedia"):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"query":{"pages":{}}}')
+            else:
+                self.send_response(404)
+                self.end_headers()
+        def do_POST(self):
+            ln = int(self.headers.get("Content-Length") or "0")
+            _ = self.rfile.read(ln)
+            if self.path.startswith("/nim_t2i"):
+                body = json.dumps({"image": base64.b64encode(ref_png_bytes).decode("ascii")}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path.startswith("/gen3d"):
+                self.send_response(200)
+                self.send_header("Content-Type", "model/gltf-binary")
+                self.end_headers()
+                self.wfile.write(raw_gen_bytes)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), MockHandler)
+    mport = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    prev_env = {k: os.environ.get(k) for k in ("AGENTRIG_OPENVERSE_API", "AGENTRIG_WIKIMEDIA_API", "AGENTRIG_T2I_ENDPOINT", "AGENTRIG_GEN3D_ENDPOINT", "NVIDIA_API_KEY")}
+    try:
+        # 1. Explicit URL download + palette extraction
+        url_out = tmp / "ref_url.png"
+        r1 = ref_image.resolve_or_fetch_reference(
+            "Forest Witch",
+            reference_image=f"http://127.0.0.1:{mport}/img/green_witch.png",
+            out_path=url_out,
+        )
+        assert r1["status"] == "ok" and r1["source"] == "url" and url_out.is_file(), r1
+        assert (r1.get("palette_hint") or {}).get("primary_rgb"), r1
+
+        # 2. Free internet Openverse fallback (when NIM key empty & no explicit URL)
+        os.environ["NVIDIA_API_KEY"] = ""
+        os.environ["AGENTRIG_T2I_ENDPOINT"] = f"http://127.0.0.1:{mport}/unavailable_t2i"
+        os.environ["AGENTRIG_OPENVERSE_API"] = f"http://127.0.0.1:{mport}/openverse"
+        os.environ["AGENTRIG_WIKIMEDIA_API"] = f"http://127.0.0.1:{mport}/wikimedia"
+        web_out = tmp / "ref_web.png"
+        r2 = ref_image.resolve_or_fetch_reference("Forest Witch", out_path=web_out)
+        assert r2["status"] == "ok" and r2["source"] == "openverse" and web_out.is_file(), r2
+
+        # 3. NVIDIA NIM Text-to-Image auto-fetch
+        os.environ["NVIDIA_API_KEY"] = "test-nim-key"
+        os.environ["AGENTRIG_T2I_ENDPOINT"] = f"http://127.0.0.1:{mport}/nim_t2i"
+        nim_out = tmp / "ref_nim.png"
+        r3 = ref_image.resolve_or_fetch_reference("Forest Witch", out_path=nim_out)
+        assert r3["status"] == "ok" and r3["source"] == "nvidia_nim_t2i" and nim_out.is_file(), r3
+
+        # 4. Isolated Gen3D HTTP endpoint (works on CPU) -> TripoSR front focal extraction -> compose on body
+        os.environ["AGENTRIG_GEN3D_ENDPOINT"] = f"http://127.0.0.1:{mport}/gen3d"
+        gen_raw = tmp / "gen_raw.glb"
+        gres = local_gen3d.generate_local_mesh(prompt="Forest Witch", out_glb=gen_raw, reference_image=web_out)
+        assert gres.ok and not gres.fallback_to_procedural and gen_raw.is_file(), gres
+
+        front_glb = tmp / "front_sculpt.glb"
+        ext_meta = hybrid_front.extract_front_focal_mesh(gen_raw, front_glb, mode="head_bust", z_min_frac=0.5)
+        assert ext_meta["status"] == "ok" and ext_meta["triangle_count"] > 0 and front_glb.is_file(), ext_meta
+        assert len(ext_meta["front_tint"]) == 3 and ext_meta["front_tint"][1] > ext_meta["front_tint"][0], ext_meta
+
+        body_glb = tmp / "body_mesh.glb"
+        _make_box_glb(body_glb, min_y=1.45, max_y=1.80, node_name="head", with_color=False)
+        comp_glb = tmp / "hybrid_composed.glb"
+        cmeta = hybrid_front.compose_hybrid_glb(body_glb, front_glb, comp_glb)
+        assert cmeta["status"] == "composed" and comp_glb.is_file(), cmeta
+
+        cgltf, _cbin, _ = hybrid_front.load_glb_raw(comp_glb)
+        node_names = [n.get("name") for n in (cgltf.get("nodes") or [])]
+        assert "head" in node_names and "front_focal" in node_names, node_names
+        assert len(cgltf.get("textures") or []) >= 1 and len(cgltf.get("images") or []) >= 1, cgltf
+
+        # 5. run_pipeline._maybe_compose_hybrid_front hook
+        mdir = tmp / "recipe_dir"
+        (mdir / "assets").mkdir(parents=True)
+        shutil.copy2(front_glb, mdir / "assets" / "front_sculpt.glb")
+        m_out = mdir / "build" / "witch_mesh.glb"
+        _make_box_glb(m_out, min_y=1.40, max_y=1.75, node_name="head", with_color=False)
+        run_pipeline._maybe_compose_hybrid_front({"hybrid_front_glb": "assets/front_sculpt.glb"}, mdir, m_out)
+        rgltf, _, _ = hybrid_front.load_glb_raw(m_out)
+        assert any(n.get("name") == "front_focal" for n in (rgltf.get("nodes") or [])), rgltf.get("nodes")
+
+        # 6. Regression guards: VAST-AI-Research/TripoSR URL, concise witch queries, Stage-5 slug GLB lookup & LEG_COLLAPSED_INWARD
+        setup_sh = (ROOT / "verify" / "improve" / "setup_triposr.sh").read_text(encoding="utf-8")
+        assert "https://github.com/VAST-AI-Research/TripoSR.git" in setup_sh
+        assert "stabilityai/TripoSR" not in setup_sh
+        wf_yml = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+        assert "triposr-cpu-v2-" in wf_yml
+
+        wq = ref_image._build_search_queries("Witch On A Broom", "Stylized green-skinned witch riding a wooden broom")
+        assert "witch broom" in wq and "witch" in wq, wq
+
+        if shutil.which("ffmpeg"):
+            import subprocess
+            jpg_in = tmp / "sample_ref.jpg"
+            src_png = tmp / "sample_src.png"
+            src_png.write_bytes(ref_png_bytes)
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src_png), str(jpg_in)], check=True)
+            jpg_out = tmp / "decoded_from_jpg.png"
+            ok_j, dims_j, msg_j = ref_image._save_normalized_png(jpg_in.read_bytes(), jpg_out)
+            assert ok_j and dims_j == (300, 300) and jpg_out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", (ok_j, dims_j, msg_j)
+
+        import inspect
+        import blueprint_scaffold as bs
+        import surgical_repair as sr
+        stage5_src = inspect.getsource(bs.compare_final_against_spec)
+        assert "{slug}_mesh.glb" in stage5_src and "mesh_out" in stage5_src
+
+        bad_witch = {
+            "name": "Witch On A Broom",
+            "materials": {"cloth": {"preset": "cloth_wool"}},
+            "parts": [
+                {"name": "pelvis", "primitive": "box", "size": [0.28, 0.38, 0.22], "at": [0.0, 0.0, 0.92], "material": "cloth"},
+                {"name": "torso", "primitive": "box", "size": [0.30, 0.44, 0.52], "at": [0.0, 0.0, 1.30], "material": "cloth"},
+                {"name": "head", "primitive": "sphere", "radius": 0.14, "at": [0.0, 0.0, 1.72], "material": "cloth"},
+                {"name": "thigh_L", "primitive": "capsule", "radius": 0.08, "length": 0.45, "at": [0.0, 0.0, 0.65], "mirror_y": True, "material": "cloth"},
+                {"name": "shin_L", "primitive": "capsule", "radius": 0.07, "length": 0.45, "at": [0.0, 0.14, 0.24], "mirror_y": True, "material": "cloth"},
+            ],
+        }
+        w_findings = bs.audit_blueprint_structure(bad_witch)
+        assert any(f["code"] == "LEG_COLLAPSED_INWARD" for f in w_findings), w_findings
+        sr.apply_audit_repairs(bad_witch, w_findings)
+        w_after = bs.audit_blueprint_structure(bad_witch)
+        assert not any(f["code"] == "LEG_COLLAPSED_INWARD" for f in w_after), w_after
+
+        # 7. Witch outerwear (cloak_body) must NOT trigger BLOATED_BLOB_TORSO, and dead models are skipped/fallback in surgical repair
+        cloak_witch = {
+            "name": "Witch On A Broom",
+            "materials": {"cloth": {"preset": "cloth_wool"}},
+            "parts": [
+                {"name": "pelvis", "primitive": "box", "size": [0.28, 0.38, 0.22], "at": [0.0, 0.0, 0.92], "material": "cloth"},
+                {"name": "torso", "primitive": "box", "size": [0.30, 0.44, 0.52], "at": [0.0, 0.0, 1.30], "material": "cloth"},
+                {"name": "cloak_body", "primitive": "box", "size": [0.80, 1.00, 0.30], "at": [-0.15, 0.0, 1.15], "material": "cloth"},
+                {"name": "head", "primitive": "sphere", "radius": 0.14, "at": [0.0, 0.0, 1.72], "material": "cloth"},
+                {"name": "thigh_L", "primitive": "capsule", "radius": 0.08, "length": 0.45, "at": [0.0, 0.15, 0.65], "mirror_y": True, "material": "cloth"},
+                {"name": "shin_L", "primitive": "capsule", "radius": 0.07, "length": 0.45, "at": [0.0, 0.15, 0.24], "mirror_y": True, "material": "cloth"},
+            ],
+        }
+        cw_findings = bs.audit_blueprint_structure(cloak_witch)
+        assert not any(f["code"] == "BLOATED_BLOB_TORSO" for f in cw_findings), cw_findings
+
+        import providers as prov_mod
+        bad_p = prov_mod.Provider(id="badp", kind="openai", base_url="https://dead.invalid/v1", model="dead-model")
+        good_p = prov_mod.Provider(id="goodp", kind="openai", base_url="https://alive.invalid/v1", model="good-model")
+        class _DeadM:
+            provider = bad_p
+            model = "dead-model"
+            def complete(self, *a, **kw):
+                raise AssertionError("dead model should be skipped when unhealthy")
+        class _GoodM:
+            provider = good_p
+            model = "good-model"
+            def complete(self, *a, **kw):
+                return json.dumps(cloak_witch)
+        with prov_mod._HEALTH_LOCK:
+            prov_mod._HEALTH[(bad_p.base_url, "dead-model")] = "bad"
+        try:
+            assert not prov_mod.is_model_healthy(_DeadM())
+            assert prov_mod.is_model_healthy(_GoodM())
+            rb, rnote = bs._surgical_llm_repair_blueprint(
+                cloak_witch, "test err",
+                name="Witch On A Broom", archetype="biped",
+                repair_models=[_DeadM(), _GoodM()],
+                formatter_models=[_GoodM()],
+                stage_label="stage-2",
+            )
+            assert rb is not None and "good-model" in rnote, (rb, rnote)
+        finally:
+            with prov_mod._HEALTH_LOCK:
+                prov_mod._HEALTH.pop((bad_p.base_url, "dead-model"), None)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        for k, v in prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -5386,6 +5729,10 @@ def main() -> int:
              test_gemma_cache_fastpath_and_hf_429_resilience, (tmp,)),
             ("Biped anti-oscillation, surgical mesh.py patch, and README hero refresh",
              test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero, (tmp,)),
+            ("Boundary-aware part unlock, >=70/75% promotion gate, aesthetic fallback, & Gen3D HTTP adapter",
+             test_reconcile_locked_parts_and_promotion_quality_floor, (tmp,)),
+            ("Auto NIM/web reference image fetcher & TripoSR front focal hybrid body composer",
+             test_auto_ref_image_and_hybrid_triposr_front, (tmp,)),
         ]:
             try:
                 fn(*args)

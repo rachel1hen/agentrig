@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -40,6 +41,7 @@ import director_3d  # noqa: E402
 import custom_film  # noqa: E402
 import deliver_check  # noqa: E402
 import run_video  # noqa: E402
+import scene_builder  # noqa: E402
 import storyboard as sb  # noqa: E402
 
 SKILL_PATH = ROOT / ".claude" / "skills" / "agentrig-video" / "SKILL.md"
@@ -206,12 +208,24 @@ def build_deterministic_storyboard(
         ("rack_focus_orbit", "three_quarter_wide", "orbit", 1.9, 2.5, 2.8),
         ("profile_side", "three_quarter_wide", "dolly", 2.1, 2.6, 2.8),
     ]
-    preferred_clip_order = ["idle", "walk", "run", "attack", "jump"]
+    has_run = scene_builder._prompt_has_running(prompt)
+    has_fight = scene_builder._prompt_has_combat(prompt)
+    if has_run and has_fight:
+        preferred_clip_order = ["run", "sprint", "slash", "slash_heavy", "walk_guard"]
+    elif has_run:
+        preferred_clip_order = ["run", "sprint", "walk", "run", "idle"]
+    elif has_fight:
+        preferred_clip_order = ["walk_guard", "run", "slash", "slash_heavy", "idle"]
+    else:
+        preferred_clip_order = ["idle", "walk", "run", "slash", "walk_guard"]
 
     def _pick_clip(idx: int) -> str:
         if not clips:
             return ""
         want = preferred_clip_order[idx % len(preferred_clip_order)]
+        for c in clips:
+            if c.lower() == want:
+                return c
         for c in clips:
             if want in c.lower():
                 return c
@@ -242,6 +256,7 @@ def build_deterministic_storyboard(
             "gesture": ("point_up", "open_hands", "thumbs_up")[idx % 3],
             "card_title": title[:38],
             "card_progress": round((idx + 1) / n_shots, 2),
+            "track_target": "midpoint" if (has_fight and idx >= max(1, n_shots // 2 - 1)) else "hero",
         }
         if mode == "2d_scene":
             sh["elements"] = [
@@ -653,6 +668,10 @@ def render_summary_markdown(movie_rep: dict[str, Any]) -> str:
     ]
     if movie_rep.get("cast_glb"):
         lines.append(f"- **Cast GLB:** `{movie_rep.get('cast_glb')}` (clips: `{', '.join(movie_rep.get('cast_clips') or ['default'])}`)")
+    scene_info = movie_rep.get("scene") or {}
+    if scene_info.get("environment") or scene_info.get("actors"):
+        act_desc = ", ".join(f"{a.get('id')}={a.get('kind')}" for a in (scene_info.get("actors") or []))
+        lines.append(f"- **3D Scene & Biome:** `{scene_info.get('environment')}` · **Actors:** `{act_desc}` · **Parallel Scene Prep:** `{scene_info.get('prep_source', 'local')}`")
     if mp4.get("exists"):
         mb = float(mp4.get("bytes", 0)) / (1024 * 1024)
         lines.append(f"- **MP4 Output:** `output.mp4` ({mb:.2f} MB) — download from the workflow **Artifacts** panel below.")
@@ -662,7 +681,18 @@ def render_summary_markdown(movie_rep: dict[str, Any]) -> str:
         lines.append(f"- **Step 1 Causal Arc:** {spec.get('causal_arc')}")
     wp = movie_rep.get("workprint") or {}
     if wp.get("status") == "PASS":
-        lines.append(f"- **Step 3 Workprint:** `workprint.mp4` rendered at scale `{wp.get('scale')}` (Step 4 changes applied: `{len(movie_rep.get('look_name_change_edits') or [])}`)")
+        lines.append(f"- **Step 3 Workprint:** `workprint.mp4` rendered at scale `{wp.get('scale')}` @ `{wp.get('fps', spec.get('fps'))}fps` (Step 4 changes applied: `{len(movie_rep.get('look_name_change_edits') or [])}`)")
+    timings = movie_rep.get("timings_s") or {}
+    workers_used = (vrep.get("render") or {}).get("workers_used")
+    if timings or workers_used:
+        t_parts = []
+        if workers_used:
+            t_parts.append(f"workers=`{workers_used}`")
+        for k, label in (("director_s", "director"), ("workprint_s", "workprint"), ("master_s", "master"), ("vlm_review_s", "vlm"), ("total_s", "total")):
+            if timings.get(k) is not None:
+                t_parts.append(f"{label}=`{timings[k]}s`")
+        if t_parts:
+            lines.append("- **Parallel Performance:** " + " · ".join(t_parts))
     dc = movie_rep.get("delivery_check") or {}
     if dc.get("status") in ("PASS", "WARN", "FAIL"):
         ld = dc.get("loudness") or {}
@@ -698,13 +728,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--prompt", required=True, help="Natural-language movie concept or script prompt")
     ap.add_argument("--mode", default="3d_storyboard", choices=("3d_storyboard", "2d_explainer", "2d_scene", "2d_tutorial", "custom_code"))
     ap.add_argument("--workprint", action="store_true", help="Step 3 make-the-film loop: render low-res workprint, critique & refine before master")
-    ap.add_argument("--cast", default="auto", help="3D cast character (`auto`, `biped`, `dragon`, `cat`, `quadruped`, or `.glb` path)")
+    ap.add_argument("--cast", default="auto", help="3D hero cast (`auto`, `biped`, `dragon`, `cat`, `dog`, `orc`, `quadruped`, or `.glb` path)")
+    ap.add_argument("--extra-cast", default="auto", help="Enemy/co-star cast (`auto`, `none`, `orc`, `dragon`, `dog`, `cat`, `quadruped`)")
+    ap.add_argument("--environment", default="auto", choices=scene_builder.VALID_ENVIRONMENTS, help="Procedural 3D biome (`auto`, `forest`, `grassland`, `citadel`, `volcanic`, `desert`, `snow`, `studio`)")
+    ap.add_argument("--manifest", default="", help="Optional pre-planned scene_manifest.json from parallel `plan-scene` job")
+    ap.add_argument("--env-spec", default="", help="Optional pre-built environment_prep.json from parallel `prep-environment` job")
+    ap.add_argument("--actors-spec", default="", help="Optional pre-validated actors_prep.json from parallel `prep-actors` job")
+    ap.add_argument("--audio-dir", default="", help="Optional directory containing prepped `audio.wav` & `lipsync.json`")
     ap.add_argument("--aspect", default="16:9", choices=("16:9", "9:16", "1:1"))
     ap.add_argument("--duration", type=float, default=8.0, help="Movie duration in seconds (3..30, default 8)")
     ap.add_argument("--fps", type=int, default=24, choices=(24, 30))
     ap.add_argument("--scale", type=float, default=0.75, help="Resolution scale factor (0.25..1.0, default 0.75)")
     ap.add_argument("--mood", default="auto", choices=("auto", "studio_softbox", "warm_cafe_hdri", "neon_tech_studio"))
     ap.add_argument("--render-engine", default="threejs", choices=("threejs", "blender"))
+    ap.add_argument("--workers", type=int, default=0, help="Parallel render workers (0 = auto up to 4 CPU cores)")
     ap.add_argument("--tts-engine", default="auto", help="Audio engine (auto|kokoro|edge_tts|piper|espeak|fallback)")
     ap.add_argument("--voice", default="", help="Optional TTS voice id")
     ap.add_argument("--provider-mode", default="hybrid", choices=("hybrid", "local_gguf", "cloud", "deterministic"))
@@ -713,13 +750,73 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--summary-md", default="", help="Optional path to write GitHub Step Summary Markdown")
     args = ap.parse_args(argv)
 
+    t_all0 = time.monotonic()
     out = Path(args.outdir)
     out.mkdir(parents=True, exist_ok=True)
     dur = max(3.0, min(30.0, float(args.duration)))
-    cast_kind, cast_glb = resolve_cast_glb(args.cast, args.prompt, repo_root=ROOT)
-    cast_clips = inspect_glb_clips(cast_glb, repo_root=ROOT) if args.mode == "3d_storyboard" else []
-    hdri = infer_hdri(args.mood, args.prompt)
+    eff_workers = int(args.workers)
+    t_prep0 = time.monotonic()
+    if args.manifest and Path(args.manifest).is_file():
+        manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+        prep_source = "github_actions_parallel_fanout"
+    else:
+        manifest = scene_builder.plan_scene_manifest(
+            args.prompt,
+            mode=args.mode,
+            hero_cast=args.cast,
+            extra_cast=args.extra_cast,
+            environment=args.environment,
+            duration_s=dur,
+            fps=args.fps,
+            tts_engine=args.tts_engine,
+            voice=args.voice,
+            repo_root=ROOT,
+        )
+        prep_source = "local_parallel_threads"
 
+    actors_list = manifest.get("actors") or []
+    env_spec: dict[str, Any] = {}
+    prepped_audio_wav: Path | None = None
+    prepped_lipsync_json: Path | None = None
+
+    if args.actors_spec and Path(args.actors_spec).is_file():
+        act_data = json.loads(Path(args.actors_spec).read_text(encoding="utf-8"))
+        if act_data.get("actors"):
+            actors_list = act_data["actors"]
+    if args.env_spec and Path(args.env_spec).is_file():
+        env_data = json.loads(Path(args.env_spec).read_text(encoding="utf-8"))
+        env_spec = env_data.get("environment_spec") or env_data
+    if args.audio_dir and Path(args.audio_dir).is_dir():
+        cand_wav = Path(args.audio_dir) / "audio.wav"
+        cand_lip = Path(args.audio_dir) / "lipsync.json"
+        if cand_wav.is_file():
+            prepped_audio_wav = cand_wav
+        if cand_lip.is_file():
+            prepped_lipsync_json = cand_lip
+
+    # If any scene pieces weren't pre-built by parallel CI jobs, build them in parallel threads right now!
+    if not env_spec or (not args.actors_spec and args.mode == "3d_storyboard"):
+        local_prep = scene_builder.run_parallel_scene_prep(manifest, out / "scene_prep", repo_root=ROOT)
+        if not env_spec:
+            env_spec = (local_prep.get("environment") or {}).get("environment_spec") or {}
+        if not args.actors_spec and (local_prep.get("actors") or {}).get("actors"):
+            actors_list = local_prep["actors"]["actors"]
+        if prepped_audio_wav is None and not args.diagnostic_only:
+            cand_w = Path((local_prep.get("audio") or {}).get("audio_wav") or "")
+            cand_l = Path((local_prep.get("audio") or {}).get("lipsync_json") or "")
+            if cand_w.is_file():
+                prepped_audio_wav = cand_w
+            if cand_l.is_file():
+                prepped_lipsync_json = cand_l
+    scene_prep_s = round(time.monotonic() - t_prep0, 2)
+
+    hero_actor = actors_list[0] if actors_list else {}
+    cast_kind = str(hero_actor.get("kind") or "biped")
+    cast_glb = str(hero_actor.get("glb") or resolve_cast_glb(args.cast, args.prompt, repo_root=ROOT)[1])
+    cast_clips = list(hero_actor.get("clips") or (inspect_glb_clips(cast_glb, repo_root=ROOT) if args.mode == "3d_storyboard" else []))
+    hdri = infer_hdri(args.mood, args.prompt) if args.mood != "auto" else str(manifest.get("hdri_recommended") or infer_hdri("auto", args.prompt))
+
+    t_dir0 = time.monotonic()
     spec, director_provider = plan_storyboard_with_llm(
         prompt=args.prompt,
         mode=args.mode,
@@ -735,27 +832,45 @@ def main(argv: list[str] | None = None) -> int:
         voice=args.voice,
         provider_mode=args.provider_mode,
     )
+    if args.mode == "3d_storyboard":
+        # Attach validated multi-actor cast, procedural biome environment, and combat FX
+        spec["assets"] = [
+            {"id": str(a.get("id") or f"actor_{i}"), "glb": str(a.get("glb")), "role": str(a.get("role") or "hero")}
+            for i, a in enumerate(actors_list) if a.get("glb")
+        ] or spec.get("assets", [])
+        spec["actors"] = actors_list
+        spec["environment"] = env_spec or {"biome": manifest.get("environment", "studio")}
+        spec["impacts"] = manifest.get("impacts") or []
+    director_s = round(time.monotonic() - t_dir0, 2)
     (out / "storyboard.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
 
-    # Step 3 & 4 (make-the-film): Optional low-res workprint -> "Look, name, change" critique -> refine storyboard
+    # Step 3 & 4 (make-the-film): Optional low-res fast workprint -> "Look, name, change" critique -> refine storyboard
     workprint_rep: dict[str, Any] = {"status": "SKIPPED"}
     workprint_review: dict[str, Any] = {"status": "SKIPPED", "notes": ""}
     look_name_change_edits: list[str] = []
+    workprint_s: float | None = None
     if args.workprint and not args.diagnostic_only:
+        t_wp0 = time.monotonic()
         wp_scale = max(0.25, min(0.45, round(float(args.scale) * 0.55, 2)))
         wp_dir = out / "workprint"
-        # make-the-film Step 3: always keep workprint on the fast route (Three.js, <=24fps)
-        # even when master uses heavier Blender, so workprint completes in seconds on CPU.
+        # make-the-film Step 3: always keep workprint on the fast route (Three.js, <=12fps, parallel workers)
+        # even when master uses 24/30fps or heavier Blender, so workprint finishes in seconds on CPU.
         wp_spec = json.loads(json.dumps(spec))
         if wp_spec.get("mode") == "3d_storyboard" and wp_spec.get("engine") == "blender":
             wp_spec["engine"] = "threejs"
-        print(f"[plan_movie] Step 3 workprint: mode={wp_spec.get('mode')} engine={wp_spec.get('engine')} scale={wp_scale}", flush=True)
+        wp_fps = min(int(wp_spec.get("fps") or args.fps), 12)
+        wp_spec["fps"] = wp_fps
+        print(f"[plan_movie] Step 3 workprint: mode={wp_spec.get('mode')} engine={wp_spec.get('engine')} scale={wp_scale} fps={wp_fps} workers={eff_workers or 'auto'}", flush=True)
         wp_video = run_video.run_video_pipeline(
             wp_spec,
             wp_dir,
             diagnostic_only=False,
             repo_root=ROOT,
             scale=wp_scale,
+            workers=eff_workers,
+            skip_delivery_check=True,
+            prepped_audio=prepped_audio_wav,
+            prepped_lipsync=prepped_lipsync_json,
         )
         if (wp_dir / "output.mp4").is_file():
             shutil.copy2(wp_dir / "output.mp4", out / "workprint.mp4")
@@ -767,24 +882,33 @@ def main(argv: list[str] | None = None) -> int:
         spec, look_name_change_edits = apply_look_name_change_refinements(spec, workprint_review)
         if look_name_change_edits:
             (out / "storyboard.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
+        workprint_s = round(time.monotonic() - t_wp0, 2)
         workprint_rep = {
             "status": wp_video.get("status", "PASS"),
             "scale": wp_scale,
+            "fps": wp_fps,
+            "workers_used": (wp_video.get("render") or {}).get("workers_used"),
+            "elapsed_s": workprint_s,
             "mp4_path": str(out / "workprint.mp4") if (out / "workprint.mp4").is_file() else None,
             "contact_sheet": str(out / "workprint_contact_sheet.png") if (out / "workprint_contact_sheet.png").is_file() else None,
             "review": workprint_review,
             "edits_applied": look_name_change_edits,
         }
 
-    # Step 5: Master render + delivery measurement & decoded-frame verification
-    print(f"[plan_movie] Step 5 master: mode={spec.get('mode')} engine={spec.get('engine')} scale={args.scale} dur={spec.get('duration_s')}s@{spec.get('fps')}fps", flush=True)
+    # Step 5: Master render + parallel delivery measurement & decoded-frame verification
+    t_master0 = time.monotonic()
+    print(f"[plan_movie] Step 5 master: mode={spec.get('mode')} engine={spec.get('engine')} scale={args.scale} dur={spec.get('duration_s')}s@{spec.get('fps')}fps workers={eff_workers or 'auto'}", flush=True)
     video_rep = run_video.run_video_pipeline(
         spec,
         out,
         diagnostic_only=bool(args.diagnostic_only),
         repo_root=ROOT,
         scale=float(args.scale),
+        workers=eff_workers,
+        prepped_audio=prepped_audio_wav,
+        prepped_lipsync=prepped_lipsync_json,
     )
+    master_s = round(time.monotonic() - t_master0, 2)
 
     delivery_check = video_rep.get("delivery_check") or {}
     if not delivery_check and not args.diagnostic_only and (out / "output.mp4").is_file():
@@ -798,11 +922,23 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     # Prefer reviewing decoded delivered contact sheet (Step 5: "By eye: frames decoded from the delivered file")
+    t_vlm0 = time.monotonic()
     delivered_sheets = delivery_check.get("delivered_sheets") or []
     sheet_raw = delivered_sheets[0] if delivered_sheets else (video_rep.get("render") or {}).get("contact_sheet")
     sheet_path = Path(sheet_raw) if sheet_raw else None
     vlm_review = review_contact_sheet_vlm(sheet_path, args.prompt, args.provider_mode, stage="delivered_master")
+    vlm_review_s = round(time.monotonic() - t_vlm0, 2)
     mp4_probe = probe_mp4(out / "output.mp4")
+
+    timings_s = {
+        "scene_prep_s": scene_prep_s,
+        "director_s": director_s,
+        "workprint_s": workprint_s,
+        "master_s": master_s,
+        "delivery_s": delivery_check.get("elapsed_s"),
+        "vlm_review_s": vlm_review_s,
+        "total_s": round(time.monotonic() - t_all0, 2),
+    }
 
     movie_rep = {
         "status": video_rep.get("status", "FAIL"),
@@ -811,6 +947,12 @@ def main(argv: list[str] | None = None) -> int:
         "cast_kind": cast_kind,
         "cast_glb": cast_glb if args.mode == "3d_storyboard" else None,
         "cast_clips": cast_clips,
+        "scene": {
+            "environment": manifest.get("environment", "studio"),
+            "prep_source": prep_source,
+            "actors": [{"id": a.get("id"), "role": a.get("role"), "kind": a.get("kind"), "glb": a.get("glb")} for a in actors_list],
+            "impacts": len(manifest.get("impacts") or []),
+        },
         "storyboard": spec,
         "workprint": workprint_rep,
         "look_name_change_edits": look_name_change_edits,
@@ -818,6 +960,8 @@ def main(argv: list[str] | None = None) -> int:
         "delivery_check": delivery_check,
         "mp4_probe": mp4_probe,
         "vlm_review": vlm_review,
+        "workers_used": (video_rep.get("render") or {}).get("workers_used"),
+        "timings_s": timings_s,
     }
     (out / "movie_report.json").write_text(json.dumps(movie_rep, indent=2), encoding="utf-8")
 
@@ -832,6 +976,8 @@ def main(argv: list[str] | None = None) -> int:
         "director_provider": director_provider,
         "cast_glb": movie_rep["cast_glb"],
         "renderer": (video_rep.get("render") or {}).get("renderer"),
+        "workers_used": movie_rep["workers_used"],
+        "timings_s": timings_s,
         "mp4": mp4_probe,
         "vlm_review_status": vlm_review.get("status"),
     }, indent=2))

@@ -778,4 +778,137 @@ parts:
         assert_eq!(bp.parts[0].subdiv_levels, 1);
         assert_eq!(bp.parts[0].smooth_passes, 2);
     }
+
+    #[test]
+    fn test_graft_reindexes_permuted_vertices_and_rejects_mismatch() {
+        let bp = Blueprint::parse(SAMPLE_YAML, Some("yml")).expect("parse sample");
+        let meshes = sculpt_blueprint(&bp);
+        let mut baked = HashMap::new();
+        for (name, spec) in &bp.materials {
+            baked.insert(name.clone(), bake_material(name, spec, 32));
+        }
+        let src_glb = tmp_path("graft_perm_src.glb");
+        write_sculpted_glb(&src_glb, &bp, &meshes, &baked).expect("write src");
+
+        // Create target GLB where mesh 0 keeps same vertex count & geometry, but reverses vertex order
+        let torso = meshes.iter().find(|m| m.name == "torso").expect("torso mesh");
+        let n = torso.positions.len();
+        let mut rev_pos: Vec<[f32; 3]> = torso.positions.iter().map(|p| [p[0], p[2], -p[1]]).collect();
+        let mut rev_nrm: Vec<[f32; 3]> = torso.normals.iter().map(|n| [n[0], n[2], -n[1]]).collect();
+        rev_pos.reverse();
+        rev_nrm.reverse();
+        let mut bin = Vec::new();
+        for p in &rev_pos {
+            for c in p {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let nrm_off = bin.len();
+        for nv in &rev_nrm {
+            for c in nv {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        // Also rename with Blender-style .001 suffix
+        let tgt_doc = json!({
+            "asset": {"version": "2.0"},
+            "nodes": [{"name": "torso.001", "mesh": 0}],
+            "meshes": [{"name": "torso.001", "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}}]}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": n, "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5126, "count": n, "type": "VEC3"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": nrm_off},
+                {"buffer": 0, "byteOffset": nrm_off, "byteLength": bin.len() - nrm_off}
+            ],
+            "buffers": [{"byteLength": bin.len()}]
+        });
+        let tgt_glb = tmp_path("graft_perm_tgt.glb");
+        write_glb(&tgt_glb, &tgt_doc, &bin, &[]).expect("write tgt");
+
+        let g = graft_glb(&src_glb, &tgt_glb).expect("graft permuted");
+        assert_eq!(g.reindexed_meshes, 1, "expected spatial reindexing for reversed vertex buffer");
+        assert_eq!(g.rejected_mismatches, 0);
+
+        // Now test mismatch rejection: feed pedestal geometry named "torso" -> must reject instead of scrambling UVs
+        let pedestal = meshes.iter().find(|m| m.name == "pedestal").expect("pedestal mesh");
+        let ped_pos: Vec<[f32; 3]> = pedestal.positions.iter().map(|p| [p[0], p[2], -p[1]]).collect();
+        let mut pbin = Vec::new();
+        for p in &ped_pos {
+            for c in p {
+                pbin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let bad_doc = json!({
+            "asset": {"version": "2.0"},
+            "nodes": [{"name": "torso", "mesh": 0}],
+            "meshes": [{"name": "torso", "primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": ped_pos.len(), "type": "VEC3"}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": pbin.len()}],
+            "buffers": [{"byteLength": pbin.len()}]
+        });
+        let bad_glb = tmp_path("graft_bad_tgt.glb");
+        write_glb(&bad_glb, &bad_doc, &pbin, &[]).expect("write bad tgt");
+        let g_bad = graft_glb(&src_glb, &bad_glb).expect("graft mismatch");
+        assert_eq!(g_bad.rejected_mismatches, 1, "expected mismatch rejection for wrong geometry");
+
+        let _ = fs::remove_file(&src_glb);
+        let _ = fs::remove_file(&tgt_glb);
+        let _ = fs::remove_file(&bad_glb);
+    }
+
+    #[test]
+    fn test_sdf_blend_smooth_union_and_csg_subtract_plus_repeat() {
+        let bp_yaml = r#"
+version: 1
+asset: { name: sdf_creature, category: creature, ground_z: 0.0 }
+materials:
+  chitin: { preset: scales_chitin }
+parts:
+  - name: body_core
+    material: chitin
+    primitive: sdf_blend
+    smooth_k: 0.05
+    resolution: 22
+    ops:
+      - op: capsule
+        a: [0.0, 0.0, 0.14]
+        b: [0.0, 0.0, 0.52]
+        r: 0.14
+      - op: sphere
+        at: [0.0, 0.0, 0.65]
+        r: 0.13
+      - op: box
+        at: [0.16, 0.0, 0.42]
+        size: [0.16, 0.16, 0.16]
+        bevel: 0.01
+        subtract: true
+  - name: dorsal_spine
+    material: chitin
+    primitive: cone
+    at: [0.0, 0.0, 0.30]
+    r_bottom: 0.03
+    r_top: 0.004
+    h: 0.09
+    repeat:
+      count: 4
+      offset: [0.0, 0.0, 0.08]
+      scale_step: [0.92, 0.92, 0.95]
+"#;
+        let bp = Blueprint::parse(bp_yaml, Some("yml")).expect("parse sdf+repeat blueprint");
+        let meshes = sculpt_blueprint(&bp);
+        assert_eq!(meshes.len(), 5, "1 SDF core + 4 repeated dorsal spines");
+        assert!(meshes[0].indices.len() >= 180, "SDF surface nets mesh should be dense watertight");
+
+        let mut baked = HashMap::new();
+        for (name, spec) in &bp.materials {
+            baked.insert(name.clone(), bake_material(name, spec, 32));
+        }
+        let glb_p = tmp_path("sdf_repeat_test.glb");
+        write_sculpted_glb(&glb_p, &bp, &meshes, &baked).expect("write sdf glb");
+        let rep = critic_glb(&glb_p, Some(&bp), None).expect("critic sdf glb");
+        assert!(rep.ok, "SDF+repeat glb failed critic: {:?}", rep.findings);
+        let _ = fs::remove_file(&glb_p);
+    }
 }

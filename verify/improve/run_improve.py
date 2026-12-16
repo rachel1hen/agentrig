@@ -45,7 +45,8 @@ import providers as prov  # noqa: E402
 import rewrite as rw  # noqa: E402
 import sweep  # noqa: E402
 
-MIN_PROMOTION_QUALITY = 50.0
+MIN_PROMOTION_QUALITY = 70.0
+MIN_PROMOTION_VISION_RATIO = 0.75
 
 
 def _regressed_passing_question(base_rec: dict, cand_rec: dict) -> bool:
@@ -943,7 +944,12 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         best_script = _script_for_variant(rdir, workdir, manifest, best_name)
         best_mesh_script = _mesh_script_for_variant(rdir, workdir, manifest, best_name)
         best_defects = _defects_for(result["variants"], best_name) or base_defects
-        locked_parts = part_climb.locked_part_names(active_ledger)
+        raw_locked = part_climb.locked_part_names(active_ledger)
+        locked_parts, reconciled_parts, reconcile_why = part_climb.reconcile_locked_parts(
+            active_ledger, best_defects, round_no=round_no,
+        )
+        if reconciled_parts:
+            _log(verbose, f"[{recipe_id}] temporarily unlocking {reconciled_parts} from {len(raw_locked)} locked ({reconcile_why})")
         focus_parts = part_climb.select_focus_parts(active_ledger, lock_threshold=part_lock_threshold)
         focus_names = [str(p["name"]) for p in focus_parts]
         part_directive = part_climb.format_part_directive(active_ledger, lock_threshold=part_lock_threshold)
@@ -1286,7 +1292,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     top_q = float((top or {}).get("quality_score") or 0.0)
     top_total = int((top or {}).get("total") or 0)
     top_pct = (100.0 * float((top or {}).get("score") or 0) / float(top_total)) if top_total > 0 else 0.0
-    meets_quality_floor = bool(top_q >= MIN_PROMOTION_QUALITY and (top_total == 0 or top_pct >= 50.0))
+    meets_quality_floor = bool(top_q >= MIN_PROMOTION_QUALITY and (top_total == 0 or top_pct >= (MIN_PROMOTION_VISION_RATIO * 100.0)))
     no_q_regression = bool(top is not None and not _regressed_passing_question(base, top))
     base_craft_v = base.get("craftsmanship_score")
     top_craft_v = (top or {}).get("craftsmanship_score")
@@ -1556,6 +1562,10 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
             defects=_merge_defects(cand_suggestions, cand_defects),
             silhouette_match=cand_sil,
         )
+        if rec.get("aesthetic_score") is None:
+            fallback_src = cand_craft if isinstance(cand_craft, (int, float)) else rec.get("quality_score")
+            if isinstance(fallback_src, (int, float)):
+                rec["aesthetic_score"] = max(1, min(10, int(round(float(fallback_src) / 10.0))))
     if lock is not None:
         with lock:
             result["judge"]["spend"] += spend_delta

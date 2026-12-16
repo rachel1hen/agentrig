@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Optional idempotent setup for local CPU/GPU TripoSR single-image front-shell reconstruction.
+# Installs into .triposr/ so AgentRig's pure-Rust workspace stays isolated and zero-bloat.
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TRIPOSR_ROOT="${AGENTRIG_TRIPOSR_CACHE:-${ROOT_DIR}/.triposr}"
+REPO_DIR="${TRIPOSR_ROOT}/TripoSR"
+VENV_DIR="${TRIPOSR_ROOT}/venv"
+
+mkdir -p "${TRIPOSR_ROOT}"
+
+FREE_MB="$(df -Pm "${TRIPOSR_ROOT}" | awk 'NR==2 {print $4}' || echo 0)"
+if [ "${FREE_MB:-0}" -lt 4200 ] && [ ! -x "${VENV_DIR}/bin/python" ]; then
+  echo "[setup_triposr] WARNING: only ${FREE_MB}MB free disk (<4200MB); skipping TripoSR install to protect runner disk."
+  exit 1
+fi
+
+if [ -d "${REPO_DIR}" ] && [ ! -f "${REPO_DIR}/run.py" ]; then
+  rm -rf "${REPO_DIR}"
+fi
+if [ ! -d "${REPO_DIR}/.git" ]; then
+  GIT_TERMINAL_PROMPT=0 git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git "${REPO_DIR}"
+fi
+
+if [ ! -x "${VENV_DIR}/bin/python" ]; then
+  python3 -m venv "${VENV_DIR}"
+fi
+
+PY="${VENV_DIR}/bin/python"
+"${PY}" -m pip install --no-cache-dir --upgrade pip wheel setuptools >/dev/null
+
+if ! "${PY}" -c "import torch" >/dev/null 2>&1; then
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    "${PY}" -m pip install --no-cache-dir torch torchvision
+  else
+    "${PY}" -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision
+  fi
+fi
+
+# Core runtime dependencies without blocking if torchmcubes C++ compilation fails on minimal CPU runners
+"${PY}" -m pip install --no-cache-dir --no-deps rembg==2.0.59 || true
+"${PY}" -m pip install --no-cache-dir trimesh einops transformers omegaconf huggingface_hub onnxruntime scikit-image pillow scipy imageio pymatting pooch
+
+if ! "${PY}" -c "import torchmcubes" >/dev/null 2>&1; then
+  if ! "${PY}" -m pip install --no-cache-dir git+https://github.com/tatsy/torchmcubes.git >/dev/null 2>&1; then
+    SITE_DIR="$("${PY}" -c "import site; print(site.getsitepackages()[0])")"
+    cat > "${SITE_DIR}/torchmcubes.py" <<'SHIM'
+"""CPU fallback shim for torchmcubes backed by scikit-image marching_cubes."""
+import numpy as np
+import torch
+from skimage.measure import marching_cubes as _sk_mc
+
+
+def marching_cubes(volume, thresh=0.0):
+    vol = volume.detach().cpu().numpy() if torch.is_tensor(volume) else np.asarray(volume, dtype=np.float32)
+    verts, faces, _normals, _vals = _sk_mc(vol, level=float(thresh))
+    return torch.from_numpy(np.ascontiguousarray(verts.astype(np.float32))), torch.from_numpy(np.ascontiguousarray(faces.astype(np.int64)))
+SHIM
+    echo "[setup_triposr] installed scikit-image marching_cubes fallback shim for torchmcubes"
+  fi
+fi
+
+echo "[setup_triposr] ready at ${REPO_DIR} (python=${PY})"

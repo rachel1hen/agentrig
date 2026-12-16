@@ -6,12 +6,12 @@
 
 | Metric / Capability | Stock Headless Blender (`bpy`) | **AgentRig** | Improvement / Advantage |
 |---|---|---|---|
-| **Sculptor & Critic Footprint** | ~953 MB headless install | **`~1.2 MB`** pure-Rust `agentrig-kit` binary (zero GPU) | **~790× smaller** |
+| **Core Authoring & Structural Gate** | ~953 MB headless install | **`~1.2 MB`** pure-Rust `agentrig-kit` + `bonedry` WASM/native (zero GPU, zero Blender required to sculpt/critique) | **~790× smaller authoring core** |
 | **Deterministic Geometry & Rig Critic** | Custom `bpy` script + cold boot (~1.3–17 s) | **`<10 ms`** (`agentrig-kit critic`: normals, skin weights, `Z=0`, sockets, symmetry) | **>100× faster pre-flight** |
-| **Surface Smoothness & Shading** | Manual modifier stack (`Subsurf` + `Smooth` + `WeightedNormal`) | **Built-in crease-aware Loop `subdiv_levels` + Taubin `smooth_passes`** (`λ=0.2863, μ=-0.3008`) + seam-welded normals & baked PBR maps | **1-line smoothing, `<0.1%` volume drift** |
+| **Sculpting Kernel & Smoothing** | Manual modifier stack (`Subsurf` + `Smooth` + `WeightedNormal`) | **9 primitives incl. `sdf_blend` (smooth union + CSG subtract)**, parametric `repeat` arrays, **Hoppe/DeRose crease-aware Loop subdiv & corner-pinned Taubin smoothing** (`λ=0.2863, μ=-0.3008`) + baked PBR | **Zero-table SDF + crisp creases, `<0.1%` drift** |
 | **LLM Authoring Schema Budget** | Unbounded `bpy` Python API | **`~600 tokens`** (`agentrig-kit schema --compact`) + auto-evolving `SKILL.md` | **Safe for 1B–1T models** |
-| **Multi-Engine Import Oracles** | Single-engine manual export | **Automated headless Blender + Godot 4.4 + Three.js** + 8-view turntable | **3-engine parity on every run** |
-| **Iterative Self-Improvement** | One-shot generation; manual edits | **Part-by-part `0–100` hill-climbing**, auto-lock `>=98/100` (`parts_state.json`), & cross-asset skill evolution | **Locked parts never regress** |
+| **Downstream Parity Oracles *(Optional CI Layer)*** | Single-engine manual export | **Automated headless Blender + Godot 4.4 + Three.js + Khronos `glTF-Validator`** + 8-view turntable | **Real-engine import parity tested in CI** |
+| **Iterative Self-Improvement** | One-shot generation; manual edits | **Part-by-part `0–100` hill-climbing**, boundary-aware locks `>=98/100` + periodic global proportion reconciliation (`parts_state.json`), `>=70` / `>=75%` promotion floor | **Prevents local-optimum lock-in & low-margin promotions** |
 | **Cloud & Local VLM Execution** | External API only | **1-VM-per-recipe parallel CI**, `<40 req/min` pacing, + pre-baked **`Qwen3-VL-4B/8B` GGUF** fallback | **Zero-key local CPU & 429-safe cloud** |
 | **Local GPU/CPU 3D, PBR/LOD & Auto-Rig** | Manual scripting or paid cloud 3D APIs | **100% local GPU/CPU** (`local_gen3d.py`: TRELLIS.2/Hunyuan3D/Step1X/TripoSR + `blender_asset_pipeline.py` UV/PBR/LOD0–LOD2/Mixamo & quadruped auto-rig + MCP bridge) | **Zero hosted 3D APIs; GPU + CPU native** |
 | **Spec, Pixel & Reward Verification** | Visual eyeballing only | **Programmatic pre-check + Khronos `glTF-Validator` + SSIM/PSNR/ΔE/IoU** + Cosmos Reason & local GPU HPSv2 rewards | **Deterministic gates + anti-inflation scoring** |
@@ -25,7 +25,7 @@ AgentRig turns procedural 3D character and prop authoring into a closed, automat
 
 1. **Author, Generate & Bake Locally (GPU or CPU)** — Auto-detects local CUDA/MPS/CPU compute (`verify/improve/local_gen3d.py`) to run locally installed open-weight 3D generators (`TRELLIS.2`, `Hunyuan3D 2.1`, `Step1X-3D`, `InstantMesh`, `TripoSR` + `MeshAnything` retopology) on GPU or fall back cleanly to headless Blender + BoneDry + **[`kit/agentrig-kit`](kit/agentrig-kit/)** on CPU, with headless Blender PBR baking, LOD0–LOD2 triangle budgets, Mixamo/quadruped auto-rigging (`verify/blender_asset_pipeline.py`), and a sandboxed local MCP bridge (`verify/blender_mcp_bridge.py`).
 2. **Converge Skeletons & Verify Across Real Engines** — New-asset Stage-2 blueprints use a **surgical repair loop** (`verify/improve/surgical_repair.py`) that converges failed proportions/contacts instead of regenerating from scratch. Every export then passes deterministic pre-checks (`verify/scene_precheck.py`), official **Khronos `glTF-Validator`**, `verify/glb_validate.py`, `<10 ms` `agentrig-kit critic`, headless **Blender 4/5**, **Godot 4**, and **Three.js** import + SSIM/PSNR/ΔE/IoU pixel regression checks (`verify/image_metrics.py`), plus multi-signal vision & reward judging.
-3. **Hill-Climb Continuously (Part-by-Part) With Anti-Inflation Scoring** — `improve-loop` fans out **one dedicated VM per recipe in parallel**, dynamically discovers every part, scores UV coverage + triangle-budget compliance (preventing raw part-count bloat), **automatically locks perfected parts (>= 98/100)** with mechanical AST/YAML/BD revert protection, and opens PRs with verified promotions (`recipes/` + live showcase below).
+3. **Hill-Climb Continuously (Part-by-Part) With Anti-Inflation Scoring** — `improve-loop` fans out **one dedicated VM per recipe in parallel**, dynamically discovers every part, scores UV coverage + triangle-budget compliance (preventing raw part-count bloat), **automatically locks perfected parts (>= 98/100)** with mechanical AST/YAML/BD revert protection **plus boundary-aware global proportion reconciliation** (unlocking socket-adjacent hubs when contact/scale defects fire), enforces a **`>=70.0` quality / `>=75%` vision** promotion floor, and opens PRs with verified promotions (`recipes/` + live showcase below).
 4. **Evaluate & Auto-Evolve the Open Agent Skill** — Pairs [`docs/agentrig/SKILL.md`](docs/agentrig/SKILL.md) (mirrored to [`.claude/skills/agentrig/SKILL.md`](.claude/skills/agentrig/SKILL.md)) with an Open Agent Skills benchmark ([`docs/agentrig/evals/evals.json`](docs/agentrig/evals/evals.json)) and `verify/improve/skill_eval.py` for isolated eval runs, baseline-vs-candidate A/B regression detection with automatic retraction, Pareto frontier tracking, and a `/hillclimb` CLI.
 
 ---
@@ -68,14 +68,14 @@ Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`do
 
 | Subcommand | Purpose |
 |---|---|
-| `agentrig-kit sculpt` | Compiles YAML/JSON blueprints (8 watertight primitives: `beveled_box`, `loft`, `lathe`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus` + `mirror_y`, `crease_deg`, **crease-aware Loop `subdiv_levels`**, **volume-preserving Taubin `smooth_passes`**, seam-welded normals, Mikktspace tangents, 14 procedural PBR presets) into `.glb`. |
-| `agentrig-kit graft` | Matches rigged meshes by name + vertex count and re-injects `TEXCOORD_0`, native-space `TANGENT`, and deduplicated embedded PBR textures into engine exports. |
+| `agentrig-kit sculpt` | Compiles YAML/JSON blueprints (9 primitives: `beveled_box`, `loft`, `lathe`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus`, **`sdf_blend` smooth-union & CSG subtraction**, **`repeat` parametric arrays** + `mirror_y`, `crease_deg`, **Hoppe/DeRose crease-aware Loop `subdiv_levels`**, **corner-pinned Taubin `smooth_passes`**, seam-welded normals, Mikktspace tangents, 14 procedural PBR presets) into `.glb`. |
+| `agentrig-kit graft` | **Position-verified & permutation-safe** UV/tangent/PBR transfer: matches meshes by normalized name + centroid/extents, recovers UVs across reordered vertex buffers or seam splits via spatial hash, and rejects geometric mismatches rather than corrupting UVs. |
 | `agentrig-kit critic` | Runs in `<10 ms` to audit finite attributes, unit normals, degenerate triangles, skinning weights, ground contact, floating `attach_to` gaps, and rig symmetry; emits structured `findings[]` and `score_0_100`. |
 | `agentrig-kit schema` | Outputs a compact ~600-token cheat sheet (`--compact`) for LLM prompts or a full JSON Schema (`--json-schema`). |
 
 ### 2. Multi-Engine Verification Gate
 
-Every recipe in [`recipes/`](recipes/) (`biped/v1–v4`, `quadruped/v1–v2`) declares its own manifest, checks, and visual judge questions (including a **canary question** whose expected answer is `no`, catching rubber-stamping vision models as `INCONCLUSIVE`):
+Every versioned recipe in [`recipes/`](recipes/) (dynamically discovered by CI — keeping a rolling 3-version buffer such as `biped/v13`, `cat/v6`, `dragon/v8`, `quadruped/v9`) declares its own manifest, checks, and visual judge questions (including a **canary question** whose expected answer is `no`, catching rubber-stamping vision models as `INCONCLUSIVE`):
 
 - **Zero-LLM Pre-Check & Spec Gate:** `verify/scene_precheck.py` (bounds, grounding, UV coverage, triangle budgets, before/after scene diffs), official **Khronos `glTF-Validator`**, `verify/glb_validate.py`, and `<10 ms` `agentrig-kit critic`
 - **Engine Import & Pixel Regression Oracles:** Headless **Blender 4/5** (`verify/run_local_import.py`), **Godot 4** (`verify/godot/`), and **Three.js** (`verify/web/run_web_import.mjs`) plus deterministic SSIM / PSNR / CIE Lab ΔE / silhouette IoU regression checks (`verify/image_metrics.py`)
@@ -104,7 +104,7 @@ Three `provider_mode` options are supported via `workflow_dispatch`:
 | Mode | Judge & Rewrite Backend | Best For |
 |---|---|---|
 | `hybrid` *(default)* | NVIDIA NIM cloud models (strictly health-probed, non-chat endpoints filtered) + local cached **`Qwen3-VL` GGUF** fallback on `127.0.0.1:8080` | Fast scheduled & manual runs with zero cloud-outage failures |
-| `local_gguf` | 100% local `llama.cpp` server per VM running **`Qwen/Qwen3-VL-4B-Instruct-GGUF`** (~2.75 GB) or **`Qwen/Qwen3-VL-8B-Instruct-GGUF`** (~5.38 GB) | Zero API keys, zero cloud rate limits, deterministic local CPU execution |
+| `local_gguf` | 100% local `llama.cpp` server per VM running **`google/gemma-4-E4B-it-qat-q4_0-gguf`** | Zero API keys, zero cloud rate limits, deterministic local CPU execution |
 | `cloud` | NVIDIA NIM only (no local `llama.cpp` build/weights) | Lightweight cloud-only runs |
 
 ### 5. AgentOS (`os/`) — Experimental Bare-Metal Rust AI Unikernel
@@ -175,7 +175,7 @@ kit/target/release/agentrig-kit schema --compact
 ### Run the Verification Pipeline on a Recipe
 
 ```bash
-python3 verify/run_pipeline.py   --manifest recipes/biped/v4/manifest.yml   --outdir out/biped_v4   --report out/biped_v4.verdict.json
+python3 verify/run_pipeline.py   --manifest recipes/biped/v13/manifest.yml   --outdir out/biped_v13   --report out/biped_v13.verdict.json
 ```
 
 ### Run the Self-Improvement Loop Locally
@@ -186,7 +186,7 @@ bash verify/improve/setup_llamacpp.sh .llamacpp
 bash verify/improve/start_llamacpp.sh .llamacpp
 
 # Run multi-round hill-climbing on one recipe (or --recipe auto for all)
-python3 verify/improve/run_improve.py   --recipe biped/v4   --providers verify/improve/providers.yml   --rounds 2 --max-variants 8   --workdir improve-run --publish improve-out
+python3 verify/improve/run_improve.py   --recipe biped/v13   --providers verify/improve/providers.yml   --rounds 2 --max-variants 8   --workdir improve-run --publish improve-out
 ```
 
 ### Build & Boot AgentOS Locally (QEMU / KVM)
@@ -226,7 +226,7 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 ### Trigger Manually on GitHub Actions
 
 Open **Actions → AgentRig → Run workflow** and choose:
-- `recipe`: `auto` (fans out all discovered recipes in parallel) or a specific pack like `biped/v4`
+- `recipe`: `auto` (fans out all discovered recipes in parallel) or a specific pack like `biped/v13`
 - `provider_mode`: `hybrid`, `local_gguf`, or `cloud`
 - `local_vlm_repo`: `Qwen/Qwen3-VL-4B-Instruct-GGUF` (fastest on CPU) or `Qwen/Qwen3-VL-8B-Instruct-GGUF`
 - `rounds` / `max_variants` / `dry_run`

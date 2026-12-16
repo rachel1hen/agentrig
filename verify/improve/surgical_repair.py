@@ -491,6 +491,32 @@ def _op_arm_collapsed(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> Repai
     )
 
 
+def _op_leg_collapsed(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """LEG_COLLAPSED_INWARD: separate a midline-collapsed paired leg out to hip width."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    torso_boxes = _flat_boxes(ctx, ctx.torso_idx)
+    half_y = max((max(abs(lo[1]), abs(hi[1])) for lo, hi in torso_boxes), default=0.24)
+    target_center = max(0.11, min(0.20, half_y * 0.48))
+    boxes = ctx.boxes_of(part)
+    if not boxes:
+        return None
+    center_y = 0.5 * (boxes[0][0][1] + boxes[0][1][1])
+    delta = target_center - center_y
+    if delta <= 1e-6:
+        return None
+    if not isinstance(part.get("at"), (list, tuple)):
+        part["at"] = [0.0, 0.0, 0.0]
+    if not _shift(part, dy=delta / ctx.scale):
+        return None
+    return RepairAction(
+        "LEG_COLLAPSED_INWARD", f.get("part", ""),
+        "separated collapsed paired leg out to hip width",
+        f"at[1] += {delta / ctx.scale:+.3f}m (centre Y {center_y:.3f}m -> {target_center:.3f}m)",
+    )
+
+
 def _op_protruding_secondary(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
     """PROTRUDING_SECONDARY_BEFORE_FACE: pull a floating prop back behind the muzzle."""
     part = ctx.by_name.get(f.get("part", ""))
@@ -785,6 +811,7 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
         "WING_VERTICAL_STICKS": _op_wing_vertical,
         "TORSO_SIDEWAYS_TILT": _op_torso_tilt,
         "ARM_COLLAPSED_INWARD": _op_arm_collapsed,
+        "LEG_COLLAPSED_INWARD": _op_leg_collapsed,
         "PROTRUDING_SECONDARY_BEFORE_FACE": _op_protruding_secondary,
         "LOFT_STATION_DOUBLE_OFFSET": _op_loft_double_offset,
         "INVERTED_VERTICAL_LIMB_LOFT": _op_inverted_limb,
