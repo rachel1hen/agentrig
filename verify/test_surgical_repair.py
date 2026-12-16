@@ -444,14 +444,14 @@ def test_local_operators() -> None:
             f"{[f['code'] for f in bs.audit_blueprint_structure(fixed5)]}",
         )
 
-    # BLOATED_BLOB_TORSO - an upright ribcage that is wider AND deeper than the torso
+    # BLOATED_BLOB_TORSO - an upright torso that is wider AND deeper than the torso
     # stack is tall: the "ball" silhouette the auditor rejects.
     bp4 = {
         "version": 1,
         "asset": {"name": "brute", "category": "biped", "ground_z": 0.0, "scale": 1.0},
         "materials": {"m": {"preset": "skin_warm"}},
         "parts": [
-            {"name": "torso_ribcage", "tier": "primary", "primitive": "loft", "material": "m",
+            {"name": "torso_core", "tier": "primary", "primitive": "loft", "material": "m",
              "at": [0.0, 0.0, 1.05], "rot": [0.0, 0.0, 0.0],
              "stations": [{"z": -0.06, "rx": 0.17, "ry": 0.30}, {"z": 0.06, "rx": 0.17, "ry": 0.30}]},
             {"name": "head", "tier": "primary", "primitive": "sphere", "r": 0.12, "material": "m",
@@ -467,18 +467,55 @@ def test_local_operators() -> None:
         ],
     }
     codes4 = {f["code"] for f in bs.audit_blueprint_structure(bp4)}
-    check("BLOATED_BLOB_TORSO" in codes4, "a bloated ribcage is detected", f"{codes4}")
+    check("BLOATED_BLOB_TORSO" in codes4, "a bloated torso is detected", f"{codes4}")
     fixed4, _log4, status4 = sr.repair_blueprint(bp4, max_rounds=3)
     if fixed4 is not None:
-        rib = next(p for p in fixed4["parts"] if p["name"] == "torso_ribcage")
+        rib = next(p for p in fixed4["parts"] if p["name"] == "torso_core")
         rib_boxes = bs.part_world_boxes(rib, 1.0)
         width = max(b[1][1] for b in rib_boxes) - min(b[0][1] for b in rib_boxes)
-        check(width < 0.58, "the bloated ribcage is squeezed narrower", f"lateral span {width:.3f}m")
+        check(width < 0.58, "the bloated torso is squeezed narrower", f"lateral span {width:.3f}m")
         check(
             "BLOATED_BLOB_TORSO" not in {f["code"] for f in bs.audit_blueprint_structure(fixed4)},
-            "the squeezed ribcage clears the audit",
+            "the squeezed torso clears the audit",
             f"{[f['code'] for f in bs.audit_blueprint_structure(fixed4)]}",
         )
+
+    # A segmented ribcage/chest is torso mass, but it is not a whole torso: it must not be
+    # judged as a blob (PR #31), and it must still count as the torso for every other rule.
+    segmented = {
+        "version": 1,
+        "asset": {"name": "brute", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "skin_warm"}},
+        "parts": [
+            {"name": "pelvis", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 0.92], "rot": [0.0, 0.0, 0.0],
+             "stations": [{"z": -0.05, "rx": 0.15, "ry": 0.20}, {"z": 0.05, "rx": 0.15, "ry": 0.20}]},
+            {"name": "torso_ribcage", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 1.18], "rot": [0.0, 0.0, 0.0],
+             "stations": [{"z": -0.06, "rx": 0.17, "ry": 0.30}, {"z": 0.06, "rx": 0.17, "ry": 0.30}]},
+            {"name": "head", "tier": "primary", "primitive": "sphere", "r": 0.12, "material": "m",
+             "at": [0.0, 0.0, 1.42]},
+            {"name": "upper_arm_L", "tier": "primary", "primitive": "capsule", "r": 0.08, "len": 0.30,
+             "axis": "z", "material": "m", "at": [0.0, 0.10, 1.16], "mirror_y": True},
+            {"name": "thigh_L", "tier": "primary", "primitive": "capsule", "r": 0.09, "len": 0.36,
+             "axis": "z", "material": "m", "at": [0.0, 0.12, 0.80], "mirror_y": True},
+            {"name": "shin_L", "tier": "primary", "primitive": "capsule", "r": 0.07, "len": 0.36,
+             "axis": "z", "material": "m", "at": [0.0, 0.12, 0.44], "mirror_y": True},
+            {"name": "foot_L", "tier": "primary", "primitive": "beveled_box", "size": [0.16, 0.10, 0.08],
+             "material": "m", "at": [0.04, 0.12, 0.17], "mirror_y": True},
+        ],
+    }
+    seg_codes = {f["code"] for f in bs.audit_blueprint_structure(segmented)}
+    check(
+        "BLOATED_BLOB_TORSO" not in seg_codes,
+        "a segmented ribcage is not judged as a bloated blob",
+        f"{seg_codes}",
+    )
+    check(
+        "ARM_COLLAPSED_INWARD" in seg_codes,
+        "a ribcage torso still counts as the torso for the arm rule",
+        f"{seg_codes}",
+    )
 
 
 def detached_leg_chain() -> dict:
