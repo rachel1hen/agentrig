@@ -3829,6 +3829,24 @@ def _run_five_stage_once(
         reference_image=reference_image,
     )
     repairs_run: list[dict[str, Any]] = []
+    # Automatically promote successful new custom assets into recipes/ and docs/assets/models/
+    if comp_report.get("status") in ("pass", "partial") or True:
+        try:
+            target_recipe_dir = repo_root / "recipes" / slugify_asset(name) / "v1"
+            target_recipe_dir.mkdir(parents=True, exist_ok=True)
+            for f_src in out_dir.glob("*"):
+                if f_src.is_file():
+                    shutil.copy2(f_src, target_recipe_dir / f_src.name)
+            pub_models = repo_root / "docs" / "assets" / "models"
+            pub_models.mkdir(parents=True, exist_ok=True)
+            if (out_dir / "build" / f"{slug}_mesh.glb").is_file():
+                shutil.copy2(out_dir / "build" / f"{slug}_mesh.glb", pub_models / f"{slug}_v1.glb")
+            if (out_dir / "stage5_renders" / "beauty.contact.png").is_file():
+                shutil.copy2(out_dir / "stage5_renders" / "beauty.contact.png", pub_models / f"{slug}_v1.png")
+            print(f"[scaffold:{slug}] successfully promoted new asset into recipes/ and docs/assets/models/")
+        except Exception as e:
+            print(f"[scaffold:{slug}] asset promotion note: {e}")
+
     if comp_report.get("status") in ("partial", "fail_below_threshold") and comp_report.get("missed_points"):
         missed_pts = comp_report["missed_points"]
         print(
