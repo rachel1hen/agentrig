@@ -230,14 +230,16 @@ session/model picking up `dev/agentrig-skill-loop` or `main` knows the live stat
   The engine's own tests were never wired into CI, so those regression tests
   never ran - the new `engine-tests` job runs `cargo test -p bonedry-motion`.
   The 2D layer (`crates/bonedry-motion/src/d2/`) is deliberately left alone.
-- **Known open defects on `main` (as of 2026-12-16, not fixed by this change):**
-  PR #31's `_OUTERWEAR_NAME_RE` in `verify/improve/blueprint_scaffold.py` also
-  matches `ribcage` and `chest`, so a blueprint whose torso part is named
-  `ribcage`/`chest`/`torso_ribcage` loses `ARM_COLLAPSED_INWARD`,
-  `LEG_COLLAPSED_INWARD` and `BURIED_LEGS` (the `torso_boxes` set comes back
-  empty). That breaks `verify/test_improve.py` (quality-gate check) and
-  `verify/test_surgical_repair.py` (2 checks) and is why the `verifier self-tests`
-  job is red. PR #32's auto-promotion is gated by `... or True`.
+- **Known open defects on `main` (as of 2026-12-16):** the `auto-scaffold` job treats a
+  *content* verdict as a *build* failure: when the vision judge rejects a freshly
+  scaffolded asset, `blueprint_scaffold.py` exits 1 and the whole push-to-main workflow goes
+  red. A quality outcome has to be a report, not an exit code. The promote/showcase job
+  depends on the scaffold artifact, so the fix needs both halves (a non-fatal scaffold step
+  *and* a tolerant artifact overlay) - it is not a one-liner.
+- **PR #31's audit regression is fixed (PR #34) and the promotion gate is fixed (PR #36):**
+  `_OUTERWEAR_NAME_RE` no longer contains `ribcage`/`chest` (a garment may never empty the
+  audit's torso set), and the scaffold promotion is gated on a real pass and carries the
+  recipe's mesh with it.
 
 ## Judging rules
 
