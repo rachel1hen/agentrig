@@ -41,7 +41,7 @@ function parseArgs(argv) {
   return out;
 }
 
-function serveVideoStage(root, glbPath, planPath, lipsyncPath) {
+function serveVideoStage(root, glbPath, planPath, lipsyncPath, actorGlbMap = {}) {
   // Cache static assets in memory so parallel Chromium workers hit zero disk contention.
   const cache = new Map();
   async function readCached(file) {
@@ -55,6 +55,10 @@ function serveVideoStage(root, glbPath, planPath, lipsyncPath) {
       const u = new URL(req.url, 'http://127.0.0.1');
       let file = join(root, decodeURIComponent(u.pathname));
       if (u.pathname === '/glb') file = glbPath;
+      else if (u.pathname.startsWith('/actor/') && u.pathname.endsWith('.glb')) {
+        const aid = u.pathname.slice('/actor/'.length, -'.glb'.length);
+        file = actorGlbMap[aid] || glbPath;
+      }
       else if (u.pathname === '/plan.json') file = planPath;
       else if (u.pathname === '/lipsync.json') file = lipsyncPath || '';
       if (!file || !existsSync(file)) {
@@ -162,8 +166,15 @@ async function main() {
     return 3;
   }
 
+  const actorGlbMap = {};
+  for (const a of (plan.actors || [])) {
+    if (a && a.id && a.glb) {
+      const cand = resolve(a.glb);
+      actorGlbMap[a.id] = existsSync(cand) ? cand : glbPath;
+    }
+  }
   await vendor(HERE);
-  const server = await serveVideoStage(HERE, glbPath, planPath, lipPath);
+  const server = await serveVideoStage(HERE, glbPath, planPath, lipPath, actorGlbMap);
   const stillsDir = join(outdir, 'diagnostic_stills');
   await mkdir(stillsDir, { recursive: true });
 

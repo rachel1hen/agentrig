@@ -4320,8 +4320,30 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--min-score", type=float, default=50.0, help="Minimum Stage-5 overall score (0-100); below this retries then stops")
     ap.add_argument("--max-generations", type=int, default=2, help="Max full 5-stage generations before stopping on score < min-score")
     ap.add_argument("--reference-image", default=None, help="Optional local reference image (for local GPU image-to-3D and Stage-5 SSIM/IoU diff)")
-    ap.add_argument("--tri-budget", type=int, default=None, help="Optional target triangle budget for local mesh generation & pre-check")
+    ap.add_argument("--tri-budget", "--poly-budget", dest="tri_budget", default=None, help="Optional target triangle budget (e.g. 8000, 8k, lowpoly, hero)")
+    ap.add_argument("--target-platform", default="", help="Optional target engine/platform (e.g. mobile, unity, ue5, godot, web)")
     args = ap.parse_args(argv)
+
+    def _parse_tri_budget(raw: str | int | None) -> int | None:
+        if raw is None:
+            return None
+        s = str(raw).strip().lower().replace(",", "").replace("_", "")
+        if not s:
+            return None
+        presets = {"lowpoly": 2500, "low": 2500, "mobile": 4000, "medium": 8000, "med": 8000, "hero": 25000, "high": 25000}
+        if s in presets:
+            return presets[s]
+        if s.endswith("k"):
+            return max(400, int(round(float(s[:-1]) * 1000)))
+        if s.endswith("tris"):
+            s = s[:-4].strip()
+        return max(400, int(float(s)))
+
+    parsed_budget = _parse_tri_budget(args.tri_budget)
+    merged_brief = (args.brief or "").strip()
+    plat = (args.target_platform or "").strip()
+    if plat:
+        merged_brief = f"{merged_brief} Target engine/platform: {plat}.".strip()
 
     slug = slugify_asset(args.name)
     out_dir = Path(args.out) if args.out else (ROOT / "recipes" / slug / "v1")
@@ -4329,7 +4351,7 @@ def main(argv: list[str]) -> int:
         res = scaffold_new_recipe(
             args.name,
             out_dir,
-            brief=args.brief,
+            brief=merged_brief,
             providers_path=Path(args.providers) if args.providers else None,
             skill_state_path=Path(args.skill_state) if args.skill_state else None,
             verify_gate=not args.no_gate,
@@ -4338,7 +4360,7 @@ def main(argv: list[str]) -> int:
             min_overall_score=args.min_score,
             max_generation_retries=max(0, args.max_generations - 1),
             reference_image=args.reference_image,
-            tri_budget=args.tri_budget,
+            tri_budget=parsed_budget,
         )
     except ScaffoldQualityError as qe:
         if args.report:

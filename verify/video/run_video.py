@@ -45,6 +45,8 @@ def run_video_pipeline(
     scale: float = 0.5,
     workers: int = 0,
     skip_delivery_check: bool = False,
+    prepped_audio: Path | None = None,
+    prepped_lipsync: Path | None = None,
 ) -> dict[str, Any]:
     """Execute one complete `agentrig-video` pipeline pass and write `video_report.json`."""
     ok, errors, norm = sb.validate_storyboard(spec)
@@ -58,9 +60,14 @@ def run_video_pipeline(
     (out / "storyboard.normalized.json").write_text(json.dumps(norm, indent=2), encoding="utf-8")
     srt_path = sb.export_srt(norm.get("captions") or [], out / "captions.srt")
 
-    # 1. Audio synthesis: FluidSynth/harmonic piano for 2d_tutorial, Kokoro/edge-tts/cadence TTS for narration modes
+    # 1. Audio synthesis (reuse pre-synthesized WAV from parallel prep-audio job when supplied)
+    import shutil
     wav_path = out / "audio.wav"
-    if norm["mode"] == "2d_tutorial":
+    if prepped_audio and Path(prepped_audio).is_file():
+        if Path(prepped_audio).resolve() != wav_path.resolve():
+            shutil.copy2(prepped_audio, wav_path)
+        audio_rep = {"status": "REUSED_PARALLEL_PREP", "wav_path": str(wav_path)}
+    elif norm["mode"] == "2d_tutorial":
         audio_rep = audio_synth.synthesize_music_fluidsynth(norm["notes"], norm["duration_s"], wav_path)
     elif norm.get("narration"):
         audio_rep = audio_synth.synthesize_tts(
@@ -73,11 +80,21 @@ def run_video_pipeline(
     else:
         audio_rep = audio_synth.synthesize_ui_track(norm.get("shots") or [], norm["duration_s"], wav_path)
 
-    # 2. Lip-sync viseme + ARKit blendshape extraction (Rhubarb Lip Sync or deterministic PCM fallback)
+    # 2. Lip-sync viseme + ARKit blendshape extraction (reuse prepped cues if supplied)
     lipsync_path = out / "lipsync.json"
-    lipsync_rep = audio_synth.extract_lipsync_visemes(
-        wav_path, transcript=norm.get("narration") or "", out_json=lipsync_path, fps=int(norm["fps"]),
-    )
+    if prepped_lipsync and Path(prepped_lipsync).is_file():
+        if Path(prepped_lipsync).resolve() != lipsync_path.resolve():
+            shutil.copy2(prepped_lipsync, lipsync_path)
+        lip_data = json.loads(lipsync_path.read_text(encoding="utf-8"))
+        lipsync_rep = {
+            "engine": lip_data.get("engine", "reused_parallel"),
+            "cue_count": len(lip_data.get("mouthCues") or []),
+            "mouthCues": lip_data.get("mouthCues") or [],
+        }
+    else:
+        lipsync_rep = audio_synth.extract_lipsync_visemes(
+            wav_path, transcript=norm.get("narration") or "", out_json=lipsync_path, fps=int(norm["fps"]),
+        )
 
     # 3. Mode-specific engine scaffold + diagnostic contact sheet (+ optional full frames)
     engine_rep: dict[str, Any] = {"engine": norm["mode"], "status": "NATIVE"}
