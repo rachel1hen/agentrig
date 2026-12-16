@@ -791,7 +791,7 @@ parts:
         write_sculpted_glb(&src_glb, &bp, &meshes, &baked).expect("write src");
 
         // Create target GLB where mesh 0 keeps same vertex count & geometry, but reverses vertex order
-        let torso = &meshes[0];
+        let torso = meshes.iter().find(|m| m.name == "torso").expect("torso mesh");
         let n = torso.positions.len();
         let mut rev_pos: Vec<[f32; 3]> = torso.positions.iter().map(|p| [p[0], p[2], -p[1]]).collect();
         let mut rev_nrm: Vec<[f32; 3]> = torso.normals.iter().map(|n| [n[0], n[2], -n[1]]).collect();
@@ -831,8 +831,31 @@ parts:
         assert_eq!(g.reindexed_meshes, 1, "expected spatial reindexing for reversed vertex buffer");
         assert_eq!(g.rejected_mismatches, 0);
 
+        // Now test mismatch rejection: feed pedestal geometry named "torso" -> must reject instead of scrambling UVs
+        let pedestal = meshes.iter().find(|m| m.name == "pedestal").expect("pedestal mesh");
+        let ped_pos: Vec<[f32; 3]> = pedestal.positions.iter().map(|p| [p[0], p[2], -p[1]]).collect();
+        let mut pbin = Vec::new();
+        for p in &ped_pos {
+            for c in p {
+                pbin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let bad_doc = json!({
+            "asset": {"version": "2.0"},
+            "nodes": [{"name": "torso", "mesh": 0}],
+            "meshes": [{"name": "torso", "primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": ped_pos.len(), "type": "VEC3"}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": pbin.len()}],
+            "buffers": [{"byteLength": pbin.len()}]
+        });
+        let bad_glb = tmp_path("graft_bad_tgt.glb");
+        write_glb(&bad_glb, &bad_doc, &pbin, &[]).expect("write bad tgt");
+        let g_bad = graft_glb(&src_glb, &bad_glb).expect("graft mismatch");
+        assert_eq!(g_bad.rejected_mismatches, 1, "expected mismatch rejection for wrong geometry");
+
         let _ = fs::remove_file(&src_glb);
         let _ = fs::remove_file(&tgt_glb);
+        let _ = fs::remove_file(&bad_glb);
     }
 
     #[test]
