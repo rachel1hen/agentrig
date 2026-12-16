@@ -147,6 +147,11 @@ def _detect_local_generators(device: str) -> list[str]:
     for name, mods, env_var in specs:
         env_dir = os.environ.get(env_var, "").strip()
         has_dir = bool(env_dir and Path(env_dir).is_dir())
+        if name == "triposr" and not has_dir:
+            tri_cache = ROOT / ".triposr" / "TripoSR"
+            tri_py = ROOT / ".triposr" / "venv" / "bin" / "python"
+            if (tri_cache / "run.py").is_file() and (tri_py.is_file() or _has_python_module("tsr")):
+                has_dir = True
         has_mod = any(_has_python_module(m) for m in mods)
         has_cli = bool(shutil.which(f"agentrig-{name}"))
         if has_dir or has_mod or has_cli:
@@ -191,13 +196,32 @@ def detect_local_compute() -> ComputeProfile:
     )
 
 
-def resolve_reference_image(ref: str | Path | None, repo_root: Path = ROOT) -> Path | None:
-    """Resolve a local reference image path safely (no remote network fetch required)."""
+def resolve_reference_image(
+    ref: str | Path | None,
+    repo_root: Path = ROOT,
+    *,
+    cache_path: Path | None = None,
+) -> Path | None:
+    """Resolve a local reference image path or download an http(s) reference image safely."""
     if not ref:
         return None
     raw = str(ref).strip()
-    if not raw or raw.startswith(("http://", "https://")):
+    if not raw:
         return None
+    if raw.startswith(("http://", "https://")):
+        try:
+            import hashlib
+            import tempfile
+            import ref_image
+
+            dest = cache_path or (
+                Path(tempfile.gettempdir())
+                / f"agentrig_ref_{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:12]}.png"
+            )
+            ok, _dims, _msg = ref_image.download_reference_url(raw, dest)
+            return dest.resolve() if ok and dest.is_file() else None
+        except Exception:  # noqa: BLE001
+            return None
     p = Path(raw)
     if p.is_file():
         return p.resolve()
@@ -230,7 +254,37 @@ def _run_local_neural_runner(
             return True, f"generated via local {wrapper} on {device}"
         return False, f"local {wrapper} failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[:200]}"
 
-    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR)
+    # 1b. Isolated HTTP endpoint (AGENTRIG_GEN3D_ENDPOINT) for containerized Gen3D worker
+    if backend == "isolated_http_endpoint":
+        ep = _detect_gen3d_endpoint()
+        if ep:
+            try:
+                import base64
+                import urllib.request
+
+                payload: dict[str, Any] = {"prompt": prompt, "format": "glb"}
+                if reference_image is not None and reference_image.is_file():
+                    payload["image_base64"] = base64.b64encode(reference_image.read_bytes()).decode("ascii")
+                req = urllib.request.Request(
+                    ep,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=300) as resp:
+                    raw = resp.read()
+                if raw[:4] == b"glTF":
+                    out_glb.write_bytes(raw)
+                    return True, f"generated via isolated_http_endpoint ({ep})"
+                obj = json.loads(raw.decode("utf-8", errors="replace"))
+                b64_glb = str(obj.get("glb_base64") or "") if isinstance(obj, dict) else ""
+                if b64_glb:
+                    out_glb.write_bytes(base64.b64decode(b64_glb))
+                    return True, f"generated via isolated_http_endpoint ({ep})"
+            except Exception as e:  # noqa: BLE001
+                return False, f"isolated_http_endpoint failed: {type(e).__name__}: {e}"[:200]
+
+    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR or cached .triposr)
     env_map = {
         "trellis2": ("AGENTRIG_TRELLIS2_DIR", "run.py"),
         "hunyuan3d": ("AGENTRIG_HUNYUAN3D_DIR", "infer.py"),
@@ -240,12 +294,27 @@ def _run_local_neural_runner(
     }
     env_key, entry = env_map.get(backend, ("", ""))
     repo_dir = os.environ.get(env_key, "").strip() if env_key else ""
+    py_exe = sys.executable
+    if backend == "triposr" and not repo_dir:
+        cached = ROOT / ".triposr" / "TripoSR"
+        if cached.is_dir():
+            repo_dir = str(cached)
+        venv_py = ROOT / ".triposr" / "venv" / "bin" / "python"
+        if venv_py.is_file():
+            py_exe = str(venv_py)
     if repo_dir:
         script = Path(repo_dir) / entry
         if script.is_file():
-            cmd = [sys.executable, str(script)]
+            cmd = [py_exe, str(script)]
             if backend == "triposr" and reference_image is not None:
-                cmd += [str(reference_image), "--output-dir", str(out_glb.parent), "--model-save-format", "glb"]
+                cmd += [
+                    str(reference_image),
+                    "--output-dir", str(out_glb.parent),
+                    "--model-save-format", "glb",
+                    "--device", "cpu" if device == "cpu" else "cuda:0",
+                ]
+                if device == "cpu":
+                    cmd += ["--chunk-size", "4096", "--mc-resolution", "192"]
             else:
                 cmd += ["--out", str(out_glb)]
                 if reference_image is not None:
@@ -354,7 +423,14 @@ def generate_local_mesh(
         elif prefer_backend == "local_blender_procedural":
             neural_candidates = []
 
-    if prof.device in ("cuda", "mps") and neural_candidates:
+    cpu_safe_backends = {"isolated_http_endpoint", "triposr"}
+    active_candidates = (
+        neural_candidates
+        if prof.device in ("cuda", "mps")
+        else [g for g in neural_candidates if g in cpu_safe_backends and (g != "triposr" or ref_path is not None)]
+    )
+    if active_candidates:
+        neural_candidates = active_candidates
         for backend in neural_candidates:
             ok, msg = _run_local_neural_runner(
                 backend,

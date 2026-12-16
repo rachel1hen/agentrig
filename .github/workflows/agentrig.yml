@@ -44,10 +44,15 @@ on:
         default: ""
         type: string
       reference_image:
-        description: "Optional reference image URL or repo-relative path for new assets"
+        description: "Optional reference image URL or repo-relative path (blank = auto-fetch NIM/open-license front ref; none = disable)"
         required: false
         default: ""
         type: string
+      use_triposr_front:
+        description: "Extract TripoSR front focal shell from reference image & attach to AgentRig body when cached/available"
+        required: false
+        default: true
+        type: boolean
       skip_benchmark:
         description: "Skip graduation benchmark stage in skill-loop"
         required: false
@@ -885,6 +890,19 @@ jobs:
             fi
             echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
           fi
+      - name: Cache optional TripoSR CPU runtime
+        if: inputs.use_triposr_front != false
+        uses: actions/cache@v4
+        with:
+          path: .triposr
+          key: triposr-cpu-v1-${{ runner.os }}-${{ hashFiles('verify/improve/setup_triposr.sh') }}
+          restore-keys: |
+            triposr-cpu-v1-${{ runner.os }}-
+      - name: Prepare optional TripoSR front focal reconstructor
+        if: inputs.use_triposr_front != false
+        shell: bash
+        run: |
+          bash verify/improve/setup_triposr.sh || echo "::warning::TripoSR optional setup skipped — using reference-guided procedural sculpt"
       - name: Auto-scaffold sculpted PBR Blueprint recipe
         shell: bash
         env:
@@ -896,6 +914,7 @@ jobs:
           POLY_BUDGET: ${{ inputs.poly_budget || '' }}
           TARGET_PLATFORM: ${{ inputs.target_platform || '' }}
           REFERENCE_IMAGE: ${{ inputs.reference_image || '' }}
+          USE_TRIPOSR_FRONT: ${{ inputs.use_triposr_front != false && 'true' || 'false' }}
         run: |
           set -euo pipefail
           if [ -d /opt/verify-web/node_modules ]; then
@@ -948,6 +967,9 @@ jobs:
           fi
           if [ -n "${REFERENCE_IMAGE}" ]; then
             ARGS+=(--reference-image "${REFERENCE_IMAGE}")
+          fi
+          if [ "${USE_TRIPOSR_FRONT}" = "false" ]; then
+            ARGS+=(--no-hybrid-front)
           fi
           python3 -u verify/improve/blueprint_scaffold.py "${ARGS[@]}"
           ls -la "recipes/${SCAFFOLD_RECIPE}"
