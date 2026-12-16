@@ -883,7 +883,7 @@ _PLANAR_NAME_RE = re.compile(
 _TAIL_NAME_RE = re.compile(r"(?:^|_)tail(?:_|$|\d)", re.I)
 _WING_NAME_RE = re.compile(r"(?:^|_)wing(?:_|$|\d)", re.I)
 _TORSO_NAME_RE = re.compile(r"(?:^|_)(?:torso|body|chest|ribcage|spine_guard|belly|abdomen|chassis|hull|fuselage)(?:_|$|\d)", re.I)
-_OUTERWEAR_NAME_RE = re.compile(r"(?:cloak|cape|robe|skirt|dress|coat|mantle|poncho|drape|gown|shawl|sleeve|brim|hat|wing|broom)", re.I)
+_OUTERWEAR_NAME_RE = re.compile(r"(?:cloak|cape|robe|skirt|dress|coat|mantle|poncho|drape|gown|shawl|sleeve|brim|hat|wing|broom|ribcage|chest)", re.I)
 _LEG_NAME_RE = re.compile(r"(?:^|_)(?:leg|thigh|shin|shank|calf|femur|tibia|foreleg|hindleg|hind_leg|front_leg|back_leg|paw|hoof|foot|hock|ankle)(?:_|$|\d)", re.I)
 _HEAD_NECK_RE = re.compile(r"(?:^|_)(?:head|neck|skull|snout|jaw|muzzle|cranium)(?:_|$|\d)", re.I)
 
@@ -1018,8 +1018,11 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                 # Only flag a genuinely ball-bloated torso relative to the full torso stack height,
                 # or a torso segment deeper front-to-back (X) than it is wide across shoulders (Y).
                 if (
-                    (span_y > 1.45 * eff_torso_z and span_x > 1.15 * eff_torso_z)
-                    or (span_x > 1.15 * max(span_y, 0.14) and span_x > 0.70 * eff_torso_z)
+                    not _OUTERWEAR_NAME_RE.search(nm)
+                    and (
+                        (span_y > 1.45 * eff_torso_z and span_x > 1.15 * eff_torso_z)
+                        or (span_x > 1.15 * max(span_y, 0.14) and span_x > 0.70 * eff_torso_z)
+                    )
                 ):
                     findings.append({
                         "code": "BLOATED_BLOB_TORSO",
