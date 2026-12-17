@@ -28,22 +28,17 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# T4 crisp game-asset contract appended to every local-generation prompt unless the
-# caller passes `crisp_contract=False` (CLI: `--no-crisp-contract`). Mirrors the hard
-# laws in docs/agentrig/SKILL.md and registry texture/render minimums.
+# T4/Colab backends (TRELLIS2 etc.) receive the raw caller prompt with no skill
+# context, which is how the blurry castle happened. This contract is appended to
+# every neural-generation prompt so open-weight 3D models are conditioned toward
+# game-engine-grade detail from pass 1 (registry: no_single_primitive_torso_heroes,
+# texture_bake_minimum_512, render_supersample_minimum_1280_aniso8_env).
 CRISP_ASSET_CONTRACT = (
-    "CRISP GAME-ASSET CONTRACT (hard laws, non-negotiable):\n"
-    "- Density & silhouette: no blobs; build a segmented torso stack and layered limbs, "
-    "every child part declaring attach_to with 5-10% overlap (gap <= 0.004m, zero "
-    "floating sub-components under the critic); grounded feet/soles at z = 0.\n"
-    "- Sculpted crispness: crease_deg 35-55 on hard/faceted edges, organic taper via "
-    "subdiv_levels 1-2 / smooth_passes 2-3; strictly radial lathe profiles; bevel or "
-    "texture every flat plate and seam.\n"
-    "- PBR contrast: 512px+ texture bakes (never <=256px); matte cloth/leather at "
-    "roughness 0.72-0.92 against metallic hardware (metallic >= 0.72, roughness "
-    "0.25-0.42) with at least one precious/accent material.\n"
-    "- Beauty renders: >= 1280px wide with 2x supersampling, anisotropy 8, and a "
-    "studio environment map."
+    "CRISP GAME-ASSET CONTRACT (hard floor - output is a game-engine asset, not a display piece): "
+    "never one unbroken blob; build a segmented hero structure (distinct head/crown, torso stack, limbs, base) "
+    "with 3+ silhouette breaks readable at 25% zoom (crown, shoulder/hip, hem); surface must carry crisp detail "
+    "(plates, straps, folds, bevels) that survives a 2m close-up; hero grade >= 25000 triangles; geometry must be "
+    "PBR-ready (clean baseColor + metallicRoughness surfaces); target quality score > 90/100 on the vision judge."
 )
 
 
