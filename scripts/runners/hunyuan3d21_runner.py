@@ -114,8 +114,12 @@ print("Hunyuan3D-2.1 shape saved:", len(mesh.vertices), len(mesh.faces), flush=T
 """
 
 _PAINT_CODE = """
-import sys, os, gc, types, torch, numpy as np, trimesh
+import sys, os, gc, time, types, torch, numpy as np, trimesh
 from PIL import Image
+_PT0 = time.time()
+def _pstat(tag):
+    vram_mb = torch.cuda.memory_allocated() / 1e6 if torch.cuda.is_available() else 0.0
+    print(f"[hy3d:paint] {{tag}} | dt={{time.time()-_PT0:.1f}}s | gpu_alloc={{vram_mb:.0f}} MB", flush=True)
 os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 _orig_torch_load = torch.load
 def _unsafe_torch_load(*args, **kwargs):
@@ -151,21 +155,34 @@ def lowvram_load(self):
     from utils.multiview_utils import multiviewDiffusionNet
     self.models["multiview_model"] = multiviewDiffusionNet(self.config)
     mv = self.models["multiview_model"]
-    mv.pipeline.to("cpu")
+    # Keep UNet + VAE directly on cuda without Accelerate cpu offload
+    # (enable_model_cpu_offload leaves vae.device='cpu' -> hy3dpaint encode_images device mismatch).
+    mv.pipeline.to("cuda")
+    if getattr(mv.pipeline.unet, "use_learned_text_clip", False):
+        for unused_comp in ("text_encoder", "image_encoder"):
+            mod = getattr(mv.pipeline, unused_comp, None)
+            if mod is not None:
+                mod.to("cpu")
+    orig_encode_images = mv.pipeline.encode_images
+    def _safe_encode_images(images):
+        vae_dev = next(mv.pipeline.vae.parameters()).device
+        if images.device != vae_dev:
+            images = images.to(device=vae_dev)
+        return orig_encode_images(images)
+    mv.pipeline.encode_images = _safe_encode_images
     if hasattr(mv, "dino_v2"):
         mv.dino_v2.to("cpu")
-    mv.pipeline.enable_model_cpu_offload()
-    orig_fwd = mv.forward_one
-    def seq_fwd(*a, **kw):
-        if hasattr(mv, "dino_v2"):
+        orig_dino_fwd = mv.dino_v2.forward
+        def _dino_cpu_cuda(*a, **kw):
             mv.dino_v2.to("cuda")
-        out = orig_fwd(*a, **kw)
-        if hasattr(mv, "dino_v2"):
+            with torch.no_grad():
+                out = orig_dino_fwd(*a, **kw)
             mv.dino_v2.to("cpu")
-        torch.cuda.empty_cache()
-        return out
-    mv.forward_one = seq_fwd
-    print("Hunyuan3D-2.1 low-VRAM multiview ready.")
+            torch.cuda.empty_cache()
+            return out
+        mv.dino_v2.forward = _dino_cpu_cuda
+    torch.cuda.empty_cache()
+    _pstat("multiview ready")
 
 Hunyuan3DPaintPipeline.load_models = lowvram_load
 pipe = Hunyuan3DPaintPipeline(conf)
@@ -181,9 +198,11 @@ if len(mesh.faces) > {max_faces}:
         mesh = mesh.simplify_quadric_decimation({max_faces})
 in_obj = os.path.join(r"{paint_dir}", "shape_dec.obj")
 mesh.export(in_obj)
+_pstat(f"1/5 uv_wrap ({{len(mesh.faces)}} faces)")
 mesh_uv = mesh_uv_wrap(trimesh.load(in_obj))
 pipe.render.load_mesh(mesh=mesh_uv)
 
+_pstat("2/5 render normals & positions")
 elevs, azims, weights = pipe.view_processor.bake_view_selection(
     conf.candidate_camera_elevs,
     conf.candidate_camera_azims,
@@ -196,6 +215,7 @@ positions = pipe.view_processor.render_position_multiview(elevs, azims)
 im = Image.open(r"{rgba_path}").convert("RGBA").resize((512, 512))
 bg = Image.new("RGB", im.size, (255, 255, 255))
 bg.paste(im, mask=im.getchannel("A"))
+_pstat("3/5 multiview PBR diffusion")
 mv_pbr = pipe.models["multiview_model"](
     [bg], normals + positions, prompt="high quality", custom_view_size=conf.resolution, resize_input=True
 )
@@ -213,14 +233,17 @@ def _build_super_fn(conf):
         from spandrel import ModelLoader
         desc = ModelLoader().load_from_file(conf.realesrgan_ckpt_path)
         sr_mod = desc.model.eval().cuda().half()
+        sr_dtype = next(sr_mod.parameters()).dtype
         def _run_sr(pil_img):
             arr = np.array(pil_img.convert("RGB"), dtype=np.float32) / 255.0
-            t = torch.from_numpy(arr).permute(2, 0, 1).unsqueeze(0).cuda().half()
+            t = torch.from_numpy(arr).permute(2, 0, 1).unsqueeze(0).to(device="cuda", dtype=sr_dtype)
             with torch.no_grad():
                 out = sr_mod(t).clamp(0.0, 1.0).squeeze(0).permute(1, 2, 0).float().cpu().numpy()
+            del t
             return Image.fromarray((out * 255.0).round().astype(np.uint8))
         return _run_sr
 
+_pstat("4/5 super-res + bake + inpaint")
 super_net = _build_super_fn(conf)
 albedo_views = [super_net(v).resize((conf.render_size, conf.render_size)) for v in mv_pbr["albedo"]]
 mr_views = [super_net(v).resize((conf.render_size, conf.render_size)) for v in mv_pbr["mr"]]
@@ -232,6 +255,8 @@ tex_alb, mask_alb = pipe.view_processor.bake_from_multiview(albedo_views, elevs,
 tex_mr, mask_mr = pipe.view_processor.bake_from_multiview(mr_views, elevs, azims, weights)
 tex_alb = pipe.view_processor.texture_inpaint(tex_alb, (mask_alb.squeeze(-1).cpu().numpy() * 255).astype(np.uint8))
 tex_mr = pipe.view_processor.texture_inpaint(tex_mr, (mask_mr.squeeze(-1).cpu().numpy() * 255).astype(np.uint8))
+
+_pstat("5/5 save OBJ + pack GLB")
 
 pipe.render.set_texture(tex_alb, force_set=True)
 pipe.render.set_texture_mr(tex_mr)

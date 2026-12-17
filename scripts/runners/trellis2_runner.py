@@ -45,10 +45,13 @@ def _ensure_rgba(src_img: Path, dst_rgba: Path) -> Path:
 
 
 _TRELLIS2_CODE = """
-import os, sys, json, types
+import os, sys, json, types, time
+_T0 = time.time()
 os.environ["OPENCV_IO_ENABLE_OPENEXR"] = "1"
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 os.environ["SPARSE_CONV_BACKEND"] = "flex_gemm"
+os.environ["FLEX_GEMM_USE_AUTOTUNE_CACHE"] = "0"
+os.environ["FLEX_GEMM_AUTOSAVE_AUTOTUNE_CACHE"] = "0"
 os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 
 import torch
@@ -56,7 +59,7 @@ import torch.nn.functional as F
 
 def _mem_stat(tag):
     vram_mb = torch.cuda.memory_allocated() / 1e6 if torch.cuda.is_available() else 0.0
-    print(f"[trellis2] {{tag}} | gpu_alloc={{vram_mb:.0f}} MB", flush=True)
+    print(f"[trellis2] {{tag}} | dt={{time.time()-_T0:.1f}}s | gpu_alloc={{vram_mb:.0f}} MB", flush=True)
 
 try:
     import xformers.ops  # noqa: F401
@@ -193,6 +196,66 @@ import trellis2.models as _t2_models
 import gc
 import o_voxel
 
+# Bypass FlexGEMM nested Triton autotune (which exhausts T4 sm_75 shared mem / hangs for >850s)
+# using row-chunked cuBLAS explicit_gemm + chunked pure-PyTorch CUDA hashmap grid_sample_3d.
+import trellis2.modules.sparse.conv.config as _t2_conv_cfg
+_t2_conv_cfg.FLEX_GEMM_ALGO = "explicit_gemm"
+import flex_gemm
+flex_gemm.ops.spconv.set_algorithm(flex_gemm.ops.spconv.Algorithm.EXPLICIT_GEMM)
+from flex_gemm.ops.spconv.submanifold_conv3d import SubMConv3dFunction
+
+@staticmethod
+def _chunked_explicit_conv_fwd(feats, neighbor_cache, weight, bias=None):
+    assert feats.is_contiguous(), "Input features should be contiguous"
+    neighbor_map = neighbor_cache["neighbor_map"]
+    n_vox = feats.shape[0]
+    co, kw, kh, kd, ci = weight.shape
+    v_vol = kd * kh * kw
+    w_mat = weight.view(co, v_vol * ci).transpose(0, 1)
+    max_elems = 150_000_000  # ~300 MB fp16 temp im2col cap on 16 GB T4
+    if n_vox * v_vol * ci <= max_elems:
+        im2col = torch.zeros((n_vox * v_vol, ci), device=feats.device, dtype=feats.dtype)
+        flat_nm = neighbor_map.reshape(-1)
+        mask = flat_nm != 0xFFFFFFFF
+        im2col[mask] = feats[flat_nm[mask].long()]
+        im2col = im2col.view(n_vox, v_vol * ci)
+        return torch.addmm(bias, im2col, w_mat) if bias is not None else torch.mm(im2col, w_mat)
+    chunk = max(4096, max_elems // (v_vol * max(ci, 1)))
+    out = torch.empty((n_vox, co), device=feats.device, dtype=feats.dtype)
+    for s in range(0, n_vox, chunk):
+        e = min(n_vox, s + chunk)
+        m = e - s
+        im2col = torch.zeros((m * v_vol, ci), device=feats.device, dtype=feats.dtype)
+        flat_nm = neighbor_map[s:e].reshape(-1)
+        mask = flat_nm != 0xFFFFFFFF
+        im2col[mask] = feats[flat_nm[mask].long()]
+        im2col = im2col.view(m, v_vol * ci)
+        out[s:e] = torch.addmm(bias, im2col, w_mat) if bias is not None else torch.mm(im2col, w_mat)
+    return out
+
+SubMConv3dFunction._sparse_submanifold_conv_forward = _chunked_explicit_conv_fwd
+
+from flex_gemm.ops.grid_sample import grid_sample_3d_torch as _gs3d_torch
+import flex_gemm.ops.grid_sample as _fg_gs
+import o_voxel.postprocess as _ov_post
+import trellis2.representations.mesh.base as _t2_mesh_base
+
+def _chunked_grid_sample_3d(feats, coords, shape, grid, mode="trilinear"):
+    total_q = int(grid.shape[1]) if grid.dim() >= 2 else 0
+    chunk_q = 524288
+    if total_q <= chunk_q:
+        return _gs3d_torch(feats, coords, shape, grid, mode=mode)
+    outs = []
+    for s in range(0, total_q, chunk_q):
+        e = min(total_q, s + chunk_q)
+        outs.append(_gs3d_torch(feats, coords, shape, grid[:, s:e, :], mode=mode))
+    return torch.cat(outs, dim=1)
+
+_fg_gs.grid_sample_3d = _chunked_grid_sample_3d
+_ov_post.grid_sample_3d = _chunked_grid_sample_3d
+_t2_mesh_base.grid_sample_3d = _chunked_grid_sample_3d
+print("TRELLIS.2: using chunked explicit_gemm spconv + grid_sample_3d_torch (zero Triton autotune)", flush=True)
+
 # Load sub-models strictly sequentially & unload after each step so peak CPU RAM < 5 GB (fits 12.7 GB Colab VM)
 models_map = dict(args["models"])
 Trellis2ImageTo3DPipeline.model_names_to_load = []
@@ -249,16 +312,19 @@ with torch.no_grad():
     tex_slat = pipe.sample_tex_slat(cond_512, pipe.models["tex_slat_flow_model_512"], shape_slat)
     _drop_stage("tex_slat_flow_model_512")
 
-    _mem_stat("stage 5/6: decode_shape")
+    _mem_stat("stage 5/6: load shape_slat_decoder")
     _load_stage("shape_slat_decoder")
+    _mem_stat("stage 5/6: decode_shape_slat")
     meshes, subs = pipe.decode_shape_slat(shape_slat, 512)
     _drop_stage("shape_slat_decoder")
 
-    _mem_stat("stage 6/6: decode_tex + to_glb")
+    _mem_stat("stage 6/6: load tex_slat_decoder")
     _load_stage("tex_slat_decoder")
+    _mem_stat("stage 6/6: decode_tex_slat")
     tex_voxels = pipe.decode_tex_slat(tex_slat, subs)
     _drop_stage("tex_slat_decoder")
 
+    _mem_stat("stage 6/6: fill_holes + simplify")
     out_meshes = []
     for m, v in zip(meshes, tex_voxels):
         m.fill_holes()
@@ -274,6 +340,7 @@ with torch.no_grad():
     mesh = out_meshes[0]
 
 mesh.simplify(1000000)
+_mem_stat("stage 6/6: o_voxel.postprocess.to_glb")
 
 glb = o_voxel.postprocess.to_glb(
     vertices=mesh.vertices,
@@ -290,8 +357,10 @@ glb = o_voxel.postprocess.to_glb(
     remesh_project=0,
     verbose=True,
 )
+_mem_stat("stage 6/6: export raw glb")
 glb.export(r"{raw_glb}", extension_webp=False)
-print("TRELLIS.2 raw PNG PBR GLB exported:", r"{raw_glb}")
+_mem_stat("done")
+print("TRELLIS.2 raw PNG PBR GLB exported:", r"{raw_glb}", flush=True)
 """
 
 
