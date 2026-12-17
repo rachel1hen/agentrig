@@ -54,16 +54,21 @@ os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 import torch
 import torch.nn.functional as F
 
+def _mem_stat(tag):
+    vram_mb = torch.cuda.memory_allocated() / 1e6 if torch.cuda.is_available() else 0.0
+    print(f"[trellis2] {{tag}} | gpu_alloc={{vram_mb:.0f}} MB", flush=True)
+
 try:
     import xformers.ops  # noqa: F401
-    # Quick smoke check on CUDA ABI compatibility
-    _q = torch.zeros((1, 4, 1, 16), device="cuda", dtype=torch.float16)
+    # Test realistic TRELLIS.2 head_dim=64 on T4 sm_75
+    _q = torch.zeros((1, 16, 4, 64), device="cuda", dtype=torch.float16)
     xformers.ops.memory_efficient_attention(_q, _q, _q)
+    del _q
     os.environ["ATTN_BACKEND"] = "xformers"
     os.environ["SPARSE_ATTN_BACKEND"] = "xformers"
-    print("TRELLIS.2: using native xformers backend")
+    print("TRELLIS.2: using native xformers backend", flush=True)
 except Exception as _xf_err:
-    print(f"TRELLIS.2: xformers unavailable/incompatible ({{_xf_err}}); installing PyTorch SDPA xops shim")
+    print(f"TRELLIS.2: xformers unavailable/incompatible ({{_xf_err}}); installing batched PyTorch SDPA xops shim", flush=True)
     os.environ["ATTN_BACKEND"] = "sdpa"
     os.environ["SPARSE_ATTN_BACKEND"] = "xformers"
 
@@ -84,9 +89,38 @@ except Exception as _xf_err:
             return F.scaled_dot_product_attention(
                 q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
             ).transpose(1, 2)
-        qs = torch.split(q, attn_bias.q_lens, dim=1)
-        ks = torch.split(k, attn_bias.kv_lens, dim=1)
-        vs = torch.split(v, attn_bias.kv_lens, dim=1)
+        ql = attn_bias.q_lens
+        kvl = attn_bias.kv_lens
+        if len(ql) == 1:
+            return F.scaled_dot_product_attention(
+                q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
+            ).transpose(1, 2)
+        # Batched padded SDPA on GPU (avoids thousands of serial Python kernel launches for sparse windows)
+        max_q = max(ql)
+        max_k = max(kvl)
+        if len(ql) > 4 and max_q <= 512 and max_k <= 512 and q.shape[0] == 1:
+            nw = len(ql)
+            h, d = q.shape[2], q.shape[3]
+            q_pad = q.new_zeros((nw, max_q, h, d))
+            k_pad = k.new_zeros((nw, max_k, h, d))
+            v_pad = v.new_zeros((nw, max_k, h, d))
+            kmask = torch.zeros((nw, 1, 1, max_k), device=q.device, dtype=torch.bool)
+            qs = torch.split(q[0], ql, dim=0)
+            ks = torch.split(k[0], kvl, dim=0)
+            vs = torch.split(v[0], kvl, dim=0)
+            for wi, (qi, ki, vi, li, lk) in enumerate(zip(qs, ks, vs, ql, kvl)):
+                q_pad[wi, :li] = qi
+                k_pad[wi, :lk] = ki
+                v_pad[wi, :lk] = vi
+                kmask[wi, 0, 0, :lk] = True
+            out_pad = F.scaled_dot_product_attention(
+                q_pad.transpose(1, 2), k_pad.transpose(1, 2), v_pad.transpose(1, 2),
+                attn_mask=kmask,
+            ).transpose(1, 2)
+            return torch.cat([out_pad[wi, :li] for wi, li in enumerate(ql)], dim=0).unsqueeze(0)
+        qs = torch.split(q, ql, dim=1)
+        ks = torch.split(k, kvl, dim=1)
+        vs = torch.split(v, kvl, dim=1)
         outs = [
             F.scaled_dot_product_attention(qi.transpose(1, 2), ki.transpose(1, 2), vi.transpose(1, 2)).transpose(1, 2)
             for qi, ki, vi in zip(qs, ks, vs)
@@ -192,6 +226,7 @@ def _drop_stage(*keys):
 
 img = Image.open(r"{rgba_path}").convert("RGBA")
 with torch.no_grad():
+    _mem_stat("stage 1/6: image_cond (DINOv3)")
     img_proc = pipe.preprocess_image(img)
     torch.manual_seed({seed})
     cond_512 = pipe.get_cond([img_proc], 512)
@@ -199,22 +234,27 @@ with torch.no_grad():
     gc.collect()
     torch.cuda.empty_cache()
 
+    _mem_stat("stage 2/6: sparse_structure")
     _load_stage("sparse_structure_flow_model", "sparse_structure_decoder")
     coords = pipe.sample_sparse_structure(cond_512, 32, 1)
     _drop_stage("sparse_structure_flow_model", "sparse_structure_decoder")
 
+    _mem_stat("stage 3/6: shape_slat_flow_512")
     _load_stage("shape_slat_flow_model_512")
     shape_slat = pipe.sample_shape_slat(cond_512, pipe.models["shape_slat_flow_model_512"], coords)
     _drop_stage("shape_slat_flow_model_512")
 
+    _mem_stat("stage 4/6: tex_slat_flow_512")
     _load_stage("tex_slat_flow_model_512")
     tex_slat = pipe.sample_tex_slat(cond_512, pipe.models["tex_slat_flow_model_512"], shape_slat)
     _drop_stage("tex_slat_flow_model_512")
 
+    _mem_stat("stage 5/6: decode_shape")
     _load_stage("shape_slat_decoder")
     meshes, subs = pipe.decode_shape_slat(shape_slat, 512)
     _drop_stage("shape_slat_decoder")
 
+    _mem_stat("stage 6/6: decode_tex + to_glb")
     _load_stage("tex_slat_decoder")
     tex_voxels = pipe.decode_tex_slat(tex_slat, subs)
     _drop_stage("tex_slat_decoder")

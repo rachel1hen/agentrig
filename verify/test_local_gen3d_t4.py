@@ -158,6 +158,8 @@ def test_full_asset_architecture_and_preserve_source_mesh_flag() -> None:
     compile(t2_formatted, "t2_formatted", "exec")
     hy_shape = hy_mod._SHAPE_CODE.format(hy3d_dir="/tmp/hy", rgba_path="/tmp/a.png", steps=35, octree_res=256, shape_glb="/tmp/s.glb")
     compile(hy_shape, "hy_shape", "exec")
+    hy_paint = hy_mod._PAINT_CODE.format(hy3d_dir="/tmp/hy", paint_dir="/tmp/p", shape_glb="/tmp/s.glb", max_faces=60000, rgba_path="/tmp/a.png", raw_glb="/tmp/r.glb")
+    compile(hy_paint, "hy_paint", "exec")
     for runner in ("trellis2_runner.py", "hunyuan3d21_runner.py"):
         src = (ROOT / "scripts" / "runners" / runner).read_text(encoding="utf-8")
         compile(src, runner, "exec")

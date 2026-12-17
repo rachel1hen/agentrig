@@ -104,11 +104,13 @@ def _lowram_from_single_file(cls, ckpt_path, config_path, device="cuda", dtype=t
     return cls(vae=vae, model=model, scheduler=scheduler, conditioner=conditioner, image_processor=image_processor, device=device, dtype=dtype, **kwargs)
 
 Hunyuan3DDiTPipeline.from_single_file = _lowram_from_single_file
+print("[hy3d:shape] loading Hunyuan3D-2.1 shape pipeline...", flush=True)
 pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained("tencent/Hunyuan3D-2.1")
+print(f"[hy3d:shape] loaded | gpu_alloc={{torch.cuda.memory_allocated()/1e6:.0f}} MB", flush=True)
 im = Image.open(r"{rgba_path}").convert("RGBA")
 mesh = pipe(image=im, num_inference_steps={steps}, octree_resolution={octree_res}, mc_algo="mc")[0]
 mesh.export(r"{shape_glb}")
-print("Hunyuan3D-2.1 shape saved:", len(mesh.vertices), len(mesh.faces))
+print("Hunyuan3D-2.1 shape saved:", len(mesh.vertices), len(mesh.faces), flush=True)
 """
 
 _PAINT_CODE = """

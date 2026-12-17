@@ -231,6 +231,64 @@ def resolve_reference_image(
     return None
 
 
+def _run_logged_subprocess(
+    cmd: list[str],
+    *,
+    log_path: Path,
+    cwd: str | None = None,
+    timeout_s: int | None = None,
+) -> tuple[int, str]:
+    """Stream subprocess output live to stdout and `log_path` with clean timeout handling."""
+    import threading
+
+    eff_timeout = timeout_s or int(os.environ.get("AGENTRIG_RUNNER_TIMEOUT_S", "900"))
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    lines_buf: list[str] = []
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        errors="replace",
+    )
+
+    def _pump() -> None:
+        with log_path.open("w", encoding="utf-8", errors="replace") as lf:
+            assert proc.stdout is not None
+            for ln in proc.stdout:
+                lines_buf.append(ln)
+                lf.write(ln)
+                lf.flush()
+                try:
+                    sys.stdout.write(ln)
+                    sys.stdout.flush()
+                except Exception:
+                    pass
+
+    t = threading.Thread(target=_pump, daemon=True)
+    t.start()
+    timed_out = False
+    try:
+        rc = proc.wait(timeout=eff_timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.kill()
+        rc = 124
+    t.join(timeout=5)
+    txt = "".join(lines_buf).strip()
+    if timed_out:
+        msg = f"\n[agentrig] subprocess timed out after {eff_timeout}s"
+        lines_buf.append(msg)
+        with log_path.open("a", encoding="utf-8", errors="replace") as lf:
+            lf.write(msg + "\n")
+        txt = (txt + msg).strip()
+    return rc, txt
+
+
 def _run_local_neural_runner(
     backend: str,
     *,
@@ -249,16 +307,11 @@ def _run_local_neural_runner(
             cmd += ["--image", str(reference_image)]
         if prompt:
             cmd += ["--prompt", prompt]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, check=False)
-        log_txt = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-        try:
-            out_glb.with_suffix(".log").write_text(log_txt, encoding="utf-8")
-        except Exception:
-            pass
-        if proc.returncode == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
+        rc, log_txt = _run_logged_subprocess(cmd, log_path=out_glb.with_suffix(".log"))
+        if rc == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
             return True, f"generated via local {wrapper} on {device}"
         tail = log_txt[-1600:] if len(log_txt) > 1600 else log_txt
-        return False, f"local {wrapper} failed rc={proc.returncode}: {tail}"
+        return False, f"local {wrapper} failed rc={rc}: {tail}"
 
     # 1b. Isolated HTTP endpoint (AGENTRIG_GEN3D_ENDPOINT) for containerized Gen3D worker
     if backend == "isolated_http_endpoint":
@@ -330,14 +383,9 @@ def _run_local_neural_runner(
                 if prompt:
                     cmd += ["--prompt", prompt]
             run_cwd = str(ROOT) if (fallback_runner is not None and script == fallback_runner) else repo_dir
-            proc = subprocess.run(cmd, cwd=run_cwd, capture_output=True, text=True, timeout=1800, check=False)
-            log_txt = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-            try:
-                out_glb.with_suffix(".log").write_text(log_txt, encoding="utf-8")
-            except Exception:
-                pass
+            rc, log_txt = _run_logged_subprocess(cmd, log_path=out_glb.with_suffix(".log"), cwd=run_cwd)
             # TripoSR writes 0/mesh.glb inside output-dir; normalize to out_glb
-            if proc.returncode == 0:
+            if rc == 0:
                 if not out_glb.exists():
                     for cand in sorted(out_glb.parent.rglob("*.glb")):
                         if cand.stat().st_size > 0:
@@ -346,7 +394,7 @@ def _run_local_neural_runner(
                 if out_glb.exists() and out_glb.stat().st_size > 0:
                     return True, f"generated via local {backend} ({script.name}) on {device}"
             tail = log_txt[-1600:] if len(log_txt) > 1600 else log_txt
-            return False, f"local {backend} failed rc={proc.returncode}: {tail}"
+            return False, f"local {backend} failed rc={rc}: {tail}"
 
     return False, f"local {backend} runner script/CLI not found; falling back to local Blender/BoneDry"
 
