@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 23
+  attempts: 24
   best_score: 0
   history:
   - lessons: []
@@ -161,6 +161,14 @@ castle:
     run: 28
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: expected '')'' closing
+      call to ''wind_sway'''
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 29
+    score: 0
+    target: castle
 eval_history: []
 lessons:
 - '[quadruped/v2 pelvis] missing for 100/100: Run agentrig-kit graft or generate UVs
@@ -283,7 +291,7 @@ lessons:
   clearly defined as a spade -> sculpt a distinct spade shape at tail end'
 - '[dragon/v8 eye_L] missing for 100/100: pupil and reflection'
 - 'engine rejected the script: eval failed rc=1: error: expected '')'' closing call
-  to ''assembly'''
+  to ''wind_sway'''
 - '[castle/v1 trees] missing for 100/100: trunk/branch structure and less billowy
   foliage; foliage is low-poly billowy blobs with no branch structure -> replace with
   structured low-poly trees or add trunk/branch geometry'
@@ -534,5 +542,5 @@ skeleton_archetypes:
     - quadruped/v2
     - quadruped/v3
     - quadruped/v4
-stage: packs
+stage: castle
 version: 2

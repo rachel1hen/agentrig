@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
 - **Run:** 29
-- **Last stage:** packs
-- **Benchmark attempts:** 23 (best score: 0/100)
+- **Last stage:** castle
+- **Benchmark attempts:** 24 (best score: 0/100)
 
 ## Proven Recipe Winners
 - `biped/v2`: `base` (score `None`)
@@ -74,7 +74,7 @@
   - (flags-type part) Proactively include: cloth fold geometry and pole attachment detail
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- engine rejected the script: eval failed rc=1: error: expected ')' closing call to 'assembly'
+- engine rejected the script: eval failed rc=1: error: expected ')' closing call to 'wind_sway'
 - [castle/v1 trees] missing for 100/100: trunk/branch structure and less billowy foliage; foliage is low-poly billowy blobs with no branch structure -> replace with structured
 - [castle/v1 base_platform] missing for 100/100: irregular terrain silhouette instead of flat disc; circular base edge is too uniform and reads as a flat disc rather than terrain ->
 - [castle/v1 flags] missing for 100/100: cloth fold geometry and pole attachment detail
