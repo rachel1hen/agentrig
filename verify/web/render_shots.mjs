@@ -35,7 +35,9 @@ function parseArgs(argv) {
 async function stitchSheet(browser, shotEntries) {
   const page = await browser.newPage();
   const dataUrl = await page.evaluate(async (items) => {
-    const COLS = 4, TW = 640, TH = 480, LABEL_H = 28;
+    // Tile geometry matches the 4:3 capture frames exactly (480x360 image area +
+    // 24px label strip), so contain-fit never letterboxes a correctly-sized shot.
+    const COLS = 4, TW = 480, TH = 384, LABEL_H = 24;
     const canvas = document.createElement('canvas');
     canvas.width = COLS * TW;
     canvas.height = Math.ceil(items.length / COLS) * TH;
@@ -44,6 +46,29 @@ async function stitchSheet(browser, shotEntries) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     const imgH = TH - LABEL_H;
+    // High-quality downscale: halve on an offscreen canvas while the source is at
+    // least 2x the target (box filter per step), then one smooth fit-resize. For a
+    // 1280x960 shot into a 480px tile this is one 2x halve + one 0.75 scale.
+    const scratch = document.createElement('canvas');
+    const sctx = scratch.getContext('2d');
+    const downscale = (img, targetW, targetH) => {
+      let src = img;
+      while (src.width >= targetW * 2 && src.height >= targetH * 2) {
+        scratch.width = Math.max(1, src.width >> 1);
+        scratch.height = Math.max(1, src.height >> 1);
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = 'high';
+        sctx.clearRect(0, 0, scratch.width, scratch.height);
+        sctx.drawImage(src, 0, 0, scratch.width, scratch.height);
+        const step = document.createElement('canvas');
+        step.width = scratch.width;
+        step.height = scratch.height;
+        step.getContext('2d').drawImage(scratch, 0, 0);
+        src = step;
+      }
+      return src;
+    };
+
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const img = await new Promise((res, rej) => {
@@ -54,16 +79,20 @@ async function stitchSheet(browser, shotEntries) {
       });
       const col = i % COLS;
       const row = Math.floor(i / COLS);
-      const scale = Math.min(TW / img.width, imgH / img.height);
-      const drawW = Math.round(img.width * scale);
-      const drawH = Math.round(img.height * scale);
+      const fitted = downscale(img, TW, imgH);
+      // Aspect-preserving contain-fit, centred: never squash, never letterbox.
+      const scale = Math.min(TW / fitted.width, imgH / fitted.height);
+      const drawW = Math.max(1, Math.round(fitted.width * scale));
+      const drawH = Math.max(1, Math.round(fitted.height * scale));
       const drawX = col * TW + Math.floor((TW - drawW) / 2);
       const drawY = row * TH + Math.floor((imgH - drawH) / 2);
-      ctx.drawImage(img, drawX, drawY, drawW, drawH);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(fitted, drawX, drawY, drawW, drawH);
       ctx.fillStyle = '#0d1118';
       ctx.fillRect(col * TW, row * TH + imgH, TW, LABEL_H);
       ctx.fillStyle = '#cfd8e8';
-      ctx.font = 'bold 18px monospace';
+      ctx.font = 'bold 14px monospace';
       const label = `${i + 1} ${item.name}${item.clip ? ' [' + item.clip + ']' : ''}`;
       ctx.fillText(label, col * TW + 10, row * TH + TH - 8);
     }
@@ -107,7 +136,9 @@ async function main() {
     await vendor(HERE);
     const server = await serve(HERE, glbPath);
     const page = await browser.newPage();
-    await page.setViewportSize({ width: 960, height: 720 });
+    // 1:1 with the page's supersampled WebGL buffer (1280x960), so every
+    // compositor screenshot IS the full render frame with no crop or letterbox.
+    await page.setViewportSize({ width: 1280, height: 960 });
     page.on('console', (m) => { if (m.type() === 'error') console.error(`[page:error] ${m.text()}`); });
     page.on('pageerror', (e) => console.error(`[pageerror] ${e.message}`));
     const url = `http://127.0.0.1:${server.address().port}/shots.html?glb=/glb`;

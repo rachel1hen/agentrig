@@ -15,6 +15,21 @@ AgentRig builds verified, game-ready `.glb` 3D assets using **100% local GPU/CPU
 
 ---
 
+## Crisp Assets, Not Blobs (Hard Law)
+
+Assets ship into a game engine. The acceptance bar: **survive a 2m close-up (camera at 1.5m height) in three.js with an environment map.** Evaluate every recipe at that distance before promoting — a smooth mass that only reads from far away fails, whatever its judge score.
+
+1. **No single-primitive torsos.** Never put a hero's torso on one unbroken `lathe`/`sphere` blob. Express the torso as a segmented stack (allowed segment names: `pelvis`, `waist`, `abdomen`, `spine`, `ribcage`, `chest`) — each segment a distinct mesh with its own material (registry: `no_single_primitive_torso_heroes`).
+2. **Hero part-count floors:** hero biped >= 55 parts (biped/v3 proved 81), hero quadruped >= 40, cat/dragon/other heroes >= 35. Below the floor it is a blob, not a stylization.
+3. **3+ silhouette layers at 25% zoom.** The outline must show a crown/head break, a shoulder/hip break, a hem/waist break. Concrete test: render at 25%, trace the outline, count inflection clusters >= 3; fewer than 3 means add geometry, not paint.
+4. **3+ PBR material contrasts per asset:** at minimum one metal, one cloth/leather, one accent/precious, resolved through the `verify/materials.yml` groups `forged_metal`, `cloth_hair`/`leather_wood`, `precious_metal` (+ `modern_flat` base). One material across the whole body is a defect.
+5. **Render/texture hard minimums** (registry `texture_bake_minimum_512`, `render_supersample_minimum_1280_aniso8_env`): texture bakes >= 512px; final renders >= 1280px wide with 2x supersampling, anisotropy 8, and `scene.environment` always set. 256px bakes and 960px renders are below spec and cannot pass.
+6. **Blob-guard judge question** (add to every manifest; discriminative and answerable per the judging rules — counts and presence claims, never "is this good?"):
+
+   > "Count the distinct surface details (plates, straps, folds, buckles) visible on the torso in view 2. Answer with a number: 4 or more for a real asset, 0-2 for a blob."
+
+---
+
 ## Core Architecture (5-Stage Studio Asset Creation & Verification Pipeline)
 
 ### Designer-Grade Claude Code Playbook

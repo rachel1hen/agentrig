@@ -222,6 +222,13 @@ part_craft_rules:
   - '(walls_gatehouse-type part) Proactively include: deeper gate recess and weathered
     surface variation; crenellations are uniform and slightly soft, reducing read
     at distance -> sharpen battlement edges and vary tower heights for stronger skyli'
+  - 'Law: 3+ PBR material contrasts per asset (>= 1 metal, >= 1 cloth or leather,
+    >= 1 accent or precious) via verify/materials.yml groups forged_metal, leather_wood,
+    cloth_hair, precious_metal, modern_flat; one material across the whole body is
+    a defect'
+  - 'Law: texture bakes >= 512px; final renders >= 1280px wide with 2x supersampling,
+    anisotropy 8, scene.environment always set (registry texture_bake_minimum_512,
+    render_supersample_minimum_1280_aniso8_env)'
   rig_and_grounding:
   - '(knight-type part) Proactively include: tighter joint gaps and secondary armor
     overlap'
@@ -257,6 +264,13 @@ part_craft_rules:
     -> add bottom hem edge and slight side split for cloth drape'
   - '(torso_mail-type part) Proactively include: chainmail link detail under arm openings
     and at collar'
+  - 'Law: never ship a hero torso as one unbroken lathe or sphere blob - build a
+    segmented stack (pelvis, waist, abdomen, spine, ribcage, chest), each segment
+    its own mesh and material; part floors: hero biped >= 55, hero quadruped >= 40,
+    cat/dragon/others >= 35'
+  - 'Law: 3+ silhouette layers must read at 25 percent zoom (crown/head break, shoulder/hip
+    break, hem/waist break) - render at 25 percent, trace the outline, count >= 3
+    inflection clusters; below 3 add geometry not paint'
 promotion_log:
 - '[biped/v7] promoted greatsword_scale-1.0 (quality 86.05): greatsword_scale=1.0'
 - '[cat/v2] promoted llm_r1_step-5-preview_0 (quality 77.86): mesh rewrite by stepfun-ai/step-5-preview'
