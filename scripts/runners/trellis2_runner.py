@@ -49,6 +49,7 @@ import os, sys, json, types
 os.environ["OPENCV_IO_ENABLE_OPENEXR"] = "1"
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 os.environ["SPARSE_CONV_BACKEND"] = "flex_gemm"
+os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 
 import torch
 import torch.nn.functional as F

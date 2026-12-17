@@ -55,7 +55,8 @@ def _patch_mesh_utils_bpy(hy3d_dir: Path) -> None:
 
 
 _SHAPE_CODE = """
-import sys, torch
+import os, sys, torch
+os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 sys.path.insert(0, r"{hy3d_dir}/hy3dshape")
 from PIL import Image
 from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline
@@ -70,6 +71,7 @@ print("Hunyuan3D-2.1 shape saved:", len(mesh.vertices), len(mesh.faces))
 _PAINT_CODE = """
 import sys, os, gc, types, torch, numpy as np, trimesh
 from PIL import Image
+os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 
 # Fix basicsr import on torchvision >= 0.17 (missing torchvision.transforms.functional_tensor)
 try:
@@ -150,8 +152,24 @@ del pipe.models["multiview_model"]
 gc.collect()
 torch.cuda.empty_cache()
 
-from utils.image_super_utils import imageSuperNet
-super_net = imageSuperNet(conf)
+def _build_super_fn(conf):
+    try:
+        from utils.image_super_utils import imageSuperNet
+        return imageSuperNet(conf)
+    except Exception as _imp_err:
+        print("RealESRGAN/basicsr unavailable, using Spandrel RRDBNet:", _imp_err)
+        from spandrel import ModelLoader
+        desc = ModelLoader().load_from_file(conf.realesrgan_ckpt_path)
+        sr_mod = desc.model.eval().cuda().half()
+        def _run_sr(pil_img):
+            arr = np.array(pil_img.convert("RGB"), dtype=np.float32) / 255.0
+            t = torch.from_numpy(arr).permute(2, 0, 1).unsqueeze(0).cuda().half()
+            with torch.no_grad():
+                out = sr_mod(t).clamp(0.0, 1.0).squeeze(0).permute(1, 2, 0).float().cpu().numpy()
+            return Image.fromarray((out * 255.0).round().astype(np.uint8))
+        return _run_sr
+
+super_net = _build_super_fn(conf)
 albedo_views = [super_net(v).resize((conf.render_size, conf.render_size)) for v in mv_pbr["albedo"]]
 mr_views = [super_net(v).resize((conf.render_size, conf.render_size)) for v in mv_pbr["mr"]]
 del super_net
