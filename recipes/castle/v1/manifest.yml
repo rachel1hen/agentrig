@@ -7,7 +7,7 @@ script: castle.bd
 render_mode: architecture
 fps: 30
 design_spec: design_spec.yml
-reference_image: docs/agentrig/refs/castle_ref_1.jpg
+reference_image: docs/agentrig/refs/castle_ref_0.jpg
 
 clips: [idle]
 

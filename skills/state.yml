@@ -171,10 +171,6 @@ castle:
     target: castle
 eval_history: []
 lessons:
-- '[quadruped/v2 pelvis] missing for 100/100: Run agentrig-kit graft or generate UVs
-  in blueprint/mesh script.'
-- '[biped/v4] promoted greatsword_scale-0.85 (quality 94.62): greatsword_scale=0.85'
-- '[biped/v6] promoted cape_width-0.58 (quality 86.05): cape_width=0.58'
 - 'engine rejected the script: eval failed rc=1: error: unexpected character ''<''
   in DSL'
 - godot measurement produced nothing — check the glb exports
@@ -302,10 +298,15 @@ lessons:
   detail'
 - '[castle/v1 main_keep] tower tops appear slightly soft and lack crisp crenellation
   detail -> sharpen parapet edges and add distinct battlements'
+- '[castle/v1 base_platform] circular base reads as a flat disc rather than integrated
+  terrain -> blend base edge into surrounding ground plane or add cliff geometry'
+- '[castle/v1 trees] low-poly billboard-style foliage lacks volume and casts flat
+  shadows -> replace with volumetric tree meshes or improve LOD density'
+- '[castle/v1 walls] crenellations are uniform and repetitive, lacking weathering
+  detail -> add varied battlement heights and stone wear decals'
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
-  - '(torso_loft-type part) Proactively include: more defined muscle structure'
   - '(wing_finger_4_L-type part) Proactively include: segment detail'
   - Floating/disconnected part 'hind_claw_3_L_R' is 0.270m away from nearest body
     part 'hind_knee_L_R'. -> Translate 'hind_claw_3_L_R' by [-0.005, +0.000, +0.270]m
@@ -321,6 +322,8 @@ part_craft_rules:
     low-poly trees or add trunk/branch geometry'
   - '(flags-type part) Proactively include: cloth fold geometry and pole attachment
     detail'
+  - (trees-type part) Avoid low-poly billboard-style foliage lacks volume and casts
+    flat shadows — replace with volumetric tree meshes or improve LOD density
   head_and_crown:
   - '(helmet_crest-type part) Proactively include: crest base attachment detail'
   - '(helmet_skull-type part) Proactively include: subtle skull crown contour variation'
@@ -396,6 +399,11 @@ part_craft_rules:
   - '(main_keep-type part) Proactively include: crisp crenellations and tower detailing;
     tower tops appear slightly soft and lack crisp crenellation detail -> sharpen
     parapet edges and add distinct battlements'
+  - (base_platform-type part) Avoid circular base reads as a flat disc rather than
+    integrated terrain — blend base edge into surrounding ground plane or add cliff
+    geometry
+  - (walls-type part) Avoid crenellations are uniform and repetitive, lacking weathering
+    detail — add varied battlement heights and stone wear decals
   torso_and_outerwear:
   - Avoid blocky pelvis lacking hip structure — sculpt pelvic bone structure with
     hip definition
@@ -477,7 +485,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 29
+run: 30
 skeleton_archetypes:
   architecture:
     best_quality: 80.6
@@ -542,5 +550,5 @@ skeleton_archetypes:
     - quadruped/v2
     - quadruped/v3
     - quadruped/v4
-stage: castle
+stage: packs
 version: 2

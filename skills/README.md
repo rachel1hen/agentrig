@@ -1,7 +1,7 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 29
-- **Last stage:** castle
+- **Run:** 30
+- **Last stage:** packs
 - **Benchmark attempts:** 24 (best score: 0/100)
 
 ## Proven Recipe Winners
@@ -39,7 +39,7 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **29** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **30** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -67,15 +67,15 @@
   - (torso_mail-type part) Proactively include: chain-link surface detail under plate
   - (helmet_brow_band-type part) Proactively include: metal edge highlight or rivet detail
 - **Rigging, Grounding & Silhouette Hygiene:**
-  - (wing_arm_L-type part) Proactively include: joint definition
-  - (main_keep-type part) Proactively include: crisp crenellations and tower detailing; tower tops appear slightly soft and lack crisp crenellation detail -> sharpen parapet edges and
+  - (base_platform-type part) Avoid circular base reads as a flat disc rather than integrated terrain — blend base edge into surrounding ground plane or add cliff geometry
+  - (walls-type part) Avoid crenellations are uniform and repetitive, lacking weathering detail — add varied battlement heights and stone wear decals
 - **General Multi-Part Geometry:**
-  - Proactively include: trunk/branch structure and less billowy foliage; foliage is low-poly billowy blobs with no branch structure -> replace with structured low-poly trees or add
   - (flags-type part) Proactively include: cloth fold geometry and pole attachment detail
+  - (trees-type part) Avoid low-poly billboard-style foliage lacks volume and casts flat shadows — replace with volumetric tree meshes or improve LOD density
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- engine rejected the script: eval failed rc=1: error: expected ')' closing call to 'wind_sway'
-- [castle/v1 trees] missing for 100/100: trunk/branch structure and less billowy foliage; foliage is low-poly billowy blobs with no branch structure -> replace with structured
-- [castle/v1 base_platform] missing for 100/100: irregular terrain silhouette instead of flat disc; circular base edge is too uniform and reads as a flat disc rather than terrain ->
 - [castle/v1 flags] missing for 100/100: cloth fold geometry and pole attachment detail
 - [castle/v1 main_keep] tower tops appear slightly soft and lack crisp crenellation detail -> sharpen parapet edges and add distinct battlements
+- [castle/v1 base_platform] circular base reads as a flat disc rather than integrated terrain -> blend base edge into surrounding ground plane or add cliff geometry
+- [castle/v1 trees] low-poly billboard-style foliage lacks volume and casts flat shadows -> replace with volumetric tree meshes or improve LOD density
+- [castle/v1 walls] crenellations are uniform and repetitive, lacking weathering detail -> add varied battlement heights and stone wear decals
