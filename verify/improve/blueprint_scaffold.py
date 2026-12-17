@@ -4245,28 +4245,51 @@ def scaffold_new_recipe(
                 poly_budget=tri_budget,
             )
             if gen_res.ok and not gen_res.fallback_to_procedural and raw_gen_glb.is_file():
-                resolved_mode = (
-                    ("head_bust" if archetype in ("biped", "quadruped", "character", "creature") else "front_shell")
-                    if front_sculpt_mode == "auto"
-                    else front_sculpt_mode
+                full_neural_arch = (
+                    front_sculpt_mode == "full_asset"
+                    or (
+                        front_sculpt_mode == "auto"
+                        and archetype == "architecture"
+                        and gen_res.backend_used in ("trellis2", "hunyuan3d")
+                    )
                 )
-                pal = ref_meta.get("palette_hint") or {}
-                fb_rgb = tuple(pal.get("primary_rgb") or [0.68, 0.64, 0.60])
-                hybrid_meta = hf_mod.extract_front_focal_mesh(
-                    raw_gen_glb,
-                    out_dir / "assets" / "front_sculpt.glb",
-                    mode=resolved_mode,
-                    fallback_rgb=(float(fb_rgb[0]), float(fb_rgb[1]), float(fb_rgb[2])),
-                )
-                hybrid_meta["backend"] = gen_res.backend_used
-                hybrid_meta["device"] = gen_res.device
-                ft = hybrid_meta.get("front_tint")
-                if isinstance(ft, list) and len(ft) >= 3:
-                    effective_brief = f"{effective_brief} [Hybrid TripoSR front_focal tint RGB={ft}]".strip()
-                print(
-                    f"[scaffold:{slug}] hybrid front focal shell ready via {gen_res.backend_used}: "
-                    f"{hybrid_meta.get('triangle_count')} tris -> assets/front_sculpt.glb"
-                )
+                if full_neural_arch:
+                    full_p = out_dir / "assets" / "neural_full.glb"
+                    full_p.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(raw_gen_glb, full_p)
+                    hybrid_meta = {
+                        "status": "ok",
+                        "mode": "full_asset",
+                        "full_glb": "assets/neural_full.glb",
+                        "backend": gen_res.backend_used,
+                        "device": gen_res.device,
+                    }
+                    print(
+                        f"[scaffold:{slug}] full neural PBR GLB preserved via {gen_res.backend_used} -> assets/neural_full.glb"
+                    )
+                else:
+                    resolved_mode = (
+                        ("head_bust" if archetype in ("biped", "quadruped", "character", "creature") else "front_shell")
+                        if front_sculpt_mode == "auto"
+                        else front_sculpt_mode
+                    )
+                    pal = ref_meta.get("palette_hint") or {}
+                    fb_rgb = tuple(pal.get("primary_rgb") or [0.68, 0.64, 0.60])
+                    hybrid_meta = hf_mod.extract_front_focal_mesh(
+                        raw_gen_glb,
+                        out_dir / "assets" / "front_sculpt.glb",
+                        mode=resolved_mode,
+                        fallback_rgb=(float(fb_rgb[0]), float(fb_rgb[1]), float(fb_rgb[2])),
+                    )
+                    hybrid_meta["backend"] = gen_res.backend_used
+                    hybrid_meta["device"] = gen_res.device
+                    ft = hybrid_meta.get("front_tint")
+                    if isinstance(ft, list) and len(ft) >= 3:
+                        effective_brief = f"{effective_brief} [Hybrid TripoSR front_focal tint RGB={ft}]".strip()
+                    print(
+                        f"[scaffold:{slug}] hybrid front focal shell ready via {gen_res.backend_used}: "
+                        f"{hybrid_meta.get('triangle_count')} tris -> assets/front_sculpt.glb"
+                    )
             else:
                 hybrid_meta = {"status": "procedural_only", "backend": gen_res.backend_used, "notes": gen_res.notes[:2]}
         except Exception as e:  # noqa: BLE001
@@ -4535,7 +4558,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--no-auto-reference", dest="auto_reference", action="store_false", help="Disable automatic internet/NIM reference image fetching")
     ap.add_argument("--hybrid-front", dest="hybrid_front", action="store_true", default=True, help="Extract & attach TripoSR/Gen3D front focal shell onto sculpted body when backend is available (default: true)")
     ap.add_argument("--no-hybrid-front", dest="hybrid_front", action="store_false", help="Disable hybrid TripoSR/Gen3D front mesh composition")
-    ap.add_argument("--front-sculpt-mode", default="auto", choices=["auto", "head_bust", "front_shell"], help="Front focal extraction mode (auto, head_bust, front_shell)")
+    ap.add_argument("--front-sculpt-mode", default="auto", choices=["auto", "head_bust", "front_shell", "full_asset"], help="Front focal extraction mode (auto, head_bust, front_shell, full_asset)")
     ap.add_argument("--tri-budget", "--poly-budget", dest="tri_budget", default=None, help="Optional target triangle budget (e.g. 8000, 8k, lowpoly, hero)")
     ap.add_argument("--target-platform", default="", help="Optional target engine/platform (e.g. mobile, unity, ue5, godot, web)")
     args = ap.parse_args(argv)

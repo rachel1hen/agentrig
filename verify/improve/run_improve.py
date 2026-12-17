@@ -1682,6 +1682,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         # to surgical mesh.py geometry edits so multi-slot runs spend the majority of LLM budget on 3D mesh sculpting.
         edit_mesh = bool(
             mesh_text
+            and not manifest.get("preserve_source_mesh")
             and (
                 (is_blueprint and not has_rig_or_socket_defect)
                 or (i >= 1)

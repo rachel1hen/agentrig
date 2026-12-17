@@ -284,17 +284,17 @@ def _run_local_neural_runner(
             except Exception as e:  # noqa: BLE001
                 return False, f"isolated_http_endpoint failed: {type(e).__name__}: {e}"[:200]
 
-    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR or cached .triposr)
+    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR or Colab runners)
     env_map = {
-        "trellis2": ("AGENTRIG_TRELLIS2_DIR", "run.py"),
-        "hunyuan3d": ("AGENTRIG_HUNYUAN3D_DIR", "infer.py"),
-        "step1x3d": ("AGENTRIG_STEP1X3D_DIR", "inference.py"),
-        "instantmesh": ("AGENTRIG_INSTANTMESH_DIR", "run.py"),
-        "triposr": ("AGENTRIG_TRIPOSR_DIR", "run.py"),
+        "trellis2": ("AGENTRIG_TRELLIS2_DIR", "run.py", "AGENTRIG_TRELLIS2_PYTHON", ROOT / "scripts" / "runners" / "trellis2_runner.py"),
+        "hunyuan3d": ("AGENTRIG_HUNYUAN3D_DIR", "infer.py", "AGENTRIG_HUNYUAN3D_PYTHON", ROOT / "scripts" / "runners" / "hunyuan3d21_runner.py"),
+        "step1x3d": ("AGENTRIG_STEP1X3D_DIR", "inference.py", "", None),
+        "instantmesh": ("AGENTRIG_INSTANTMESH_DIR", "run.py", "", None),
+        "triposr": ("AGENTRIG_TRIPOSR_DIR", "run.py", "", None),
     }
-    env_key, entry = env_map.get(backend, ("", ""))
+    env_key, entry, py_env_key, fallback_runner = env_map.get(backend, ("", "", "", None))
     repo_dir = os.environ.get(env_key, "").strip() if env_key else ""
-    py_exe = sys.executable
+    py_exe = (os.environ.get(py_env_key, "").strip() if py_env_key else "") or sys.executable
     if backend == "triposr" and not repo_dir:
         cached = ROOT / ".triposr" / "TripoSR"
         if cached.is_dir():
@@ -304,6 +304,8 @@ def _run_local_neural_runner(
             py_exe = str(venv_py)
     if repo_dir:
         script = Path(repo_dir) / entry
+        if not script.is_file() and fallback_runner is not None and fallback_runner.is_file():
+            script = fallback_runner
         if script.is_file():
             cmd = [py_exe, str(script)]
             if backend == "triposr" and reference_image is not None:
@@ -316,12 +318,13 @@ def _run_local_neural_runner(
                 if device == "cpu":
                     cmd += ["--chunk-size", "4096", "--mc-resolution", "192"]
             else:
-                cmd += ["--out", str(out_glb)]
+                cmd += ["--device", device, "--out", str(out_glb)]
                 if reference_image is not None:
                     cmd += ["--image", str(reference_image)]
                 if prompt:
                     cmd += ["--prompt", prompt]
-            proc = subprocess.run(cmd, cwd=repo_dir, capture_output=True, text=True, timeout=600, check=False)
+            run_cwd = str(ROOT) if (fallback_runner is not None and script == fallback_runner) else repo_dir
+            proc = subprocess.run(cmd, cwd=run_cwd, capture_output=True, text=True, timeout=1800, check=False)
             # TripoSR writes 0/mesh.glb inside output-dir; normalize to out_glb
             if proc.returncode == 0:
                 if not out_glb.exists():
@@ -330,7 +333,7 @@ def _run_local_neural_runner(
                             shutil.copy2(cand, out_glb)
                             break
                 if out_glb.exists() and out_glb.stat().st_size > 0:
-                    return True, f"generated via local {backend} ({script}) on {device}"
+                    return True, f"generated via local {backend} ({script.name}) on {device}"
             return False, f"local {backend} failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[:200]}"
 
     return False, f"local {backend} runner script/CLI not found; falling back to local Blender/BoneDry"
