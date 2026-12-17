@@ -28,6 +28,24 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# T4 crisp game-asset contract appended to every local-generation prompt unless the
+# caller passes `crisp_contract=False` (CLI: `--no-crisp-contract`). Mirrors the hard
+# laws in docs/agentrig/SKILL.md and registry texture/render minimums.
+CRISP_ASSET_CONTRACT = (
+    "CRISP GAME-ASSET CONTRACT (hard laws, non-negotiable):\n"
+    "- Density & silhouette: no blobs; build a segmented torso stack and layered limbs, "
+    "every child part declaring attach_to with 5-10% overlap (gap <= 0.004m, zero "
+    "floating sub-components under the critic); grounded feet/soles at z = 0.\n"
+    "- Sculpted crispness: crease_deg 35-55 on hard/faceted edges, organic taper via "
+    "subdiv_levels 1-2 / smooth_passes 2-3; strictly radial lathe profiles; bevel or "
+    "texture every flat plate and seam.\n"
+    "- PBR contrast: 512px+ texture bakes (never <=256px); matte cloth/leather at "
+    "roughness 0.72-0.92 against metallic hardware (metallic >= 0.72, roughness "
+    "0.25-0.42) with at least one precious/accent material.\n"
+    "- Beauty renders: >= 1280px wide with 2x supersampling, anisotropy 8, and a "
+    "studio environment map."
+)
+
 
 @dataclass
 class ComputeProfile:
@@ -473,6 +491,7 @@ def generate_local_mesh(
     prefer_backend: str = "auto",
     profile: ComputeProfile | None = None,
     strict_backend: bool = False,
+    crisp_contract: bool = True,
 ) -> Gen3DResult:
     """Route 3D mesh creation across local GPU open-weight models or local CPU Blender/BoneDry."""
     t0 = time.monotonic()
@@ -497,6 +516,11 @@ def generate_local_mesh(
     )
     if active_candidates:
         neural_candidates = active_candidates
+        effective_prompt = prompt
+        if prompt and crisp_contract:
+            effective_prompt = f"{prompt}\n\n{CRISP_ASSET_CONTRACT}"
+            notes.append("crisp game-asset contract injected into generation prompt")
+        prompt = effective_prompt
         for backend in neural_candidates:
             ok, msg = _run_local_neural_runner(
                 backend,
@@ -552,6 +576,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--reference-image", default="", help="Optional local reference image path")
     ap.add_argument("--poly-budget", default="", help="Optional triangle budget (e.g. 8k, lowpoly, hero)")
     ap.add_argument("--backend", default="auto", help="Preferred local backend (auto, trellis2, hunyuan3d, triposr, local_blender_procedural)")
+    ap.add_argument("--no-crisp-contract", action="store_true", help="Do not append the crisp game-asset contract to the prompt")
     ap.add_argument("--out", default="", help="Output GLB path")
     args = ap.parse_args(argv)
 
@@ -567,6 +592,7 @@ def main(argv: list[str]) -> int:
         poly_budget=args.poly_budget or None,
         prefer_backend=args.backend,
         profile=prof,
+        crisp_contract=not args.no_crisp_contract,
     )
     print(json.dumps(res.to_dict(), indent=2))
     return 0 if res.ok else 1

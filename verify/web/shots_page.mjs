@@ -40,11 +40,21 @@ const loader = new GLTFLoader();
 loader.load(glbUrl, (gltf) => {
   const scene = gltf.scene || gltf.scenes[0];
 
-  const W = 960;
-  const H = 720;
+  // 2x supersampling: the WebGL drawing buffer is 1280x960 (>= 1280px wide) for a
+  // 640x480 4:3 frame, so tile sheets downscale cleanly and text/edges stay crisp
+  // after the compositor screenshot is halved.
+  const VIEW_W = 640;
+  const VIEW_H = 480;
+  const SS = 2;
+  const W = VIEW_W * SS;
+  const H = VIEW_H * SS;
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(1);
   renderer.setSize(W, H);
+  // Pin the page to the canvas exactly: removing the browser's default 8px body
+  // margin lets the Playwright viewport screenshot map 1:1 onto the WebGL buffer.
+  document.body.style.margin = '0';
+  document.body.style.background = '#161c28';
   renderer.setClearColor(0x161c28, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -54,7 +64,9 @@ loader.load(glbUrl, (gltf) => {
   renderer.domElement.style.display = 'block';
   document.body.appendChild(renderer.domElement);
 
-  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1);
+  // Enable texture anisotropy (capped to the hardware maximum) so PBR maps reads
+  // crisply at the steep grazing angles the turnaround cameras hit.
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   scene.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.frustumCulled = false;
@@ -63,12 +75,16 @@ loader.load(glbUrl, (gltf) => {
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const mat of mats) {
       if (!mat) continue;
-      for (const val of Object.values(mat)) {
-        if (val && val.isTexture) {
-          val.anisotropy = maxAniso;
-          val.needsUpdate = true;
+      let touched = false;
+      for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+        const tex = mat[key];
+        if (tex && tex.anisotropy < maxAniso) {
+          tex.anisotropy = maxAniso;
+          tex.needsUpdate = true;
+          touched = true;
         }
       }
+      if (touched) mat.needsUpdate = true;
     }
   });
   scene.updateMatrixWorld(true);

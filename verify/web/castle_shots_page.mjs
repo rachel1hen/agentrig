@@ -78,8 +78,11 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
   const radius = Math.max(size.x, size.y, size.z) / 2 || 1;
   const yFloor = bbox.min.y;
 
-  const W = 960;
-  const H = 640;
+  // 2x supersampling: the WebGL drawing buffer is 1280x840 (>= 1280px wide) for a
+  // 640x420 frame, so `toDataURL` captures carry twice the sample density and the
+  // contact-sheet tiles downscale cleanly instead of stretching raw pixels.
+  const W = 1280;
+  const H = 840;
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     preserveDrawingBuffer: true,
@@ -88,20 +91,30 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
   renderer.setSize(W, H);
   renderer.setClearColor(0x1b2130, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // Remove the browser's default 8px body margin so the canvas sits flush and the
+  // viewport (set 1:1 in castle_shots.mjs) maps exactly onto the drawing buffer.
+  document.body.style.margin = '0';
+  document.body.style.background = '#1b2130';
   document.body.appendChild(renderer.domElement);
 
-  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1);
+  // Enable texture anisotropy (capped to the hardware maximum) so masonry and
+  // stone PBR maps stay crisp at the grazing angles the orbit cameras hit.
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   scene.traverse((obj) => {
-    if (!obj.isMesh || !obj.material) return;
+    if (!obj.isMesh) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const mat of mats) {
       if (!mat) continue;
-      for (const val of Object.values(mat)) {
-        if (val && val.isTexture) {
-          val.anisotropy = maxAniso;
-          val.needsUpdate = true;
+      let touched = false;
+      for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+        const tex = mat[key];
+        if (tex && tex.anisotropy < maxAniso) {
+          tex.anisotropy = maxAniso;
+          tex.needsUpdate = true;
+          touched = true;
         }
       }
+      if (touched) mat.needsUpdate = true;
     }
   });
 
@@ -130,7 +143,7 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
   rim.position.set(0.0, yFloor + size.y * 0.3, -radius * 1.6);
   scene.add(rim);
 
-  const camera = new THREE.PerspectiveCamera(45, W / H, 0.05, radius * 40);
+  const camera = new THREE.PerspectiveCamera(58, W / H, 0.05, radius * 40);
 
   const v = (n, x, y, z, tx, ty, tz) => ({ name: n, pos: [x, y, z], target: [tx, ty, tz] });
   const eyeY = yFloor + Math.min(2.2, Math.max(0.6, size.y * 0.22));
@@ -169,19 +182,41 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
     centre.x + radius * 1.15, yFloor + size.y * 1.45, centre.z + radius * 1.15,
     centre.x, yFloor + size.y * 0.35, centre.z));
 
+  // Tile geometry matches the 1280x840 capture frames exactly (480x315 image
+  // area = 0.375 scale, plus a 24px label strip), so contain-fit never squashes
+  // or letterboxes a correctly-sized shot.
   const tile = document.createElement('canvas');
-  const COLS = 4, TW = 640, TH = 420, LABEL_H = 26;
+  const COLS = 4, TW = 480, LABEL_H = 24;
+  const imgH = Math.round(TW * H / W); // 480 * 840/1280 = 315
+  const TH = imgH + LABEL_H;
   tile.width = COLS * TW;
   tile.height = Math.ceil(views.length / COLS) * TH;
   const ctx = tile.getContext('2d');
   ctx.fillStyle = '#0d1118';
   ctx.fillRect(0, 0, tile.width, tile.height);
 
-  const imgH = TH - LABEL_H - 2;
-  const scale = Math.min((TW - 4) / W, imgH / H);
-  const drawW = Math.round(W * scale);
-  const drawH = Math.round(H * scale);
-  const padX = Math.floor((TW - drawW) / 2);
+  // High-quality downscale: halve on an offscreen canvas while the source is at
+  // least 2x the target (box filter per step), then one smooth fit-resize. For a
+  // 1280x840 frame into a 480px tile this is one 2x halve + one 0.75 scale.
+  const scratch = document.createElement('canvas');
+  const sctx = scratch.getContext('2d');
+  const downscale = (src0, targetW, targetH) => {
+    let src = src0;
+    while (src.width >= targetW * 2 && src.height >= targetH * 2) {
+      scratch.width = Math.max(1, src.width >> 1);
+      scratch.height = Math.max(1, src.height >> 1);
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'high';
+      sctx.clearRect(0, 0, scratch.width, scratch.height);
+      sctx.drawImage(src, 0, 0, scratch.width, scratch.height);
+      const step = document.createElement('canvas');
+      step.width = scratch.width;
+      step.height = scratch.height;
+      step.getContext('2d').drawImage(scratch, 0, 0);
+      src = step;
+    }
+    return src;
+  };
 
   views.forEach((view, i) => {
     camera.position.set(...view.pos);
@@ -189,12 +224,21 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
     renderer.render(scene, camera);
     shots.push({ name: view.name, data: renderer.domElement.toDataURL('image/png') });
     const col = i % COLS, row = Math.floor(i / COLS);
-    ctx.drawImage(renderer.domElement, col * TW + padX, row * TH + 2, drawW, drawH);
-    ctx.fillStyle = '#0d1118';
-    ctx.fillRect(col * TW, row * TH + TH - LABEL_H, TW, LABEL_H);
-    ctx.fillStyle = '#cfd8e8';
-    ctx.font = 'bold 18px monospace';
-    ctx.fillText(`${i + 1} ${view.name}`, col * TW + 10, row * TH + TH - 7);
+    // Aspect-preserving contain-fit, centred: never squash, never letterbox.
+    const fitted = downscale(renderer.domElement, TW, imgH);
+    const scale = Math.min(TW / fitted.width, imgH / fitted.height);
+    const drawW = Math.max(1, Math.round(fitted.width * scale));
+    const drawH = Math.max(1, Math.round(fitted.height * scale));
+    const drawX = col * TW + Math.floor((TW - drawW) / 2);
+    const drawY = row * TH + Math.floor((imgH - drawH) / 2);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(fitted, drawX, drawY, drawW, drawH);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(col * TW, row * TH + imgH, TW, LABEL_H);
+    ctx.fillStyle = '#fff';
+    ctx.font = '14px monospace';
+    ctx.fillText(`${i + 1} ${view.name}`, col * TW + 8, row * TH + TH - 8);
   });
 
   window.__CASTLE_SHOTS__ = {
