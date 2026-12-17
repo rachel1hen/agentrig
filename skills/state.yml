@@ -127,15 +127,10 @@ lessons:
 - '[biped/v11 waist_belt] The belt is a thin, flat band with no buckle detail or texture,
   appearing as a simple line. -> Add a textured belt with a visible buckle and slight
   thickness to define the waistline.'
-- '[castle/v1 base_platform] circular base reads as a flat disc rather than integrated
-  terrain -> blend base edge into surrounding ground plane or add cliff geometry'
-- '[castle/v1 trees] low-poly billboard-style foliage lacks volume and casts flat
-  shadows -> replace with volumetric tree meshes or improve LOD density'
-- '[castle/v1 walls] crenellations are uniform and repetitive, lacking weathering
-  detail -> add varied battlement heights and stone wear decals'
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
+  - '(head_loft-type part) Proactively include: more detailed facial features'
   - '(horn_main_L-type part) Proactively include: sharper tip and base detail'
   - '(nostril_L-type part) Proactively include: defined nostril openings'
   - '(snout_loft-type part) Proactively include: nostril detail'
@@ -145,8 +140,6 @@ part_craft_rules:
   - Floating/disconnected part 'hind_claw_3_L_R' is 0.270m away from nearest body
     part 'hind_knee_L_R'. -> Translate 'hind_claw_3_L_R' by [-0.005, +0.000, +0.270]m
     (or bridge it with a connector) to attach to 'hind_knee_L_R'
-  - (trees-type part) Avoid low-poly billboard-style foliage lacks volume and casts
-    flat shadows — replace with volumetric tree meshes or improve LOD density
   head_and_crown:
   - '(head-type part) Proactively include: sculpted facial features beneath helmet
     or deeper eye sockets'
@@ -213,11 +206,6 @@ part_craft_rules:
   - '(wing_arm_L-type part) Proactively include: joint definition'
   - '(knight-type part) Proactively include: tighter joint weighting at elbows and
     knees for cleaner deformation'
-  - (base_platform-type part) Avoid circular base reads as a flat disc rather than
-    integrated terrain — blend base edge into surrounding ground plane or add cliff
-    geometry
-  - (walls-type part) Avoid crenellations are uniform and repetitive, lacking weathering
-    detail — add varied battlement heights and stone wear decals
   torso_and_outerwear:
   - '(cuirass_shell-type part) Proactively include: The chest plate is a flat, untextured
     white oval with no curvature, seams, or articulation, making it look like a raw
@@ -430,7 +418,7 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 6
     winner: base
-run: 29
+run: 28
 skeleton_archetypes:
   architecture:
     best_quality: 85.0

@@ -1,6 +1,6 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 29
+- **Run:** 28
 - **Last stage:** promote
 - **Benchmark attempts:** 0 (best score: 0/100)
 
@@ -66,7 +66,7 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **29** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **28** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -95,15 +95,15 @@
   - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt via agentrig-kit or graft baked PBR maps from mesh.glb
   - (helmet_bevor-type part) Proactively include: defined chin plate seam and throat overlap
 - **Rigging, Grounding & Silhouette Hygiene:**
-  - (base_platform-type part) Avoid circular base reads as a flat disc rather than integrated terrain — blend base edge into surrounding ground plane or add cliff geometry
-  - (walls-type part) Avoid crenellations are uniform and repetitive, lacking weathering detail — add varied battlement heights and stone wear decals
+  - (wing_arm_L-type part) Proactively include: joint definition
+  - (knight-type part) Proactively include: tighter joint weighting at elbows and knees for cleaner deformation
 - **General Multi-Part Geometry:**
+  - (torso_loft-type part) Proactively include: more defined muscle structure
   - (wing_finger_4_L-type part) Proactively include: segment detail
-  - (trees-type part) Avoid low-poly billboard-style foliage lacks volume and casts flat shadows — replace with volumetric tree meshes or improve LOD density
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
+- [biped/v13 belt_buckle] missing for 100/100: tongue and frame depth
+- [biped/v11 helmet_visor] The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face
+- [biped/v11 helmet_crest] The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker
 - [biped/v11 cuirass_shell] The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor
 - [biped/v11 waist_belt] The belt is a thin, flat band with no buckle detail or texture, appearing as a simple line. -> Add a textured belt with a visible buckle and slight
-- [castle/v1 base_platform] circular base reads as a flat disc rather than integrated terrain -> blend base edge into surrounding ground plane or add cliff geometry
-- [castle/v1 trees] low-poly billboard-style foliage lacks volume and casts flat shadows -> replace with volumetric tree meshes or improve LOD density
-- [castle/v1 walls] crenellations are uniform and repetitive, lacking weathering detail -> add varied battlement heights and stone wear decals
