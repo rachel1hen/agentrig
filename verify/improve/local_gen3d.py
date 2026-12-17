@@ -231,6 +231,64 @@ def resolve_reference_image(
     return None
 
 
+def _run_logged_subprocess(
+    cmd: list[str],
+    *,
+    log_path: Path,
+    cwd: str | None = None,
+    timeout_s: int | None = None,
+) -> tuple[int, str]:
+    """Stream subprocess output live to stdout and `log_path` with clean timeout handling."""
+    import threading
+
+    eff_timeout = timeout_s or int(os.environ.get("AGENTRIG_RUNNER_TIMEOUT_S", "900"))
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    lines_buf: list[str] = []
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        errors="replace",
+    )
+
+    def _pump() -> None:
+        with log_path.open("w", encoding="utf-8", errors="replace") as lf:
+            assert proc.stdout is not None
+            for ln in proc.stdout:
+                lines_buf.append(ln)
+                lf.write(ln)
+                lf.flush()
+                try:
+                    sys.stdout.write(ln)
+                    sys.stdout.flush()
+                except Exception:
+                    pass
+
+    t = threading.Thread(target=_pump, daemon=True)
+    t.start()
+    timed_out = False
+    try:
+        rc = proc.wait(timeout=eff_timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.kill()
+        rc = 124
+    t.join(timeout=5)
+    txt = "".join(lines_buf).strip()
+    if timed_out:
+        msg = f"\n[agentrig] subprocess timed out after {eff_timeout}s"
+        lines_buf.append(msg)
+        with log_path.open("a", encoding="utf-8", errors="replace") as lf:
+            lf.write(msg + "\n")
+        txt = (txt + msg).strip()
+    return rc, txt
+
+
 def _run_local_neural_runner(
     backend: str,
     *,
@@ -249,10 +307,11 @@ def _run_local_neural_runner(
             cmd += ["--image", str(reference_image)]
         if prompt:
             cmd += ["--prompt", prompt]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
-        if proc.returncode == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
+        rc, log_txt = _run_logged_subprocess(cmd, log_path=out_glb.with_suffix(".log"))
+        if rc == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
             return True, f"generated via local {wrapper} on {device}"
-        return False, f"local {wrapper} failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[:200]}"
+        tail = log_txt[-1600:] if len(log_txt) > 1600 else log_txt
+        return False, f"local {wrapper} failed rc={rc}: {tail}"
 
     # 1b. Isolated HTTP endpoint (AGENTRIG_GEN3D_ENDPOINT) for containerized Gen3D worker
     if backend == "isolated_http_endpoint":
@@ -284,17 +343,17 @@ def _run_local_neural_runner(
             except Exception as e:  # noqa: BLE001
                 return False, f"isolated_http_endpoint failed: {type(e).__name__}: {e}"[:200]
 
-    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR or cached .triposr)
+    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR or Colab runners)
     env_map = {
-        "trellis2": ("AGENTRIG_TRELLIS2_DIR", "run.py"),
-        "hunyuan3d": ("AGENTRIG_HUNYUAN3D_DIR", "infer.py"),
-        "step1x3d": ("AGENTRIG_STEP1X3D_DIR", "inference.py"),
-        "instantmesh": ("AGENTRIG_INSTANTMESH_DIR", "run.py"),
-        "triposr": ("AGENTRIG_TRIPOSR_DIR", "run.py"),
+        "trellis2": ("AGENTRIG_TRELLIS2_DIR", "run.py", "AGENTRIG_TRELLIS2_PYTHON", ROOT / "scripts" / "runners" / "trellis2_runner.py"),
+        "hunyuan3d": ("AGENTRIG_HUNYUAN3D_DIR", "infer.py", "AGENTRIG_HUNYUAN3D_PYTHON", ROOT / "scripts" / "runners" / "hunyuan3d21_runner.py"),
+        "step1x3d": ("AGENTRIG_STEP1X3D_DIR", "inference.py", "", None),
+        "instantmesh": ("AGENTRIG_INSTANTMESH_DIR", "run.py", "", None),
+        "triposr": ("AGENTRIG_TRIPOSR_DIR", "run.py", "", None),
     }
-    env_key, entry = env_map.get(backend, ("", ""))
+    env_key, entry, py_env_key, fallback_runner = env_map.get(backend, ("", "", "", None))
     repo_dir = os.environ.get(env_key, "").strip() if env_key else ""
-    py_exe = sys.executable
+    py_exe = (os.environ.get(py_env_key, "").strip() if py_env_key else "") or sys.executable
     if backend == "triposr" and not repo_dir:
         cached = ROOT / ".triposr" / "TripoSR"
         if cached.is_dir():
@@ -304,6 +363,8 @@ def _run_local_neural_runner(
             py_exe = str(venv_py)
     if repo_dir:
         script = Path(repo_dir) / entry
+        if not script.is_file() and fallback_runner is not None and fallback_runner.is_file():
+            script = fallback_runner
         if script.is_file():
             cmd = [py_exe, str(script)]
             if backend == "triposr" and reference_image is not None:
@@ -316,22 +377,24 @@ def _run_local_neural_runner(
                 if device == "cpu":
                     cmd += ["--chunk-size", "4096", "--mc-resolution", "192"]
             else:
-                cmd += ["--out", str(out_glb)]
+                cmd += ["--device", device, "--out", str(out_glb)]
                 if reference_image is not None:
                     cmd += ["--image", str(reference_image)]
                 if prompt:
                     cmd += ["--prompt", prompt]
-            proc = subprocess.run(cmd, cwd=repo_dir, capture_output=True, text=True, timeout=600, check=False)
+            run_cwd = str(ROOT) if (fallback_runner is not None and script == fallback_runner) else repo_dir
+            rc, log_txt = _run_logged_subprocess(cmd, log_path=out_glb.with_suffix(".log"), cwd=run_cwd)
             # TripoSR writes 0/mesh.glb inside output-dir; normalize to out_glb
-            if proc.returncode == 0:
+            if rc == 0:
                 if not out_glb.exists():
                     for cand in sorted(out_glb.parent.rglob("*.glb")):
                         if cand.stat().st_size > 0:
                             shutil.copy2(cand, out_glb)
                             break
                 if out_glb.exists() and out_glb.stat().st_size > 0:
-                    return True, f"generated via local {backend} ({script}) on {device}"
-            return False, f"local {backend} failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[:200]}"
+                    return True, f"generated via local {backend} ({script.name}) on {device}"
+            tail = log_txt[-1600:] if len(log_txt) > 1600 else log_txt
+            return False, f"local {backend} failed rc={rc}: {tail}"
 
     return False, f"local {backend} runner script/CLI not found; falling back to local Blender/BoneDry"
 
@@ -409,6 +472,7 @@ def generate_local_mesh(
     poly_budget: str | int | None = None,
     prefer_backend: str = "auto",
     profile: ComputeProfile | None = None,
+    strict_backend: bool = False,
 ) -> Gen3DResult:
     """Route 3D mesh creation across local GPU open-weight models or local CPU Blender/BoneDry."""
     t0 = time.monotonic()
@@ -418,7 +482,9 @@ def generate_local_mesh(
 
     neural_candidates = [g for g in prof.available_generators if g != "local_blender_procedural"]
     if prefer_backend and prefer_backend != "auto":
-        if prefer_backend in neural_candidates:
+        if strict_backend:
+            neural_candidates = [prefer_backend] if prefer_backend in neural_candidates else []
+        elif prefer_backend in neural_candidates:
             neural_candidates = [prefer_backend] + [g for g in neural_candidates if g != prefer_backend]
         elif prefer_backend == "local_blender_procedural":
             neural_candidates = []

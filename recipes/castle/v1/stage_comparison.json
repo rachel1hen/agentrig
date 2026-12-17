@@ -1,0 +1,82 @@
+{
+  "status": "pass",
+  "overall_score": 110.0,
+  "backend": "hunyuan3d",
+  "passed": 1,
+  "total": 1,
+  "candidates": [
+    {
+      "backend": "hunyuan3d",
+      "glb": "/content/agentrig_castle_work/candidates/castle_hunyuan3d.glb",
+      "generated": true,
+      "precheck": {
+        "status": "PASS",
+        "stats": {
+          "meshes": 1,
+          "primitives": 1,
+          "vertices": 46653,
+          "triangles": 60000,
+          "materials": 1,
+          "skins": 0,
+          "joints": 0,
+          "animations": 0,
+          "uv_prims": 1,
+          "uv_coverage_pct": 100.0,
+          "bounds_min": [
+            -10.0,
+            0.0,
+            -9.9873
+          ],
+          "bounds_max": [
+            10.0,
+            5.7807,
+            9.9873
+          ],
+          "extents": [
+            20.0,
+            5.7807,
+            19.9746
+          ],
+          "height_m": 5.7807,
+          "ground_offset_m": 0.0,
+          "file_bytes": 4708080
+        },
+        "tri_budget": 60000,
+        "budget_ratio": 1.0,
+        "errors": [],
+        "warnings": []
+      },
+      "khronos": {
+        "status": "SKIPPED",
+        "reason": "khronos gltf-validator not installed"
+      },
+      "embedded_images": 2,
+      "pipeline": {
+        "rc": 0,
+        "status": "PASS",
+        "problems": [],
+        "structural_problems": [],
+        "report_path": "/content/agentrig_castle_work/eval_hunyuan3d/verdict.json"
+      },
+      "rank_score": 110.0,
+      "elapsed_s": 701.69,
+      "backend_used": "hunyuan3d",
+      "notes": [
+        "hunyuan3d: generated via local /usr/local/bin/agentrig-hunyuan3d on cuda",
+        "no local retopology tool available"
+      ]
+    },
+    {
+      "backend": "trellis2",
+      "generated": false,
+      "elapsed_s": 294.21,
+      "backend_used": "local_blender_procedural",
+      "notes": [
+        "trellis2: local /usr/local/bin/agentrig-trellis2 failed rc=1: ats, coords, shape, neighbor_cache, weight, bias, dilation)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/content/venv_trellis2/lib/python3.12/site-packages/torch/autograd/function.py\", line 576, in apply\n    return super().apply(*args, **kwargs)  # type: ignore[misc]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/content/venv_trellis2/lib/python3.12/site-packages/flex_gemm/ops/spconv/submanifold_conv3d.py\", line 321, in forward\n    output = SubMConv3dFunction._sparse_submanifold_conv_forward(feats, neighbor_cache, weight, bias)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/agentrig_t2_hs31jxgj/step_trellis2.py\", line 174, in _chunked_explicit_conv_fwd\n    im2col[mask] = feats[flat_nm[mask].long()]\n                         ~~~~~~~^^^^^^\nNotImplementedError: \"index_cuda\" not implemented for 'UInt32'\nTraceback (most recent call last):\n  File \"/content/agentrig/scripts/runners/trellis2_runner.py\", line 423, in <module>\n    raise SystemExit(main())\n                     ^^^^^^\n  File \"/content/agentrig/scripts/runners/trellis2_runner.py\", line 405, in main\n    subprocess.run([py_exe, str(run_py)], cwd=str(t2_dir), check=True)\n  File \"/root/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/lib/python3.12/subprocess.py\", line 571, in run\n    raise CalledProcessError(retcode, process.args,\nsubprocess.CalledProcessError: Command '['/content/venv_trellis2/bin/python', '/tmp/agentrig_t2_hs31jxgj/step_trellis2.py']' returned non-zero exit status 1.",
+        "using local CPU/GPU procedural Blender + BoneDry pipeline (device=cuda, blender=False)"
+      ],
+      "log_path": "/content/agentrig_castle_work/candidates/castle_trellis2.log",
+      "rank_score": -1000.0
+    }
+  ]
+}

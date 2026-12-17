@@ -883,9 +883,43 @@ _PLANAR_NAME_RE = re.compile(
 _TAIL_NAME_RE = re.compile(r"(?:^|_)tail(?:_|$|\d)", re.I)
 _WING_NAME_RE = re.compile(r"(?:^|_)wing(?:_|$|\d)", re.I)
 _TORSO_NAME_RE = re.compile(r"(?:^|_)(?:torso|body|chest|ribcage|spine_guard|belly|abdomen|chassis|hull|fuselage)(?:_|$|\d)", re.I)
-_OUTERWEAR_NAME_RE = re.compile(r"(?:cloak|cape|robe|skirt|dress|coat|mantle|poncho|drape|gown|shawl|sleeve|brim|hat|wing|broom|ribcage|chest)", re.I)
+#: Garment parts. They are not torso mass, so they never count towards the torso half-width or
+#: the torso stack. This list must NOT contain body parts: a name like `ribcage` or `chest`
+#: here would drop the whole torso from the measurement set and silently disable every rule
+#: that needs a torso (collapsed arms, collapsed legs, buried legs).
+_OUTERWEAR_NAME_RE = re.compile(r"(?:cloak|cape|robe|skirt|dress|coat|mantle|poncho|drape|gown|shawl|sleeve|brim|hat|wing|broom)", re.I)
+#: A segmented ribcage/chest is torso mass (it belongs to the torso stack) but must not be
+#: judged as if it were the whole torso: a short segment of a tall segmented trunk is wider
+#: than it is tall, which is not a bloat.
+_SEGMENTED_TORSO_NAME_RE = re.compile(r"(?:ribcage|chest)", re.I)
 _LEG_NAME_RE = re.compile(r"(?:^|_)(?:leg|thigh|shin|shank|calf|femur|tibia|foreleg|hindleg|hind_leg|front_leg|back_leg|paw|hoof|foot|hock|ankle)(?:_|$|\d)", re.I)
 _HEAD_NECK_RE = re.compile(r"(?:^|_)(?:head|neck|skull|snout|jaw|muzzle|cranium)(?:_|$|\d)", re.I)
+
+
+def blueprint_torso_indexes(bp: dict[str, Any]) -> set[int]:
+    """Part indices the audit treats as the torso.
+
+    Garment parts are not torso mass, so they never count towards the torso half-width or the
+    torso stack. Excluding them must never leave the audit *without* a torso: the collapsed-arm,
+    collapsed-leg and buried-leg rules all need a torso half-width and a torso bottom. If every
+    torso-named part is a garment, the garment parts are used instead - a worse measurement
+    beats no measurement.
+
+    This is the single source of truth for "which parts are the torso": the audit and
+    `surgical_repair.py` both call it, so a repair can never disagree with the audit about
+    what it is repairing.
+    """
+    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
+    torso: set[int] = set()
+    fallback: set[int] = set()
+    for i, p in enumerate(parts):
+        nm = str(p.get("name") or "")
+        if not _TORSO_NAME_RE.search(nm):
+            continue
+        fallback.add(i)
+        if not _OUTERWEAR_NAME_RE.search(nm):
+            torso.add(i)
+    return torso or fallback
 
 
 def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
@@ -911,13 +945,14 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
         (p, part_world_boxes(p, scale_global)) for p in parts
     ]
 
+    torso_idx = blueprint_torso_indexes(bp)
     torso_boxes: list[tuple[list[float], list[float]]] = []
     leg_boxes: list[tuple[list[float], list[float]]] = []
     has_head_or_neck = False
     has_tail = False
-    for p, pboxes in boxes_by_part:
+    for i, (p, pboxes) in enumerate(boxes_by_part):
         nm = str(p.get("name") or "")
-        if _TORSO_NAME_RE.search(nm) and not _OUTERWEAR_NAME_RE.search(nm):
+        if i in torso_idx:
             torso_boxes.extend(pboxes)
         if _LEG_NAME_RE.search(nm):
             leg_boxes.extend(pboxes)
@@ -992,14 +1027,22 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                     ),
                 })
 
-        if _TORSO_NAME_RE.search(nm) and not _OUTERWEAR_NAME_RE.search(nm) and (has_head_or_neck or has_tail) and len(parts) >= 6:
+        if (
+            _TORSO_NAME_RE.search(nm)
+            and not _OUTERWEAR_NAME_RE.search(nm)
+            # A segmented ribcage/chest is torso mass but not a whole torso: judging it as one
+            # is what made LLM-authored segmented bipeds look "bloated" (see PR #31).
+            and not _SEGMENTED_TORSO_NAME_RE.search(nm)
+            and (has_head_or_neck or has_tail)
+            and len(parts) >= 6
+        ):
             asset_cat = str((bp.get("asset") or {}).get("category") or "").strip().lower()
             # Measure combined torso stack across pelvis/waist/abdomen/spine/ribcage/chest so
             # anatomically segmented skeletons (e.g. pelvis + spine + ribcage) are not falsely
             # flagged because a single upper ribcage sub-segment has shorter span_z than shoulders.
             torso_all_boxes = [
-                b for p_t, b_list in boxes_by_part
-                if _TORSO_NAME_RE.search(str(p_t.get("name") or "").lower()) and not _OUTERWEAR_NAME_RE.search(str(p_t.get("name") or "").lower())
+                b for i, (_p_t, b_list) in enumerate(boxes_by_part)
+                if i in torso_idx
                 for b in b_list
             ]
             if torso_all_boxes:
@@ -4202,28 +4245,51 @@ def scaffold_new_recipe(
                 poly_budget=tri_budget,
             )
             if gen_res.ok and not gen_res.fallback_to_procedural and raw_gen_glb.is_file():
-                resolved_mode = (
-                    ("head_bust" if archetype in ("biped", "quadruped", "character", "creature") else "front_shell")
-                    if front_sculpt_mode == "auto"
-                    else front_sculpt_mode
+                full_neural_arch = (
+                    front_sculpt_mode == "full_asset"
+                    or (
+                        front_sculpt_mode == "auto"
+                        and archetype == "architecture"
+                        and gen_res.backend_used in ("trellis2", "hunyuan3d")
+                    )
                 )
-                pal = ref_meta.get("palette_hint") or {}
-                fb_rgb = tuple(pal.get("primary_rgb") or [0.68, 0.64, 0.60])
-                hybrid_meta = hf_mod.extract_front_focal_mesh(
-                    raw_gen_glb,
-                    out_dir / "assets" / "front_sculpt.glb",
-                    mode=resolved_mode,
-                    fallback_rgb=(float(fb_rgb[0]), float(fb_rgb[1]), float(fb_rgb[2])),
-                )
-                hybrid_meta["backend"] = gen_res.backend_used
-                hybrid_meta["device"] = gen_res.device
-                ft = hybrid_meta.get("front_tint")
-                if isinstance(ft, list) and len(ft) >= 3:
-                    effective_brief = f"{effective_brief} [Hybrid TripoSR front_focal tint RGB={ft}]".strip()
-                print(
-                    f"[scaffold:{slug}] hybrid front focal shell ready via {gen_res.backend_used}: "
-                    f"{hybrid_meta.get('triangle_count')} tris -> assets/front_sculpt.glb"
-                )
+                if full_neural_arch:
+                    full_p = out_dir / "assets" / "neural_full.glb"
+                    full_p.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(raw_gen_glb, full_p)
+                    hybrid_meta = {
+                        "status": "ok",
+                        "mode": "full_asset",
+                        "full_glb": "assets/neural_full.glb",
+                        "backend": gen_res.backend_used,
+                        "device": gen_res.device,
+                    }
+                    print(
+                        f"[scaffold:{slug}] full neural PBR GLB preserved via {gen_res.backend_used} -> assets/neural_full.glb"
+                    )
+                else:
+                    resolved_mode = (
+                        ("head_bust" if archetype in ("biped", "quadruped", "character", "creature") else "front_shell")
+                        if front_sculpt_mode == "auto"
+                        else front_sculpt_mode
+                    )
+                    pal = ref_meta.get("palette_hint") or {}
+                    fb_rgb = tuple(pal.get("primary_rgb") or [0.68, 0.64, 0.60])
+                    hybrid_meta = hf_mod.extract_front_focal_mesh(
+                        raw_gen_glb,
+                        out_dir / "assets" / "front_sculpt.glb",
+                        mode=resolved_mode,
+                        fallback_rgb=(float(fb_rgb[0]), float(fb_rgb[1]), float(fb_rgb[2])),
+                    )
+                    hybrid_meta["backend"] = gen_res.backend_used
+                    hybrid_meta["device"] = gen_res.device
+                    ft = hybrid_meta.get("front_tint")
+                    if isinstance(ft, list) and len(ft) >= 3:
+                        effective_brief = f"{effective_brief} [Hybrid TripoSR front_focal tint RGB={ft}]".strip()
+                    print(
+                        f"[scaffold:{slug}] hybrid front focal shell ready via {gen_res.backend_used}: "
+                        f"{hybrid_meta.get('triangle_count')} tris -> assets/front_sculpt.glb"
+                    )
             else:
                 hybrid_meta = {"status": "procedural_only", "backend": gen_res.backend_used, "notes": gen_res.notes[:2]}
         except Exception as e:  # noqa: BLE001
@@ -4492,7 +4558,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--no-auto-reference", dest="auto_reference", action="store_false", help="Disable automatic internet/NIM reference image fetching")
     ap.add_argument("--hybrid-front", dest="hybrid_front", action="store_true", default=True, help="Extract & attach TripoSR/Gen3D front focal shell onto sculpted body when backend is available (default: true)")
     ap.add_argument("--no-hybrid-front", dest="hybrid_front", action="store_false", help="Disable hybrid TripoSR/Gen3D front mesh composition")
-    ap.add_argument("--front-sculpt-mode", default="auto", choices=["auto", "head_bust", "front_shell"], help="Front focal extraction mode (auto, head_bust, front_shell)")
+    ap.add_argument("--front-sculpt-mode", default="auto", choices=["auto", "head_bust", "front_shell", "full_asset"], help="Front focal extraction mode (auto, head_bust, front_shell, full_asset)")
     ap.add_argument("--tri-budget", "--poly-budget", dest="tri_budget", default=None, help="Optional target triangle budget (e.g. 8000, 8k, lowpoly, hero)")
     ap.add_argument("--target-platform", default="", help="Optional target engine/platform (e.g. mobile, unity, ue5, godot, web)")
     args = ap.parse_args(argv)

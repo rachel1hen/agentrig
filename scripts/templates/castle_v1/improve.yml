@@ -1,0 +1,20 @@
+# Declared sweep axes for castle/v1 — safe parametric polish across wind/banner motion.
+version: 1
+axes:
+  - id: wind_speed
+    why: "Ambient wind sway speed for the keep banner without disturbing rigid stone geometry."
+    find: 'wind_sway\(speed=[0-9.]+'
+    sub: 'wind_sway(speed={v}'
+    values: [0.45, 0.60, 0.85]
+
+  - id: gust_hz
+    why: "Wind gust cadence on the castle banner."
+    find: 'gust_hz=[0-9.]+'
+    sub: 'gust_hz={v}'
+    values: [0.18, 0.25, 0.36]
+
+  - id: banner_width
+    why: "Banner silhouette breadth inside the keep joint."
+    find: 'size=\(0\.06, [0-9.]+, 0\.36\)'
+    sub: 'size=(0.06, {v}, 0.36)'
+    values: [0.40, 0.50, 0.65]

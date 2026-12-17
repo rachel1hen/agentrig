@@ -70,12 +70,13 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **28** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **29** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
+| `architecture` | rigid | 1 | 80.6/100 | 0/7 | `castle/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v2`, `biped/v4`, `biped/v5` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `prop_creature` | skinned | 1 | 92.6/100 | 0/40 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `quadruped` | skinned | 5 | 86.0/100 | 0/66 | `cat/v1`, `cat/v2`, `cat/v6` | Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
@@ -97,16 +98,16 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - (torso_mail-type part) Proactively include: chain-link surface detail under plate
   - (helmet_brow_band-type part) Proactively include: metal edge highlight or rivet detail
 - **Rigging, Grounding & Silhouette Hygiene:**
-  - (knight-type part) Proactively include: tighter joint definition at elbows and knees
   - (wing_arm_L-type part) Proactively include: joint definition
+  - (main_keep-type part) Proactively include: crisp crenellations and tower detailing; tower tops appear slightly soft and lack crisp crenellation detail -> sharpen parapet edges and
 - **General Multi-Part Geometry:**
-  - (torso_loft-type part) Proactively include: more defined muscle structure
-  - (wing_finger_4_L-type part) Proactively include: segment detail
+  - Proactively include: trunk/branch structure and less billowy foliage; foliage is low-poly billowy blobs with no branch structure -> replace with structured low-poly trees or add
+  - (flags-type part) Proactively include: cloth fold geometry and pole attachment detail
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- engine rejected the script: eval failed rc=1: error: undefined variable 'part_tower1_shaft'
-- [dragon/v8 nostril_L] missing for 100/100: defined nostril openings
-- [dragon/v8 tail_spade] missing for 100/100: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
-- [dragon/v8 eye_L] missing for 100/100: pupil and reflection
 - engine rejected the script: eval failed rc=1: error: expected ')' closing call to 'assembly'
+- [castle/v1 trees] missing for 100/100: trunk/branch structure and less billowy foliage; foliage is low-poly billowy blobs with no branch structure -> replace with structured
+- [castle/v1 base_platform] missing for 100/100: irregular terrain silhouette instead of flat disc; circular base edge is too uniform and reads as a flat disc rather than terrain ->
+- [castle/v1 flags] missing for 100/100: cloth fold geometry and pole attachment detail
+- [castle/v1 main_keep] tower tops appear slightly soft and lack crisp crenellation detail -> sharpen parapet edges and add distinct battlements
 <!-- AGENTRIG_SKILL_EVOLVED:END -->
