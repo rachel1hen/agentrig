@@ -10,9 +10,9 @@
 //   3. Single clip omits `state_machine()` to prevent Godot SMTrans_0 SubResource errors.
 
 castle = load("build/castle_mesh.glb")
-  | part_box(name="castle_banner", size=(0.06, 0.50, 0.36), at=(0.0, 0.0, 5.53), color=(0.76, 0.16, 0.16))
+  | part_box(name="castle_banner", size=(0.06, 0.50, 0.36), at=(0.0, 0.0, 5.91), color=(0.76, 0.16, 0.16))
   | rig_from_parts(root="castle_main")
-  | joint(name="banner_joint", parent="castle_main", child="castle_banner", type="hinge", anchor=(0.0, 0.0, 5.53), axis=(0.0, 0.0, 1.0), range=(-16.0, 16.0))
+  | joint(name="banner_joint", parent="castle_main", child="castle_banner", type="hinge", anchor=(0.0, 0.0, 5.91), axis=(0.0, 0.0, 1.0), range=(-16.0, 16.0))
 
 idle = castle
   | animate(name="idle", duration=4.0, fps=30, loop=true)

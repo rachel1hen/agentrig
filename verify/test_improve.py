@@ -1860,7 +1860,7 @@ def test_hillclimb_scoring_healthy_rotation_and_matrix_discovery(tmp: Path) -> N
     listed = json.loads(out)
     expected_kinds = sorted(
         d.name for d in (ROOT / "recipes").iterdir()
-        if d.is_dir() and d.name != "castle" and any(v.is_dir() and (v / "manifest.yml").is_file() for v in d.iterdir())
+        if d.is_dir() and any(v.is_dir() and (v / "manifest.yml").is_file() for v in d.iterdir())
     )
     expected_latest = [_latest_recipe(k) for k in expected_kinds]
     assert _latest_recipe("biped") in listed and _latest_recipe("quadruped") in listed, listed
