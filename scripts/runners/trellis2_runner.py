@@ -154,25 +154,85 @@ def _unsafe_torch_load(*a, **kw):
 torch.load = _unsafe_torch_load
 
 from trellis2.pipelines import Trellis2ImageTo3DPipeline
+from trellis2.representations import MeshWithVoxel
+import trellis2.models as _t2_models
+import gc
 import o_voxel
 
+# Load sub-models strictly sequentially & unload after each step so peak CPU RAM < 5 GB (fits 12.7 GB Colab VM)
+models_map = dict(args["models"])
+Trellis2ImageTo3DPipeline.model_names_to_load = []
 pipe = Trellis2ImageTo3DPipeline.from_pretrained(str(cfg_p), config_file="pipeline_t4.json")
 pipe.low_vram = True
 pipe._device = torch.device("cuda")
-for m in pipe.models.values():
-    if hasattr(m, "convert_to") and getattr(m, "dtype", None) == torch.bfloat16:
-        m.convert_to(torch.float16)
-    for p in m.parameters():
-        if p.dtype == torch.bfloat16:
-            p.data = p.data.half()
-    for b in m.buffers():
-        if b.dtype == torch.bfloat16:
-            b.data = b.data.half()
-    if hasattr(m, "dtype") and m.dtype == torch.bfloat16:
-        m.dtype = torch.float16
+
+def _load_stage(*keys):
+    for k in keys:
+        if k in pipe.models:
+            continue
+        m = _t2_models.from_pretrained(models_map[k])
+        m.eval()
+        if hasattr(m, "convert_to") and getattr(m, "dtype", None) == torch.bfloat16:
+            m.convert_to(torch.float16)
+        for p in m.parameters():
+            if p.dtype == torch.bfloat16:
+                p.data = p.data.half()
+        for b in m.buffers():
+            if b.dtype == torch.bfloat16:
+                b.data = b.data.half()
+        if hasattr(m, "dtype") and m.dtype == torch.bfloat16:
+            m.dtype = torch.float16
+        pipe.models[k] = m
+
+def _drop_stage(*keys):
+    for k in keys:
+        pipe.models.pop(k, None)
+    gc.collect()
+    torch.cuda.empty_cache()
 
 img = Image.open(r"{rgba_path}").convert("RGBA")
-mesh = pipe.run(img, seed={seed}, pipeline_type="512", preprocess_image=True)[0]
+with torch.no_grad():
+    img_proc = pipe.preprocess_image(img)
+    torch.manual_seed({seed})
+    cond_512 = pipe.get_cond([img_proc], 512)
+    pipe.image_cond_model = None
+    gc.collect()
+    torch.cuda.empty_cache()
+
+    _load_stage("sparse_structure_flow_model", "sparse_structure_decoder")
+    coords = pipe.sample_sparse_structure(cond_512, 32, 1)
+    _drop_stage("sparse_structure_flow_model", "sparse_structure_decoder")
+
+    _load_stage("shape_slat_flow_model_512")
+    shape_slat = pipe.sample_shape_slat(cond_512, pipe.models["shape_slat_flow_model_512"], coords)
+    _drop_stage("shape_slat_flow_model_512")
+
+    _load_stage("tex_slat_flow_model_512")
+    tex_slat = pipe.sample_tex_slat(cond_512, pipe.models["tex_slat_flow_model_512"], shape_slat)
+    _drop_stage("tex_slat_flow_model_512")
+
+    _load_stage("shape_slat_decoder")
+    meshes, subs = pipe.decode_shape_slat(shape_slat, 512)
+    _drop_stage("shape_slat_decoder")
+
+    _load_stage("tex_slat_decoder")
+    tex_voxels = pipe.decode_tex_slat(tex_slat, subs)
+    _drop_stage("tex_slat_decoder")
+
+    out_meshes = []
+    for m, v in zip(meshes, tex_voxels):
+        m.fill_holes()
+        out_meshes.append(MeshWithVoxel(
+            m.vertices, m.faces,
+            origin=[-0.5, -0.5, -0.5],
+            voxel_size=1.0 / 512,
+            coords=v.coords[:, 1:],
+            attrs=v.feats,
+            voxel_shape=torch.Size([*v.shape, *v.spatial_shape]),
+            layout=pipe.pbr_attr_layout,
+        ))
+    mesh = out_meshes[0]
+
 mesh.simplify(1000000)
 
 glb = o_voxel.postprocess.to_glb(

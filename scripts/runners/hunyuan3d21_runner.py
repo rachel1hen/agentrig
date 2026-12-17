@@ -55,7 +55,7 @@ def _patch_mesh_utils_bpy(hy3d_dir: Path) -> None:
 
 
 _SHAPE_CODE = """
-import os, sys, torch
+import gc, os, sys, yaml, torch
 os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 _orig_torch_load = torch.load
 def _unsafe_torch_load(*args, **kwargs):
@@ -67,8 +67,43 @@ torch.load = _unsafe_torch_load
 
 sys.path.insert(0, r"{hy3d_dir}/hy3dshape")
 from PIL import Image
-from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline
+from hy3dshape.pipelines import Hunyuan3DDiTPipeline, Hunyuan3DDiTFlowMatchingPipeline
+from hy3dshape.utils import instantiate_from_config
 
+# Memory-safe sequential loader so 7.3 GB Hunyuan3D-2.1 fp16 DiT fits inside Colab's 12.7 GB CPU RAM
+@classmethod
+def _lowram_from_single_file(cls, ckpt_path, config_path, device="cuda", dtype=torch.float16, use_safetensors=None, **kwargs):
+    with open(config_path, "r") as f:
+        config = yaml.safe_load(f)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False, mmap=True)
+    prev_dtype = torch.get_default_dtype()
+    torch.set_default_dtype(dtype)
+    try:
+        model = instantiate_from_config(config["model"])
+        model.load_state_dict(ckpt["model"], assign=True)
+        ckpt.pop("model", None)
+        gc.collect()
+        model = model.to(device=device, dtype=dtype)
+
+        vae = instantiate_from_config(config["vae"])
+        vae.load_state_dict(ckpt["vae"], strict=False)
+        ckpt.pop("vae", None)
+        gc.collect()
+        vae = vae.to(device=device, dtype=dtype)
+    finally:
+        torch.set_default_dtype(prev_dtype)
+
+    conditioner = instantiate_from_config(config["conditioner"])
+    if "conditioner" in ckpt:
+        conditioner.load_state_dict(ckpt["conditioner"])
+    del ckpt
+    gc.collect()
+    conditioner = conditioner.to(device=device, dtype=dtype)
+    image_processor = instantiate_from_config(config["image_processor"])
+    scheduler = instantiate_from_config(config["scheduler"])
+    return cls(vae=vae, model=model, scheduler=scheduler, conditioner=conditioner, image_processor=image_processor, device=device, dtype=dtype, **kwargs)
+
+Hunyuan3DDiTPipeline.from_single_file = _lowram_from_single_file
 pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained("tencent/Hunyuan3D-2.1")
 im = Image.open(r"{rgba_path}").convert("RGBA")
 mesh = pipe(image=im, num_inference_steps={steps}, octree_resolution={octree_res}, mc_algo="mc")[0]
@@ -232,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--device", default="cuda", help="Target compute device")
     ap.add_argument("--hy3d-dir", default=str(DEFAULT_HY3D_DIR))
     ap.add_argument("--steps", type=int, default=35)
-    ap.add_argument("--octree-resolution", type=int, default=300)
+    ap.add_argument("--octree-resolution", type=int, default=256)
     ap.add_argument("--target-span-m", type=float, default=20.0)
     ap.add_argument("--max-faces", type=int, default=60000)
     args = ap.parse_args(argv)
