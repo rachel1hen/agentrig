@@ -217,7 +217,7 @@ def _chunked_explicit_conv_fwd(feats, neighbor_cache, weight, bias=None):
         im2col = torch.zeros((n_vox * v_vol, ci), device=feats.device, dtype=feats.dtype)
         flat_nm = neighbor_map.reshape(-1)
         mask = flat_nm != 0xFFFFFFFF
-        im2col[mask] = feats[flat_nm[mask].long()]
+        im2col[mask] = feats[flat_nm.long()[mask]]
         im2col = im2col.view(n_vox, v_vol * ci)
         return torch.addmm(bias, im2col, w_mat) if bias is not None else torch.mm(im2col, w_mat)
     chunk = max(4096, max_elems // (v_vol * max(ci, 1)))
@@ -228,7 +228,7 @@ def _chunked_explicit_conv_fwd(feats, neighbor_cache, weight, bias=None):
         im2col = torch.zeros((m * v_vol, ci), device=feats.device, dtype=feats.dtype)
         flat_nm = neighbor_map[s:e].reshape(-1)
         mask = flat_nm != 0xFFFFFFFF
-        im2col[mask] = feats[flat_nm[mask].long()]
+        im2col[mask] = feats[flat_nm.long()[mask]]
         im2col = im2col.view(m, v_vol * ci)
         out[s:e] = torch.addmm(bias, im2col, w_mat) if bias is not None else torch.mm(im2col, w_mat)
     return out
