@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 24
+  attempts: 25
   best_score: 0
   history:
   - lessons: []
@@ -169,10 +169,16 @@ castle:
     run: 29
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: expected string/ident,
+      got Number(0.0)'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 30
+    score: 0
+    target: castle
 eval_history: []
 lessons:
-- 'engine rejected the script: eval failed rc=1: error: unexpected character ''<''
-  in DSL'
 - godot measurement produced nothing — check the glb exports
 - '[biped/v6 gorget_ring] missing for 100/100: Thickness variation and neck-contact
   deformation'
@@ -304,6 +310,8 @@ lessons:
   shadows -> replace with volumetric tree meshes or improve LOD density'
 - '[castle/v1 walls] crenellations are uniform and repetitive, lacking weathering
   detail -> add varied battlement heights and stone wear decals'
+- 'engine rejected the script: eval failed rc=1: error: expected string/ident, got
+  Number(0.0)'
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
@@ -550,5 +558,5 @@ skeleton_archetypes:
     - quadruped/v2
     - quadruped/v3
     - quadruped/v4
-stage: packs
+stage: castle
 version: 2

@@ -105,9 +105,9 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - (trees-type part) Avoid low-poly billboard-style foliage lacks volume and casts flat shadows — replace with volumetric tree meshes or improve LOD density
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [castle/v1 flags] missing for 100/100: cloth fold geometry and pole attachment detail
 - [castle/v1 main_keep] tower tops appear slightly soft and lack crisp crenellation detail -> sharpen parapet edges and add distinct battlements
 - [castle/v1 base_platform] circular base reads as a flat disc rather than integrated terrain -> blend base edge into surrounding ground plane or add cliff geometry
 - [castle/v1 trees] low-poly billboard-style foliage lacks volume and casts flat shadows -> replace with volumetric tree meshes or improve LOD density
 - [castle/v1 walls] crenellations are uniform and repetitive, lacking weathering detail -> add varied battlement heights and stone wear decals
+- engine rejected the script: eval failed rc=1: error: expected string/ident, got Number(0.0)
 <!-- AGENTRIG_SKILL_EVOLVED:END -->
