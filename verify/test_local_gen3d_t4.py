@@ -165,6 +165,32 @@ def test_full_asset_architecture_and_preserve_source_mesh_flag() -> None:
     assert '"full_asset"' in bp_src
     imp_src = (ROOT / "verify" / "improve" / "run_improve.py").read_text(encoding="utf-8")
     assert "preserve_source_mesh" in imp_src
+    # Verify strict_backend runs only requested failing backend & saves full .log tail
+    with tempfile.TemporaryDirectory(prefix="strict_gen3d_") as td2:
+        t2dir = Path(td2)
+        bdir = t2dir / "bin"
+        bdir.mkdir()
+        fail_py = t2dir / "fail_runner.py"
+        fail_py.write_text("import sys; print('HEAD_NOISE '*30); sys.stderr.write('TRACE_END_SENTINEL\\n'); sys.exit(1)\n", encoding="utf-8")
+        if os.name == "nt":
+            (bdir / "agentrig-trellis2.bat").write_text(f'@"{sys.executable}" "{fail_py}" %*\n', encoding="utf-8")
+            (bdir / "agentrig-hunyuan3d.bat").write_text(f'@"{sys.executable}" "{fail_py}" %*\n', encoding="utf-8")
+        else:
+            for nm in ("agentrig-trellis2", "agentrig-hunyuan3d"):
+                p = bdir / nm
+                p.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fail_py}" "$@"\n', encoding="utf-8")
+                p.chmod(0o755)
+        old_p = os.environ.get("PATH", "")
+        os.environ["PATH"] = str(bdir) + os.pathsep + old_p
+        try:
+            p_mock = local_gen3d.ComputeProfile(device="cuda", available_generators=["trellis2", "hunyuan3d", "local_blender_procedural"])
+            out_fail = t2dir / "fail.glb"
+            res_fail = local_gen3d.generate_local_mesh(prompt="castle", out_glb=out_fail, prefer_backend="trellis2", profile=p_mock, strict_backend=True)
+            assert len([n for n in res_fail.notes if n.startswith("hunyuan3d:")]) == 0, res_fail.notes
+            assert any("TRACE_END_SENTINEL" in n for n in res_fail.notes), res_fail.notes
+            assert out_fail.with_suffix(".log").is_file()
+        finally:
+            os.environ["PATH"] = old_p
     # Test local_gen3d runner fallback via AGENTRIG_TRELLIS2_DIR & AGENTRIG_HUNYUAN3D_DIR detection
     with tempfile.TemporaryDirectory(prefix="detect_gen3d_") as td:
         tdir = Path(td)

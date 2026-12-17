@@ -190,6 +190,22 @@ def run_castle_pipeline(
     work_dir.mkdir(parents=True, exist_ok=True)
     prof = profile or local_gen3d.detect_local_compute()
     ref_png = _to_png(reference_image, work_dir / "ref_front.png")
+    ref_input = reference_image
+    try:
+        from PIL import Image  # type: ignore[import-not-found]
+        from rembg import remove  # type: ignore[import-not-found]
+
+        with Image.open(reference_image) as _im:
+            if _im.mode == "RGBA" and _im.getchannel("A").getextrema()[0] < 250:
+                ref_rgba = work_dir / "ref_rgba.png"
+                _im.save(ref_rgba, format="PNG")
+                ref_input = ref_rgba
+            else:
+                ref_rgba = work_dir / "ref_rgba.png"
+                remove(_im.convert("RGB")).save(ref_rgba, format="PNG")
+                ref_input = ref_rgba
+    except Exception:
+        ref_input = reference_image
 
     design_spec = {}
     ds_path = template_recipe / "design_spec.yml"
@@ -200,26 +216,34 @@ def run_castle_pipeline(
     for backend in backends:
         cand_glb = work_dir / "candidates" / f"castle_{backend}.glb"
         cand_glb.parent.mkdir(parents=True, exist_ok=True)
+        print(f"[agentrig:castle] Running backend={backend} on {prof.device} ({prof.gpu_name or 'CPU'})...", flush=True)
         t0 = time.monotonic()
         res = local_gen3d.generate_local_mesh(
             prompt=CASTLE_PROMPT,
             out_glb=cand_glb,
-            reference_image=reference_image,
+            reference_image=ref_input,
             poly_budget="60000",
             prefer_backend=backend,
             profile=prof,
+            strict_backend=True,
         )
         elapsed = round(time.monotonic() - t0, 2)
+        log_path = cand_glb.with_suffix(".log")
         if not res.ok or res.fallback_to_procedural or not cand_glb.is_file():
+            print(f"[agentrig:castle] {backend} FAILED after {elapsed}s:", flush=True)
+            for n in res.notes:
+                print(n, flush=True)
             evaluations.append({
                 "backend": backend,
                 "generated": False,
                 "elapsed_s": elapsed,
                 "backend_used": res.backend_used,
                 "notes": res.notes,
+                "log_path": str(log_path) if log_path.is_file() else "",
                 "rank_score": -1000.0,
             })
             continue
+        print(f"[agentrig:castle] {backend} generated {cand_glb.name} in {elapsed}s", flush=True)
         ev = _evaluate_candidate(
             backend,
             cand_glb,

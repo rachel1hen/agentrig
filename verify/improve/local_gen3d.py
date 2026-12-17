@@ -249,10 +249,16 @@ def _run_local_neural_runner(
             cmd += ["--image", str(reference_image)]
         if prompt:
             cmd += ["--prompt", prompt]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, check=False)
+        log_txt = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        try:
+            out_glb.with_suffix(".log").write_text(log_txt, encoding="utf-8")
+        except Exception:
+            pass
         if proc.returncode == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
             return True, f"generated via local {wrapper} on {device}"
-        return False, f"local {wrapper} failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[:200]}"
+        tail = log_txt[-1600:] if len(log_txt) > 1600 else log_txt
+        return False, f"local {wrapper} failed rc={proc.returncode}: {tail}"
 
     # 1b. Isolated HTTP endpoint (AGENTRIG_GEN3D_ENDPOINT) for containerized Gen3D worker
     if backend == "isolated_http_endpoint":
@@ -325,6 +331,11 @@ def _run_local_neural_runner(
                     cmd += ["--prompt", prompt]
             run_cwd = str(ROOT) if (fallback_runner is not None and script == fallback_runner) else repo_dir
             proc = subprocess.run(cmd, cwd=run_cwd, capture_output=True, text=True, timeout=1800, check=False)
+            log_txt = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+            try:
+                out_glb.with_suffix(".log").write_text(log_txt, encoding="utf-8")
+            except Exception:
+                pass
             # TripoSR writes 0/mesh.glb inside output-dir; normalize to out_glb
             if proc.returncode == 0:
                 if not out_glb.exists():
@@ -334,7 +345,8 @@ def _run_local_neural_runner(
                             break
                 if out_glb.exists() and out_glb.stat().st_size > 0:
                     return True, f"generated via local {backend} ({script.name}) on {device}"
-            return False, f"local {backend} failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[:200]}"
+            tail = log_txt[-1600:] if len(log_txt) > 1600 else log_txt
+            return False, f"local {backend} failed rc={proc.returncode}: {tail}"
 
     return False, f"local {backend} runner script/CLI not found; falling back to local Blender/BoneDry"
 
@@ -412,6 +424,7 @@ def generate_local_mesh(
     poly_budget: str | int | None = None,
     prefer_backend: str = "auto",
     profile: ComputeProfile | None = None,
+    strict_backend: bool = False,
 ) -> Gen3DResult:
     """Route 3D mesh creation across local GPU open-weight models or local CPU Blender/BoneDry."""
     t0 = time.monotonic()
@@ -421,7 +434,9 @@ def generate_local_mesh(
 
     neural_candidates = [g for g in prof.available_generators if g != "local_blender_procedural"]
     if prefer_backend and prefer_backend != "auto":
-        if prefer_backend in neural_candidates:
+        if strict_backend:
+            neural_candidates = [prefer_backend] if prefer_backend in neural_candidates else []
+        elif prefer_backend in neural_candidates:
             neural_candidates = [prefer_backend] + [g for g in neural_candidates if g != prefer_backend]
         elif prefer_backend == "local_blender_procedural":
             neural_candidates = []

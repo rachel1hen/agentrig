@@ -57,13 +57,19 @@ def _patch_mesh_utils_bpy(hy3d_dir: Path) -> None:
 _SHAPE_CODE = """
 import os, sys, torch
 os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
+_orig_torch_load = torch.load
+def _unsafe_torch_load(*args, **kwargs):
+    kwargs["weights_only"] = False
+    return _orig_torch_load(*args, **kwargs)
+torch.load = _unsafe_torch_load
+
 sys.path.insert(0, r"{hy3d_dir}/hy3dshape")
 from PIL import Image
 from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline
 
 pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained("tencent/Hunyuan3D-2.1")
 im = Image.open(r"{rgba_path}").convert("RGBA")
-mesh = pipe(image=im, num_inference_steps={steps}, octree_resolution={octree_res})[0]
+mesh = pipe(image=im, num_inference_steps={steps}, octree_resolution={octree_res}, mc_algo="mc")[0]
 mesh.export(r"{shape_glb}")
 print("Hunyuan3D-2.1 shape saved:", len(mesh.vertices), len(mesh.faces))
 """
@@ -72,6 +78,11 @@ _PAINT_CODE = """
 import sys, os, gc, types, torch, numpy as np, trimesh
 from PIL import Image
 os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
+_orig_torch_load = torch.load
+def _unsafe_torch_load(*args, **kwargs):
+    kwargs["weights_only"] = False
+    return _orig_torch_load(*args, **kwargs)
+torch.load = _unsafe_torch_load
 
 # Fix basicsr import on torchvision >= 0.17 (missing torchvision.transforms.functional_tensor)
 try:

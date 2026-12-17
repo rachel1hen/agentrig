@@ -132,6 +132,27 @@ except Exception:
 args["rembg_model"]["args"]["model_name"] = "ZhengPeng7/BiRefNet"
 (cfg_p / "pipeline_t4.json").write_text(json.dumps(orig_cfg, indent=2), encoding="utf-8")
 
+# Avoid downloading/loading 885 MB BiRefNet since input rgba_path is already alpha-masked
+import trellis2.pipelines.rembg as _t2_rembg
+class _NoopBiRefNet:
+    def __init__(self, **_kw):
+        pass
+    def to(self, _d):
+        return self
+    def cuda(self):
+        return self
+    def cpu(self):
+        return self
+    def __call__(self, image):
+        return image
+_t2_rembg.BiRefNet = _NoopBiRefNet
+
+_orig_torch_load = torch.load
+def _unsafe_torch_load(*a, **kw):
+    kw["weights_only"] = False
+    return _orig_torch_load(*a, **kw)
+torch.load = _unsafe_torch_load
+
 from trellis2.pipelines import Trellis2ImageTo3DPipeline
 import o_voxel
 
