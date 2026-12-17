@@ -11,7 +11,7 @@
 # discriminative questions only, plus a canary whose expected answer is false
 # for the real subject.
 
-id: quadruped/v7
+id: quadruped/v10
 rig: rig_from_parts
 script: quadruped_pack.bd
 fps: 30

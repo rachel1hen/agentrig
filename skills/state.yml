@@ -94,7 +94,7 @@ lessons:
 - '[biped/v10 helmet_visor] missing for 100/100: extruded depth and dark eye cavity;
   visor reads as a flat slit with no depth or eye recess -> extrude visor plate and
   add dark eye cavity'
-- '[biped/v10 tabard_back] missing for 100/100: hem fold, side split, and cloth drape;
+- '[biped/v13 tabard_back] missing for 100/100: hem fold, side split, and cloth drape;
   back tabard hangs as a flat pink rectangle with no hem fold or side split -> add
   bottom hem edge and slight side split for cloth drape'
 - '[biped/v10 cuirass_keel] missing for 100/100: sharp center ridge and flanking plate
@@ -127,6 +127,26 @@ lessons:
 - '[biped/v11 waist_belt] The belt is a thin, flat band with no buckle detail or texture,
   appearing as a simple line. -> Add a textured belt with a visible buckle and slight
   thickness to define the waistline.'
+- '[biped/v13 tabard_front] missing for 100/100: The front tabard is a flat pink rectangle
+  with a simple cross, lacking folds or fabric texture. -> Add fabric folds, creases,
+  and a slightly'
+- '[biped/v13 helmet_visor] Visor reads as a flat dark band rather than a recessed
+  slit with depth. -> Add beveled inset geometry or normal depth to the visor slit.'
+- '[biped/v13 cuirass_keel] Center keel is a subtle ridge lacking strong definition.
+  -> Extrude or sharpen the center keel edge for clearer armor plate separation.'
+- '[biped/v13 helmet_crest] Crest base attachment looks slightly soft where it meets
+  the helmet crown. -> Tighten the junction geometry between crest and helmet.'
+- '[castle/v1 trees] missing for 100/100: trunk geometry and defined canopy structure;
+  low-poly blob foliage lacks branch definition and casts flat appearance -> add trunk
+  geometry and layered canopy cards or volumetric fol'
+- '[castle/v1 base_platform] missing for 100/100: irregular terrain outline and shoreline
+  detail; perfectly circular flat disc reads as generic stand rather than natural
+  terrain -> replace disc with irregular rocky island o'
+- '[castle/v1 walls_gatehouse] missing for 100/100: deeper gate recess and weathered
+  surface variation; crenellations are uniform and slightly soft, reducing read at
+  distance -> sharpen battlement edges and vary tower heigh'
+- '[castle/v1 walls] crenellations are uniform and slightly soft, reducing read at
+  distance -> sharpen battlement edges and vary tower heights for stronger skyline'
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
@@ -141,14 +161,6 @@ part_craft_rules:
     part 'hind_knee_L_R'. -> Translate 'hind_claw_3_L_R' by [-0.005, +0.000, +0.270]m
     (or bridge it with a connector) to attach to 'hind_knee_L_R'
   head_and_crown:
-  - '(head-type part) Proactively include: sculpted facial features beneath helmet
-    or deeper eye sockets'
-  - '(helmet_crest-type part) Proactively include: The crest is a simple red cone
-    shape with no taper or attachment detail, appearing as a floating sticker. ->
-    Model the crest with a tapered'
-  - '(helmet_visor-type part) Proactively include: The visor is a flat white rectangle
-    with no sculpted geometry or depth, making the face appear as a blank mask rather
-    than a human face. ->'
   - (helmet_visor-type part) Avoid The visor is a flat white rectangle with no sculpted
     geometry or depth, making the face appear as a blank mask rather than a human
     face. — Add a curved, recessed visor with a slight lip to create depth and imply
@@ -160,6 +172,16 @@ part_craft_rules:
     over visor'
   - '(horn_brow_L-type part) Proactively include: better integration with head'
   - '(neck_loft-type part) Proactively include: smoother transition to head'
+  - '(helmet_crest-type part) Proactively include: Tighter base attachment; Crest
+    base attachment looks slightly soft where it meets the helmet crown. -> Tighten
+    the junction geometry between crest and helmet'
+  - '(helmet_visor-type part) Proactively include: Recessed depth or beveled inset;
+    Visor reads as a flat dark band rather than a recessed slit with depth. -> Add
+    beveled inset geometry or normal depth to the visor slit'
+  - 'Proactively include: Mesh ''ear_L_L'' has 466 degenerate triangles. -> Check
+    bevel or cap rings for collapsed vertices.; Mesh ''ear_L_R'' has 466 degenerate
+    triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh ''ear_inner_L_L''
+    has 466 degenerate tria'
   held_props_and_attachments:
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
@@ -181,10 +203,6 @@ part_craft_rules:
   - '(wing_membrane_L-type part) Proactively include: texture and thickness; membrane
     appears thin and lacks detailed texture -> add texture and thickness to wing membrane'
   materials_and_surface:
-  - Mesh 'back_leg_lower_L_R' has 464 degenerate triangles. -> Check bevel or cap
-    rings for collapsed vertices
-  - Mesh 'tail_base' has 444 degenerate triangles. -> Check bevel or cap rings for
-    collapsed vertices
   - Mesh 'ear_inner_L_R' has 466 degenerate triangles. -> Check bevel or cap rings
     for collapsed vertices
   - 'Proactively include: Mesh ''front_leg_upper_L_L'' has 464 degenerate triangles.
@@ -200,12 +218,21 @@ part_craft_rules:
     via agentrig-kit or graft baked PBR maps from mesh.glb
   - '(helmet_bevor-type part) Proactively include: defined chin plate seam and throat
     overlap'
+  - '(torso_mail-type part) Proactively include: Finer chainmail surface detail'
+  - '(walls_gatehouse-type part) Proactively include: deeper gate recess and weathered
+    surface variation; crenellations are uniform and slightly soft, reducing read
+    at distance -> sharpen battlement edges and vary tower heights for stronger skyli'
   rig_and_grounding:
   - '(knight-type part) Proactively include: tighter joint gaps and secondary armor
     overlap'
   - '(wing_arm_L-type part) Proactively include: joint definition'
   - '(knight-type part) Proactively include: tighter joint weighting at elbows and
     knees for cleaner deformation'
+  - '(main_keep-type part) Proactively include: sharper battlements and varied tower
+    heights'
+  - (walls-type part) Avoid crenellations are uniform and slightly soft, reducing
+    read at distance — sharpen battlement edges and vary tower heights for stronger
+    skyline
   torso_and_outerwear:
   - '(cuirass_shell-type part) Proactively include: The chest plate is a flat, untextured
     white oval with no curvature, seams, or articulation, making it look like a raw
@@ -256,6 +283,8 @@ promotion_log:
 - '[dragon/v7] promoted llm_r2_nemotron-3.5-lightning-3_0 (quality 57.5): mesh rewrite
   by nvidia/nemotron-3.5-lightning-30b-a3b'
 - '[quadruped/v8] promoted tuft_length-0.22 (quality 86.05): tuft_length=0.22'
+- '[biped/v13] promoted greatsword_scale-1.0 (quality 86.05): greatsword_scale=1.0'
+- '[quadruped/v9] promoted mane_length-0.46 (quality 86.05): mane_length=0.46'
 recipes:
   Cat:
     score: null
@@ -278,8 +307,8 @@ recipes:
   biped/v13:
     judge_class: cloud_vlm
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
-    score: 5
-    winner: base
+    score: 6
+    winner: greatsword_scale-1.0
   biped/v2:
     score: null
     winner: base
@@ -418,7 +447,7 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 6
     winner: base
-run: 28
+run: 29
 skeleton_archetypes:
   architecture:
     best_quality: 85.0
@@ -429,12 +458,12 @@ skeleton_archetypes:
     skeleton_rules:
     - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
-    total_parts: 1
+    total_parts: 6
     verified_recipes:
     - castle/v1
   biped:
     best_quality: 94.62
-    best_score: 5/7
+    best_score: 6/7
     clips_count: 8
     locked_parts: 0
     rig_mode: skinned

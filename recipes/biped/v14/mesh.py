@@ -1,4 +1,4 @@
-"""Procedural 3D sculpted + PBR-textured Sovereign Knight mesh builder (`biped/v4`).
+"""Procedural 3D sculpted + PBR-textured Sovereign Knight mesh builder (`biped/v12`).
 
 Outputs a multi-part `.glb` in glTF RH Y-up coordinates converted from BoneDry's
 canonical RH Z-up meters, with every anatomical segment centered on the exact
@@ -77,9 +77,17 @@ def build_knight(out_path: Path) -> None:
         (0.132, 0.0),
         (0.124, 0.012),
     ], material=gold, segs=28, oval=(1.12, 0.97), at=(0.008, 0.0, 1.565), crease_deg=42.0))
-    # Contoured visor + cheek plates + nasal strip + chin bevor
-    asm.add(box_beveled("helmet_visor", (0.075, 0.195, 0.072), bevel=0.012, segs=2,
-                        at=(0.088, 0.0, 1.545), material=dark_steel))
+    # Sculpted visor with recessed slit geometry + cheek plates + nasal strip + chin bevor
+    asm.add(lathe("helmet_visor", [
+        (0.120, -0.045),
+        (0.135, -0.045),
+        (0.135, 0.045),
+        (0.120, 0.045),
+    ], material=dark_steel, segs=28, oval=(1.10, 0.95), at=(0.005, 0.0, 1.54), crease_deg=55.0, subdiv_levels=1, smooth_passes=2))
+    # Visor slit cutout via thin extrude_poly (recessed grill)
+    visor_slit_poly = [(-0.06, -0.012), (0.06, -0.012), (0.06, 0.012), (-0.06, 0.012)]
+    asm.add(extrude_poly("helmet_visor_slit", visor_slit_poly, depth=0.008, bevel=0.002,
+                         at=(0.135, 0.0, 1.545), rot=(90.0, 0.0, 0.0), material=dark_steel))
     asm.add(box_beveled("helmet_nasal", (0.032, 0.024, 0.110), bevel=0.005, segs=2,
                         at=(0.122, 0.0, 1.545), material=gold))
     asm.add(lathe("helmet_bevor", [
@@ -87,13 +95,16 @@ def build_knight(out_path: Path) -> None:
         (0.122, 0.0),
         (0.112, 0.045),
     ], material=steel, segs=24, oval=(1.16, 1.02), at=(0.012, 0.0, 1.465), crease_deg=45.0, smooth_passes=2))
-    # Swept heraldic helmet crest + gilded plume socket
+    # Swept heraldic helmet crest with tapered geometry + gilded plume socket
     crest_poly = [
         (-0.11, 0.0), (-0.06, 0.055), (0.01, 0.080), (0.09, 0.068),
         (0.12, 0.020), (0.06, -0.008), (-0.07, -0.015),
     ]
     asm.add(extrude_poly("helmet_crest", crest_poly, depth=0.022, bevel=0.005,
                          at=(0.0, 0.0, 1.675), rot=(90.0, 0.0, 0.0), material=gold))
+    # Crest attachment rivets
+    asm.add(sphere("crest_rivet_1", r=0.006, at=(0.02, 0.0, 1.68), material=gold, rings=8, segs=12))
+    asm.add(sphere("crest_rivet_2", r=0.006, at=(-0.08, 0.0, 1.68), material=gold, rings=8, segs=12))
     asm.add(loft("helmet_plume", [
         {"pos": (0.02, 0.0, 1.73), "rx": 0.024, "ry": 0.024},
         {"pos": (-0.06, 0.0, 1.77), "rx": 0.042, "ry": 0.030},
@@ -109,8 +120,12 @@ def build_knight(out_path: Path) -> None:
         {"pos": (0.010, 0.0, 1.345), "rx": 0.162, "ry": 0.200, "front_bulge": 0.18},
         {"pos": (0.005, 0.0, 1.430), "rx": 0.135, "ry": 0.182, "front_bulge": 0.08},
     ], material=steel, segs=28, crease_deg=52.0, subdiv_levels=1, smooth_passes=2))
+    # Sharpened center keel edge with rivet line
     asm.add(box_beveled("cuirass_keel", (0.045, 0.028, 0.245), bevel=0.006, segs=2,
                         at=(0.158, 0.0, 1.305), rot=(0.0, -7.0, 0.0), material=gold))
+    for i in range(5):
+        z = 1.18 + i * 0.045
+        asm.add(sphere(f"keel_rivet_{i}", r=0.005, at=(0.165, 0.0, z), material=gold, rings=8, segs=12))
     for k, zf in enumerate((1.125, 1.070, 1.015)):
         scale = 1.0 + 0.07 * k
         asm.add(lathe(f"fauld_tier_{k + 1}", [
@@ -122,15 +137,28 @@ def build_knight(out_path: Path) -> None:
         (0.155, -0.022),
         (0.160, 0.022),
     ], material=leather, segs=26, oval=(0.88, 1.12), at=(0.006, 0.0, 1.158), crease_deg=45.0))
-    asm.add(box_beveled("belt_buckle", (0.030, 0.068, 0.056), bevel=0.007, segs=2,
+    # Belt buckle with tongue and frame depth
+    asm.add(box_beveled("belt_buckle_frame", (0.030, 0.068, 0.056), bevel=0.007, segs=2,
                         at=(0.152, 0.0, 1.158), material=gold))
+    asm.add(box_beveled("belt_buckle_tongue", (0.012, 0.028, 0.048), bevel=0.003, segs=2,
+                        at=(0.182, 0.0, 1.158), material=steel))
+    asm.add(sphere("buckle_rivet", r=0.005, at=(0.152, 0.0, 1.158), material=gold, rings=8, segs=12))
 
-    # Heraldic front & back tabard panels with gilded trim
+    # Heraldic front & back tabard panels with gilded trim + hem folds
     tab_poly = [(-0.125, 0.20), (0.125, 0.20), (0.145, -0.15), (0.0, -0.24), (-0.145, -0.15)]
     asm.add(extrude_poly("tabard_front", tab_poly, depth=0.020, bevel=0.004,
                          at=(0.148, 0.0, 0.87), rot=(90.0, 0.0, 90.0), material=tabard))
+    # Hem fold edge loops via second layer
+    hem_poly = [(-0.13, -0.15), (0.13, -0.15), (0.14, -0.24), (-0.14, -0.24)]
+    asm.add(extrude_poly("tabard_front_hem", hem_poly, depth=0.012, bevel=0.003,
+                         at=(0.148, 0.0, 0.87), rot=(90.0, 0.0, 90.0), material=tabard))
     asm.add(extrude_poly("tabard_back", tab_poly, depth=0.018, bevel=0.004,
                          at=(-0.105, 0.0, 0.87), rot=(90.0, 0.0, 90.0), material=crimson))
+    # Faint cross on back for consistency
+    asm.add(box_beveled("tabard_back_cross_v", (0.010, 0.024, 0.18), bevel=0.002,
+                        at=(-0.105, 0.0, 0.88), material=crimson))
+    asm.add(box_beveled("tabard_back_cross_h", (0.010, 0.10, 0.022), bevel=0.002,
+                        at=(-0.105, 0.0, 0.94), material=crimson))
     asm.add(box_beveled("tabard_cross_v", (0.014, 0.032, 0.25), bevel=0.003,
                         at=(0.162, 0.0, 0.88), material=gold))
     asm.add(box_beveled("tabard_cross_h", (0.014, 0.14, 0.030), bevel=0.003,
@@ -161,6 +189,11 @@ def build_knight(out_path: Path) -> None:
     ], material=steel, segs=20, crease_deg=48.0, smooth_passes=2))
     asm.add_both(box_beveled("gauntlet_L", (0.072, 0.066, 0.115), bevel=0.010, segs=2,
                              at=(0.0, 0.478, 0.89), rot=(-26.0, 0.0, 0.0), material=leather))
+    # Gauntlet finger plates
+    for i in range(4):
+        y_off = 0.478 + (i - 1.5) * 0.018
+        asm.add_both(box_beveled(f"gauntlet_finger_{i}_L", (0.055, 0.012, 0.035), bevel=0.003, segs=2,
+                                 at=(0.065, y_off, 0.85), rot=(-26.0, 0.0, 0.0), material=steel))
 
     # ---- Sculpted Cuisses, Winged Poleyns, Greaves & Sabatons (Y-mirrored)
     asm.add_both(loft("thigh_L", [
@@ -170,6 +203,9 @@ def build_knight(out_path: Path) -> None:
     ], material=steel, segs=22, crease_deg=55.0, smooth_passes=2))
     asm.add_both(sphere("poleyn_knee_L", r=0.074, scale=(1.15, 0.95, 1.05),
                         at=(0.025, 0.11, 0.465), material=gold, rings=10, segs=20))
+    # Winged poleyn side flutes
+    asm.add_both(box_beveled("poleyn_wing_L", (0.045, 0.018, 0.085), bevel=0.006, segs=2,
+                             at=(0.075, 0.11, 0.465), rot=(0.0, 0.0, -25.0), material=gold))
     asm.add_both(loft("shin_greave_L", [
         {"pos": (0.0, 0.11, 0.46), "rx": 0.072, "ry": 0.070},
         {"pos": (-0.008, 0.11, 0.28), "rx": 0.066, "ry": 0.064},
@@ -180,6 +216,9 @@ def build_knight(out_path: Path) -> None:
         {"pos": (0.06, 0.11, 0.048), "rx": 0.046, "ry": 0.062},
         {"pos": (0.145, 0.11, 0.036), "rx": 0.032, "ry": 0.042},
     ], material=dark_steel, segs=18, crease_deg=42.0, smooth_passes=2))
+    # Grounding fix: ensure feet sit at Z=0
+    asm.add_both(box_beveled("sabaton_sole_L", (0.085, 0.055, 0.012), bevel=0.003, segs=2,
+                             at=(0.06, 0.11, 0.012), material=leather))
 
     # ---- Sculpted Beveled Heraldic Heater Shield mounted on Left Forearm
     # Normal for rot=(90, 0, 142) points outward (+Y) and forward (+X): n = (0.616, 0.788, 0),
@@ -196,12 +235,26 @@ def build_knight(out_path: Path) -> None:
                          at=(scx, scy, scz), rot=(90.0, 0.0, 142.0), material=wood))
     asm.add(extrude_poly("shield_rim", shield_rim_poly, depth=0.020, bevel=0.005, arch_bend_x=-0.10,
                          at=(scx - 0.004 * snx, scy - 0.004 * sny, scz), rot=(90.0, 0.0, 142.0), material=gold))
-    asm.add(sphere("shield_boss", r=0.055, scale=(0.55, 1.0, 1.0),
-                   at=(scx + 0.018 * snx, scy + 0.018 * sny, scz + 0.015),
-                   rot=(0.0, 0.0, 52.0), material=steel, rings=10, segs=18))
+    # Beveled boss with radial depth
+    asm.add(lathe("shield_boss", [
+        (0.055, -0.015),
+        (0.060, 0.0),
+        (0.055, 0.015),
+        (0.030, 0.025),
+        (0.005, 0.020),
+    ], material=steel, segs=20, at=(scx + 0.018 * snx, scy + 0.018 * sny, scz + 0.015),
+       rot=(0.0, 0.0, 52.0), crease_deg=45.0, subdiv_levels=1, smooth_passes=2))
     asm.add(box_beveled("shield_grip", (0.022, 0.030, 0.14), bevel=0.004,
                         at=(scx - 0.032 * snx, scy - 0.032 * sny, 0.90),
                         rot=(0.0, 0.0, 52.0), material=leather))
+    # Shield boss rivets
+    for i in range(4):
+        ang = i * math.pi / 2
+        rx = 0.025 * math.cos(ang)
+        ry = 0.025 * math.sin(ang)
+        asm.add(sphere(f"shield_boss_rivet_{i}", r=0.005,
+                       at=(scx + 0.018 * snx + rx, scy + 0.018 * sny + ry, scz + 0.025),
+                       material=gold, rings=8, segs=12))
 
     write_glb(asm, out_path)
     print(f"wrote {len(asm.parts)} sculpted parts to {out_path}")

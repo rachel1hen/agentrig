@@ -70,13 +70,13 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **28** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **29** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `architecture` | rigid | 1 | 85.0/100 | 0/1 | `castle/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `architecture` | rigid | 1 | 85.0/100 | 0/6 | `castle/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `biped` | skinned | 8 | 94.6/100 | 0/31 | `biped/v10`, `biped/v11`, `biped/v12` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
 | `prop_creature` | skinned | 1 | 92.6/100 | 0/40 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
@@ -84,8 +84,8 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
-  - (horn_brow_L-type part) Proactively include: better integration with head
-  - (neck_loft-type part) Proactively include: smoother transition to head
+  - (helmet_crest-type part) Proactively include: Tighter base attachment; Crest base attachment looks slightly soft where it meets the helmet crown
+  - (helmet_visor-type part) Proactively include: Recessed depth or beveled inset; Visor reads as a flat dark band rather than a recessed slit with depth
 - **Torso, Outerwear & Layering:**
   - (tabard_back-type part) Proactively include: hem fold, side split, and cloth drape; back tabard hangs as a flat pink rectangle with no hem fold or side split -> add bottom hem
   - (torso_mail-type part) Proactively include: chainmail link detail under arm openings and at collar
@@ -96,19 +96,19 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - (helmet_bevor-type part) Proactively include: Clear chin/neck guard separation
   - (helmet_nasal-type part) Proactively include: Defined nasal guard protrusion
 - **Materials, PBR Contrast & Surface Detail:**
-  - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt via agentrig-kit or graft baked PBR maps from mesh.glb
-  - (helmet_bevor-type part) Proactively include: defined chin plate seam and throat overlap
+  - (torso_mail-type part) Proactively include: Finer chainmail surface detail
+  - (walls_gatehouse-type part) Proactively include: deeper gate recess and weathered surface variation; crenellations are uniform and slightly soft
 - **Rigging, Grounding & Silhouette Hygiene:**
-  - (wing_arm_L-type part) Proactively include: joint definition
-  - (knight-type part) Proactively include: tighter joint weighting at elbows and knees for cleaner deformation
+  - (main_keep-type part) Proactively include: sharper battlements and varied tower heights
+  - (walls-type part) Avoid crenellations are uniform and slightly soft, reducing read at distance — sharpen battlement edges and vary tower heights for stronger skyline
 - **General Multi-Part Geometry:**
   - (torso_loft-type part) Proactively include: more defined muscle structure
   - (wing_finger_4_L-type part) Proactively include: segment detail
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [biped/v13 belt_buckle] missing for 100/100: tongue and frame depth
-- [biped/v11 helmet_visor] The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face
-- [biped/v11 helmet_crest] The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker
-- [biped/v11 cuirass_shell] The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor
-- [biped/v11 waist_belt] The belt is a thin, flat band with no buckle detail or texture, appearing as a simple line. -> Add a textured belt with a visible buckle and slight
+- [biped/v13 helmet_crest] Crest base attachment looks slightly soft where it meets the helmet crown. -> Tighten the junction geometry between crest and helmet.
+- [castle/v1 trees] missing for 100/100: trunk geometry and defined canopy structure; low-poly blob foliage lacks branch definition and casts flat appearance -> add trunk geometry
+- [castle/v1 base_platform] missing for 100/100: irregular terrain outline and shoreline detail; perfectly circular flat disc reads as generic stand rather than natural terrain ->
+- [castle/v1 walls_gatehouse] missing for 100/100: deeper gate recess and weathered surface variation; crenellations are uniform and slightly soft
+- [castle/v1 walls] crenellations are uniform and slightly soft, reducing read at distance -> sharpen battlement edges and vary tower heights for stronger skyline
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

@@ -102,8 +102,8 @@ horse = horse_body
   | joint("j_hoof_BR", parent="shin_BR", child="hoof_BR", type="fixed", anchor=(0.0, 0.0, 0.0))
   // cloth_hair now carries baked PBR maps via agentrig-kit graft;
   // engine sets metallicity=0.35 post-export, we provide albedo/normal per mesh name.
-  | cloth_hair("mane", attach="neck", width=0.20, length=0.35, cols=5, rows=8, color=(0.14, 0.12, 0.11))
-  | cloth_hair("tuft", attach="tail_2", width=0.08, length=0.30, cols=3, rows=6, color=(0.16, 0.15, 0.14))
+  | cloth_hair("mane", attach="neck", width=0.20, length=0.46, cols=5, rows=8, color=(0.14, 0.12, 0.11))
+  | cloth_hair("tuft", attach="tail_2", width=0.08, length=0.22, cols=3, rows=6, color=(0.16, 0.15, 0.14))
 
 idle = horse
   | animate(name="idle", duration=1.6, fps=30, loop=true)
