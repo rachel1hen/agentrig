@@ -32,14 +32,15 @@ Every new 3D asset follows a strict 5-stage contract before promotion:
 ## Authoring Paid-Asset Quality 3D Models (Any AI Model)
 
 1. **Law 1 — Silhouette First:** Every hero asset must be unmistakably recognizable from front, side, back, and three-quarter silhouettes before adding micro-detail.
-2. **Law 2 — No Box Blobs:** Use `loft`, `lathe`, `sweep`, and `bevel_box` with organic taper and bevels; reserve raw boxes for crisp architectural/mechanical trim.
-3. **Law 3 — Strict Grounding (`Z = 0`):** Feet, hooves, wheels, or plinths rest cleanly at `ground_z = 0.0` (`±0.015m`).
-4. **Law 4 — Symmetry Hygiene:** Paired `_L` parts sit at `at[1] > 0` with `mirror_y: true` (never also emit `_R`). Midline (`y = 0`) parts always keep `mirror_y: false`.
-5. **Law 5 — PBR Material Contrast:** Pair matte organic surfaces (`roughness 0.72–0.92`) against satin leather/paint (`0.45–0.65`) and metallic hardware (`metallic >= 0.72, roughness 0.25–0.42`).
+2. **Law 2 — Sculpted Crispness, Never Blobs (`crease_deg: 35–55`):** Use multi-station `loft`, `lathe` (strictly radial solids), `extrude_poly` (flat wings/fin blades/heraldry), `sweep`, and `bevel_box` with organic taper (`subdiv_levels: 1..2`, `smooth_passes: 2..3`) and `crease_deg: 35–55` on hard or faceted edges. Remember `meshkit.cone(..., h, at=(x,y,z))` anchors at vertical **midpoint** (`[z-h/2..z+h/2]`); use `loft` from `z=0.0` for directional trunks, branches, poles, and wing spars anchored at one end.
+3. **Law 3 — Strict Grounding (`Z = 0`):** Feet, hooves, wheels, or plinths rest cleanly at `ground_z = 0.0` (`±0.015m`). Do not put `look_at()` on quadruped `idle` clips (keep forehooves planted).
+4. **Law 4 — Symmetry & Attachment Connectivity (`attach_to`):** Paired `_L` parts sit at `at[1] > 0` with `mirror_y: true` (never also emit `_R`). Midline (`y = 0`) parts always keep `mirror_y: false`. Every child part must declare `attach_to: <parent>` and overlap its parent by `5–10%` (`gap <= 0.004m`, zero floating sub-components under `agentrig-kit critic`).
+5. **Law 5 — Crisp `512px+` PBR Contrast:** Generate high-detail `512px+` PBR maps (`mesh_tex_size: 512`, `tex_size >= 512` — never blurry `<=256px` textures). Pair matte/textured surfaces (`roughness 0.72–0.92`, planar UVs on water/floors to avoid radial stretch) with `stitched_leather` / `scales_chitin` wing membranes (NEVER `woven_cloth` plaid on creature wings) and metallic hardware (`metallic >= 0.72, roughness 0.25–0.42`).
 6. **Law 6 — Skeleton-First Structural Blocking & Exact Euler XYZ Direction Laws:** All cylindrical/tapered primitives (`capsule`, `cone`, `cylinder`, `loft`, `lathe`) extend along local `+Z`:
-   - Upright (`+Z`): `[0.0, 0.0, 0.0]` | Forward (`+X`): `[0.0, 90.0, 0.0]` | Backward tail (`-X`): `[0.0, -90.0, 0.0]`
+   - Upright (`+Z`): `[0.0, 0.0, 0.0]` | Down (`-Z`): `[0.0, 180.0, 0.0]` | Vertical legs (`thigh`, `shin`, `leg`) **LOCK** at `[0.0, 0.0, 0.0]` (`±15°`, NEVER `[0.0, 90.0, 0.0]`!)
+   - Forward (`+X`): `[0.0, 90.0, 0.0]` (up-forward neck: `[0.0, 55.0, 0.0]`) | Backward tail (`-X`): `[0.0, -90.0, 0.0]`
    - Left wing/arm (`+Y`, `_L` + `mirror_y: true`): `[-90.0, 0.0, 0.0]` | Right asymmetric (`-Y`): `[90.0, 0.0, 0.0]`
-   - See [references/sculpting_and_euler_laws.md](references/sculpting_and_euler_laws.md) for angled poses and socket math.
+   - See [references/sculpting_and_euler_laws.md](references/sculpting_and_euler_laws.md) for angled poses, valid BoneDry `.bd` ops, and socket math.
 
 ---
 

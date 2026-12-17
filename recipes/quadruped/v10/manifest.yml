@@ -12,8 +12,10 @@
 # for the real subject.
 
 id: quadruped/v10
-rig: rig_from_parts
+rig: skeleton_bind_skin
 script: quadruped_pack.bd
+mesh_script: mesh.py
+mesh_out: build/horse_mesh.glb
 fps: 30
 
 clips: [idle, trot, gallop, trot_alert, gallop_alert]
@@ -23,10 +25,7 @@ state_machine: QuadrupedSM
 expect:
   clips_count: 5
   animations_min: 5
-  # An authored assembly re-rigged with rig_from_parts exports as a RIGID
-  # node hierarchy — parented meshes with animation on node transforms, and
-  # zero skins and zero armatures. Same shape the proven quadruped/v1 emits.
-  rig_mode: rigid
+  rig_mode: skinned
 
 exports:
   - out/quadruped.glb

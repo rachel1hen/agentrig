@@ -27,7 +27,13 @@ from .geom import (
     torus,
 )
 from .glb_io import compute_tangents, load_glb, write_glb
-from .textures import PbrMaterial, bake_material, list_presets
+from .textures import (
+    PbrMaterial,
+    bake_material,
+    encode_rgba_png,
+    list_presets,
+    sharpen_albedo_and_derive_normal,
+)
 
 __all__ = [
     "BIPED_BONES",
@@ -39,12 +45,14 @@ __all__ = [
     "box_beveled",
     "compute_tangents",
     "cone",
+    "encode_rgba_png",
     "extrude_poly",
     "lathe",
     "list_presets",
     "load_glb",
     "loft",
     "mirror_y",
+    "sharpen_albedo_and_derive_normal",
     "sphere",
     "subdivide_loop",
     "taubin_smooth",

@@ -78,12 +78,12 @@ fn tile_noise(u: f32, v: f32, period: i32, seed: u32) -> f32 {
 
 fn fbm(u: f32, v: f32, base_period: i32, seed: u32) -> f32 {
     let mut sum = 0.0;
-    let mut amp = 0.55;
+    let mut amp = 0.48;
     let mut p = base_period;
-    for oct in 0..4 {
+    for oct in 0..5 {
         sum += amp * tile_noise(u, v, p, seed.wrapping_add(oct * 31));
-        p *= 2;
-        amp *= 0.5;
+        p = (p * 2).min(512);
+        amp *= 0.52;
     }
     sum
 }
@@ -106,8 +106,8 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
         let vf = (y as f32 / sz as f32) * tiling;
         for x in 0..sz {
             let uf = (x as f32 / sz as f32) * tiling;
-            let n_fine = fbm(uf, vf, 8, def.seed);
-            let n_hi = tile_noise(uf, vf, 32, def.seed + 77);
+            let n_fine = fbm(uf, vf, 12, def.seed);
+            let n_hi = tile_noise(uf, vf, 64, def.seed + 77);
             let h = match def.pattern {
                 0 => {
                     // Hammered metal: dimples + fine micro-scratches
@@ -160,18 +160,19 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
                     (0.35 * n_fine + 0.65 * n_hi).clamp(0.0, 1.0)
                 }
                 9 => {
-                    // Directional organic fur strands + soft undercoat clump
-                    let strand = tile_noise(uf * 5.0, vf * 0.45, 24, def.seed + 13);
-                    let tuft = tile_noise(uf * 2.0, vf * 0.8, 12, def.seed + 29);
-                    (0.55 * strand + 0.25 * tuft + 0.20 * n_fine).clamp(0.0, 1.0)
+                    // Crisp directional fur strands + fine undercoat filaments
+                    let strand = tile_noise(uf * 8.0, vf * 0.65, 40, def.seed + 13);
+                    let filament = ((uf * 48.0 + n_fine * 2.4) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                    let tuft = tile_noise(uf * 2.5, vf * 0.9, 16, def.seed + 29);
+                    (0.40 * filament + 0.32 * strand + 0.16 * tuft + 0.12 * n_hi).clamp(0.0, 1.0)
                 }
                 10 => {
-                    // Overlapping diamond reptile/dragon scales
-                    let row = (vf * 12.0).floor();
-                    let sx = ((uf * 12.0 + if (row as i32) % 2 == 0 { 0.0 } else { 0.5 }).fract() - 0.5).abs();
-                    let sy = ((vf * 12.0).fract() - 0.5).abs();
-                    let scale = (1.0 - (sx + sy) * 1.45).clamp(0.0, 1.0);
-                    (0.72 * scale + 0.28 * n_fine).clamp(0.0, 1.0)
+                    // Sharp overlapping diamond reptile/dragon scales
+                    let row = (vf * 16.0).floor();
+                    let sx = ((uf * 16.0 + if (row as i32) % 2 == 0 { 0.0 } else { 0.5 }).fract() - 0.5).abs();
+                    let sy = ((vf * 16.0).fract() - 0.5).abs();
+                    let scale = (1.0 - (sx + sy) * 1.48).clamp(0.0, 1.0);
+                    (0.76 * (scale * scale) + 0.14 * n_fine + 0.10 * n_hi).clamp(0.0, 1.0)
                 }
                 11 => {
                     // Organic foliage / moss mottled vein texture

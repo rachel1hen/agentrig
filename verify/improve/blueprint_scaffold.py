@@ -761,7 +761,7 @@ def blueprint_weld_tolerance(bp: dict[str, Any]) -> float:
     """The distance under which two parts count as one welded body.
 
     Mirrors `agentrig-kit critic` (`kit/agentrig-kit/src/critic.rs`):
-    ``(bbox_diagonal * 0.015).max(0.025).min(0.06)``.
+    ``(bbox_diagonal * 0.004).clamp(0.003, 0.010)``.
 
     The Stage-2 audit has to agree with the critic here. A repair that satisfies the audit
     but leaves a part outside the main body is still rejected by the critic one step later,
@@ -769,7 +769,9 @@ def blueprint_weld_tolerance(bp: dict[str, Any]) -> float:
     """
     lo, hi = estimate_blueprint_bounds(bp)
     diag = math.sqrt(sum((hi[k] - lo[k]) ** 2 for k in range(3)))
-    return max(0.025, min(0.06, diag * 0.015))
+    if diag <= 1e-6:
+        return 0.003
+    return max(0.003, min(0.010, diag * 0.004))
 
 
 def blueprint_part_groups(bp: dict[str, Any]) -> tuple[list[list[int]], float]:
@@ -1247,20 +1249,32 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                         ),
                     })
                 if re.search(r"(?:thigh|shank|shin|forearm|upper_?arm|scapula|humerus|femur|calf|leg)", nm, re.I):
-                    if uz < -0.75 and z_hi > 0.05:
+                    if (uz < -0.75 or abs(uz) < 0.45) and z_hi > 0.05 and "wing" not in nm.lower():
                         findings.append({
                             "code": "INVERTED_VERTICAL_LIMB_LOFT",
                             "severity": "major",
                             "part": nm,
                             "issue": (
-                                f"Vertical limb loft '{nm}' uses inverted rotation rot=[{rx:.0f}, {ry:.0f}, {rz:.0f}] "
-                                f"with positive stations.z ([{z_lo:.2f}..{z_hi:.2f}]), flipping it upside-down and crushing leg segments onto the floor."
+                                f"Vertical limb loft '{nm}' uses non-upright rotation rot=[{rx:.0f}, {ry:.0f}, {rz:.0f}] "
+                                f"with stations.z ([{z_lo:.2f}..{z_hi:.2f}]), flipping or laying the leg horizontally instead of upright."
                             ),
                             "fix_hint": (
                                 f"Set `{nm}` rot to upright `[0, 0, 0]` (or slight pitch +/-15 deg), start stations.z locally at 0.0 (bottom) "
                                 "up to segment length (top), and set `at[2]` to the bottom joint Z."
                             ),
                         })
+
+        if "wing" in nm.lower() and ("membrane" in nm.lower() or "web" in nm.lower() or prim == "extrude_poly"):
+            mat_key = str(p.get("material") or "")
+            mat_def = (bp.get("materials") or {}).get(mat_key) if isinstance(bp.get("materials"), dict) else None
+            if isinstance(mat_def, dict) and str(mat_def.get("preset") or "") == "woven_cloth":
+                findings.append({
+                    "code": "WOVEN_CLOTH_WING_MEMBRANE",
+                    "severity": "major",
+                    "part": nm,
+                    "issue": f"Wing membrane '{nm}' uses `woven_cloth` preset (produces gingham/plaid fabric instead of organic wing skin).",
+                    "fix_hint": f"Switch `{nm}` material to `stitched_leather` or `scales_chitin` preset.",
+                })
 
         # 2) Midline bilateral symmetry check for unpaired central parts
         if not p.get("mirror_y") and re.search(
@@ -1852,6 +1866,7 @@ def synthesize_manifest(
         "rig": "skeleton_bind_skin",
         "mesh_blueprint": "blueprint.yml",
         "mesh_out": f"build/{slug}_mesh.glb",
+        "mesh_tex_size": 512,
         "script": f"{slug}_pack.bd",
         "render_mode": "architecture" if archetype == "architecture" else "character",
         "fps": 30,
@@ -1906,8 +1921,10 @@ SKELETON-FIRST STRUCTURAL DISCIPLINE (so ANY complex design reads cleanly on pas
   * BACKWARD (-X — tail, exhaust, rudder, cape): `rot: [0.0, -90.0, 0.0]` — NEVER `[0, 90, 0]` on a tail (that drives the tail forward inside the torso!).
   * OUTWARD LEFT (+Y — wings, arms, fins, booms, outriggers): `rot: [-90.0, 0.0, 0.0]` (swept slightly back: `[-90.0, 0.0, -20.0]`) — NEVER Z-only yaw `[0, 0, angle]` (that points a loft straight UP!).
   * Every `loft` station MUST have BOTH `rx > 0` AND `ry > 0` (never 0).
-- PRIMITIVE-TO-FORM LAW:
+- PRIMITIVE-TO-FORM & CRISPNESS LAW:
   * Use `extrude_poly` or thin `beveled_box` for flat/planar wing membranes, webs, fins, blades, sails, capes — NEVER `lathe` (`lathe` revolves 360 deg into a vertical cup/vase!).
+  * Use `stitched_leather` or `scales_chitin` for creature/bat/dragon wing membranes — NEVER `woven_cloth` (which renders plaid gingham!).
+  * Vertical legs (`thigh`, `shin`, `leg`) MUST stay upright (`rot: [0, 0, 0]` +/-15 deg) — NEVER `[0, 90, 0]` or `[0, 180, 0]`.
   * Use `lathe` strictly for radially symmetric turned forms (towers, domes, nozzles, wheels, goblets).
   * Use upper + lower tapered `loft`/`beveled_box` jaws for creature snouts — NEVER a yellow/tan cone unless sculpting a bird beak.
 - GROUND CLEARANCE & ANTI-BLOB LAW:
@@ -1915,8 +1932,8 @@ SKELETON-FIRST STRUCTURAL DISCIPLINE (so ANY complex design reads cleanly on pas
   * Never make a torso/body wider in Y than it is long in X on an articulated creature.
 - SYMMETRY & ATTACHMENT LAW:
   * Set `mirror_y: true` ONLY on left-side (`+Y`, `at[1] > 0`) parts — NEVER author both `foo_L` and `foo_R` with `mirror_y: true`!
-  * Author 14 to 28 distinct, clearly named parts across Primary -> Secondary -> Tertiary tiers with 3-5 contrasting PBR materials, `subdiv_levels: 1` + `smooth_passes: 2..4` on organic forms, and `crease_deg: 45` on hard surfaces.
-  * Every attached part MUST physically overlap its parent by >= 0.02 m (zero floating gaps), and all feet/paws/foundations must rest cleanly at `Z = 0.0`."""
+  * Author 16 to 36 distinct, crisp named parts across Primary -> Secondary -> Tertiary tiers with 3-6 contrasting high-detail PBR materials (`512px+` textures), `subdiv_levels: 1..2` + `smooth_passes: 2..3` on organic forms, and `crease_deg: 35..55` on hard/creased edges.
+  * Every attached child part MUST set `attach_to: <parent_name>` and physically overlap its parent by 5-10% (world AABB gap `<= 0.004m`, zero floating components), with all feet/paws/bases resting cleanly at `Z = 0.0`."""
 
 
 PLANNER_SYSTEM = """You are a Senior 3D Technical Director and Look-Dev Supervisor executing Stage 1 (Visual Understanding & Saved Design Spec) for AgentRig.
@@ -1998,8 +2015,8 @@ def _archetype_guidance(name: str, archetype: str) -> str:
         f"Archetype: COMPLEX HERO CREATURE / VEHICLE / PROP ({name}).\n"
         "- SKELETON FIRST: Centered at X=0, Y=0, facing +X, lowest feet/base resting cleanly at Z=0.0.\n"
         "- Proportions & Ground Clearance: If the subject has legs/supports, lift the main torso/chassis cleanly off the ground (`torso_bottom_z >= 0.25 * height`) with articulated upper + lower legs down to `Z=0.0` (never stubby feet poking out of a ground-scraping egg).\n"
-        "- Directional Appendages: Front/neck/snout extends toward `+X` (`rot: [0, 90, 0]` or `[0, 55, 0]`, sculpted upper+lower jaws — no cone beak unless a bird). Any tail/exhaust/rudder extends BACKWARD toward `-X` (`rot: [0, -90, 0]`, NEVER `[0, 90, 0]`). Any wings/arms/fins/outriggers fan OUTWARD laterally along `+Y` (`rot: [-90, 0, -15]` with `mirror_y: true` on `+Y` left parts ONLY, and flat `extrude_poly` or thin `beveled_box` membranes — NEVER `lathe`).\n"
-        "- Build 14-26 distinct named parts across Primary -> Secondary -> Tertiary tiers with 3-5 contrasting PBR materials, every part overlapping its parent by >=0.02m (zero detached necks or floating parts)."
+        "- Directional Appendages: Front/neck/snout extends toward `+X` (`rot: [0, 90, 0]` or `[0, 55, 0]`, sculpted upper+lower jaws — no cone beak unless a bird). Any tail/exhaust/rudder extends BACKWARD toward `-X` (`rot: [0, -90, 0]`, NEVER `[0, 90, 0]`). Vertical legs MUST stay upright (`rot: [0, 0, 0]`, NEVER `[0, 90, 0]`). Any wings/arms/fins fan OUTWARD laterally along `+Y` (`rot: [-90, 0, -15]` with `mirror_y: true` on `+Y` left parts ONLY, flat `extrude_poly` membranes in `stitched_leather`/`scales_chitin` — NEVER `lathe` or `woven_cloth`).\n"
+        "- Build 16-36 distinct named parts across Primary -> Secondary -> Tertiary tiers with 4-6 contrasting PBR materials (`crease_deg: 35-55`), every child declaring `attach_to: <parent>` with 5-10% overlap (`gap <= 0.004m`, zero floating parts)."
     )
 
 
@@ -2616,10 +2633,10 @@ MESH_COVER_SYSTEM = """You are a Lead 3D Character & Prop Sculptor executing Sta
 You are given the APPROVED Stage-2 skeleton blueprint and its exact world anchors. Wrap rich, cohesive sculpted anatomical/armored mesh volumes directly around that approved skeleton.
 Output ONLY a complete valid raw JSON blueprint object (no markdown fences, no prose).
 Hard rules:
-1. LOCK TO THE APPROVED SKELETON: Keep the exact stance height, grounded paws/feet at Z=0.0, clear underbelly height, upright stacked limbs (`rot: [0,0,0]` or +/-15 deg — NEVER `rot: [0, 180, 0]` on vertical legs!), and directional Euler axes proven in Stage 2.
+1. LOCK TO THE APPROVED SKELETON: Keep the exact stance height, grounded paws/feet at Z=0.0, clear underbelly height, upright stacked limbs (`rot: [0,0,0]` or +/-15 deg — NEVER `rot: [0, 90, 0]` or `[0, 180, 0]` on vertical legs!), and directional Euler axes proven in Stage 2.
 2. LOFT LOCAL-ZERO LAW (CRITICAL): Every `loft` part's `stations[].z` MUST be LOCAL coordinates starting at `z = 0.0` up to segment length `L`! Remember `world = at + rot * [ox, oy, z]`. NEVER put world X/Z offsets in BOTH `at` AND `stations[].z` (double-offsetting launches `chest_fluff`, `muzzle`, or limbs into mid-air!).
-3. Cover every skeleton segment with contoured multi-station `loft` muscles/torso/limbs, sculpted head/muzzle/ears, thin `extrude_poly` membranes/fins/blades/cloaks (NEVER `lathe` for flat parts), and secondary armor/gear/props (14-24 distinct named parts). Keep all midline parts strictly at `at[1] = 0.0`, keep paws compact and resting on Z=0.0 (never mid-shin bricks!), NEVER place `chest_fluff`/accessories forward of the face, and NEVER add forward `axis: x` stick whiskers.
-4. Keep every part overlapped >=0.02m into its parent so zero floating parts exist, and set `mirror_y: true` ONLY on left (`+Y`) paired parts."""
+3. Cover every skeleton segment with contoured multi-station `loft` muscles/torso/limbs, sculpted head/muzzle/ears, thin `extrude_poly` membranes/fins/blades/cloaks (NEVER `lathe` for flat parts, NEVER `woven_cloth` on creature wings), and secondary armor/gear/props (16-32 distinct named parts with `crease_deg: 35-55` for crisp silhouette edges). Keep all midline parts strictly at `at[1] = 0.0`, keep paws compact and resting on Z=0.0 (never mid-shin bricks!), NEVER place `chest_fluff`/accessories forward of the face, and NEVER add forward `axis: x` stick whiskers.
+4. Every child part MUST set `attach_to: <parent>` and physically overlap its parent by 5-10% (`gap <= 0.004m`) so zero floating parts exist, with `mirror_y: true` ONLY on left (`+Y`) paired parts."""
 
 SKIN_TONE_SYSTEM = """You are a Lead 3D Look-Dev & Surface Artist executing Stage 4 (Skin, Tone & PBR Material Polish) for AgentRig.
 You are given the verified Stage-3 sculpted mesh blueprint and the Stage-1 Skin & Tone palette plan.
@@ -2637,7 +2654,9 @@ Hard rules:
    - For floating/disconnected parts: translate `at` along the given delta vector so the part solidly overlaps its parent body part by >= 0.02m (or remove tiny non-essential floating accessories in Stage 2).
    - For backwards tails/limbs: flip `rot` to the exact requested Euler angle (e.g. `[0, -90, 0]` for backward `-X` tail) and anchor at the rear pelvis/socket.
    - For zero-area triangles on `extrude_poly`/`loft`: ensure polygon vertices are non-collinear and `loft` stations have strictly distinct positive `r` and strictly increasing `z`.
-   - For `LOFT_STATION_DOUBLE_OFFSET` / `INVERTED_VERTICAL_LIMB_LOFT`: keep `loft` `stations[].z` LOCAL starting at `0.0` (never world coords when `at` is non-zero), and keep vertical legs upright `rot: [0, 0, 0]` (never `[0, 180, 0]`).
+   - For `LOFT_STATION_DOUBLE_OFFSET` / `INVERTED_VERTICAL_LIMB_LOFT`: keep `loft` `stations[].z` LOCAL starting at `0.0` (never world coords when `at` is non-zero), and keep vertical legs upright `rot: [0, 0, 0]` (never `[0, 90, 0]` or `[0, 180, 0]`).
+   - For `WOVEN_CLOTH_WING_MEMBRANE`: switch creature/dragon/bat wing membranes off `woven_cloth` onto `stitched_leather` or `scales_chitin`.
+   - Require `attach_to: <parent>` + `gap <= 0.004m` on child parts and `crease_deg: 35..55` for crisp silhouettes.
    - NEVER duplicate `_L`/`_R` suffixes on mirrored parts (`mirror_y: true` automatically mirrors `<name>` into `<name>_L` and `<name>_R` in critic output — always edit the original blueprint part `<name>` directly!).
 3. Output ONLY one complete, valid raw JSON blueprint object (no markdown fences, no prose)."""
 

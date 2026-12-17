@@ -35,11 +35,11 @@ axes:
     sub: 'quadruped_gait("gallop", speed={v})'
     values: [4.0, 4.8, 6.0]
 
-  - id: neck_swing
-    why: 'Neck hinge range: head carriage in the alert clips.'
-    find: 'child="neck", type="hinge", axis=\(0, 1, 0\), range=\([^)]+\)'
-    sub: 'child="neck", type="hinge", axis=(0, 1, 0), range=({v})'
-    values: ['-60, 40', '-45, 30', '-30, 20']
+  - id: skin_res
+    why: 'bind_skin geodesic voxel resolution across sculpted joints.'
+    find: 'res=\d+, mode="cor"'
+    sub: 'res={v}, mode="cor"'
+    values: [24, 32, 40]
 
   - id: cloth_substeps
     why: 'Cloth solver substeps across all five clips.'

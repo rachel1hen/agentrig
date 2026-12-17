@@ -35,16 +35,22 @@ AgentRig turns procedural 3D character and prop authoring into a closed, automat
 Every image and animated `.glb` below was generated, verified, and rendered in headless Chromium ([`verify/web/render_shots.mjs`](verify/web/render_shots.mjs)) by CI — never exported by hand.
 
 <p align="center">
-  <img src="docs/assets/biped_v13.png" alt="biped/v4 Sovereign Knight — sculpted, PBR-grafted, rendered on CI" width="45%" />
-  <img src="docs/assets/biped_v2_knight.png" alt="biped/v2 Armored Knight — judged PASS, 7/7" width="45%" />
+  <img src="docs/assets/biped_v14.png" alt="biped/v14 Sovereign Knight — sculpted 512px PBR, rigged & rendered" width="45%" />
+  <img src="docs/assets/biped_v2_knight.png" alt="biped/v2 Armored Knight — baseline reference" width="45%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/biped_v13_turnaround.png" alt="biped/v4 eight-view studio turnaround" width="90%" />
+  <img src="docs/assets/biped_v14_turnaround.png" alt="biped/v14 eight-view studio turnaround" width="90%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/quadruped_v9.png" alt="quadruped/v2 Horse — standing target for the improve loop" width="45%" />
+  <img src="docs/assets/quadruped_v10.png" alt="quadruped/v10 Armored Warhorse — 512px PBR sculpted & rigged" width="45%" />
+  <img src="docs/assets/castle_v1.png" alt="castle/v1 Medieval Castle with Water Moat & Trees — TRELLIS.2 hybrid" width="45%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/cat_v6.png" alt="cat/v6 Orange Tabby Cat — 512px PBR, upright articulated rig" width="45%" />
+  <img src="docs/assets/dragon_v8.png" alt="dragon/v8 Crimson Drake — 512px PBR scales & leather wings" width="45%" />
 </p>
 
 <!-- AGENTRIG_SHOWCASE:START -->
