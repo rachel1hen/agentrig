@@ -63,7 +63,7 @@ try:
     os.environ["SPARSE_ATTN_BACKEND"] = "xformers"
     print("TRELLIS.2: using native xformers backend")
 except Exception as _xf_err:
-    print(f"TRELLIS.2: xformers unavailable/incompatible ({_xf_err}); installing PyTorch SDPA xops shim")
+    print(f"TRELLIS.2: xformers unavailable/incompatible ({{_xf_err}}); installing PyTorch SDPA xops shim")
     os.environ["ATTN_BACKEND"] = "sdpa"
     os.environ["SPARSE_ATTN_BACKEND"] = "xformers"
 

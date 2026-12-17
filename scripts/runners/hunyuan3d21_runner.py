@@ -60,6 +60,8 @@ os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 _orig_torch_load = torch.load
 def _unsafe_torch_load(*args, **kwargs):
     kwargs["weights_only"] = False
+    if kwargs.get("map_location") == "cpu":
+        kwargs.setdefault("mmap", True)
     return _orig_torch_load(*args, **kwargs)
 torch.load = _unsafe_torch_load
 
@@ -81,6 +83,8 @@ os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 _orig_torch_load = torch.load
 def _unsafe_torch_load(*args, **kwargs):
     kwargs["weights_only"] = False
+    if kwargs.get("map_location") == "cpu":
+        kwargs.setdefault("mmap", True)
     return _orig_torch_load(*args, **kwargs)
 torch.load = _unsafe_torch_load
 
