@@ -56,11 +56,11 @@ Every image and animated `.glb` below was generated, verified, and rendered in h
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `biped/v13 -> biped/v14` | `greatsword_scale-1.0` | **promoted** | 6/7 | 86.0 | 9/10 |
-| `castle/v1` | `base` | shipped (`base`) | 5/6 | 80.6 | 7/10 |
-| `cat/v6` | `base` | shipped (`base`) | 3/7 | 60.7 | 6/10 |
-| `dragon/v8` | `base` | shipped (`base`) | 3/5 | 57.5 | 6/10 |
-| `quadruped/v9 -> quadruped/v10` | `mane_length-0.46` | **promoted** | 6/7 | 86.0 | 9/10 |
+| `biped/v14 -> biped/v15` | `greatsword_scale-0.85` | **promoted** | 6/7 | 86.0 | 9/10 |
+| `castle/v1` | `base` | shipped (`base`) | 5/6 | 77.4 | 7/10 |
+| `cat/v6` | `base` | shipped (`base`) | 7/7 | 95.0 | 10/10 |
+| `dragon/v8 -> dragon/v9` | `llm_r1_nemotron-3-ultra-550b-a5_1` | **promoted** | 5/5 | 95.0 | 10/10 |
+| `quadruped/v10` | `base` | shipped (`base`) | 6/7 | 81.0 | 8/10 |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`docs/assets/models/`](docs/assets/models/) and are updated automatically whenever `improve-promote` promotes a stronger variant.

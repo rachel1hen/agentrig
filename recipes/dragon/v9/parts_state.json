@@ -10,6 +10,50 @@
       "missing": "",
       "score": null
     },
+    "belly_scute_chest": {
+      "best_score": 80.0,
+      "history": [
+        80.0,
+        80.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "finer scute detail and alignment",
+      "score": 80.0
+    },
+    "belly_scute_pelvis": {
+      "best_score": 80.0,
+      "history": [
+        80.0,
+        80.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "consistent scute pattern and curvature",
+      "score": 80.0
+    },
+    "brow_ridge_L": {
+      "best_score": 79.0,
+      "history": [
+        79.0,
+        79.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "sharper definition and brow prominence",
+      "score": 79.0
+    },
+    "cheek_horn_L": {
+      "best_score": 79.0,
+      "history": [
+        79.0,
+        79.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "proper placement and sharpness",
+      "score": 79.0
+    },
     "chest_keel": {
       "best_score": null,
       "history": [],
@@ -21,6 +65,12 @@
     "claw_front_L": {
       "best_score": 66.0,
       "history": [
+        66.0,
+        66.0,
+        66.0,
+        66.0,
+        66.0,
+        66.0,
         66.0,
         66.0,
         66.0,
@@ -71,6 +121,12 @@
         65.0,
         65.0,
         65.0,
+        65.0,
+        65.0,
+        65.0,
+        65.0,
+        65.0,
+        65.0,
         65.0
       ],
       "locked": false,
@@ -78,9 +134,53 @@
       "missing": "pupil and reflection",
       "score": 65.0
     },
+    "eye_ember_L": {
+      "best_score": 82.0,
+      "history": [
+        82.0,
+        82.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "glow intensity and pupil detail",
+      "score": 82.0
+    },
+    "fang_L": {
+      "best_score": 78.0,
+      "history": [
+        78.0,
+        78.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "sharpness and proper curvature",
+      "score": 78.0
+    },
+    "fore_lower_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "fore_upper_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
     "haunch_loft": {
       "best_score": 78.0,
       "history": [
+        78.0,
+        78.0,
+        78.0,
+        78.0,
+        78.0,
+        78.0,
         78.0,
         78.0,
         78.0,
@@ -99,12 +199,53 @@
         82.0,
         82.0,
         82.0,
+        82.0,
+        82.0,
+        82.0,
+        82.0,
+        82.0,
+        82.0,
         82.0
       ],
       "locked": false,
       "major_defects": 0,
       "missing": "more detailed facial features",
       "score": 82.0
+    },
+    "hind_claw_1_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "hind_claw_2_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "hind_claw_3_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "hind_knee_L": {
+      "best_score": 74.0,
+      "history": [
+        74.0,
+        74.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "clear joint definition",
+      "score": 74.0
     },
     "hind_leg_lower_L": {
       "best_score": null,
@@ -122,9 +263,45 @@
       "missing": "",
       "score": null
     },
+    "hind_paw_L": {
+      "best_score": null,
+      "history": [],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": null
+    },
+    "hind_shin_L": {
+      "best_score": 73.0,
+      "history": [
+        73.0,
+        73.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "refined taper and ankle connection",
+      "score": 73.0
+    },
+    "hind_thigh_L": {
+      "best_score": 70.0,
+      "history": [
+        70.0,
+        70.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "length and muscle volume; hind legs are stubby and blocky, reducing clearance -> lengthen and refine hind leg segments to lift body off ground",
+      "score": 70.0
+    },
     "horn_brow_L": {
       "best_score": 70.0,
       "history": [
+        70.0,
+        70.0,
+        70.0,
+        70.0,
+        70.0,
+        70.0,
         70.0,
         70.0,
         70.0,
@@ -137,18 +314,35 @@
       "score": 70.0
     },
     "horn_main_L": {
-      "best_score": 75.0,
+      "best_score": 81.0,
       "history": [
         75.0,
         75.0,
         75.0,
         75.0,
-        75.0
+        75.0,
+        75.0,
+        75.0,
+        75.0,
+        75.0,
+        81.0,
+        81.0
       ],
       "locked": false,
       "major_defects": 0,
-      "missing": "sharper tip and base detail",
-      "score": 75.0
+      "missing": "surface texture and base blending",
+      "score": 81.0
+    },
+    "jaw_lower": {
+      "best_score": 76.0,
+      "history": [
+        76.0,
+        76.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "better articulation and tooth alignment",
+      "score": 76.0
     },
     "jawline": {
       "best_score": null,
@@ -166,6 +360,17 @@
       "missing": "",
       "score": null
     },
+    "nasal_horn": {
+      "best_score": 80.0,
+      "history": [
+        80.0,
+        80.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "tapered shape and base integration",
+      "score": 80.0
+    },
     "neck_collar": {
       "best_score": null,
       "history": [],
@@ -181,6 +386,12 @@
         78.0,
         78.0,
         78.0,
+        78.0,
+        78.0,
+        78.0,
+        78.0,
+        78.0,
+        78.0,
         78.0
       ],
       "locked": false,
@@ -188,9 +399,48 @@
       "missing": "smoother transition to head",
       "score": 78.0
     },
+    "neck_lower": {
+      "best_score": 78.0,
+      "history": [
+        78.0,
+        78.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "smoother transitions and muscle definition",
+      "score": 78.0
+    },
+    "neck_throat_guard": {
+      "best_score": 75.0,
+      "history": [
+        75.0,
+        75.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "clearer separation and protective plate shaping",
+      "score": 75.0
+    },
+    "neck_upper": {
+      "best_score": 78.0,
+      "history": [
+        78.0,
+        78.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "refined curvature and scale detail",
+      "score": 78.0
+    },
     "nostril_L": {
       "best_score": 60.0,
       "history": [
+        60.0,
+        60.0,
+        60.0,
+        60.0,
+        60.0,
+        60.0,
         60.0,
         60.0,
         60.0,
@@ -218,9 +468,26 @@
       "missing": "",
       "score": null
     },
+    "skull_cranium": {
+      "best_score": 77.0,
+      "history": [
+        77.0,
+        77.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "more defined cranial ridges and volume",
+      "score": 77.0
+    },
     "snout_loft": {
       "best_score": 85.0,
       "history": [
+        85.0,
+        85.0,
+        85.0,
+        85.0,
+        85.0,
+        85.0,
         85.0,
         85.0,
         85.0,
@@ -239,6 +506,17 @@
       "major_defects": 0,
       "missing": "",
       "score": null
+    },
+    "snout_upper": {
+      "best_score": 72.0,
+      "history": [
+        72.0,
+        72.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "sculpted detail and smoother edges; snout is somewhat blocky and lacks detailed sculpting -> add subdivisions and refine snout shape for better definition",
+      "score": 72.0
     },
     "snout_upper_loft": {
       "best_score": null,
@@ -279,6 +557,12 @@
         80.0,
         80.0,
         80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
         80.0
       ],
       "locked": false,
@@ -289,6 +573,12 @@
     "tail_spade": {
       "best_score": 63.0,
       "history": [
+        63.0,
+        63.0,
+        63.0,
+        63.0,
+        63.0,
+        63.0,
         63.0,
         63.0,
         63.0,
@@ -331,6 +621,12 @@
         80.0,
         80.0,
         80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
         80.0
       ],
       "locked": false,
@@ -338,9 +634,26 @@
       "missing": "more defined muscle structure",
       "score": 80.0
     },
+    "torso_main": {
+      "best_score": 73.0,
+      "history": [
+        73.0,
+        73.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "smoother, more organic musculature; blocky, low-poly torso lacks organic dragon musculature -> add edge loops and sculpt torso for smoother, more anatomical shape",
+      "score": 73.0
+    },
     "wing_arm_L": {
       "best_score": 75.0,
       "history": [
+        75.0,
+        75.0,
+        75.0,
+        75.0,
+        75.0,
+        75.0,
         75.0,
         75.0,
         75.0,
@@ -359,6 +672,12 @@
         72.0,
         72.0,
         72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
         72.0
       ],
       "locked": false,
@@ -369,6 +688,12 @@
     "wing_finger_2_L": {
       "best_score": 72.0,
       "history": [
+        72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
         72.0,
         72.0,
         72.0,
@@ -387,6 +712,12 @@
         72.0,
         72.0,
         72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
         72.0
       ],
       "locked": false,
@@ -401,6 +732,12 @@
         72.0,
         72.0,
         72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
+        72.0,
         72.0
       ],
       "locked": false,
@@ -409,18 +746,24 @@
       "score": 72.0
     },
     "wing_membrane_L": {
-      "best_score": 68.0,
+      "best_score": 75.0,
       "history": [
         68.0,
         68.0,
         68.0,
         68.0,
-        68.0
+        68.0,
+        68.0,
+        68.0,
+        68.0,
+        68.0,
+        75.0,
+        75.0
       ],
       "locked": false,
       "major_defects": 0,
-      "missing": "texture and thickness; membrane appears thin and lacks detailed texture -> add texture and thickness to wing membrane",
-      "score": 68.0
+      "missing": "wing membranes appear flat and lack tension lines -> add structural ribs and subtle membrane deformation for realism",
+      "score": 75.0
     },
     "wing_membrane_R": {
       "best_score": null,
@@ -431,6 +774,6 @@
       "score": null
     }
   },
-  "total_parts": 40,
+  "total_parts": 63,
   "version": 1
 }

@@ -1,6 +1,7 @@
-id: dragon/v6
+id: dragon/v9
 rig: skeleton_bind_skin
 mesh_blueprint: blueprint.yml
+mesh_tex_size: 512
 mesh_out: build/dragon_mesh.glb
 script: dragon_pack.bd
 render_mode: character
