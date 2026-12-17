@@ -55,6 +55,7 @@ async function main() {
     await vendor(HERE);
     const server = await serve(HERE, glbPath);
     const page = await browser.newPage();
+    await page.setViewportSize({ width: 960, height: 640 });
     page.on('pageerror', (e) => console.error(`[pageerror] ${e.message}`));
     const url = `http://127.0.0.1:${server.address().port}/castle.html?glb=/glb`;
     console.log(`castle views: ${basename(glbPath)}`);

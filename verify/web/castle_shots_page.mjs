@@ -78,13 +78,32 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
   const radius = Math.max(size.x, size.y, size.z) / 2 || 1;
   const yFloor = bbox.min.y;
 
+  const W = 960;
+  const H = 640;
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     preserveDrawingBuffer: true,
   });
-  renderer.setSize(640, 420);
+  renderer.setPixelRatio(1);
+  renderer.setSize(W, H);
   renderer.setClearColor(0x1b2130, 1);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   document.body.appendChild(renderer.domElement);
+
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1);
+  scene.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (!mat) continue;
+      for (const val of Object.values(mat)) {
+        if (val && val.isTexture) {
+          val.anisotropy = maxAniso;
+          val.needsUpdate = true;
+        }
+      }
+    }
+  });
 
   // The engine's exports carry their own PBR materials, so the page must supply
   // an environment, not just lights. Without one, three.js renders every
@@ -111,7 +130,7 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
   rim.position.set(0.0, yFloor + size.y * 0.3, -radius * 1.6);
   scene.add(rim);
 
-  const camera = new THREE.PerspectiveCamera(58, 640 / 420, 0.05, radius * 40);
+  const camera = new THREE.PerspectiveCamera(45, W / H, 0.05, radius * 40);
 
   const v = (n, x, y, z, tx, ty, tz) => ({ name: n, pos: [x, y, z], target: [tx, ty, tz] });
   const eyeY = yFloor + Math.min(2.2, Math.max(0.6, size.y * 0.22));
@@ -151,10 +170,18 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
     centre.x, yFloor + size.y * 0.35, centre.z));
 
   const tile = document.createElement('canvas');
-  const COLS = 4, TW = 480, TH = 300;
+  const COLS = 4, TW = 640, TH = 420, LABEL_H = 26;
   tile.width = COLS * TW;
   tile.height = Math.ceil(views.length / COLS) * TH;
   const ctx = tile.getContext('2d');
+  ctx.fillStyle = '#0d1118';
+  ctx.fillRect(0, 0, tile.width, tile.height);
+
+  const imgH = TH - LABEL_H - 2;
+  const scale = Math.min((TW - 4) / W, imgH / H);
+  const drawW = Math.round(W * scale);
+  const drawH = Math.round(H * scale);
+  const padX = Math.floor((TW - drawW) / 2);
 
   views.forEach((view, i) => {
     camera.position.set(...view.pos);
@@ -162,12 +189,12 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
     renderer.render(scene, camera);
     shots.push({ name: view.name, data: renderer.domElement.toDataURL('image/png') });
     const col = i % COLS, row = Math.floor(i / COLS);
-    ctx.drawImage(renderer.domElement, col * TW + 2, row * TH + 2, TW - 4, TH - 22);
-    ctx.fillStyle = '#000';
-    ctx.fillRect(col * TW, row * TH + TH - 20, TW, 20);
-    ctx.fillStyle = '#fff';
-    ctx.font = '16px monospace';
-    ctx.fillText(`${i + 1} ${view.name}`, col * TW + 8, row * TH + TH - 6);
+    ctx.drawImage(renderer.domElement, col * TW + padX, row * TH + 2, drawW, drawH);
+    ctx.fillStyle = '#0d1118';
+    ctx.fillRect(col * TW, row * TH + TH - LABEL_H, TW, LABEL_H);
+    ctx.fillStyle = '#cfd8e8';
+    ctx.font = 'bold 18px monospace';
+    ctx.fillText(`${i + 1} ${view.name}`, col * TW + 10, row * TH + TH - 7);
   });
 
   window.__CASTLE_SHOTS__ = {

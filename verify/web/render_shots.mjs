@@ -35,7 +35,7 @@ function parseArgs(argv) {
 async function stitchSheet(browser, shotEntries) {
   const page = await browser.newPage();
   const dataUrl = await page.evaluate(async (items) => {
-    const COLS = 4, TW = 480, TH = 360;
+    const COLS = 4, TW = 640, TH = 480, LABEL_H = 28;
     const canvas = document.createElement('canvas');
     canvas.width = COLS * TW;
     canvas.height = Math.ceil(items.length / COLS) * TH;
@@ -43,6 +43,7 @@ async function stitchSheet(browser, shotEntries) {
     ctx.fillStyle = '#0d1118';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+    const imgH = TH - LABEL_H;
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const img = await new Promise((res, rej) => {
@@ -53,13 +54,18 @@ async function stitchSheet(browser, shotEntries) {
       });
       const col = i % COLS;
       const row = Math.floor(i / COLS);
-      ctx.drawImage(img, col * TW, row * TH, TW, TH - 24);
+      const scale = Math.min(TW / img.width, imgH / img.height);
+      const drawW = Math.round(img.width * scale);
+      const drawH = Math.round(img.height * scale);
+      const drawX = col * TW + Math.floor((TW - drawW) / 2);
+      const drawY = row * TH + Math.floor((imgH - drawH) / 2);
+      ctx.drawImage(img, drawX, drawY, drawW, drawH);
       ctx.fillStyle = '#0d1118';
-      ctx.fillRect(col * TW, row * TH + TH - 24, TW, 24);
+      ctx.fillRect(col * TW, row * TH + imgH, TW, LABEL_H);
       ctx.fillStyle = '#cfd8e8';
-      ctx.font = 'bold 14px monospace';
+      ctx.font = 'bold 18px monospace';
       const label = `${i + 1} ${item.name}${item.clip ? ' [' + item.clip + ']' : ''}`;
-      ctx.fillText(label, col * TW + 10, row * TH + TH - 7);
+      ctx.fillText(label, col * TW + 10, row * TH + TH - 8);
     }
     return canvas.toDataURL('image/png');
   }, shotEntries);
@@ -101,7 +107,7 @@ async function main() {
     await vendor(HERE);
     const server = await serve(HERE, glbPath);
     const page = await browser.newPage();
-    await page.setViewportSize({ width: 480, height: 360 });
+    await page.setViewportSize({ width: 960, height: 720 });
     page.on('console', (m) => { if (m.type() === 'error') console.error(`[page:error] ${m.text()}`); });
     page.on('pageerror', (e) => console.error(`[pageerror] ${e.message}`));
     const url = `http://127.0.0.1:${server.address().port}/shots.html?glb=/glb`;
