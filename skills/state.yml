@@ -70,10 +70,10 @@ lessons:
 - '[cat/v1] promoted llm_r1_minimax-m3.1-flash_0 (quality 60.41): mesh rewrite by
   minimaxai/minimax-m3.1-flash'
 - '[quadruped/v3] promoted idle_breathe-0.3 (quality 86.05): idle_breathe=0.3'
-- '[cat/v5 back_claw] missing for 100/100: Floating/disconnected part ''back_claw_L''
+- '[cat/v6 back_claw] missing for 100/100: Floating/disconnected part ''back_claw_L''
   is 0.082m away from nearest body part ''belly_fluff''. -> Translate ''back_claw_L''
   by [+0.064, -0.051,; Floating/disconnected part ''back_claw_'
-- '[cat/v5 back_leg_lower] missing for 100/100: Mesh ''back_leg_lower_L_L'' has 464
+- '[cat/v6 back_leg_lower] missing for 100/100: Mesh ''back_leg_lower_L_L'' has 464
   degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh
   ''back_leg_lower_L_R'' has 464 degenerate triangles. -> Check b'
 - '[biped/v8 helmet_plume] missing for 100/100: Feather/hair strands and flow direction'
@@ -87,10 +87,10 @@ lessons:
   slit or grill. -> Add recessed slit geometry or alpha-masked grill detail.'
 - '[biped/v7 tabard_front] Cross emblem is a flat decal with no embroidery or relief.
   -> Add slight bevel or normal-map detail to the cross.'
-- '[dragon/v7 nostril_L] missing for 100/100: defined nostril openings'
-- '[dragon/v7 tail_spade] missing for 100/100: distinct spade shape; tail tip is not
+- '[dragon/v8 nostril_L] missing for 100/100: defined nostril openings'
+- '[dragon/v8 tail_spade] missing for 100/100: distinct spade shape; tail tip is not
   clearly defined as a spade -> sculpt a distinct spade shape at tail end'
-- '[dragon/v7 eye_L] missing for 100/100: pupil and reflection'
+- '[dragon/v8 eye_L] missing for 100/100: pupil and reflection'
 - '[biped/v10 helmet_visor] missing for 100/100: extruded depth and dark eye cavity;
   visor reads as a flat slit with no depth or eye recess -> extrude visor plate and
   add dark eye cavity'
@@ -108,13 +108,13 @@ lessons:
   or rivet seams -> add plate border loops and subtle bevels'
 - '[biped/v9 helmet_crest] red crest is a thin spike rather than a volumetric plume
   -> replace with layered feather/plume geometry'
-- '[biped/v12 helmet_visor] missing for 100/100: The visor is a flat white rectangle
+- '[biped/v13 helmet_visor] missing for 100/100: The visor is a flat white rectangle
   with no sculpted geometry or depth, making the face appear as a blank mask rather
   than a human face. ->'
-- '[biped/v12 cuirass_shell] missing for 100/100: The chest plate is a flat, untextured
+- '[biped/v13 cuirass_shell] missing for 100/100: The chest plate is a flat, untextured
   white oval with no curvature, seams, or articulation, making it look like a raw
   block rather than armo'
-- '[biped/v12 belt_buckle] missing for 100/100: tongue and frame depth'
+- '[biped/v13 belt_buckle] missing for 100/100: tongue and frame depth'
 - '[biped/v11 helmet_visor] The visor is a flat white rectangle with no sculpted geometry
   or depth, making the face appear as a blank mask rather than a human face. -> Add
   a curved, recessed visor with a slight lip to creat'
@@ -141,10 +141,6 @@ part_craft_rules:
     part 'hind_knee_L_R'. -> Translate 'hind_claw_3_L_R' by [-0.005, +0.000, +0.270]m
     (or bridge it with a connector) to attach to 'hind_knee_L_R'
   head_and_crown:
-  - 'Proactively include: Mesh ''ear_L_L'' has 466 degenerate triangles. -> Check
-    bevel or cap rings for collapsed vertices.; Mesh ''ear_L_R'' has 466 degenerate
-    triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh ''ear_inner_L_L''
-    has 466 degenerate tria'
   - '(head-type part) Proactively include: sculpted facial features beneath helmet
     or deeper eye sockets'
   - '(helmet_crest-type part) Proactively include: The crest is a simple red cone
@@ -163,6 +159,7 @@ part_craft_rules:
   - '(helmet_brow_band-type part) Proactively include: beveled edge and slight overhang
     over visor'
   - '(horn_brow_L-type part) Proactively include: better integration with head'
+  - '(neck_loft-type part) Proactively include: smoother transition to head'
   held_props_and_attachments:
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
@@ -210,8 +207,6 @@ part_craft_rules:
   - '(knight-type part) Proactively include: tighter joint weighting at elbows and
     knees for cleaner deformation'
   torso_and_outerwear:
-  - (tabard_front-type part) Avoid tabard hangs as a flat rectangular plane with no
-    fold or hem weight — add vertical center fold and bottom hem thickness
   - '(cuirass_shell-type part) Proactively include: The chest plate is a flat, untextured
     white oval with no curvature, seams, or articulation, making it look like a raw
     block rather than armo'
@@ -233,6 +228,8 @@ part_craft_rules:
   - '(tabard_back-type part) Proactively include: hem fold, side split, and cloth
     drape; back tabard hangs as a flat pink rectangle with no hem fold or side split
     -> add bottom hem edge and slight side split for cloth drape'
+  - '(torso_mail-type part) Proactively include: chainmail link detail under arm openings
+    and at collar'
 promotion_log:
 - '[biped/v7] promoted greatsword_scale-1.0 (quality 86.05): greatsword_scale=1.0'
 - '[cat/v2] promoted llm_r1_step-5-preview_0 (quality 77.86): mesh rewrite by stepfun-ai/step-5-preview'
@@ -278,6 +275,11 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 6
     winner: llm_r1_nemotron-3-ultra-550b-a5_2
+  biped/v13:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 5
+    winner: base
   biped/v2:
     score: null
     winner: base
@@ -305,6 +307,11 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 6
     winner: hair_length-0.4
+  castle/v1:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 5
+    winner: base
   cat/v1:
     score: 4
     winner: base
@@ -328,6 +335,11 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 5
     winner: llm_r2_nemotron-3-nano-omni-30b_2
+  cat/v6:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 4
+    winner: base
   dog/v1:
     score: 6
     winner: base
@@ -362,6 +374,11 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 3
     winner: llm_r2_nemotron-3.5-lightning-3_0
+  dragon/v8:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 3
+    winner: base
   orc/v1:
     score: 3
     winner: base
@@ -396,22 +413,40 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 6
     winner: tuft_length-0.22
-run: 27
+  quadruped/v9:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 6
+    winner: base
+run: 28
 skeleton_archetypes:
+  architecture:
+    best_quality: 85.0
+    best_score: 5/6
+    clips_count: 1
+    locked_parts: 0
+    rig_mode: rigid
+    skeleton_rules:
+    - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
+      swap only modular outer parts for new characters.
+    total_parts: 1
+    verified_recipes:
+    - castle/v1
   biped:
     best_quality: 94.62
-    best_score: 6/7
+    best_score: 5/7
     clips_count: 8
     locked_parts: 0
     rig_mode: skinned
     skeleton_rules:
     - Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
-    total_parts: 24
+    total_parts: 31
     verified_recipes:
     - biped/v10
     - biped/v11
     - biped/v12
+    - biped/v13
     - biped/v2
     - biped/v4
     - biped/v5
@@ -449,6 +484,7 @@ skeleton_archetypes:
     - dragon/v5
     - dragon/v6
     - dragon/v7
+    - dragon/v8
   quadruped:
     best_quality: 94.62
     best_score: 6/7
@@ -465,6 +501,7 @@ skeleton_archetypes:
     - cat/v3
     - cat/v4
     - cat/v5
+    - cat/v6
     - dog/v1
     - quadruped/v2
     - quadruped/v3
@@ -473,5 +510,6 @@ skeleton_archetypes:
     - quadruped/v6
     - quadruped/v7
     - quadruped/v8
+    - quadruped/v9
 stage: promote
 version: 2
