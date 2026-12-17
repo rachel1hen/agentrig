@@ -127,19 +127,35 @@ lessons:
 - '[biped/v11 waist_belt] The belt is a thin, flat band with no buckle detail or texture,
   appearing as a simple line. -> Add a textured belt with a visible buckle and slight
   thickness to define the waistline.'
+- '[castle/v1 trees] missing for 100/100: trunk/branch structure and less billowy
+  foliage; foliage is low-poly billowy blobs with no branch structure -> replace with
+  structured low-poly trees or add trunk/branch geometry'
+- '[castle/v1 base_platform] missing for 100/100: irregular terrain silhouette instead
+  of flat disc; circular base edge is too uniform and reads as a flat disc rather
+  than terrain -> break silhouette with irregular rocky/cl'
+- '[castle/v1 flags] missing for 100/100: cloth fold geometry and pole attachment
+  detail'
+- '[castle/v1 main_keep] tower tops appear slightly soft and lack crisp crenellation
+  detail -> sharpen parapet edges and add distinct battlements'
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
-  - '(head_loft-type part) Proactively include: more detailed facial features'
-  - '(horn_main_L-type part) Proactively include: sharper tip and base detail'
-  - '(nostril_L-type part) Proactively include: defined nostril openings'
-  - '(snout_loft-type part) Proactively include: nostril detail'
-  - '(tail_loft-type part) Proactively include: tapered segments'
   - '(torso_loft-type part) Proactively include: more defined muscle structure'
   - '(wing_finger_4_L-type part) Proactively include: segment detail'
   - Floating/disconnected part 'hind_claw_3_L_R' is 0.270m away from nearest body
     part 'hind_knee_L_R'. -> Translate 'hind_claw_3_L_R' by [-0.005, +0.000, +0.270]m
     (or bridge it with a connector) to attach to 'hind_knee_L_R'
+  - '(gatehouse-type part) Proactively include: defined portcullis and deeper entry
+    recess'
+  - '(walls-type part) Proactively include: merlon variation and weathering'
+  - '(base_platform-type part) Proactively include: irregular terrain silhouette instead
+    of flat disc; circular base edge is too uniform and reads as a flat disc rather
+    than terrain -> break silhouette with irregular rocky/cliff edges'
+  - 'Proactively include: trunk/branch structure and less billowy foliage; foliage
+    is low-poly billowy blobs with no branch structure -> replace with structured
+    low-poly trees or add trunk/branch geometry'
+  - '(flags-type part) Proactively include: cloth fold geometry and pole attachment
+    detail'
   head_and_crown:
   - 'Proactively include: Mesh ''ear_L_L'' has 466 degenerate triangles. -> Check
     bevel or cap rings for collapsed vertices.; Mesh ''ear_L_R'' has 466 degenerate
@@ -209,6 +225,9 @@ part_craft_rules:
   - '(wing_arm_L-type part) Proactively include: joint definition'
   - '(knight-type part) Proactively include: tighter joint weighting at elbows and
     knees for cleaner deformation'
+  - '(main_keep-type part) Proactively include: crisp crenellations and tower detailing;
+    tower tops appear slightly soft and lack crisp crenellation detail -> sharpen
+    parapet edges and add distinct battlements'
   torso_and_outerwear:
   - (tabard_front-type part) Avoid tabard hangs as a flat rectangular plane with no
     fold or hem weight — add vertical center fold and bottom hem thickness
@@ -305,6 +324,11 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 6
     winner: hair_length-0.4
+  castle/v1:
+    judge_class: cloud_vlm
+    judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    score: 5
+    winner: base
   cat/v1:
     score: 4
     winner: base
@@ -396,8 +420,20 @@ recipes:
     judge_model: nvidia/nemotron-3.5-super-vl-120b-a12b
     score: 6
     winner: tuft_length-0.22
-run: 27
+run: 28
 skeleton_archetypes:
+  architecture:
+    best_quality: 80.6
+    best_score: 5/6
+    clips_count: 1
+    locked_parts: 0
+    rig_mode: rigid
+    skeleton_rules:
+    - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
+      swap only modular outer parts for new characters.
+    total_parts: 7
+    verified_recipes:
+    - castle/v1
   biped:
     best_quality: 94.62
     best_score: 6/7
