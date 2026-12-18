@@ -5653,6 +5653,56 @@ def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
         finally:
             with prov_mod._HEALTH_LOCK:
                 prov_mod._HEALTH.pop((bad_p.base_url, "dead-model"), None)
+
+        # 8. Relative out_glb in local_gen3d._run_local_neural_runner must still find TripoSR 0/mesh.glb when cwd=repo_dir
+        fake_tri_dir = tmp / "fake_triposr_repo"
+        fake_tri_dir.mkdir(parents=True, exist_ok=True)
+        (fake_tri_dir / "run.py").write_text(
+            "import argparse, pathlib\n"
+            "ap = argparse.ArgumentParser()\n"
+            "ap.add_argument('img')\n"
+            "ap.add_argument('--output-dir', required=True)\n"
+            "ap.add_argument('--model-save-format', default='glb')\n"
+            "ap.add_argument('--device', default='cpu')\n"
+            "ap.add_argument('--chunk-size', default='4096')\n"
+            "ap.add_argument('--mc-resolution', default='192')\n"
+            "args = ap.parse_args()\n"
+            "out = pathlib.Path(args.output_dir) / '0' / 'mesh.glb'\n"
+            "out.parent.mkdir(parents=True, exist_ok=True)\n"
+            "out.write_bytes(b'glTF' + b'\\x00' * 16)\n",
+            encoding="utf-8",
+        )
+        rel_work = tmp / "rel_cwd"
+        rel_work.mkdir(parents=True, exist_ok=True)
+        prev_cwd = os.getcwd()
+        prev_tri_dir = os.environ.get("AGENTRIG_TRIPOSR_DIR")
+        prev_tri_py = os.environ.get("AGENTRIG_TRIPOSR_PYTHON")
+        os.environ["AGENTRIG_TRIPOSR_DIR"] = str(fake_tri_dir)
+        os.environ.pop("AGENTRIG_TRIPOSR_PYTHON", None)
+        try:
+            os.chdir(rel_work)
+            rel_out = Path("recipes/school_bus/v1/build/local_gen3d_raw.glb")
+            ok_rel, msg_rel = local_gen3d._run_local_neural_runner(
+                "triposr",
+                prompt="School bus",
+                out_glb=rel_out,
+                reference_image=web_out,
+                device="cpu",
+            )
+            assert ok_rel and (rel_work / rel_out).is_file(), (ok_rel, msg_rel)
+        finally:
+            os.chdir(prev_cwd)
+            if prev_tri_dir is None:
+                os.environ.pop("AGENTRIG_TRIPOSR_DIR", None)
+            else:
+                os.environ["AGENTRIG_TRIPOSR_DIR"] = prev_tri_dir
+            if prev_tri_py is not None:
+                os.environ["AGENTRIG_TRIPOSR_PYTHON"] = prev_tri_py
+
+        bus_guide = bs._archetype_guidance("School bus", "prop_creature")
+        assert "beveled_box" in bus_guide and "NEVER `extrude_poly`" in bus_guide, bus_guide
+        assert 'capsule(axis="y", rot=[0.0, 0.0, 0.0]' in bus_guide, bus_guide
+        assert "Rectangular vehicle panels" in bs.PLANNER_SYSTEM
     finally:
         srv.shutdown()
         srv.server_close()

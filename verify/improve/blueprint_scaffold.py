@@ -2048,6 +2048,7 @@ Hard coordinate rules (right-handed Z-up meters, +X forward, +Y left, -Y right, 
 - Upright bipeds (humanoid/orc/knight/mech): shoulders are wider along Y than chest depth X; legs stand vertically from Z=0.0 up to pelvis/hips (`torso_bottom_z >= 0.42*height_z`).
 - Horizontal quadrupeds/creatures/dragons: body spans along X (`length_x > width_y`), legs lift belly off ground (`torso_bottom_z >= 0.25*height_z`), tails point BACKWARD `-X` (`rot_deg: [0,-90,0]`).
 - Flat membranes/wings/fins/blades/capes MUST use `extrude_poly` or thin `beveled_box` — NEVER `lathe`.
+- Rectangular vehicle panels/windows/windshields/doors/chassis/roofs MUST use `beveled_box` (NEVER `extrude_poly`).
 - Paired left/right parts MUST set `mirror_y: true` on the left (`+Y`) side ONLY (no separate `_R` entry).
 - Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views."""
 
@@ -2079,9 +2080,9 @@ def _archetype_guidance(name: str, archetype: str) -> str:
     if _is_vehicle_subject(name):
         return (
             f"Archetype: VEHICLE ({name}).\n"
-            "- SKELETON FIRST: Centered at Y=0, facing +X (front bumper/hood/grille at +X, rear bumper at -X), lowest tires/wheels resting cleanly on Z=0.0.\n"
-            "- Ground Clearance & Wheels: Lift the main lower chassis/underbody above the ground (`chassis_bottom_z >= 0.16 * height`) supported by 4+ mirrored wheels (`lathe`/`capsule` along +Y axis, `rot: [-90, 0, 0]`, `mirror_y: true` on `+Y` left wheels ONLY) resting cleanly at `Z=0.0` and visibly tucked into fenders/chassis.\n"
-            "- Connected Body Panels (ZERO FLOATING PARTS): Anchor the hood, cab/windshield frame, roof panel, side window bands, bumpers, lights, and mirrors directly into the main body/chassis via `attach_to` with >= 0.03m physical overlap — NEVER leave roof panels, windshields, or lights hovering in mid-air.\n"
+            "- SKELETON FIRST: Centered at X=0.0, Y=0.0, facing +X (front bumper/hood/grille at +X, rear bumper at -X), lowest tires/wheels resting cleanly on Z=0.0.\n"
+            "- Ground Clearance & Wheels: Lift the main lower chassis/underbody above the ground (`chassis_bottom_z >= 0.16 * height`) supported by 4+ mirrored wheels (`capsule(axis=\"y\", rot=[0.0, 0.0, 0.0], mirror_y=true)` or `lathe(rot=[-90.0, 0.0, 0.0], mirror_y=true)` on `+Y` left wheels ONLY — NEVER `rot: [0, 0, 90]`) resting cleanly at `Z=0.0` and visibly tucked into fenders/chassis.\n"
+            "- Connected Body Panels (ZERO FLOATING PARTS): Use `beveled_box` (NEVER `extrude_poly` with world coordinates!) for rectangular body shells, roofs, windshields, side window strips, hoods, grilles, bumpers, and doors; anchor every child part directly into the main body/chassis via `attach_to` with >= 0.03m physical overlap — NEVER leave roof panels, windshields, or lights hovering in mid-air.\n"
             "- Build 16-36 distinct named parts with 4-6 contrasting PBR materials (`painted_car`/`forged_steel`, dark matte tire rubber, tinted `glass_crystal` windows, chrome/emissive lamps) and `crease_deg: 35-55`."
         )
     return (

@@ -311,6 +311,9 @@ def _run_local_neural_runner(
     device: str,
 ) -> tuple[bool, str]:
     """Invoke a locally installed open-weight 3D CLI/runner script."""
+    out_glb = Path(out_glb).resolve()
+    if reference_image is not None:
+        reference_image = Path(reference_image).resolve()
     out_glb.parent.mkdir(parents=True, exist_ok=True)
     # 1. Explicit wrapper binary on PATH (e.g. agentrig-trellis2 / agentrig-triposr)
     wrapper = shutil.which(f"agentrig-{backend}")
@@ -400,8 +403,11 @@ def _run_local_neural_runner(
             # TripoSR writes 0/mesh.glb inside output-dir; normalize to out_glb
             if rc == 0:
                 if not out_glb.exists():
-                    for cand in sorted(out_glb.parent.rglob("*.glb")):
-                        if cand.stat().st_size > 0:
+                    tri_out = out_glb.parent / "0" / "mesh.glb"
+                    cands = [tri_out] if tri_out.is_file() else []
+                    cands.extend(sorted(out_glb.parent.rglob("*.glb")))
+                    for cand in cands:
+                        if cand.resolve() != out_glb and cand.is_file() and cand.stat().st_size > 0:
                             shutil.copy2(cand, out_glb)
                             break
                 if out_glb.exists() and out_glb.stat().st_size > 0:
@@ -490,6 +496,7 @@ def generate_local_mesh(
 ) -> Gen3DResult:
     """Route 3D mesh creation across local GPU open-weight models or local CPU Blender/BoneDry."""
     t0 = time.monotonic()
+    out_glb = Path(out_glb).resolve()
     prof = profile or detect_local_compute()
     ref_path = resolve_reference_image(reference_image)
     notes: list[str] = []
