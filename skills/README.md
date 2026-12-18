@@ -1,6 +1,6 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 30
+- **Run:** 31
 - **Last stage:** promote
 - **Benchmark attempts:** 0 (best score: 0/100)
 
@@ -11,6 +11,7 @@
 - `biped/v12`: `llm_r1_nemotron-3-ultra-550b-a5_2` (score `6`)
 - `biped/v13`: `greatsword_scale-1.0` (score `6`)
 - `biped/v14`: `greatsword_scale-0.85` (score `6`)
+- `biped/v15`: `idle_breathe-1.35` (score `7`)
 - `biped/v2`: `base` (score `None`)
 - `biped/v4`: `greatsword_scale-0.85` (score `7`)
 - `biped/v5`: `cape_width-0.9` (score `7`)
@@ -34,6 +35,7 @@
 - `dragon/v6`: `base` (score `3`)
 - `dragon/v7`: `llm_r2_nemotron-3.5-lightning-3_0` (score `3`)
 - `dragon/v8`: `llm_r1_nemotron-3-ultra-550b-a5_1` (score `5`)
+- `dragon/v9`: `base` (score `5`)
 - `orc/v1`: `base` (score `3`)
 - `quadruped/v10`: `base` (score `6`)
 - `quadruped/v2`: `llm_r2_nemotron-3.5-lightning-3_1` (score `7`)
@@ -65,47 +67,49 @@
 - `cape_length=0.78`
 - `mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`
 - `tuft_length=0.22`
+- `idle_breathe=1.35`
+- `mesh rewrite by nvidia/nemotron-3.5-bolt-e4b`
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **30** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **31** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
 | `architecture` | rigid | 1 | 85.0/100 | 0/10 | `castle/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `biped` | skinned | 8 | 94.6/100 | 0/51 | `biped/v10`, `biped/v11`, `biped/v12` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `biped` | skinned | 8 | 95.0/100 | 0/51 | `biped/v10`, `biped/v11`, `biped/v12` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
 | `prop_creature` | skinned | 1 | 95.0/100 | 0/63 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `quadruped` | skinned | 5 | 95.0/100 | 0/80 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
-  - (helmet_crest-type part) Proactively include: Tighter base attachment; Crest base attachment looks slightly soft where it meets the helmet crown
-  - (helmet_visor-type part) Proactively include: Recessed depth or beveled inset; Visor reads as a flat dark band rather than a recessed slit with depth
+  - (horn_brow_L-type part) Proactively include: better integration with head
+  - (neck_loft-type part) Proactively include: smoother transition to head
 - **Torso, Outerwear & Layering:**
-  - Law: 3+ silhouette layers must read at 25 percent zoom (crown/head break, shoulder/hip break, hem/waist break) - render at 25 percent, trace the outline
-  - (torso_main-type part) Proactively include: smoother, more organic musculature; blocky, low-poly torso lacks organic dragon musculature -> add edge loops and sculpt torso for
+  - (torso_body-type part) Proactively include: subtle waist taper and feline muscle definition; slightly elongated and blocky torso reduces feline grace -> taper torso slightly
+  - (torso_body-type part) Avoid slightly elongated and blocky proportions — taper torso slightly and refine waistline
 - **Limbs, Joints & Footwear:**
-  - (wing_membrane_L-type part) Proactively include: wing membranes appear flat and lack tension lines -> add structural ribs and subtle membrane deformation for realism
   - (hind_thigh_L-type part) Proactively include: length and muscle volume; hind legs are stubby and blocky, reducing clearance -> lengthen and refine hind leg segments to lift body
+  - (front_paw_L-type part) Proactively include: toe separation and paw pad detail
 - **Held Props, Sockets & Attachments:**
-  - (helmet_bevor-type part) Proactively include: Clear chin/neck guard separation
   - (helmet_nasal-type part) Proactively include: Defined nasal guard protrusion
+  - (hip_scabbard_chape-type part) Proactively include: metal tip geometry; scabbard tip is blunt and lacks a metal chape -> add tapered metal tip geometry
 - **Materials, PBR Contrast & Surface Detail:**
-  - Proactively include: bevels, wood texture, and thickness; box appears as a raw block with no wood grain or bevels -> add bevels and wood PBR texture
+  - (eye_emerald_L-type part) Proactively include: subtle iris texture variation
   - (horn_main_L-type part) Proactively include: surface texture and base blending
 - **Rigging, Grounding & Silhouette Hygiene:**
-  - (terrain_turf_crown-type part) Proactively include: grass tuft variation and ground contact shadows
-  - (hind_knee_L-type part) Proactively include: clear joint definition
+  - (castle_main-type part) Proactively include: crisp crenellation geometry and stone wear details; tower crenellations read as soft rounded bumps rather than sharp battlements in
+  - (front_leg_upper_L-type part) Avoid legs appear somewhat stiff and cylindrical — add subtle muscle definition and joint articulation
 - **General Multi-Part Geometry:**
-  - (snout_upper-type part) Avoid snout is somewhat blocky and lacks detailed sculpting — add subdivisions and refine snout shape for better definition
+  - (wing_finger_4_L-type part) Proactively include: segment detail
   - Mesh 'hoof_BR' has 40/160 (25.0%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [castle/v1 keep_flagpole_orb] orb is a raw sphere with no material contrast -> apply gold PBR material and add emissive glow
-- [dragon/v8 torso_main] blocky, low-poly torso lacks organic dragon musculature -> add edge loops and sculpt torso for smoother, more anatomical shape
-- [dragon/v8 hind_thigh_L] hind legs are stubby and blocky, reducing clearance -> lengthen and refine hind leg segments to lift body off ground
-- [dragon/v8 snout_upper] snout is somewhat blocky and lacks detailed sculpting -> add subdivisions and refine snout shape for better definition
-- [dragon/v8 wing_membrane_L] wing membranes appear flat and lack tension lines -> add structural ribs and subtle membrane deformation for realism
+- [cat/v6 head_cranium] missing for 100/100: cheekbone definition and less spherical top; cranium is somewhat rounded and lacks distinct cheekbone structure -> refine zygomatic arch
+- [cat/v6 ear_inner_L] missing for 100/100: pink inner ear coloration and depth
+- [cat/v6 torso_body] slightly elongated and blocky proportions -> taper torso slightly and refine waistline
+- [cat/v6 front_leg_upper_L] legs appear somewhat stiff and cylindrical -> add subtle muscle definition and joint articulation
+- [cat/v6 head_cranium] head shape is slightly too rounded -> refine cranium to better match feline anatomy

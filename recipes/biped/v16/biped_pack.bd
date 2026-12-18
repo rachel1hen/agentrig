@@ -37,7 +37,7 @@ hero = hero_body
 
 idle = hero
   | animate(name="idle", duration=1.4, fps=30, loop=true)
-  | idle_breathe(amp=1.0)
+  | idle_breathe(amp=1.35)
   | cloth_sim(wind=(-0.3, 0.0, 0.0), gust=0.2, substeps=6, iterations=5)
 
 walk = hero

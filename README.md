@@ -35,12 +35,12 @@ AgentRig turns procedural 3D character and prop authoring into a closed, automat
 Every image and animated `.glb` below was generated, verified, and rendered in headless Chromium ([`verify/web/render_shots.mjs`](verify/web/render_shots.mjs)) by CI — never exported by hand.
 
 <p align="center">
-  <img src="docs/assets/biped_v14.png" alt="biped/v14 Sovereign Knight — sculpted 512px PBR, rigged & rendered" width="45%" />
+  <img src="docs/assets/biped_v15.png" alt="biped/v14 Sovereign Knight — sculpted 512px PBR, rigged & rendered" width="45%" />
   <img src="docs/assets/biped_v2_knight.png" alt="biped/v2 Armored Knight — baseline reference" width="45%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/biped_v14_turnaround.png" alt="biped/v14 eight-view studio turnaround" width="90%" />
+  <img src="docs/assets/biped_v15_turnaround.png" alt="biped/v14 eight-view studio turnaround" width="90%" />
 </p>
 
 <p align="center">
@@ -56,10 +56,10 @@ Every image and animated `.glb` below was generated, verified, and rendered in h
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `biped/v14 -> biped/v15` | `greatsword_scale-0.85` | **promoted** | 6/7 | 86.0 | 9/10 |
-| `castle/v1` | `base` | shipped (`base`) | 5/6 | 77.4 | 7/10 |
-| `cat/v6` | `base` | shipped (`base`) | 7/7 | 95.0 | 10/10 |
-| `dragon/v8 -> dragon/v9` | `llm_r1_nemotron-3-ultra-550b-a5_1` | **promoted** | 5/5 | 95.0 | 10/10 |
+| `biped/v15 -> biped/v16` | `idle_breathe-1.35` | **promoted** | 7/7 | 95.0 | 10/10 |
+| `castle/v1` | `base` | shipped (`base`) | 5/6 | 75.9 | 7/10 |
+| `cat/v6 -> cat/v7` | `llm_r2_nemotron-3.5-bolt-e4b_2` | **promoted** | 7/7 | 95.0 | 10/10 |
+| `dragon/v9` | `base` | shipped (`base`) | 5/5 | 95.0 | 10/10 |
 | `quadruped/v10` | `base` | shipped (`base`) | 6/7 | 81.0 | 8/10 |
 <!-- AGENTRIG_SHOWCASE:END -->
 
