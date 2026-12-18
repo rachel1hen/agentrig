@@ -41,7 +41,7 @@ fi
 
 # Core runtime dependencies without blocking if torchmcubes C++ compilation fails on minimal CPU runners
 "${PY}" -m pip install --no-cache-dir --no-deps rembg==2.0.59 || true
-"${PY}" -m pip install --no-cache-dir trimesh einops transformers omegaconf huggingface_hub onnxruntime scikit-image pillow scipy imageio pymatting pooch
+"${PY}" -m pip install --no-cache-dir opencv-python-headless jsonschema tqdm xatlas moderngl trimesh einops transformers omegaconf huggingface_hub onnxruntime scikit-image pillow scipy imageio pymatting pooch
 
 if ! "${PY}" -c "import torchmcubes" >/dev/null 2>&1; then
   if ! "${PY}" -m pip install --no-cache-dir git+https://github.com/tatsy/torchmcubes.git >/dev/null 2>&1; then
@@ -62,4 +62,5 @@ SHIM
   fi
 fi
 
+"${PY}" -c "import cv2, jsonschema, rembg, xatlas, moderngl, torchmcubes, trimesh, transformers, einops, omegaconf, huggingface_hub"
 echo "[setup_triposr] ready at ${REPO_DIR} (python=${PY})"

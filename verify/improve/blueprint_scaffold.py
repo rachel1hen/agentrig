@@ -108,6 +108,20 @@ _ARCH_RE = re.compile(r"\b(?:" + "|".join(_ARCH_WORDS) + r")s?\b", re.IGNORECASE
 _QUAD_RE = re.compile(r"\b(?:" + "|".join(_QUADRUPED_WORDS) + r")s?\b", re.IGNORECASE)
 _BIPED_RE = re.compile(r"\b(?:" + "|".join(_BIPED_WORDS) + r")s?\b", re.IGNORECASE)
 
+_VEHICLE_WORDS = (
+    "bus", "school_bus", "car", "sedan", "truck", "pickup", "van", "suv",
+    "taxi", "ambulance", "firetruck", "fire_truck", "train", "locomotive",
+    "tram", "trolley", "tractor", "tank", "jeep", "wagon", "carriage", "cart",
+    "motorcycle", "motorbike", "bicycle", "scooter", "airplane", "plane", "jet",
+    "helicopter", "spaceship", "starship", "rocket", "boat", "ship", "yacht",
+    "submarine", "rover", "vehicle",
+)
+_VEHICLE_RE = re.compile(r"\b(?:" + "|".join(_VEHICLE_WORDS) + r")(?:es|s)?\b", re.IGNORECASE)
+
+
+def _is_vehicle_subject(name: str, brief: str = "") -> bool:
+    return bool(_VEHICLE_RE.search(f"{name} {brief}".strip()))
+
 
 def slugify_asset(raw: str) -> str:
     """Turn any user asset name (e.g. 'Medieval Castle', 'Cat', 'cat/v1') into a clean recipe slug."""
@@ -1791,6 +1805,51 @@ def synthesize_manifest(
                 "want": "yes",
             },
         ]
+    elif _is_vehicle_subject(label, brief):
+        questions = [
+            {
+                "id": "subject_identity",
+                "view": "three_quarter",
+                "q": f"Looking strictly at the 3D silhouette, is this unmistakably a recognizable {label}{brief_hint} rather than an unrelated creature, architectural building, or raw single box?",
+                "want": "yes",
+            },
+            {
+                "id": "side_profile_layout",
+                "view": "side_profile",
+                "q": f"In side profile, does the {label} show accurate front-to-back vehicle proportions (distinct front hood/cab/nose, elongated body cabin, and flat rear rather than collapsed or inverted geometry)?",
+                "want": "yes",
+            },
+            {
+                "id": "appendage_orientation",
+                "view": "three_quarter",
+                "q": f"Are the {label}'s exterior structural assemblies (wheels/axles, bumpers, mirrors, roof, windshield, or wings/rotors) properly aligned and cleanly attached to the chassis/body?",
+                "want": "yes",
+            },
+            {
+                "id": "ground_and_clearance",
+                "view": "side_profile",
+                "q": f"Do the wheels/treads/undercarriage of the {label} rest cleanly on the ground plane with proper chassis ground clearance?",
+                "want": "yes",
+            },
+            {
+                "id": "sculpted_silhouette",
+                "view": "front",
+                "q": f"Does the {label} show accurate sculpted vehicle front geometry (hood, grille, headlights, windshield) plus contrasting PBR materials rather than a plain unshaped box?",
+                "want": "yes",
+            },
+            {
+                "id": "coherent_body",
+                "view": "beauty",
+                "q": f"Does the {label} form one cohesive connected 3D vehicle with zero detached floating roof panels, windows, lights, or wheels?",
+                "want": "yes",
+            },
+            {
+                "id": "not_a_mechanical_part",
+                "view": "beauty",
+                "q": "Is the subject an unrelated flat rectangular plate with circular holes?",
+                "want": "no",
+            },
+        ]
     else:
         questions = [
             {
@@ -2010,6 +2069,14 @@ def _archetype_guidance(name: str, archetype: str) -> str:
             "- Grounded foundation plinth resting cleanly at Z=0.0, facing +X (main gate/entrance on +X side), ~4.0-8.0m wide.\n"
             "- Include: stone/brick foundation base, outer curtain walls + merlons/battlements, mirrored corner towers (`lathe`/`loft` cylinders with conical `roof_slate` spires + finials), central elevated keep/hall, recessed arched gatehouse with wooden door + iron portcullis bars + flanking torches/banners (`woven_cloth` / `emissive_accent`), and windows/buttresses.\n"
             "- Ensure every tower, wall, roof, and crenelation overlaps cleanly into the structure below (zero floating roofs or bricks)."
+        )
+    if _is_vehicle_subject(name):
+        return (
+            f"Archetype: VEHICLE ({name}).\n"
+            "- SKELETON FIRST: Centered at Y=0, facing +X (front bumper/hood/grille at +X, rear bumper at -X), lowest tires/wheels resting cleanly on Z=0.0.\n"
+            "- Ground Clearance & Wheels: Lift the main lower chassis/underbody above the ground (`chassis_bottom_z >= 0.16 * height`) supported by 4+ mirrored wheels (`lathe`/`capsule` along +Y axis, `rot: [-90, 0, 0]`, `mirror_y: true` on `+Y` left wheels ONLY) resting cleanly at `Z=0.0` and visibly tucked into fenders/chassis.\n"
+            "- Connected Body Panels (ZERO FLOATING PARTS): Anchor the hood, cab/windshield frame, roof panel, side window bands, bumpers, lights, and mirrors directly into the main body/chassis via `attach_to` with >= 0.03m physical overlap — NEVER leave roof panels, windshields, or lights hovering in mid-air.\n"
+            "- Build 16-36 distinct named parts with 4-6 contrasting PBR materials (`painted_car`/`forged_steel`, dark matte tire rubber, tinted `glass_crystal` windows, chrome/emissive lamps) and `crease_deg: 35-55`."
         )
     return (
         f"Archetype: COMPLEX HERO CREATURE / VEHICLE / PROP ({name}).\n"
@@ -4294,9 +4361,15 @@ def scaffold_new_recipe(
                     )
                     pal = ref_meta.get("palette_hint") or {}
                     fb_rgb = tuple(pal.get("primary_rgb") or [0.68, 0.64, 0.60])
+                    is_vehicle_asset = _is_vehicle_subject(name, brief) and front_sculpt_mode == "auto"
+                    front_out_p = (
+                        out_dir / "build" / "front_sculpt_preview.glb"
+                        if is_vehicle_asset
+                        else out_dir / "assets" / "front_sculpt.glb"
+                    )
                     hybrid_meta = hf_mod.extract_front_focal_mesh(
                         raw_gen_glb,
-                        out_dir / "assets" / "front_sculpt.glb",
+                        front_out_p,
                         mode=resolved_mode,
                         fallback_rgb=(float(fb_rgb[0]), float(fb_rgb[1]), float(fb_rgb[2])),
                     )
@@ -4305,14 +4378,24 @@ def scaffold_new_recipe(
                     ft = hybrid_meta.get("front_tint")
                     if isinstance(ft, list) and len(ft) >= 3:
                         effective_brief = f"{effective_brief} [Hybrid TripoSR front_focal tint RGB={ft}]".strip()
-                    print(
-                        f"[scaffold:{slug}] hybrid front focal shell ready via {gen_res.backend_used}: "
-                        f"{hybrid_meta.get('triangle_count')} tris -> assets/front_sculpt.glb"
-                    )
+                    if is_vehicle_asset:
+                        hybrid_meta["mode"] = "tint_guidance_only"
+                        print(
+                            f"[scaffold:{slug}] TripoSR front reference ready via {gen_res.backend_used}: "
+                            f"{hybrid_meta.get('triangle_count')} tris (tint RGB={ft}; procedural chassis keeps exact roof/wheel symmetry)"
+                        )
+                    else:
+                        print(
+                            f"[scaffold:{slug}] hybrid front focal shell ready via {gen_res.backend_used}: "
+                            f"{hybrid_meta.get('triangle_count')} tris -> assets/front_sculpt.glb"
+                        )
             else:
+                reason = "; ".join(str(n) for n in (gen_res.notes or [])[-2:]) or "no neural backend output"
                 hybrid_meta = {"status": "procedural_only", "backend": gen_res.backend_used, "notes": gen_res.notes[:2]}
+                print(f"[scaffold:{slug}] WARNING: hybrid front {gen_res.backend_used} skipped ({reason[:220]}); continuing procedural-only")
         except Exception as e:  # noqa: BLE001
             hybrid_meta = {"status": "skipped", "note": f"{type(e).__name__}: {e}"[:160]}
+            print(f"[scaffold:{slug}] WARNING: hybrid front failed ({type(e).__name__}: {str(e)[:180]}); continuing procedural-only")
 
     if models is None:
         models = providers.text_models("text", providers_path)
