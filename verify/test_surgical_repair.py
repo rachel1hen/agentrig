@@ -822,6 +822,45 @@ def _check_real_critic(out_dir: Path) -> None:
     )
 
 
+def test_vehicle_repairs() -> None:
+    print("vehicle repairs (box wheels, ground scrape, -X facing, _FL/_FR dedup):")
+    broken_bus = {
+        "version": 1,
+        "asset": {"name": "school_bus_skeleton", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"bone_frame": {"preset": "bone_horn", "tint": [0.8, 0.8, 0.8]}},
+        "parts": [
+            {"name": "chassis_frame", "primitive": "beveled_box", "material": "bone_frame", "at": [5.335, 0.0, 0.3], "size": [10.67, 2.44, 0.6], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "cabin_box", "primitive": "beveled_box", "material": "bone_frame", "at": [5.335, 0.0, 1.875], "size": [9.47, 2.34, 2.55], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "front_face", "primitive": "beveled_box", "material": "bone_frame", "at": [0.3, 0.0, 1.875], "size": [0.6, 2.34, 2.55], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "windshield_L", "primitive": "beveled_box", "material": "bone_frame", "at": [0.05, 0.3, 1.7], "size": [0.06, 0.5, 1.4], "rot": [0.0, 0.0, 0.0], "mirror_y": True},
+            {"name": "wheel_FL", "primitive": "beveled_box", "material": "bone_frame", "at": [1.45, 1.37, 0.25], "size": [0.5, 0.3, 0.5], "rot": [0.0, 0.0, 90.0], "mirror_y": True},
+            {"name": "wheel_FR", "primitive": "beveled_box", "material": "bone_frame", "at": [1.45, -1.37, 0.25], "size": [0.5, 0.3, 0.5], "rot": [0.0, 0.0, 90.0], "mirror_y": False},
+            {"name": "wheel_RL", "primitive": "beveled_box", "material": "bone_frame", "at": [9.25, 1.37, 0.25], "size": [0.5, 0.3, 0.5], "rot": [0.0, 0.0, 90.0], "mirror_y": True},
+            {"name": "wheel_RR", "primitive": "beveled_box", "material": "bone_frame", "at": [9.25, -1.37, 0.25], "size": [0.5, 0.3, 0.5], "rot": [0.0, 0.0, 90.0], "mirror_y": False},
+            {"name": "front_bumper", "primitive": "beveled_box", "material": "bone_frame", "at": [0.075, 0.0, 0.25], "size": [0.15, 2.6, 0.3], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "rear_bumper", "primitive": "beveled_box", "material": "bone_frame", "at": [10.595, 0.0, 0.25], "size": [0.15, 2.6, 0.3], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+        ],
+    }
+    norm = bs.normalize_blueprint_dict(broken_bus, name="School bus", archetype="prop_creature")
+    names = [p["name"] for p in norm["parts"]]
+    check("wheel_FR" not in names and "wheel_RR" not in names, "drops duplicate _FR/_RR mirrored siblings", f"{names}")
+    codes = {f["code"] for f in bs.audit_blueprint_structure(norm)}
+    check(
+        {"VEHICLE_BOX_WHEELS", "VEHICLE_GROUND_SCRAPE", "VEHICLE_FACING_BACKWARDS"} <= codes,
+        "flags box wheels, ground scrape, and backwards -X orientation",
+        f"{sorted(codes)}",
+    )
+    fixed, _log, status = sr.repair_blueprint(norm)
+    check(status == "clean", "vehicle repairs converge to clean", f"status={status}, remaining={bs.audit_blueprint_structure(fixed)}")
+    ff = next(p for p in fixed["parts"] if p["name"] == "front_face")
+    rb = next(p for p in fixed["parts"] if p["name"] == "rear_bumper")
+    wfl = next(p for p in fixed["parts"] if p["name"] == "wheel_FL")
+    ch = next(p for p in fixed["parts"] if p["name"] == "chassis_frame")
+    check(ff["at"][0] > 0.0 and rb["at"][0] < 0.0, "front moved to +X and rear to -X", f"front={ff['at']}, rear={rb['at']}")
+    check(wfl["primitive"] == "lathe" and wfl["rot"] == [-90.0, 0.0, 0.0], "box wheel converted to round lathe", f"{wfl}")
+    check(ch["at"][2] - 0.5 * ch["size"][2] >= 0.20, "chassis has ground clearance above floor", f"{ch}")
+
+
 def main() -> int:
     print("surgical repair loop - Stage-2 blueprint convergence\n")
     test_quadruped_converges()
@@ -834,6 +873,7 @@ def main() -> int:
     test_unresolvable_is_reported()
     test_repo_blueprints()
     test_stage2_uses_deterministic_repair()
+    test_vehicle_repairs()
     print()
     if FAILURES:
         print(f"{len(FAILURES)} TEST(S) FAILED:")

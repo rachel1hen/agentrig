@@ -5569,6 +5569,25 @@ def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
         bus_q = {q["id"]: q["q"] for q in bus_man["judge_questions"]}
         assert "tail" not in bus_q["side_profile_layout"].lower(), bus_q["side_profile_layout"]
         assert "limbs" not in bus_q["appendage_orientation"].lower() and "wheels" in bus_q["appendage_orientation"].lower(), bus_q["appendage_orientation"]
+        import rig_styles as rs_mod
+        assert rs_mod.select_look_dev_style("School bus", "prop_creature", "American school bus")["id"] == "brushed_chassis_anodized"
+        assert bsc._is_vehicle_subject("city_bus") and bsc._is_vehicle_subject("school_bus_skeleton")
+        san_bus = bsc._sanitize_skeleton_plan({
+            "skeleton_summary": "Yellow school bus",
+            "bounds_target": {"length_x": 10.67, "width_y": 2.44, "height_z": 3.15},
+            "structural_parts": [
+                {"part": "wheel_FL", "primitive": "beveled_box", "extends_along": "+Y", "rot_deg": [0, 0, 90], "mirror_y": True},
+                {"part": "wheel_FR", "primitive": "beveled_box", "extends_along": "-Y", "rot_deg": [0, 0, 90], "mirror_y": False},
+            ],
+        })
+        assert san_bus and len(san_bus["structural_parts"]) == 1
+        assert san_bus["structural_parts"][0]["primitive"] == "lathe" and san_bus["structural_parts"][0]["rot_deg"] == [-90.0, 0.0, 0.0]
+        s3_veh_prompt = bsc.build_mesh_cover_prompt(
+            "School bus", "prop_creature",
+            {"subject": {"brief": "American school bus"}, "visual_understanding": {}},
+            {"asset": {"name": "school_bus"}, "parts": [{"name": "chassis_frame", "primitive": "beveled_box", "at": [0, 0, 0.45], "size": [10.0, 2.4, 0.35]}]},
+        )
+        assert "Archetype: VEHICLE" in s3_veh_prompt and "NEVER `beveled_box` wheels" in s3_veh_prompt
         wf_yml = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
         assert "triposr-cpu-v2-" in wf_yml
 
@@ -5701,8 +5720,8 @@ def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
 
         bus_guide = bs._archetype_guidance("School bus", "prop_creature")
         assert "beveled_box" in bus_guide and "NEVER `extrude_poly`" in bus_guide, bus_guide
-        assert 'capsule(axis="y", rot=[0.0, 0.0, 0.0]' in bus_guide, bus_guide
-        assert "Rectangular vehicle panels" in bs.PLANNER_SYSTEM
+        assert 'axis="y", rot=[0.0, 0.0, 0.0]' in bus_guide and "NEVER `beveled_box` wheels" in bus_guide, bus_guide
+        assert "rectangular panels/windows/windshields" in bs.PLANNER_SYSTEM
     finally:
         srv.shutdown()
         srv.server_close()

@@ -120,7 +120,8 @@ _VEHICLE_RE = re.compile(r"\b(?:" + "|".join(_VEHICLE_WORDS) + r")(?:es|s)?\b", 
 
 
 def _is_vehicle_subject(name: str, brief: str = "") -> bool:
-    return bool(_VEHICLE_RE.search(f"{name} {brief}".strip()))
+    blob = f"{name} {brief}".replace("_", " ").strip()
+    return bool(_VEHICLE_RE.search(blob))
 
 
 def slugify_asset(raw: str) -> str:
@@ -313,18 +314,35 @@ def normalize_blueprint_dict(
 
     prim_aliases = _PRIMITIVE_ALIASES
 
-    # Pre-scan for double-mirrored `_L`/`_R` sibling pairs: when `<stem>_L` already sets
-    # `mirror_y: true`, drop any redundant `<stem>_R` sibling so geometry never overlaps itself.
-    mirrored_left_stems: set[str] = set()
+    # Pre-scan for double-mirrored left/right sibling pairs (`_L/_R`, `_FL/_FR`, `_RL/_RR`, `_BL/_BR`, `_left/_right`):
+    # when the `+Y` left part already sets `mirror_y: true`, drop any redundant right sibling so geometry never overlaps.
+    _lr_pairs = (("_fl", "_fr"), ("_rl", "_rr"), ("_bl", "_br"), ("_left", "_right"), ("_l", "_r"))
+
+    def _pair_right(n_lo: str) -> str | None:
+        for lsfx, rsfx in _lr_pairs:
+            if n_lo.endswith(lsfx) and len(n_lo) > len(lsfx):
+                return n_lo[: -len(lsfx)] + rsfx
+        return None
+
+    def _pair_left(n_lo: str) -> str | None:
+        for lsfx, rsfx in _lr_pairs:
+            if n_lo.endswith(rsfx) and len(n_lo) > len(rsfx):
+                return n_lo[: -len(rsfx)] + lsfx
+        return None
+
+    mirrored_right_drops: set[str] = set()
     all_raw_names: set[str] = set()
     for raw_p in raw_parts:
         if not isinstance(raw_p, dict):
             continue
         nm = _clean_part_name(str(raw_p.get("name") or ""), 0)
-        all_raw_names.add(nm.lower())
+        nlo = nm.lower()
+        all_raw_names.add(nlo)
         mir = bool(raw_p.get("mirror_y") if "mirror_y" in raw_p else raw_p.get("mirror", False))
-        if mir and nm.lower().endswith("_l") and len(nm) > 2:
-            mirrored_left_stems.add(nm[:-2].lower())
+        if mir:
+            rcand = _pair_right(nlo)
+            if rcand:
+                mirrored_right_drops.add(rcand)
 
     for idx, raw_p in enumerate(raw_parts):
         if not isinstance(raw_p, dict):
@@ -332,15 +350,15 @@ def normalize_blueprint_dict(
         p = dict(raw_p)
         base_name = _clean_part_name(str(p.get("name") or f"part_{idx + 1}"), idx)
         mirror_y = bool(p.get("mirror_y") if "mirror_y" in p else p.get("mirror", False))
-        if base_name.lower().endswith("_r") and len(base_name) > 2:
-            stem_l = f"{base_name[:-2].lower()}_l"
-            if base_name[:-2].lower() in mirrored_left_stems:
-                continue
-            if mirror_y and stem_l in all_raw_names:
-                mirror_y = False
+        blo_nm = base_name.lower()
+        if blo_nm in mirrored_right_drops:
+            continue
+        lcand = _pair_left(blo_nm)
+        if mirror_y and lcand and lcand in all_raw_names:
+            mirror_y = False
         at_pre = _as_vec3(p.get("at", p.get("pos", p.get("position"))), (0.0, 0.0, 0.0))
         if mirror_y:
-            if abs(at_pre[1]) < 0.004 and not re.search(r"_(?:l|r|left|right|fl|fr|bl|br)$", base_name, re.I):
+            if abs(at_pre[1]) < 0.004 and not re.search(r"_(?:l|r|left|right|fl|fr|rl|rr|bl|br)$", base_name, re.I):
                 mirror_y = False
             elif at_pre[1] < -0.004:
                 at_pre[1] = abs(at_pre[1])
@@ -916,6 +934,22 @@ _OUTERWEAR_NAME_RE = re.compile(r"(?:cloak|cape|robe|skirt|dress|coat|mantle|pon
 _SEGMENTED_TORSO_NAME_RE = re.compile(r"(?:ribcage|chest)", re.I)
 _LEG_NAME_RE = re.compile(r"(?:^|_)(?:leg|thigh|shin|shank|calf|femur|tibia|foreleg|hindleg|hind_leg|front_leg|back_leg|paw|hoof|foot|hock|ankle)(?:_|$|\d)", re.I)
 _HEAD_NECK_RE = re.compile(r"(?:^|_)(?:head|neck|skull|snout|jaw|muzzle|cranium)(?:_|$|\d)", re.I)
+_WHEEL_NAME_RE = re.compile(
+    r"(?:^|_)(?:wheel|tire|tyre)(?:_(?:[flrb]{1,2}|left|right|front|rear|mid|axle|\d+)|$)",
+    re.I,
+)
+_VEH_BODY_NAME_RE = re.compile(
+    r"(?:^|_)(?:chassis|frame|cabin|body|cab|underbody|floor_pan|hull|fuselage)(?:_|$|\d)",
+    re.I,
+)
+_VEH_FRONT_NAME_RE = re.compile(
+    r"(?:^|_)(?:front|windshield|grille|headlight|headlamp|hood|bonnet|cowcatcher)(?:_|$|\d)",
+    re.I,
+)
+_VEH_REAR_NAME_RE = re.compile(
+    r"(?:^|_)(?:rear|back|taillight|taillamp|tailgate|exhaust)(?:_|$|\d)",
+    re.I,
+)
 
 
 def blueprint_torso_indexes(bp: dict[str, Any]) -> set[int]:
@@ -1425,6 +1459,102 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                             "with local `stations.z` starting at 0.0."
                         ),
                     })
+
+    # 5) Vehicle silhouette & geometry rules (round properly oriented wheels, chassis ground clearance, +X front)
+    is_vehicle_asset = _is_vehicle_subject(asset_name_str, asset_cat_top)
+    if is_vehicle_asset:
+        wheel_items: list[tuple[dict[str, Any], list[tuple[list[float], list[float]]]]] = []
+        veh_body_items: list[tuple[dict[str, Any], list[tuple[list[float], list[float]]]]] = []
+        front_cxs: list[float] = []
+        rear_cxs: list[float] = []
+        for p, pboxes in boxes_by_part:
+            nm = str(p.get("name") or "part")
+            prim_raw = str(p.get("primitive") or "").strip().lower()
+            prim = _PRIMITIVE_ALIASES.get(prim_raw, prim_raw)
+            lo, hi = pboxes[0]
+            sx, sy, sz = hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]
+            cx_p = 0.5 * (lo[0] + hi[0])
+            if _WHEEL_NAME_RE.search(nm):
+                wheel_items.append((p, pboxes))
+                if prim == "beveled_box":
+                    findings.append({
+                        "code": "VEHICLE_BOX_WHEELS",
+                        "severity": "major",
+                        "part": nm,
+                        "issue": (
+                            f"Vehicle wheel '{nm}' uses rectangular `beveled_box` ({sx:.2f}x{sy:.2f}x{sz:.2f}m) "
+                            "instead of a round cylindrical wheel."
+                        ),
+                        "fix_hint": (
+                            f"Replace `{nm}` with round `lathe` (`rot: [-90.0, 0.0, 0.0]`, symmetric tire profile Z) "
+                            "or `capsule(axis='y', rot=[0.0, 0.0, 0.0])` with `mirror_y: true` on the +Y left side ONLY."
+                        ),
+                    })
+                elif prim in ("lathe", "capsule", "torus"):
+                    if sy > 1.25 * max(sx, sz, 0.05) or sx < 0.72 * sz:
+                        findings.append({
+                            "code": "VEHICLE_WHEEL_ORIENTATION",
+                            "severity": "major",
+                            "part": nm,
+                            "issue": (
+                                f"Vehicle wheel '{nm}' is rotated sideways (span X={sx:.2f}m, Y={sy:.2f}m, Z={sz:.2f}m) "
+                                "instead of rolling along X with its axle along Y."
+                            ),
+                            "fix_hint": (
+                                f"Align `{nm}` axle along Y using `lathe` with `rot: [-90.0, 0.0, 0.0]` "
+                                "or `capsule` with `axis: 'y', rot: [0.0, 0.0, 0.0]`."
+                            ),
+                        })
+            elif _VEH_BODY_NAME_RE.search(nm):
+                veh_body_items.append((p, pboxes))
+            if _VEH_FRONT_NAME_RE.search(nm) and not _VEH_REAR_NAME_RE.search(nm) and not _WHEEL_NAME_RE.search(nm):
+                front_cxs.append(cx_p)
+            if _VEH_REAR_NAME_RE.search(nm) and not _VEH_FRONT_NAME_RE.search(nm) and not _WHEEL_NAME_RE.search(nm):
+                rear_cxs.append(cx_p)
+
+        if wheel_items and veh_body_items:
+            wheel_min_z = min(b[0][2] for _p, pbs in wheel_items for b in pbs)
+            wheel_max_z = max(b[1][2] for _p, pbs in wheel_items for b in pbs)
+            wheel_h = max(0.12, wheel_max_z - wheel_min_z)
+            low_bodies = [(p, min(b[0][2] for b in pbs)) for p, pbs in veh_body_items]
+            lowest_part, body_min_z = min(low_bodies, key=lambda kv: kv[1])
+            clearance = body_min_z - wheel_min_z
+            min_required = min(0.24, max(0.10, 0.30 * wheel_h))
+            if clearance < min_required:
+                target_z = round(min(max(0.20, 0.50 * wheel_h), max(0.14, wheel_max_z - 0.08)), 2)
+                findings.append({
+                    "code": "VEHICLE_GROUND_SCRAPE",
+                    "severity": "major",
+                    "part": str(lowest_part.get("name") or "chassis_frame"),
+                    "issue": (
+                        f"Vehicle chassis/body '{lowest_part.get('name')}' scrapes the ground "
+                        f"(bottom Z={body_min_z:.2f}m vs wheel bottom Z={wheel_min_z:.2f}m -> {clearance:.2f}m clearance), "
+                        "hiding undercarriage and axle clearance."
+                    ),
+                    "fix_hint": (
+                        f"Raise `{lowest_part.get('name')}` bottom to Z >= {target_z:.2f}m while keeping >= 0.05m "
+                        "overlap into upper wheels/axles and cabin floor."
+                    ),
+                })
+
+        if front_cxs:
+            mid_x = 0.5 * (all_lo[0] + all_hi[0])
+            avg_front_x = sum(front_cxs) / len(front_cxs)
+            avg_rear_x = (sum(rear_cxs) / len(rear_cxs)) if rear_cxs else mid_x
+            if avg_front_x < mid_x - 0.08 * total_x or (rear_cxs and avg_front_x < avg_rear_x - 0.10 * total_x):
+                findings.append({
+                    "code": "VEHICLE_FACING_BACKWARDS",
+                    "severity": "major",
+                    "part": "front",
+                    "issue": (
+                        f"Vehicle is built backwards (front features at avg X={avg_front_x:.2f}m vs rear X={avg_rear_x:.2f}m, "
+                        f"mid X={mid_x:.2f}m): AgentRig `+X` is forward and `front.png` camera faces `+X`."
+                    ),
+                    "fix_hint": (
+                        "Flip X coordinates around center and center the vehicle at X=0.0 so the front face, "
+                        "windshield, grille, and front bumper sit on `+X` and rear parts sit on `-X`."
+                    ),
+                })
 
     return findings
 
@@ -2048,12 +2178,12 @@ Hard coordinate rules (right-handed Z-up meters, +X forward, +Y left, -Y right, 
 - Upright bipeds (humanoid/orc/knight/mech): shoulders are wider along Y than chest depth X; legs stand vertically from Z=0.0 up to pelvis/hips (`torso_bottom_z >= 0.42*height_z`).
 - Horizontal quadrupeds/creatures/dragons: body spans along X (`length_x > width_y`), legs lift belly off ground (`torso_bottom_z >= 0.25*height_z`), tails point BACKWARD `-X` (`rot_deg: [0,-90,0]`).
 - Flat membranes/wings/fins/blades/capes MUST use `extrude_poly` or thin `beveled_box` — NEVER `lathe`.
-- Rectangular vehicle panels/windows/windshields/doors/chassis/roofs MUST use `beveled_box` (NEVER `extrude_poly`).
+- Vehicles (bus/car/truck/train/ship): center at X=0.0, Y=0.0 facing +X (front/windshield/grille/bumper at +X, rear at -X); lift chassis above ground (`torso_bottom_z >= 0.16*height_z`); rectangular panels/windows/windshields/doors/chassis/roofs MUST use `beveled_box` (NEVER `extrude_poly`); round wheels MUST use `lathe` (`rot_deg: [-90,0,0]`) or `capsule` (`axis: "y"`, `rot_deg: [0,0,0]`), NEVER `beveled_box`.
 - Paired left/right parts MUST set `mirror_y: true` on the left (`+Y`) side ONLY (no separate `_R` entry).
 - Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views."""
 
 
-def _archetype_guidance(name: str, archetype: str) -> str:
+def _archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
     if archetype == "quadruped":
         return (
             f"Archetype: QUADRUPED ({name}).\n"
@@ -2077,13 +2207,13 @@ def _archetype_guidance(name: str, archetype: str) -> str:
             "- Include: stone/brick foundation base, outer curtain walls + merlons/battlements, mirrored corner towers (`lathe`/`loft` cylinders with conical `roof_slate` spires + finials), central elevated keep/hall, recessed arched gatehouse with wooden door + iron portcullis bars + flanking torches/banners (`woven_cloth` / `emissive_accent`), and windows/buttresses.\n"
             "- Ensure every tower, wall, roof, and crenelation overlaps cleanly into the structure below (zero floating roofs or bricks)."
         )
-    if _is_vehicle_subject(name):
+    if _is_vehicle_subject(name, brief):
         return (
             f"Archetype: VEHICLE ({name}).\n"
-            "- SKELETON FIRST: Centered at X=0.0, Y=0.0, facing +X (front bumper/hood/grille at +X, rear bumper at -X), lowest tires/wheels resting cleanly on Z=0.0.\n"
-            "- Ground Clearance & Wheels: Lift the main lower chassis/underbody above the ground (`chassis_bottom_z >= 0.16 * height`) supported by 4+ mirrored wheels (`capsule(axis=\"y\", rot=[0.0, 0.0, 0.0], mirror_y=true)` or `lathe(rot=[-90.0, 0.0, 0.0], mirror_y=true)` on `+Y` left wheels ONLY — NEVER `rot: [0, 0, 90]`) resting cleanly at `Z=0.0` and visibly tucked into fenders/chassis.\n"
+            "- SKELETON FIRST: Centered at X=0.0, Y=0.0, facing +X (front bumper/hood/grille/windshield at +X, rear bumper at -X; NEVER put front at X=0 or -X!), lowest tires/wheels resting cleanly on Z=0.0.\n"
+            "- Ground Clearance & Wheels: Lift the main lower chassis/underbody cleanly above ground (`chassis_bottom_z >= 0.20m` and `>= 0.45 * wheel_diameter`) so axles & tires show clear daylight beneath the body; build 4+ mirrored round wheels on the `+Y` left side ONLY using `lathe(rot=[-90.0, 0.0, 0.0], mirror_y=true, profile=[[r_hub,-w/2],[r_tire,-w*0.36],[r_tire,w*0.36],[r_hub,w/2]])` OR `capsule(r, len, axis=\"y\", rot=[0.0, 0.0, 0.0], mirror_y=true)` — NEVER `beveled_box` wheels, NEVER `rot: [0, 0, 90]`, and NEVER emit both `_FL` (`mirror_y: true`) AND `_FR`!\n"
             "- Connected Body Panels (ZERO FLOATING PARTS): Use `beveled_box` (NEVER `extrude_poly` with world coordinates!) for rectangular body shells, roofs, windshields, side window strips, hoods, grilles, bumpers, and doors; anchor every child part directly into the main body/chassis via `attach_to` with >= 0.03m physical overlap — NEVER leave roof panels, windshields, or lights hovering in mid-air.\n"
-            "- Build 16-36 distinct named parts with 4-6 contrasting PBR materials (`painted_car`/`forged_steel`, dark matte tire rubber, tinted `glass_crystal` windows, chrome/emissive lamps) and `crease_deg: 35-55`."
+            "- Build 16-36 distinct named parts with 4-6 contrasting PBR materials (`painted_car`/`forged_steel`, dark `matte_rubber` tires/rub-rails, tinted `ceramic_gloss` windows, chrome/emissive lamps) and `crease_deg: 35-55`."
         )
     return (
         f"Archetype: COMPLEX HERO CREATURE / VEHICLE / PROP ({name}).\n"
@@ -2112,19 +2242,32 @@ def _sanitize_skeleton_plan(raw_obj: Any) -> dict[str, Any] | None:
     sparts_in = raw_obj.get("structural_parts")
     if not summary and not isinstance(sparts_in, list):
         return None
+    _san_lr = (("_fl", "_fr"), ("_rl", "_rr"), ("_bl", "_br"), ("_left", "_right"), ("_l", "_r"))
+    san_drop_rights: set[str] = set()
+    if isinstance(sparts_in, list):
+        for item in sparts_in[:18]:
+            if isinstance(item, dict) and item.get("mirror_y"):
+                pn = str(item.get("part") or "").strip().lower()
+                for lsfx, rsfx in _san_lr:
+                    if pn.endswith(lsfx) and len(pn) > len(lsfx):
+                        san_drop_rights.add(pn[: -len(lsfx)] + rsfx)
     sparts_out: list[dict[str, Any]] = []
     if isinstance(sparts_in, list):
         for item in sparts_in[:18]:
             if not isinstance(item, dict):
                 continue
             pname = str(item.get("part") or "").strip()
-            if not pname:
+            if not pname or pname.lower() in san_drop_rights:
                 continue
             ext = str(item.get("extends_along") or "").strip().lower().replace(" ", "")
             prim = str(item.get("primitive") or "loft").strip().lower()
             if prim == "lathe" and _PLANAR_NAME_RE.search(pname):
                 prim = "extrude_poly"
             rot = _as_vec3(item.get("rot_deg"), (0.0, 0.0, 0.0))
+            if _WHEEL_NAME_RE.search(pname) and prim in ("beveled_box", "box", "cube"):
+                prim = "lathe"
+                ext = "+y"
+                rot = [-90.0, 0.0, 0.0]
             if ext in _DIR_TO_ROT and prim in ("loft", "capsule", "cone"):
                 dx, dy, dz = _rot_xyz(0.0, 0.0, 1.0, rot[0], rot[1], rot[2])
                 aligned = (
@@ -2180,7 +2323,7 @@ def _sanitize_skeleton_plan(raw_obj: Any) -> dict[str, Any] | None:
                 "q": qtxt,
                 "want": str(cq.get("want") or "yes").strip().lower(),
             })
-    bounds = raw_obj.get("bounds_m") if isinstance(raw_obj.get("bounds_m"), dict) else {}
+    bounds = raw_obj.get("bounds_m") if isinstance(raw_obj.get("bounds_m"), dict) else (raw_obj.get("bounds_target") if isinstance(raw_obj.get("bounds_target"), dict) else {})
     vu_in = raw_obj.get("visual_understanding") if isinstance(raw_obj.get("visual_understanding"), dict) else {}
     vu_out = {
         "silhouette_cues": [str(x).strip()[:160] for x in (vu_in.get("silhouette_cues") or []) if str(x).strip()][:6],
@@ -2312,6 +2455,8 @@ def plan_asset_skeleton(
     ]
     if brief.strip():
         user_lines.append(f"Design brief: {brief.strip()}")
+    if archetype in ("quadruped", "biped", "architecture") or _is_vehicle_subject(name, brief):
+        user_lines += ["", _archetype_guidance(name, archetype, brief)]
     user_lines += [
         "Focus on an unmistakable, anatomically/structurally sound skeleton silhouette FIRST (not an egg/blob).",
         "Specify exact `extends_along` (`+X`, `-X`, `+Y`, `+Z`, `-Z`), verified `rot_deg`, proper primitives (`extrude_poly` for flat membranes/fins, never `lathe`), ground clearance (`torso_bottom_z`), and falsifiable yes/no `judge_questions` across `three_quarter`, `side_profile`, and `front` views that a vision model and decision director can use to verify and guide refinements.",
@@ -3183,9 +3328,16 @@ def build_mesh_cover_prompt(
     vu = design_spec.get("visual_understanding") or {}
     cues = "; ".join(vu.get("silhouette_cues") or [])
     landmarks = "; ".join(vu.get("focal_landmarks") or [])
+    subj_brief = str((design_spec.get("subject") or {}).get("brief") or "")
+    is_veh_s3 = _is_vehicle_subject(name, subj_brief)
     parts = [
         f"STAGE 3 — MESH COVERING PASS for: **{name}** (archetype: {archetype}).",
-        "Wrap sculpted organic muscle / armor / chassis mesh volumes directly over the APPROVED Stage-2 skeleton below.",
+        (
+            "Refine and detail crisp hard-surface vehicle panels, trim, glass windows, grille, lights, and round lathe/capsule wheels directly over the APPROVED Stage-2 skeleton below (keep rectangular panels as `beveled_box`, keep wheels round, keep +X front and chassis clearance!)."
+            if is_veh_s3
+            else "Wrap sculpted organic muscle / armor / chassis mesh volumes directly over the APPROVED Stage-2 skeleton below."
+        ),
+        _archetype_guidance(name, archetype, subj_brief) if is_veh_s3 else None,
         f"Visual silhouette cues: {cues}" if cues else "",
         f"Key focal landmarks to sculpt: {landmarks}" if landmarks else "",
         "",
