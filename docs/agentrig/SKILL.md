@@ -86,44 +86,44 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **31** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **32** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `architecture` | rigid | 1 | 80.6/100 | 0/7 | `castle/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `architecture` | rigid | 1 | 80.6/100 | 0/10 | `castle/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v2`, `biped/v4`, `biped/v5` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `prop_creature` | skinned | 1 | 92.6/100 | 0/40 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `quadruped` | skinned | 5 | 86.0/100 | 0/66 | `cat/v1`, `cat/v2`, `cat/v6` | Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `prop_creature` | skinned | 1 | 95.0/100 | 0/63 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `quadruped` | skinned | 5 | 95.0/100 | 0/80 | `cat/v1`, `cat/v2`, `cat/v6` | Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
-  - (horn_brow_L-type part) Proactively include: better integration with head
-  - (neck_loft-type part) Proactively include: smoother transition to head
+  - (ear_outer_L-type part) Proactively include: inner ear depth and slight fold
+  - (head_cranium-type part) Proactively include: cheekbone definition and less spherical top; cranium is somewhat rounded and lacks distinct cheekbone structure -> refine zygomatic
 - **Torso, Outerwear & Layering:**
-  - (tabard_back-type part) Avoid back tabard lacks cross emblem detail present on front — add faint cross or keep plain for back consistency
-  - (cuirass_keel-type part) Avoid keel ridge is soft and under-defined — sharpen center keel edge on chest plate
+  - (torso_body-type part) Proactively include: subtle waist taper and feline muscle definition; slightly elongated and blocky torso reduces feline grace -> taper torso slightly
+  - (torso_main-type part) Proactively include: smoother, more organic musculature; blocky, low-poly torso lacks organic dragon musculature -> add edge loops and sculpt torso for
 - **Limbs, Joints & Footwear:**
-  - (tail_spade-type part) Proactively include: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
-  - (wing_membrane_L-type part) Proactively include: texture and thickness; membrane appears thin and lacks detailed texture -> add texture and thickness to wing membrane
+  - (hind_thigh_L-type part) Proactively include: length and muscle volume; hind legs are stubby and blocky, reducing clearance -> lengthen and refine hind leg segments to lift body
+  - (wing_membrane_L-type part) Proactively include: wing membranes appear flat and lack tension lines -> add structural ribs and subtle membrane deformation for realism
 - **Held Props, Sockets & Attachments:**
-  - (sword-type part) Avoid blade is a flat white slab with no hilt crossguard detail — add crossguard and slight blade taper
   - Avoid shield boss is a flat white circle without radial depth — bevel boss and add rim thickness
+  - (keep_flagpole-type part) Proactively include: base mount socket and tapered pole geometry; flagpole is a thin stick with no base attachment detail -> add a simple circular mount
 - **Materials, PBR Contrast & Surface Detail:**
-  - (torso_mail-type part) Proactively include: chain-link surface detail under plate
-  - (helmet_brow_band-type part) Proactively include: metal edge highlight or rivet detail
+  - (eye_emerald_L-type part) Proactively include: subtle iris texture variation
+  - (horn_main_L-type part) Proactively include: surface texture and base blending
 - **Rigging, Grounding & Silhouette Hygiene:**
-  - (base_platform-type part) Avoid circular base reads as a flat disc rather than integrated terrain — blend base edge into surrounding ground plane or add cliff geometry
-  - (walls-type part) Avoid crenellations are uniform and repetitive, lacking weathering detail — add varied battlement heights and stone wear decals
+  - (portcullis_crossbar-type part) Proactively include: slight wear on gate edges
+  - (hind_knee_L-type part) Proactively include: clear joint definition
 - **General Multi-Part Geometry:**
-  - (flags-type part) Proactively include: cloth fold geometry and pole attachment detail
-  - (trees-type part) Avoid low-poly billboard-style foliage lacks volume and casts flat shadows — replace with volumetric tree meshes or improve LOD density
+  - (torso_loft-type part) Proactively include: more defined muscle structure
+  - (wing_finger_4_L-type part) Proactively include: segment detail
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [castle/v1 main_keep] tower tops appear slightly soft and lack crisp crenellation detail -> sharpen parapet edges and add distinct battlements
-- [castle/v1 base_platform] circular base reads as a flat disc rather than integrated terrain -> blend base edge into surrounding ground plane or add cliff geometry
-- [castle/v1 trees] low-poly billboard-style foliage lacks volume and casts flat shadows -> replace with volumetric tree meshes or improve LOD density
-- [castle/v1 walls] crenellations are uniform and repetitive, lacking weathering detail -> add varied battlement heights and stone wear decals
-- engine rejected the script: eval failed rc=1: error: expected string/ident, got Number(0.0)
+- [castle/v1 terrain_rock_skirt] rock skirt base is a flat disc with no vertical cliff detail -> extrude rock skirt geometry to create a visible cliff face below the grass
+- [castle/v1 keep_flagpole] flagpole is a thin stick with no base attachment detail -> add a simple circular mount or socket where pole meets keep roof
+- [cat/v7 front_leg_upper_L] missing for 100/100: shoulder muscle definition and length; upper front legs appear short and cylindrical -> lengthen upper leg segments and add gentle
+- [cat/v7 head_cranium] missing for 100/100: cheekbone definition and less spherical top; cranium is somewhat rounded and lacks distinct cheekbone structure -> refine zygomatic arch
+- [cat/v7 ear_inner_L] missing for 100/100: pink inner ear coloration and depth
 <!-- AGENTRIG_SKILL_EVOLVED:END -->
