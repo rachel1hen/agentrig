@@ -399,6 +399,16 @@ def extract_scene_actors(
                 enemy_kind = ekind
                 enemy_count = 2 if (plural_monster and ekind != "dragon") else 1
                 break
+        # Generic plural-monster prompts ("monsters", "enemies") name no specific
+        # kind; without this fallback such a scene casts an empty enemy cast even
+        # when enemy assets exist, and the self-test's auto-path assert then fails
+        # on discover_available_casts() disagreeing with the manifest.
+        if not enemy_kind and plural_monster:
+            for ekind in ENEMY_KEYWORDS:
+                if ekind != hero_kind and ekind in avail:
+                    enemy_kind = ekind
+                    enemy_count = 1
+                    break
 
     if enemy_kind and enemy_kind in avail and enemy_count > 0:
         e_glb = avail[enemy_kind]
