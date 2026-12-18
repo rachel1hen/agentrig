@@ -328,6 +328,27 @@ def judge_with(provider: Provider, manifest: dict, renders: list[Path],
     )
 
 
+def diagnose_with(provider: Provider, failed_checks: list[dict], renders: list[Path],
+                  timeout: int = judge_vision.TIMEOUT_S) -> dict:
+    """Return best-effort visual explanations for failed scaffold checkpoints.
+
+    Diagnostic output is advisory and must never turn a failed build into a pass or
+    make an otherwise successful review fail.
+    """
+    try:
+        return judge_vision.diagnose_failed_checkpoints(
+            failed_checks, renders, provider.api_key(),
+            model=resolve_judge_model(provider), endpoint=provider.endpoint,
+            extra_body=provider.extra_body, timeout=timeout,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "status": "UNAVAILABLE",
+            "diagnostics": [],
+            "reason": f"{type(exc).__name__}: {str(exc)[:160]}",
+        }
+
+
 def critique_with(provider: Provider, manifest: dict, renders: list[Path],
                   timeout: int = judge_vision.TIMEOUT_S,
                   part_names: list[str] | None = None) -> dict:
