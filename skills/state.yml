@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 26
+  attempts: 27
   best_score: 0
   history:
   - lessons: []
@@ -185,9 +185,15 @@ castle:
     run: 31
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: expected '']'''
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 32
+    score: 0
+    target: castle
 eval_history: []
 lessons:
-- 'engine rejected the script: eval failed rc=1: error: part_cyl() requires r'
 - '[biped/v6 helmet_visor] missing for 100/100: recessed eye slit depth; visor reads
   as flat slab lacking eye slit depth -> carve recessed eye slit and bevel lower edge'
 - '[biped/v6 cuirass_keel] missing for 100/100: pronounced center ridge extrusion;
@@ -321,6 +327,7 @@ lessons:
   top; cranium is somewhat rounded and lacks distinct cheekbone structure -> refine
   zygomatic arch and flatten top of head slightly'
 - '[cat/v7 ear_inner_L] missing for 100/100: pink inner ear coloration and depth'
+- godot measurement produced nothing — check the glb exports
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
@@ -578,5 +585,5 @@ skeleton_archetypes:
     - quadruped/v2
     - quadruped/v3
     - quadruped/v4
-stage: packs
+stage: castle
 version: 2

@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
 - **Run:** 32
-- **Last stage:** packs
-- **Benchmark attempts:** 26 (best score: 0/100)
+- **Last stage:** castle
+- **Benchmark attempts:** 27 (best score: 0/100)
 
 ## Proven Recipe Winners
 - `biped/v2`: `base` (score `None`)
@@ -76,8 +76,8 @@
   - (wing_finger_4_L-type part) Proactively include: segment detail
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [castle/v1 terrain_rock_skirt] rock skirt base is a flat disc with no vertical cliff detail -> extrude rock skirt geometry to create a visible cliff face below the grass
 - [castle/v1 keep_flagpole] flagpole is a thin stick with no base attachment detail -> add a simple circular mount or socket where pole meets keep roof
 - [cat/v7 front_leg_upper_L] missing for 100/100: shoulder muscle definition and length; upper front legs appear short and cylindrical -> lengthen upper leg segments and add gentle
 - [cat/v7 head_cranium] missing for 100/100: cheekbone definition and less spherical top; cranium is somewhat rounded and lacks distinct cheekbone structure -> refine zygomatic arch
 - [cat/v7 ear_inner_L] missing for 100/100: pink inner ear coloration and depth
+- godot measurement produced nothing — check the glb exports
