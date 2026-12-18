@@ -177,8 +177,8 @@ loader.load(glbUrl, (gltf) => {
   // BoneDry Z-up (+X forward, +Y left) -> glTF Y-up (+X forward, -Z left, +Z right).
   const viewSpecs = [
     { name: 'three_quarter', pos: [cx + d * 0.78, camY34, cz + d * 0.62], target: [cx, cy, cz], clip: idleClip, frac: 0.0 },
-    { name: 'front', pos: [cx + d * 1.02, cy + (isWide ? maxDim * 0.14 : size.y * 0.04), cz], target: [cx, cy, cz], clip: idleClip, frac: 0.0 },
-    { name: 'side_profile', pos: [cx, cy + (isWide ? maxDim * 0.14 : size.y * 0.04), cz + d * 1.02], target: [cx, cy, cz], clip: idleClip, frac: 0.0 },
+    { name: 'front', pos: [cx + d * 1.02, cy + (isWide ? Math.min(maxDim * 0.04, size.y * 0.05) : size.y * 0.04), cz], target: [cx, cy, cz], clip: idleClip, frac: 0.0 },
+    { name: 'side_profile', pos: [cx, cy + (isWide ? 0.0 : size.y * 0.04), cz + d * 1.02], target: [cx, cy, cz], clip: idleClip, frac: 0.0 },
     { name: 'back', pos: [cx - d * 0.98, camY34, cz + d * 0.18], target: [cx, cy, cz], clip: idleClip, frac: 0.0 },
     { name: 'upper_closeup', pos: [cx + d * 0.46, yFloor + size.y * 0.78, cz + d * 0.32], target: [cx, yFloor + size.y * 0.70, cz], clip: idleClip, frac: 0.0 },
     { name: 'pose_walk', pos: [cx + d * 0.66, isWide ? camY34 : yFloor + size.y * 0.56, cz + d * 0.75], target: [cx, cy, cz], clip: walkClip, frac: 0.35 },
