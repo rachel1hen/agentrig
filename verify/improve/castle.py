@@ -317,19 +317,29 @@ def author(model, *, lessons: str = "", repair_error: str | None = None,
            target: str = "castle", custom_brief: str = "",
            rescue_models: list | None = None) -> tuple[str | None, str]:
     spec = resolve_benchmark(target, custom_brief)
+    import providers as _prov
+    import rewrite as _rw
+
     system = (
         "You author generic BoneDry `.bd` game & animation asset scripts for AgentRig. "
         "Reply with ONLY the complete `.bd` script — no prose, no markdown fences, no explanation. "
         "Syntax laws: pipe `|` only (NEVER dot-method calls like `a.b()`), floats must have digits "
         "on both sides (`0.5`, `2.0` — NEVER `.5` or `2.`), lowercase `true`/`false`, "
-        "`//` comments only (no `#` or numbered prose), and end with `pack_clips([...]) | lint(swept_collision=false)`."
+        "`//` comments only (no `#` or numbered prose), use parentheses `(...)` for ALL vectors/tuples/ranges "
+        "(e.g. `at=(0.0, 0.0, 0.0)`, `range=(-15.0, 15.0)` — NEVER `[...]`), reserve `[...]` strictly for "
+        "simple comma-separated lists like `pack_clips([idle])` (never put `|`, `=`, calls, or variable math inside `[...]`), "
+        "and end with `pack_clips([...]) | lint(swept_collision=false)`."
     )
     prompt = [spec["brief"], "", "The skill pack — universal rules, engine constraints, "
               "and worked examples from this repo:", "", skill_pack(lessons), ""]
     if repair_error:
+        diag_notes = _rw.diagnose_bd_syntax(previous_script) if previous_script else []
+        err_text = repair_error
+        if diag_notes:
+            err_text = err_text + "\nExact line-level DSL syntax check:\n" + "\n".join(f"- {d}" for d in diag_notes)
         prompt += [
             "Your previous script was rejected by the engine with this EXACT error:",
-            repair_error,
+            err_text,
             "",
         ]
         if previous_script:
@@ -343,11 +353,13 @@ def author(model, *, lessons: str = "", repair_error: str | None = None,
         else:
             prompt += ["Fix exactly that and re-emit the whole script.", ""]
     prompt.append(f"Write the {spec['kind']} script now.")
-    import providers as _prov
 
     req_toks = tuple(spec.get("required_tokens") or ("pack_clips(",))
     fmt_pool = list(rescue_models or [model])
-    bd_hint = f"Complete valid BoneDry `.bd` script for {spec['kind']}. Must include tokens: {list(req_toks)}."
+    bd_hint = (
+        f"Complete valid BoneDry `.bd` script for {spec['kind']}. Must include tokens: {list(req_toks)}. "
+        "Use `(...)` for tuples like `at=(0.0, 0.0, 0.0)` and keep `[...]` strictly for comma-separated lists like `pack_clips([idle])`."
+    )
 
     def _validate_castle(raw_out: str) -> str | bool:
         sc = _parse(raw_out)
@@ -355,13 +367,20 @@ def author(model, *, lessons: str = "", repair_error: str | None = None,
             return False
         if any(tok not in sc for tok in req_toks):
             return False
+        if _rw.diagnose_bd_syntax(sc):
+            return False
         return sc
 
     reply = ""
     script = ""
     try:
-        reply = model.complete([{"role": "system", "content": system},
-                                {"role": "user", "content": "\n".join(prompt)}])
+        try:
+            reply = model.complete([{"role": "system", "content": system},
+                                    {"role": "user", "content": "\n".join(prompt)}],
+                                   max_tokens=8192)
+        except TypeError:
+            reply = model.complete([{"role": "system", "content": system},
+                                    {"role": "user", "content": "\n".join(prompt)}])
     except Exception as e:  # noqa: BLE001 — a failed authoring attempt must not kill the run
         partial = (getattr(e, "partial_text", "") or "").strip()
         if len(partial) >= 60:
@@ -386,9 +405,13 @@ def author(model, *, lessons: str = "", repair_error: str | None = None,
             if token not in script:
                 bad = f"reply lacks {token}"
                 break
-    if bad and len((reply or "").strip()) >= 60:
+    syntax_errs = [] if bad else _rw.diagnose_bd_syntax(script)
+    if (bad or syntax_errs) and len((reply or "").strip()) >= 60:
+        hint_with_diag = bd_hint
+        if syntax_errs:
+            hint_with_diag += "\nSyntax errors detected:\n" + "\n".join(f"- {d}" for d in syntax_errs)
         rescued, _rsrc = _prov.rescue_and_format_output(
-            reply, output_kind="bonedry", schema_hint=bd_hint,
+            script if syntax_errs else reply, output_kind="bonedry", schema_hint=hint_with_diag,
             models=fmt_pool, exclude_model=model,
             context_label=f"castle:{spec['kind']}:format_rescue",
             validate_fn=_validate_castle,

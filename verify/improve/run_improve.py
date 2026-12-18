@@ -1844,10 +1844,14 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
         return None
 
     offending = sweep.read_variant_script(rejected, manifest)
+    bd_diags = rw.diagnose_bd_syntax(offending)
+    repair_detail = rejected.detail
+    if bd_diags:
+        repair_detail = (repair_detail or "") + "\nExact line-level DSL syntax check:\n" + "\n".join(f"- {d}" for d in bd_diags)
     for i in range(len(models)):
         model = models[i % len(models)]
         script, why = rw.propose(offending, manifest, failures, model,
-                                 defects=defects, notes=notes, repair_error=rejected.detail,
+                                 defects=defects, notes=notes, repair_error=repair_detail,
                                  skill_lessons=skill_lessons, part_directive=part_directive,
                                  rescue_models=models)
         if script is None:
@@ -2052,7 +2056,10 @@ def run_castle(workdir: Path, *, providers_path: Path | None = None,
         repair_models = [author_model] + [m for m in models if m is not author_model][:2]
         for attempt_idx, rmodel in enumerate(repair_models, 1):
             err = "; ".join(map(str, verdict.get("problems") or [f"gate exit {rc}"]))
-            print(f"[{kind}] gate rejected attempt {attempt_idx - 1} ({err[:140]}); "
+            bd_diags = rw.diagnose_bd_syntax(current_script)
+            if bd_diags:
+                err = err + "\nExact line-level DSL syntax check:\n" + "\n".join(f"- {d}" for d in bd_diags)
+            print(f"[{kind}] gate rejected attempt {attempt_idx - 1} ({err.splitlines()[0][:140]}); "
                   f"repairing via {rmodel.model}...", flush=True)
             repaired, why_r = castle.author(
                 rmodel, lessons=lessons, repair_error=err,

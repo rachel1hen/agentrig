@@ -2761,6 +2761,29 @@ keep = assembly()
     assert repaired is not None and why == "ok", (repaired, why)
     assert captured and "size=(26., 1., 1.)" in captured[0], captured
     assert "unexpected character '.' in DSL" in captured[0], captured
+
+    # Verify tuple-kwarg bracket normalization + line-level expected-']' diagnostics
+    bracketed = (
+        'keep = assembly()\n'
+        '  | part_box("floor", size=[w + 1.0, 26.0, 0.4], at=[-w / 2.0, 0.0, 0.0])\n'
+        'pack = pack_clips([idle]) | lint(swept_collision=false)'
+    )
+    conv = rewrite_mod.parse_script(bracketed)
+    assert "size=(w + 1.0, 26.0, 0.4)" in conv and "at=(-w / 2.0, 0.0, 0.0)" in conv, conv
+    assert "pack_clips([idle])" in conv, conv
+    assert rewrite_mod.diagnose_bd_syntax(CANNED_CASTLE) == []
+    bad_list = 'keep = assembly()\npack = pack_clips([idle | wind_sway(speed=0.5)])'
+    diags = rewrite_mod.diagnose_bd_syntax(bad_list)
+    assert diags and "line 2:" in diags[0] and "expected ']'" in diags[0], diags
+    captured.clear()
+    fm_br = FakeModel("fake/repair-bracket", CANNED_CASTLE)
+    repaired_br, why_br = castle.author(
+        fm_br,
+        repair_error="eval failed rc=1: error: expected ']'",
+        previous_script=bad_list,
+    )
+    assert repaired_br is not None and why_br == "ok", (repaired_br, why_br)
+    assert captured and "line 2:" in captured[0] and "wind_sway" in captured[0], captured
     print("OK castle .bd syntax sanitizer & repair prompt with previous_script")
 
 
@@ -3935,6 +3958,16 @@ def test_quality_gate_below_50_retry_stop_and_learn(tmp: Path) -> None:
         assert len(caught.report["generations"]) == 2, caught.report["generations"]
         assert len(briefs_seen) == 2 and "CRITICAL FIXES LEARNED" in briefs_seen[1], briefs_seen
         assert not (out_dir / "manifest.yml").exists(), "failed <50 recipe must not ship manifest.yml"
+        wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+        assert "needs.discover-recipes.outputs.recipes != format('[\"{0}\"]', needs.discover-recipes.outputs.scaffold_recipe)" in wf_txt, (
+            "improve-loop must not start when the only requested recipe is a failed scaffold"
+        )
+        assert "needs.discover-recipes.outputs.gate_recipes != format('[\"{0}\"]', needs.discover-recipes.outputs.scaffold_recipe)" in wf_txt, (
+            "recipe-gate must not start when the only requested recipe is a failed scaffold"
+        )
+        assert "steps.check_manifest.outputs.exists == 'true'" in wf_txt, (
+            "recipe-gate and improve-loop must verify manifest.yml exists before downloading binaries or warming Gemma"
+        )
         assert (out_dir / "_failed_diagnostics" / "stage_comparison.json").is_file()
         st_loaded = sk.load(st_path)
         assert any("Failed <50 quality gate" in l for l in (st_loaded.get("lessons") or [])), st_loaded.get("lessons")

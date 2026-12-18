@@ -321,7 +321,356 @@ def parse_script(text: str) -> str:
         if rebuilt.rstrip().endswith(";"):
             rebuilt = rebuilt.rstrip()[:-1]
         fixed_lines.append(rebuilt)
-    return "\n".join(fixed_lines)
+    return _convert_tuple_kwarg_brackets("\n".join(fixed_lines))
+
+
+_TUPLE_KWARGS = frozenset({
+    "at", "size", "pos", "rot", "anchor", "axis", "dir", "color",
+    "scale", "range", "offset", "target", "up", "from_pos", "to_pos",
+    "bounds", "origin", "normal", "vel", "gravity",
+})
+
+
+def _convert_tuple_kwarg_brackets(src: str) -> str:
+    """Convert vector/tuple/range kwargs written with `[...]` (e.g. `at=[1, 2, 3]`) into `(...)`."""
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    in_str = False
+    while i < n:
+        ch = src[i]
+        if ch == '"':
+            in_str = not in_str
+            out.append(ch)
+            i += 1
+            continue
+        if in_str:
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and src[i + 1] == "/":
+            nl = src.find("\n", i)
+            if nl == -1:
+                out.append(src[i:])
+                break
+            out.append(src[i:nl])
+            i = nl
+            continue
+        m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\[", src[i:])
+        if m and m.group(1) in _TUPLE_KWARGS and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+            open_idx = i + m.end() - 1
+            depth = 1
+            j = open_idx + 1
+            q = False
+            has_nested = False
+            while j < n and depth > 0:
+                c = src[j]
+                if c == '"':
+                    q = not q
+                elif not q:
+                    if c == "/" and j + 1 < n and src[j + 1] == "/":
+                        nl = src.find("\n", j)
+                        j = n if nl == -1 else nl
+                        continue
+                    if c == "[":
+                        has_nested = True
+                        depth += 1
+                    elif c == "]":
+                        depth -= 1
+                j += 1
+            if depth == 0 and not has_nested:
+                out.append(src[i:open_idx])
+                out.append("(")
+                out.append(src[open_idx + 1 : j - 1])
+                out.append(")")
+                i = j
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _tokenize_bd_with_lines(src: str) -> tuple[list[tuple[str, str, int]], list[str], list[str]]:
+    toks: list[tuple[str, str, int]] = []
+    errors: list[str] = []
+    lines = src.splitlines()
+    n = len(src)
+    i = 0
+    line_no = 1
+    while i < n:
+        b = src[i]
+        if b in (" ", "\t", "\r"):
+            i += 1
+        elif b == "\n":
+            toks.append(("NL", "\n", line_no))
+            line_no += 1
+            i += 1
+        elif b == ";":
+            toks.append(("SEMI", ";", line_no))
+            i += 1
+        elif b == "/" and i + 1 < n and src[i + 1] == "/":
+            i += 2
+            while i < n and src[i] != "\n":
+                i += 1
+        elif b == "#":
+            i += 1
+            while i < n and src[i] != "\n":
+                i += 1
+        elif b in ("(", ")", "[", "]", ",", "=", "|", "+", "-", "*", "/"):
+            kind = {
+                "(": "LPAREN", ")": "RPAREN", "[": "LBRACKET", "]": "RBRACKET",
+                ",": "COMMA", "=": "EQ", "|": "PIPE", "+": "PLUS", "-": "MINUS",
+                "*": "STAR", "/": "SLASH",
+            }[b]
+            toks.append((kind, b, line_no))
+            i += 1
+        elif b == '"':
+            start_line = line_no
+            i += 1
+            start = i
+            while i < n and src[i] != '"':
+                if src[i] == "\n":
+                    snip = lines[start_line - 1].strip()[:120] if 1 <= start_line <= len(lines) else ""
+                    errors.append(f"line {start_line}: unterminated string literal: {snip}")
+                    break
+                i += 1
+            if i >= n:
+                errors.append(f"line {start_line}: unterminated string literal at end of script")
+                break
+            if src[i] == '"':
+                toks.append(("STR", src[start:i], start_line))
+                i += 1
+        elif b.isdigit():
+            start = i
+            while i < n and (
+                src[i].isdigit()
+                or src[i] == "."
+                or src[i] in ("e", "E")
+                or (src[i] in ("+", "-") and i > start and src[i - 1] in ("e", "E"))
+            ):
+                i += 1
+            toks.append(("NUM", src[start:i], line_no))
+        elif b.isalpha() or b == "_":
+            start = i
+            while i < n and (src[i].isalnum() or src[i] == "_"):
+                i += 1
+            toks.append(("IDENT", src[start:i], line_no))
+        else:
+            snip = lines[line_no - 1].strip()[:120] if 1 <= line_no <= len(lines) else ""
+            errors.append(f"line {line_no}: unexpected character {b!r} in DSL: {snip}")
+            i += 1
+    toks.append(("EOF", "", max(1, line_no)))
+    return toks, errors, lines
+
+
+def diagnose_bd_syntax(src: str) -> list[str]:
+    """Mirror `crates/bonedry-core/src/dsl.rs` grammar with exact 1-based line diagnostics."""
+    toks, diags, lines = _tokenize_bd_with_lines(src or "")
+    if diags:
+        return diags[:6]
+
+    pos = 0
+    math_funcs = {"sin", "cos", "sqrt", "abs", "min", "max"}
+
+    def peek() -> tuple[str, str, int]:
+        return toks[pos] if pos < len(toks) else ("EOF", "", max(1, len(lines)))
+
+    def bump() -> tuple[str, str, int]:
+        nonlocal pos
+        t = peek()
+        if pos < len(toks):
+            pos += 1
+        return t
+
+    def skip_nls() -> None:
+        while peek()[0] == "NL":
+            bump()
+
+    def line_snippet(ln: int) -> str:
+        return lines[ln - 1].strip()[:120] if 1 <= ln <= len(lines) else ""
+
+    def parse_num_expr() -> None:
+        parse_term()
+        while peek()[0] in ("PLUS", "MINUS"):
+            bump()
+            parse_term()
+
+    def parse_term() -> None:
+        parse_factor()
+        while peek()[0] in ("STAR", "SLASH"):
+            bump()
+            parse_factor()
+
+    def parse_factor() -> None:
+        k, v, ln = bump()
+        if k in ("PLUS", "MINUS"):
+            parse_factor()
+        elif k == "NUM":
+            return
+        elif k == "LPAREN":
+            parse_num_expr()
+            nk, nv, nln = bump()
+            if nk != "RPAREN":
+                raise SyntaxError(
+                    f"line {nln}: expected ')' closing numeric expression opened at line {ln} "
+                    f"(got {nv or nk!r}): {line_snippet(ln)}"
+                )
+        elif k == "IDENT" and v == "pi":
+            return
+        elif k == "IDENT":
+            nk, nv, nln = bump()
+            if nk != "LPAREN":
+                raise SyntaxError(
+                    f"line {ln}: expected '(' after math function '{v}' "
+                    f"(got {nv or nk!r}): {line_snippet(ln)}"
+                )
+            parse_num_expr()
+            while peek()[0] == "COMMA":
+                bump()
+                parse_num_expr()
+            ck, cv, cln = bump()
+            if ck != "RPAREN":
+                raise SyntaxError(
+                    f"line {cln}: expected ')' after '{v}(...)' arguments opened at line {ln} "
+                    f"(got {cv or ck!r}): {line_snippet(ln)}"
+                )
+        else:
+            raise SyntaxError(f"line {ln}: expected numeric factor, got {v or k!r}: {line_snippet(ln)}")
+
+    def parse_value() -> None:
+        nonlocal pos
+        skip_nls()
+        k, v, ln = peek()
+        if k == "STR":
+            bump()
+        elif k == "LBRACKET":
+            bump()
+            skip_nls()
+            while peek()[0] not in ("RBRACKET", "EOF"):
+                parse_value()
+                skip_nls()
+                if peek()[0] == "COMMA":
+                    bump()
+                    skip_nls()
+                else:
+                    break
+            ck, cv, cln = bump()
+            if ck != "RBRACKET":
+                hint = (
+                    "BoneDry '[...]' lists only allow comma-separated literals/identifiers "
+                    "(e.g. pack_clips([idle])). Use '(...)' parentheses for tuples/math and never put "
+                    "'|', '=', or function calls inside '[...]'."
+                )
+                if ck == "EOF":
+                    raise SyntaxError(f"line {ln}: unclosed '[' (expected ']') opened here: {line_snippet(ln)}. {hint}")
+                raise SyntaxError(
+                    f"line {cln}: expected ']' for '[' opened at line {ln}, got {cv or ck!r} in "
+                    f"`{line_snippet(cln)}`. {hint}"
+                )
+        elif k == "LPAREN":
+            saved = pos
+            bump()
+            skip_nls()
+            parse_value()
+            skip_nls()
+            if peek()[0] == "COMMA":
+                while peek()[0] == "COMMA":
+                    bump()
+                    skip_nls()
+                    if peek()[0] == "RPAREN":
+                        break
+                    parse_value()
+                    skip_nls()
+                ck, cv, cln = bump()
+                if ck != "RPAREN":
+                    raise SyntaxError(
+                        f"line {cln}: expected ')' closing tuple opened at line {ln} "
+                        f"(got {cv or ck!r}): {line_snippet(ln)}"
+                    )
+            else:
+                pos = saved
+                parse_num_expr()
+        elif k == "IDENT" and v in ("true", "false"):
+            bump()
+        elif k == "IDENT" and (v == "pi" or v in math_funcs):
+            parse_num_expr()
+        elif k == "IDENT":
+            bump()
+        elif k in ("NUM", "MINUS", "PLUS"):
+            parse_num_expr()
+        else:
+            raise SyntaxError(f"line {ln}: unexpected token {v or k!r} in value: {line_snippet(ln)}")
+
+    def parse_arg() -> None:
+        if peek()[0] == "IDENT" and pos + 1 < len(toks) and toks[pos + 1][0] == "EQ":
+            bump()
+            bump()
+            skip_nls()
+        parse_value()
+
+    def parse_call_expr() -> None:
+        k, v, ln = bump()
+        if k != "IDENT":
+            raise SyntaxError(f"line {ln}: expected identifier, got {v or k!r}: {line_snippet(ln)}")
+        if peek()[0] == "LPAREN":
+            bump()
+            skip_nls()
+            while peek()[0] not in ("RPAREN", "EOF"):
+                try:
+                    parse_arg()
+                except SyntaxError as exc:
+                    if peek()[0] == "PIPE":
+                        raise SyntaxError(
+                            f"line {peek()[2]}: missing ')' closing call to '{v}' opened at line {ln} before '|': "
+                            f"{line_snippet(ln)}"
+                        ) from exc
+                    raise
+                skip_nls()
+                if peek()[0] == "COMMA":
+                    bump()
+                    skip_nls()
+                else:
+                    break
+            ck, cv, cln = bump()
+            if ck != "RPAREN":
+                raise SyntaxError(
+                    f"line {cln}: expected ')' closing call to '{v}' opened at line {ln} "
+                    f"(got {cv or ck!r}): {line_snippet(cln if ck != 'EOF' else ln)}"
+                )
+
+    def peek_non_nl() -> tuple[str, str, int]:
+        p = pos
+        while p < len(toks) and toks[p][0] == "NL":
+            p += 1
+        return toks[p] if p < len(toks) else ("EOF", "", max(1, len(lines)))
+
+    def parse_pipe_expr() -> None:
+        parse_call_expr()
+        while peek_non_nl()[0] == "PIPE":
+            skip_nls()
+            bump()
+            skip_nls()
+            parse_call_expr()
+
+    def parse_stmt() -> None:
+        if peek()[0] == "IDENT" and pos + 1 < len(toks) and toks[pos + 1][0] == "EQ":
+            bump()
+            bump()
+            skip_nls()
+        parse_pipe_expr()
+
+    def skip_seps() -> None:
+        while peek()[0] in ("NL", "SEMI"):
+            bump()
+
+    try:
+        skip_seps()
+        while peek()[0] != "EOF":
+            parse_stmt()
+            skip_seps()
+    except SyntaxError as exc:
+        return [str(exc)]
+    return []
 
 
 def judge_feedback(failures: list[dict], defects: list[dict] | None = None) -> str:
@@ -403,6 +752,8 @@ def propose(pack_text: str, manifest: dict, failures: list[dict], model: TextMod
             return False
         code_only = _strip_bd_comments(sc)
         if any(t not in code_only for t in required):
+            return False
+        if diagnose_bd_syntax(sc):
             return False
         return sc
 
