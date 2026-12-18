@@ -5720,8 +5720,8 @@ def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
 
         bus_guide = bs._archetype_guidance("School bus", "prop_creature")
         assert "beveled_box" in bus_guide and "NEVER `extrude_poly`" in bus_guide, bus_guide
-        assert 'capsule(axis="y", rot=[0.0, 0.0, 0.0]' in bus_guide, bus_guide
-        assert "Rectangular vehicle panels" in bs.PLANNER_SYSTEM
+        assert 'axis="y", rot=[0.0, 0.0, 0.0]' in bus_guide and "NEVER `beveled_box` wheels" in bus_guide, bus_guide
+        assert "rectangular panels/windows/windshields" in bs.PLANNER_SYSTEM
     finally:
         srv.shutdown()
         srv.server_close()
