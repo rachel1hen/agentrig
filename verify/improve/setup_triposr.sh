@@ -41,7 +41,7 @@ fi
 
 # Core runtime dependencies without blocking if torchmcubes C++ compilation fails on minimal CPU runners
 "${PY}" -m pip install --no-cache-dir --no-deps rembg==2.0.59 || true
-"${PY}" -m pip install --no-cache-dir opencv-python-headless jsonschema tqdm xatlas moderngl trimesh einops transformers omegaconf huggingface_hub onnxruntime scikit-image pillow scipy imageio pymatting pooch
+"${PY}" -m pip install --no-cache-dir opencv-python-headless jsonschema tqdm xatlas moderngl trimesh einops "transformers>=4.35.0,<5.0.0" omegaconf "huggingface_hub>=0.26.0,<1.0.0" onnxruntime scikit-image pillow scipy imageio pymatting pooch
 
 if ! "${PY}" -c "import torchmcubes" >/dev/null 2>&1; then
   if ! "${PY}" -m pip install --no-cache-dir git+https://github.com/tatsy/torchmcubes.git >/dev/null 2>&1; then
@@ -62,5 +62,5 @@ SHIM
   fi
 fi
 
-"${PY}" -c "import cv2, jsonschema, rembg, xatlas, moderngl, torchmcubes, trimesh, transformers, einops, omegaconf, huggingface_hub"
+"${PY}" -c "import cv2, jsonschema, rembg, xatlas, moderngl, torchmcubes, trimesh, transformers, einops, omegaconf, huggingface_hub; from transformers import ViTConfig, ViTModel; m = ViTModel(ViTConfig(num_hidden_layers=1, hidden_size=64, num_attention_heads=4, intermediate_size=128)); assert any(k.startswith('encoder.layer.0.attention.attention.query.') for k in m.state_dict()), list(m.state_dict())[:5]"
 echo "[setup_triposr] ready at ${REPO_DIR} (python=${PY})"

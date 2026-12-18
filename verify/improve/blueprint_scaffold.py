@@ -316,10 +316,12 @@ def normalize_blueprint_dict(
     # Pre-scan for double-mirrored `_L`/`_R` sibling pairs: when `<stem>_L` already sets
     # `mirror_y: true`, drop any redundant `<stem>_R` sibling so geometry never overlaps itself.
     mirrored_left_stems: set[str] = set()
+    all_raw_names: set[str] = set()
     for raw_p in raw_parts:
         if not isinstance(raw_p, dict):
             continue
         nm = _clean_part_name(str(raw_p.get("name") or ""), 0)
+        all_raw_names.add(nm.lower())
         mir = bool(raw_p.get("mirror_y") if "mirror_y" in raw_p else raw_p.get("mirror", False))
         if mir and nm.lower().endswith("_l") and len(nm) > 2:
             mirrored_left_stems.add(nm[:-2].lower())
@@ -330,8 +332,12 @@ def normalize_blueprint_dict(
         p = dict(raw_p)
         base_name = _clean_part_name(str(p.get("name") or f"part_{idx + 1}"), idx)
         mirror_y = bool(p.get("mirror_y") if "mirror_y" in p else p.get("mirror", False))
-        if base_name.lower().endswith("_r") and len(base_name) > 2 and base_name[:-2].lower() in mirrored_left_stems:
-            continue
+        if base_name.lower().endswith("_r") and len(base_name) > 2:
+            stem_l = f"{base_name[:-2].lower()}_l"
+            if base_name[:-2].lower() in mirrored_left_stems:
+                continue
+            if mirror_y and stem_l in all_raw_names:
+                mirror_y = False
         at_pre = _as_vec3(p.get("at", p.get("pos", p.get("position"))), (0.0, 0.0, 0.0))
         if mirror_y:
             if abs(at_pre[1]) < 0.004 and not re.search(r"_(?:l|r|left|right|fl|fr|bl|br)$", base_name, re.I):
