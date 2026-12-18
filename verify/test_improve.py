@@ -1399,6 +1399,49 @@ def test_generic_asset_discovery_and_skill_feedback(tmp: Path) -> None:
 
 
 
+def test_scaffold_promotion_gate_and_recipe_completeness(tmp: Path) -> None:
+    """A failing scaffold is never promoted; a passing one is promoted together with its mesh."""
+    import blueprint_scaffold as bs
+
+    out_dir = tmp / "out"
+    (out_dir / "build").mkdir(parents=True, exist_ok=True)
+    (out_dir / "stage5_renders").mkdir(parents=True, exist_ok=True)
+    (out_dir / "manifest.yml").write_text("id: silver_fox/v1\n", encoding="utf-8")
+    (out_dir / "build" / "silver_fox_mesh.glb").write_bytes(b"GLB")
+    (out_dir / "stage5_renders" / "beauty.contact.png").write_bytes(b"PNG")
+    repo = tmp / "repo"
+
+    # 1. A failing stage-5 comparison must publish nothing at all.
+    res = bs.promote_scaffold_asset(
+        out_dir, name="Silver Fox", slug="silver_fox", repo_root=repo, status="fail_below_threshold"
+    )
+    assert res["promoted"] is False, res
+    assert not (repo / "recipes").exists(), "a failed asset was promoted into recipes/"
+    assert not (repo / "docs").exists(), "a failed asset reached the showcase"
+
+    # 2. A passing one is promoted, together with the mesh its manifest points at.
+    res = bs.promote_scaffold_asset(
+        out_dir, name="Silver Fox", slug="silver_fox", repo_root=repo, status="pass"
+    )
+    assert res["promoted"] is True, res
+    rdir = repo / "recipes" / "silver_fox" / "v1"
+    assert (rdir / "manifest.yml").is_file(), sorted(p.name for p in rdir.iterdir())
+    assert (rdir / "build" / "silver_fox_mesh.glb").read_bytes() == b"GLB", (
+        "the promoted recipe has no mesh, so it cannot be gated or exported"
+    )
+    assert (repo / "docs" / "assets" / "models" / "silver_fox_v1.glb").read_bytes() == b"GLB"
+    assert (repo / "docs" / "assets" / "models" / "silver_fox_v1.png").read_bytes() == b"PNG"
+
+    # 3. A passing comparison that produced no mesh is not promoted either.
+    (out_dir / "build" / "silver_fox_mesh.glb").unlink()
+    res = bs.promote_scaffold_asset(
+        out_dir, name="Grey Fox", slug="grey_fox", repo_root=repo, status="pass"
+    )
+    assert res["promoted"] is False, res
+    assert not (repo / "recipes" / "grey_fox").exists(), "a meshless asset was promoted"
+    print("  scaffold promotion gate: a failing or meshless asset is never published")
+
+
 def test_multiround_llm_carryover_and_sweep_resilience(tmp: Path) -> None:
     """Round 2 LLM rewrites are uniquely named, preserve prior edits, and promoted axes stay alive."""
     import yaml
@@ -5843,6 +5886,8 @@ def main() -> int:
              test_reconcile_locked_parts_and_promotion_quality_floor, (tmp,)),
             ("Auto NIM/web reference image fetcher & TripoSR front focal hybrid body composer",
              test_auto_ref_image_and_hybrid_triposr_front, (tmp,)),
+            ("Scaffold promotion gate: a failing or meshless asset is never published",
+             test_scaffold_promotion_gate_and_recipe_completeness, (tmp,)),
         ]:
             try:
                 fn(*args)

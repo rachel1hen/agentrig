@@ -3025,6 +3025,47 @@ def verify_scaffold_dir(
     return True, "ok", details
 
 
+def promote_scaffold_asset(
+    out_dir: Path,
+    *,
+    name: str,
+    slug: str,
+    repo_root: Path = ROOT,
+    status: str = "pass",
+) -> dict[str, Any]:
+    """Publish a freshly scaffolded asset into `recipes/<slug>/v1` and `docs/assets/models/`.
+
+    Only a *passing* asset may be published: the promotion is what puts it in front of the
+    recipe gate and the showcase, so a failed or below-threshold asset must never get there.
+    The mesh is copied into the recipe's `build/` directory as well, because the recipe's
+    `manifest.yml` points at `build/<slug>_mesh.glb` - a recipe directory without it cannot be
+    gated or exported.
+    """
+    if status not in ("pass", "partial"):
+        return {"promoted": False, "reason": f"stage-5 status is {status!r}"}
+    mesh_src = out_dir / "build" / f"{slug}_mesh.glb"
+    if not mesh_src.is_file():
+        return {"promoted": False, "reason": f"{mesh_src.name} was not produced"}
+    try:
+        target_recipe_dir = repo_root / "recipes" / slugify_asset(name) / "v1"
+        target_recipe_dir.mkdir(parents=True, exist_ok=True)
+        for f_src in out_dir.glob("*"):
+            if f_src.is_file():
+                shutil.copy2(f_src, target_recipe_dir / f_src.name)
+        build_dir = target_recipe_dir / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(mesh_src, build_dir / mesh_src.name)
+        pub_models = repo_root / "docs" / "assets" / "models"
+        pub_models.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(mesh_src, pub_models / f"{slug}_v1.glb")
+        shot = out_dir / "stage5_renders" / "beauty.contact.png"
+        if shot.is_file():
+            shutil.copy2(shot, pub_models / f"{slug}_v1.png")
+        return {"promoted": True, "recipe_dir": str(target_recipe_dir)}
+    except Exception as e:  # noqa: BLE001
+        return {"promoted": False, "reason": f"{type(e).__name__}: {e}"[:160]}
+
+
 def write_scaffold_files(
     out_dir: Path,
     *,
@@ -4443,23 +4484,20 @@ def _run_five_stage_once(
         reference_image=reference_image,
     )
     repairs_run: list[dict[str, Any]] = []
-    # Automatically promote successful new custom assets into recipes/ and docs/assets/models/
-    if comp_report.get("status") in ("pass", "partial") or True:
-        try:
-            target_recipe_dir = repo_root / "recipes" / slugify_asset(name) / "v1"
-            target_recipe_dir.mkdir(parents=True, exist_ok=True)
-            for f_src in out_dir.glob("*"):
-                if f_src.is_file():
-                    shutil.copy2(f_src, target_recipe_dir / f_src.name)
-            pub_models = repo_root / "docs" / "assets" / "models"
-            pub_models.mkdir(parents=True, exist_ok=True)
-            if (out_dir / "build" / f"{slug}_mesh.glb").is_file():
-                shutil.copy2(out_dir / "build" / f"{slug}_mesh.glb", pub_models / f"{slug}_v1.glb")
-            if (out_dir / "stage5_renders" / "beauty.contact.png").is_file():
-                shutil.copy2(out_dir / "stage5_renders" / "beauty.contact.png", pub_models / f"{slug}_v1.png")
-            print(f"[scaffold:{slug}] successfully promoted new asset into recipes/ and docs/assets/models/")
-        except Exception as e:
-            print(f"[scaffold:{slug}] asset promotion note: {e}")
+    # Promote a new custom asset into recipes/ and docs/assets/models/ - but only when the
+    # Stage-5 comparison actually passed. A failed or below-threshold asset must never be
+    # published: the promotion is what puts it in front of the recipe gate and the showcase.
+    promo = promote_scaffold_asset(
+        out_dir,
+        name=name,
+        slug=slug,
+        repo_root=repo_root,
+        status=str(comp_report.get("status") or ""),
+    )
+    if promo.get("promoted"):
+        print(f"[scaffold:{slug}] successfully promoted new asset into recipes/ and docs/assets/models/")
+    elif promo.get("reason"):
+        print(f"[scaffold:{slug}] promotion skipped: {promo['reason']}")
 
     if comp_report.get("status") in ("partial", "fail_below_threshold") and comp_report.get("missed_points"):
         missed_pts = comp_report["missed_points"]
