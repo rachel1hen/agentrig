@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 29
+  attempts: 30
   best_score: 0
   history:
   - lessons: []
@@ -206,11 +206,16 @@ castle:
     run: 34
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unknown BoneDry-Pipe operation
+      ''assembly_root'''
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 35
+    score: 0
+    target: castle
 eval_history: []
 lessons:
-- '[biped/v6 cuirass_keel] missing for 100/100: pronounced center ridge extrusion;
-  center keel is too subtle to read from front/side -> extrude keel ridge and sharpen
-  adjacent bevels'
 - '[biped/v6 tabard_back] missing for 100/100: center back split and drape folds;
   back hem hangs straight without side split or fold variation -> add center-back
   split and subtle drape folds'
@@ -341,6 +346,8 @@ lessons:
 - '[cat/v7 ear_inner_L] missing for 100/100: pink inner ear coloration and depth'
 - godot measurement produced nothing — check the glb exports
 - 'engine rejected the script: eval failed rc=1: error: part_box() requires size=(sx,sy,sz)'
+- 'engine rejected the script: eval failed rc=1: error: unknown BoneDry-Pipe operation
+  ''assembly_root'''
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
@@ -531,7 +538,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 34
+run: 35
 skeleton_archetypes:
   architecture:
     best_quality: 80.6

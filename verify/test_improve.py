@@ -5563,7 +5563,7 @@ def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
         assert "stabilityai/TripoSR" not in setup_sh
         for dep in ("opencv-python-headless", "jsonschema", "xatlas", "moderngl"):
             assert dep in setup_sh, f"missing {dep} in setup_triposr.sh"
-        assert "import cv2" in setup_sh
+        assert "import cv2" in setup_sh and "transformers>=4.35.0,<5.0.0" in setup_sh
         import blueprint_scaffold as bsc
         bus_man = bsc.synthesize_manifest("School bus", "school_bus", "prop_creature", ["idle"], None, brief="American School Bus")
         bus_q = {q["id"]: q["q"] for q in bus_man["judge_questions"]}
