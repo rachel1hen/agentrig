@@ -145,6 +145,73 @@ def _run_executable_verifier(
         ok = has_euler and len(refs) >= 3 and toks <= 4500
         return ok, f"euler={has_euler} refs={len(refs)} tokens={toks}", {"refs": len(refs), "tokens": toks}
 
+    if v == "crispness_and_connectivity_audit":
+        import yaml  # noqa: E402
+        import blueprint_scaffold as bs  # noqa: E402
+        import surgical_repair as sr  # noqa: E402
+
+        # 1. Verify shipped hero creature blueprints & 512px texture manifests when running in repo
+        shipped_issues: list[str] = []
+        for rid in ("cat/v6", "dragon/v8"):
+            bp_path = repo_root / "recipes" / rid / "blueprint.yml"
+            man_path = repo_root / "recipes" / rid / "manifest.yml"
+            if bp_path.is_file():
+                bp = yaml.safe_load(bp_path.read_text(encoding="utf-8")) or {}
+                groups, tol = bs.blueprint_part_groups(bp)
+                aud = bs.audit_blueprint_structure(bp)
+                if len(groups) != 1:
+                    shipped_issues.append(f"{rid}:components={len(groups)}(tol={tol:.4f})")
+                if aud:
+                    shipped_issues.append(f"{rid}:audit={[f['code'] for f in aud]}")
+                parts = bp.get("parts") or []
+                missing_att = [str(p.get("name")) for p in parts[1:] if not p.get("attach_to")]
+                if missing_att:
+                    shipped_issues.append(f"{rid}:missing_attach={missing_att[:3]}")
+            if man_path.is_file():
+                man = yaml.safe_load(man_path.read_text(encoding="utf-8")) or {}
+                if int(man.get("mesh_tex_size") or 0) < 512:
+                    shipped_issues.append(f"{rid}:mesh_tex_size={man.get('mesh_tex_size')}")
+
+        # 2. Behavioral audit + surgical convergence check on horizontal rotated leg & plaid wing
+        broken_bp = {
+            "version": 1,
+            "asset": {"name": "broken_drake", "category": "quadruped", "ground_z": 0.0, "scale": 1.0},
+            "materials": {
+                "scales": {"preset": "scales_chitin"},
+                "plaid_cloth": {"preset": "woven_cloth"},
+            },
+            "parts": [
+                {"name": "torso_loft", "tier": "primary", "primitive": "loft", "material": "scales",
+                 "at": [0.0, 0.0, 0.62], "rot": [0.0, 90.0, 0.0],
+                 "stations": [{"z": -0.30, "rx": 0.11, "ry": 0.12}, {"z": 0.30, "rx": 0.11, "ry": 0.12}]},
+                {"name": "front_leg_thigh_L", "tier": "primary", "primitive": "loft", "material": "scales",
+                 "at": [0.22, 0.07, 0.41], "rot": [0.0, 90.0, 0.0], "mirror_y": True,
+                 "stations": [{"z": 0.0, "rx": 0.035, "ry": 0.035}, {"z": 0.28, "rx": 0.045, "ry": 0.045}]},
+                {"name": "front_leg_shin_L", "tier": "primary", "primitive": "capsule", "r": 0.025, "len": 0.24,
+                 "axis": "z", "material": "scales", "at": [0.22, 0.07, 0.18], "mirror_y": True},
+                {"name": "front_paw_L", "tier": "primary", "primitive": "sphere", "r": 0.035, "material": "scales",
+                 "at": [0.22, 0.07, 0.035], "mirror_y": True},
+                {"name": "wing_membrane_L", "tier": "secondary", "primitive": "extrude_poly", "material": "plaid_cloth",
+                 "at": [0.0, 0.135, 0.66], "rot": [90.0, 0.0, 110.0], "mirror_y": True,
+                 "points": [[0.0, 0.0], [0.4, 0.0], [0.2, -0.25]], "depth": 0.02, "bevel": 0.004},
+            ],
+        }
+        before_codes = {f["code"] for f in bs.audit_blueprint_structure(broken_bp)}
+        repaired, _log, status = sr.repair_blueprint(broken_bp, max_rounds=5)
+        repaired_groups, _rtol = bs.blueprint_part_groups(repaired or broken_bp)
+        ok = (
+            not shipped_issues
+            and "INVERTED_VERTICAL_LIMB_LOFT" in before_codes
+            and "WOVEN_CLOTH_WING_MEMBRANE" in before_codes
+            and "DETACHED_PRIMARY_PART" in before_codes
+            and status == "clean"
+            and len(repaired_groups) == 1
+        )
+        return ok, (
+            f"shipped_issues={shipped_issues} before={sorted(before_codes)} "
+            f"repair_status={status} repaired_groups={len(repaired_groups)}"
+        ), {"shipped_issues": shipped_issues, "before_codes": sorted(before_codes), "repair_status": status}
+
     return False, f"unknown executable_verifier: {verifier_name}", {}
 
 

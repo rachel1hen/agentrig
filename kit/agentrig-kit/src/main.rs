@@ -21,7 +21,7 @@ fn print_help() {
         "agentrig-kit {} — Procedural sculptor, PBR baker, UV/tangent grafter, and geometric critic\n\
          \n\
          USAGE:\n\
-           agentrig-kit sculpt --in <blueprint.yml|json> --out <mesh.glb> [--tex-size 256] [--json]\n\
+           agentrig-kit sculpt --in <blueprint.yml|json> --out <mesh.glb> [--tex-size 512] [--json]\n\
            agentrig-kit graft  --source <mesh.glb> --target <variant.glb> [--target <v2.glb>...] [--json]\n\
            agentrig-kit critic --in <asset.glb> [--blueprint <bp.yml>] [--ground-z 0.0] [--json]\n\
            agentrig-kit schema [--compact | --json-schema]\n\
@@ -33,7 +33,7 @@ fn print_help() {
 fn cmd_sculpt(args: &[String]) -> Result<(), String> {
     let mut in_path: Option<PathBuf> = None;
     let mut out_path: Option<PathBuf> = None;
-    let mut tex_size: usize = 256;
+    let mut tex_size: usize = 512;
     let mut as_json = false;
 
     let mut i = 0;
@@ -57,8 +57,8 @@ fn cmd_sculpt(args: &[String]) -> Result<(), String> {
                 tex_size = s
                     .parse::<usize>()
                     .map_err(|_| format!("invalid --tex-size '{}'", s))?;
-                if !(32..=1024).contains(&tex_size) {
-                    return Err(format!("--tex-size {} out of range 32..=1024", tex_size));
+                if !(32..=2048).contains(&tex_size) {
+                    return Err(format!("--tex-size {} out of range 32..=2048", tex_size));
                 }
             }
             "--json" => as_json = true,

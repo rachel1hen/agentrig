@@ -1,0 +1,22 @@
+// AgentRig castle pack v1 — GPU-sculpted medieval castle with moat & exterior greenery
+//
+// `build/castle_mesh.glb` carries the normalized PBR-textured `castle_main` mesh
+// generated on Colab T4 via TRELLIS.2 / Hunyuan3D 2.1. We assemble it as a rigid
+// root with a subtle wind-swaying keep banner joint (`castle_banner`) so:
+//   1. `castle_main` stays 100% rigid with zero skinning distortion and exact vertex
+//      order preserved for `agentrig-kit graft` / `glb_graft.py` PBR texture restore.
+//   2. `idle` animates `castle_banner` cleanly so Blender, Godot 4, and Three.js
+//      import oracles all observe real animated channel motion.
+//   3. Single clip omits `state_machine()` to prevent Godot SMTrans_0 SubResource errors.
+
+castle = load("build/castle_mesh.glb")
+  | part_box(name="castle_banner", size=(0.06, 0.50, 0.36), at=(0.0, 0.0, 5.20), color=(0.76, 0.16, 0.16))
+  | rig_from_parts(root="castle_main")
+  | joint(name="banner_joint", parent="castle_main", child="castle_banner", type="hinge", anchor=(0.0, 0.0, 5.20), axis=(0.0, 0.0, 1.0), range=(-16.0, 16.0))
+
+idle = castle
+  | animate(name="idle", duration=4.0, fps=30, loop=true)
+  | wind_sway(speed=0.6, gust_hz=0.25, dir=(1.0, 0.0, 0.2))
+
+pack = pack_clips([idle])
+  | lint(swept_collision=false)

@@ -55,6 +55,10 @@ async function main() {
     await vendor(HERE);
     const server = await serve(HERE, glbPath);
     const page = await browser.newPage();
+    // 1:1 with castle.html's supersampled WebGL buffer (1280x840): frames are
+    // captured via `toDataURL` (buffer-faithful), and the viewport is set to the
+    // same size so layout, clearances and any compositor fallback all stay exact.
+    await page.setViewportSize({ width: 1280, height: 840 });
     page.on('pageerror', (e) => console.error(`[pageerror] ${e.message}`));
     const url = `http://127.0.0.1:${server.address().port}/castle.html?glb=/glb`;
     console.log(`castle views: ${basename(glbPath)}`);

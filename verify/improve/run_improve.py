@@ -1682,6 +1682,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         # to surgical mesh.py geometry edits so multi-slot runs spend the majority of LLM budget on 3D mesh sculpting.
         edit_mesh = bool(
             mesh_text
+            and not manifest.get("preserve_source_mesh")
             and (
                 (is_blueprint and not has_rig_or_socket_defect)
                 or (i >= 1)
@@ -1933,6 +1934,8 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
                     shutil.copy2(p, best / p.name)
             if (src_out / "renders").is_dir():
                 shutil.copytree(src_out / "renders", best / "renders", dirs_exist_ok=True)
+        elif (src / "renders").is_dir():
+            shutil.copytree(src / "renders", best / "renders", dirs_exist_ok=True)
         (best / "variant.name").write_text(winner + "\n", encoding="utf-8")
         if result.get("part_ledger"):
             part_climb.save_ledger(

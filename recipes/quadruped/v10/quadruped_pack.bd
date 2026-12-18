@@ -1,0 +1,64 @@
+horse_body = load("build/horse_mesh.glb")
+
+horse = skeleton("horse")
+  | bone("pelvis", head=(-0.10, 0.0, 1.02), tail=(0.14, 0.0, 1.02))
+  | bone("spine", parent="pelvis", head=(0.14, 0.0, 1.02), tail=(0.38, 0.0, 1.04))
+  | bone("chest", parent="spine", head=(0.38, 0.0, 1.04), tail=(0.68, 0.0, 1.10))
+  | bone("neck", parent="chest", head=(0.68, 0.0, 1.12), tail=(0.98, 0.0, 1.50))
+  | bone("head", parent="neck", head=(0.98, 0.0, 1.50), tail=(1.28, 0.0, 1.54))
+  | bone("tail_1", parent="pelvis", head=(-0.12, 0.0, 1.04), tail=(-0.28, 0.0, 0.94))
+  | bone("tail_2", parent="tail_1", head=(-0.28, 0.0, 0.94), tail=(-0.38, 0.0, 0.66))
+  | bone("thigh_FL", parent="chest", head=(0.62, 0.155, 0.96), tail=(0.62, 0.155, 0.48))
+  | bone("shin_FL", parent="thigh_FL", head=(0.62, 0.155, 0.48), tail=(0.62, 0.155, 0.03))
+  | bone("thigh_FR", parent="chest", head=(0.62, -0.155, 0.96), tail=(0.62, -0.155, 0.48))
+  | bone("shin_FR", parent="thigh_FR", head=(0.62, -0.155, 0.48), tail=(0.62, -0.155, 0.03))
+  | bone("thigh_BL", parent="pelvis", head=(-0.06, 0.160, 0.96), tail=(-0.08, 0.160, 0.48))
+  | bone("shin_BL", parent="thigh_BL", head=(-0.08, 0.160, 0.48), tail=(-0.08, 0.160, 0.03))
+  | bone("thigh_BR", parent="pelvis", head=(-0.06, -0.160, 0.96), tail=(-0.08, -0.160, 0.48))
+  | bone("shin_BR", parent="thigh_BR", head=(-0.08, -0.160, 0.48), tail=(-0.08, -0.160, 0.03))
+  | auto_inertia(density=850.0)
+  | cloth_hair("mane", attach="neck", width=0.20, length=0.46, cols=5, rows=8, color=(0.14, 0.11, 0.09))
+  | cloth_hair("tuft", attach="tail_2", width=0.08, length=0.22, cols=3, rows=6, color=(0.14, 0.11, 0.09))
+  | bind_skin(mesh=horse_body, res=32, mode="cor")
+
+idle = horse
+  | animate(name="idle", duration=1.6, fps=30, loop=true)
+  | idle_breathe(amp=0.4)
+  | cloth_sim(wind=(-0.3, 0.0, 0.0), gust=0.2, substeps=6, iterations=5)
+
+trot = horse
+  | animate(name="trot", duration=0.75, fps=30, loop=true)
+  | quadruped_gait("trot", speed=2.2)
+  | cloth_sim(wind=(-1.0, 0.0, 0.0), gust=0.45, substeps=6, iterations=5)
+
+gallop = horse
+  | animate(name="gallop", duration=0.55, fps=30, loop=true)
+  | quadruped_gait("gallop", speed=4.8)
+  | cloth_sim(wind=(-1.6, 0.0, 0.0), gust=0.6, substeps=6, iterations=5)
+
+trot_alert = horse
+  | animate(name="trot_alert", duration=0.75, fps=30, loop=true)
+  | quadruped_gait("trot", speed=2.2)
+  | look_at(target=(3.2, 0.3, 1.52), weight=0.45)
+  | cloth_sim(wind=(-1.0, 0.0, 0.0), gust=0.45, substeps=6, iterations=5)
+
+gallop_alert = horse
+  | animate(name="gallop_alert", duration=0.55, fps=30, loop=true)
+  | quadruped_gait("gallop", speed=4.8)
+  | look_at(target=(3.2, 0.35, 1.58), weight=0.45)
+  | cloth_sim(wind=(-1.6, 0.0, 0.0), gust=0.6, substeps=6, iterations=5)
+
+pack = pack_clips([idle, trot, gallop, trot_alert, gallop_alert])
+  | state_machine(
+      name="QuadrupedSM",
+      entry="idle",
+      transitions=[
+        ("idle", "trot", 0.20, "speed > 0.1"),
+        ("trot", "gallop", 0.22, "speed > 3.5"),
+        ("gallop", "gallop_alert", 0.20, "focused"),
+        ("trot", "trot_alert", 0.20, "focused"),
+        ("trot_alert", "trot", 0.25, "not focused"),
+        ("trot", "idle", 0.25, "speed <= 0.1")
+      ]
+    )
+  | lint(swept_collision=false)

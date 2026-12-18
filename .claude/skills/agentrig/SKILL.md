@@ -15,6 +15,21 @@ AgentRig builds verified, game-ready `.glb` 3D assets using **100% local GPU/CPU
 
 ---
 
+## Crisp Assets, Not Blobs (Hard Law)
+
+Assets ship into a game engine. The acceptance bar: **survive a 2m close-up (camera at 1.5m height) in three.js with an environment map.** Evaluate every recipe at that distance before promoting — a smooth mass that only reads from far away fails, whatever its judge score.
+
+1. **No single-primitive torsos.** Never put a hero's torso on one unbroken `lathe`/`sphere` blob. Express the torso as a segmented stack (allowed segment names: `pelvis`, `waist`, `abdomen`, `spine`, `ribcage`, `chest`) — each segment a distinct mesh with its own material (registry: `no_single_primitive_torso_heroes`).
+2. **Hero part-count floors:** hero biped >= 55 parts (biped/v3 proved 81), hero quadruped >= 40, cat/dragon/other heroes >= 35. Below the floor it is a blob, not a stylization.
+3. **3+ silhouette layers at 25% zoom.** The outline must show a crown/head break, a shoulder/hip break, a hem/waist break. Concrete test: render at 25%, trace the outline, count inflection clusters >= 3; fewer than 3 means add geometry, not paint.
+4. **3+ PBR material contrasts per asset:** at minimum one metal, one cloth/leather, one accent/precious, resolved through the `verify/materials.yml` groups `forged_metal`, `cloth_hair`/`leather_wood`, `precious_metal` (+ `modern_flat` base). One material across the whole body is a defect.
+5. **Render/texture hard minimums** (registry `texture_bake_minimum_512`, `render_supersample_minimum_1280_aniso8_env`): texture bakes >= 512px; final renders >= 1280px wide with 2x supersampling, anisotropy 8, and `scene.environment` always set. 256px bakes and 960px renders are below spec and cannot pass.
+6. **Blob-guard judge question** (add to every manifest; discriminative and answerable per the judging rules — counts and presence claims, never "is this good?"):
+
+   > "Count the distinct surface details (plates, straps, folds, buckles) visible on the torso in view 2. Answer with a number: 4 or more for a real asset, 0-2 for a blob."
+
+---
+
 ## Core Architecture (5-Stage Studio Asset Creation & Verification Pipeline)
 
 ### Designer-Grade Claude Code Playbook
@@ -32,14 +47,15 @@ Every new 3D asset follows a strict 5-stage contract before promotion:
 ## Authoring Paid-Asset Quality 3D Models (Any AI Model)
 
 1. **Law 1 — Silhouette First:** Every hero asset must be unmistakably recognizable from front, side, back, and three-quarter silhouettes before adding micro-detail.
-2. **Law 2 — No Box Blobs:** Use `loft`, `lathe`, `sweep`, and `bevel_box` with organic taper and bevels; reserve raw boxes for crisp architectural/mechanical trim.
-3. **Law 3 — Strict Grounding (`Z = 0`):** Feet, hooves, wheels, or plinths rest cleanly at `ground_z = 0.0` (`±0.015m`).
-4. **Law 4 — Symmetry Hygiene:** Paired `_L` parts sit at `at[1] > 0` with `mirror_y: true` (never also emit `_R`). Midline (`y = 0`) parts always keep `mirror_y: false`.
-5. **Law 5 — PBR Material Contrast:** Pair matte organic surfaces (`roughness 0.72–0.92`) against satin leather/paint (`0.45–0.65`) and metallic hardware (`metallic >= 0.72, roughness 0.25–0.42`).
+2. **Law 2 — Sculpted Crispness, Never Blobs (`crease_deg: 35–55`):** Use multi-station `loft`, `lathe` (strictly radial solids), `extrude_poly` (flat wings/fin blades/heraldry), `sweep`, and `bevel_box` with organic taper (`subdiv_levels: 1..2`, `smooth_passes: 2..3`) and `crease_deg: 35–55` on hard or faceted edges. Remember `meshkit.cone(..., h, at=(x,y,z))` anchors at vertical **midpoint** (`[z-h/2..z+h/2]`); use `loft` from `z=0.0` for directional trunks, branches, poles, and wing spars anchored at one end.
+3. **Law 3 — Strict Grounding (`Z = 0`):** Feet, hooves, wheels, or plinths rest cleanly at `ground_z = 0.0` (`±0.015m`). Do not put `look_at()` on quadruped `idle` clips (keep forehooves planted).
+4. **Law 4 — Symmetry & Attachment Connectivity (`attach_to`):** Paired `_L` parts sit at `at[1] > 0` with `mirror_y: true` (never also emit `_R`). Midline (`y = 0`) parts always keep `mirror_y: false`. Every child part must declare `attach_to: <parent>` and overlap its parent by `5–10%` (`gap <= 0.004m`, zero floating sub-components under `agentrig-kit critic`).
+5. **Law 5 — Crisp `512px+` PBR Contrast:** Generate high-detail `512px+` PBR maps (`mesh_tex_size: 512`, `tex_size >= 512` — never blurry `<=256px` textures). Pair matte/textured surfaces (`roughness 0.72–0.92`, planar UVs on water/floors to avoid radial stretch) with `stitched_leather` / `scales_chitin` wing membranes (NEVER `woven_cloth` plaid on creature wings) and metallic hardware (`metallic >= 0.72, roughness 0.25–0.42`).
 6. **Law 6 — Skeleton-First Structural Blocking & Exact Euler XYZ Direction Laws:** All cylindrical/tapered primitives (`capsule`, `cone`, `cylinder`, `loft`, `lathe`) extend along local `+Z`:
-   - Upright (`+Z`): `[0.0, 0.0, 0.0]` | Forward (`+X`): `[0.0, 90.0, 0.0]` | Backward tail (`-X`): `[0.0, -90.0, 0.0]`
+   - Upright (`+Z`): `[0.0, 0.0, 0.0]` | Down (`-Z`): `[0.0, 180.0, 0.0]` | Vertical legs (`thigh`, `shin`, `leg`) **LOCK** at `[0.0, 0.0, 0.0]` (`±15°`, NEVER `[0.0, 90.0, 0.0]`!)
+   - Forward (`+X`): `[0.0, 90.0, 0.0]` (up-forward neck: `[0.0, 55.0, 0.0]`) | Backward tail (`-X`): `[0.0, -90.0, 0.0]`
    - Left wing/arm (`+Y`, `_L` + `mirror_y: true`): `[-90.0, 0.0, 0.0]` | Right asymmetric (`-Y`): `[90.0, 0.0, 0.0]`
-   - See [references/sculpting_and_euler_laws.md](references/sculpting_and_euler_laws.md) for angled poses and socket math.
+   - See [references/sculpting_and_euler_laws.md](references/sculpting_and_euler_laws.md) for angled poses, valid BoneDry `.bd` ops, and socket math.
 
 ---
 
@@ -70,44 +86,45 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **27** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **31** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v10`, `biped/v11`, `biped/v12` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `architecture` | rigid | 1 | 85.0/100 | 0/10 | `castle/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `biped` | skinned | 8 | 95.0/100 | 0/51 | `biped/v10`, `biped/v11`, `biped/v12` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
-| `prop_creature` | skinned | 1 | 92.6/100 | 0/40 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `quadruped` | rigid | 5 | 94.6/100 | 0/66 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `prop_creature` | skinned | 1 | 95.0/100 | 0/63 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `quadruped` | skinned | 5 | 95.0/100 | 0/80 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
-  - (helmet_brow_band-type part) Proactively include: beveled edge and slight overhang over visor
   - (horn_brow_L-type part) Proactively include: better integration with head
+  - (neck_loft-type part) Proactively include: smoother transition to head
 - **Torso, Outerwear & Layering:**
-  - (neck_col-type part) Proactively include: defined collar thickness where neck meets cuirass
-  - (tabard_back-type part) Proactively include: hem fold, side split, and cloth drape; back tabard hangs as a flat pink rectangle with no hem fold or side split -> add bottom hem
+  - (torso_body-type part) Proactively include: subtle waist taper and feline muscle definition; slightly elongated and blocky torso reduces feline grace -> taper torso slightly
+  - (torso_body-type part) Avoid slightly elongated and blocky proportions — taper torso slightly and refine waistline
 - **Limbs, Joints & Footwear:**
-  - (tail_spade-type part) Proactively include: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
-  - (wing_membrane_L-type part) Proactively include: texture and thickness; membrane appears thin and lacks detailed texture -> add texture and thickness to wing membrane
+  - (hind_thigh_L-type part) Proactively include: length and muscle volume; hind legs are stubby and blocky, reducing clearance -> lengthen and refine hind leg segments to lift body
+  - (front_paw_L-type part) Proactively include: toe separation and paw pad detail
 - **Held Props, Sockets & Attachments:**
-  - (helmet_bevor-type part) Proactively include: Clear chin/neck guard separation
   - (helmet_nasal-type part) Proactively include: Defined nasal guard protrusion
+  - (hip_scabbard_chape-type part) Proactively include: metal tip geometry; scabbard tip is blunt and lacks a metal chape -> add tapered metal tip geometry
 - **Materials, PBR Contrast & Surface Detail:**
-  - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt via agentrig-kit or graft baked PBR maps from mesh.glb
-  - (helmet_bevor-type part) Proactively include: defined chin plate seam and throat overlap
+  - (eye_emerald_L-type part) Proactively include: subtle iris texture variation
+  - (horn_main_L-type part) Proactively include: surface texture and base blending
 - **Rigging, Grounding & Silhouette Hygiene:**
-  - (wing_arm_L-type part) Proactively include: joint definition
-  - (knight-type part) Proactively include: tighter joint weighting at elbows and knees for cleaner deformation
+  - (castle_main-type part) Proactively include: crisp crenellation geometry and stone wear details; tower crenellations read as soft rounded bumps rather than sharp battlements in
+  - (front_leg_upper_L-type part) Avoid legs appear somewhat stiff and cylindrical — add subtle muscle definition and joint articulation
 - **General Multi-Part Geometry:**
-  - (torso_loft-type part) Proactively include: more defined muscle structure
   - (wing_finger_4_L-type part) Proactively include: segment detail
+  - Mesh 'hoof_BR' has 40/160 (25.0%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [biped/v12 belt_buckle] missing for 100/100: tongue and frame depth
-- [biped/v11 helmet_visor] The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face
-- [biped/v11 helmet_crest] The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker
-- [biped/v11 cuirass_shell] The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor
-- [biped/v11 waist_belt] The belt is a thin, flat band with no buckle detail or texture, appearing as a simple line. -> Add a textured belt with a visible buckle and slight
+- [cat/v6 head_cranium] missing for 100/100: cheekbone definition and less spherical top; cranium is somewhat rounded and lacks distinct cheekbone structure -> refine zygomatic arch
+- [cat/v6 ear_inner_L] missing for 100/100: pink inner ear coloration and depth
+- [cat/v6 torso_body] slightly elongated and blocky proportions -> taper torso slightly and refine waistline
+- [cat/v6 front_leg_upper_L] legs appear somewhat stiff and cylindrical -> add subtle muscle definition and joint articulation
+- [cat/v6 head_cranium] head shape is slightly too rounded -> refine cranium to better match feline anatomy
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

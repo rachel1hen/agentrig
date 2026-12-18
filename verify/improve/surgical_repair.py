@@ -599,16 +599,29 @@ def _op_inverted_limb(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> Repai
     at = part.get("at")
     if not isinstance(at, (list, tuple)) or len(at) < 3:
         return None
-    world_bottom = _as_float(at[2], 0.0) + z_hi * uz
-    span = abs(z_hi - z_lo) * max(abs(uz), 0.2)
-    # Reverse the station order so the wide end stays at the bottom, and re-zero Z locally.
-    new_stations = []
-    for st in reversed(stations):
-        if not isinstance(st, dict):
-            continue
-        copy_st = dict(st)
-        copy_st["z"] = round((z_hi - _as_float(st.get("z"), 0.0)) * max(abs(uz), 0.2), 5)
-        new_stations.append(copy_st)
+    span = abs(z_hi - z_lo)
+    if uz < -0.75:
+        world_bottom = _as_float(at[2], 0.0) + z_hi * uz
+        span_adj = span * max(abs(uz), 0.2)
+        # Reverse the station order so the wide end stays at the bottom, and re-zero Z locally.
+        new_stations = []
+        for st in reversed(stations):
+            if not isinstance(st, dict):
+                continue
+            copy_st = dict(st)
+            copy_st["z"] = round((z_hi - _as_float(st.get("z"), 0.0)) * max(abs(uz), 0.2), 5)
+            new_stations.append(copy_st)
+    else:
+        # Rotated horizontal vertical-leg loft (e.g., rot=[0, 90, 0]): stand upright at rot=[0, 0, 0].
+        world_bottom = _as_float(at[2], 0.0) - 0.5 * span
+        span_adj = span
+        new_stations = []
+        for st in stations:
+            if not isinstance(st, dict):
+                continue
+            copy_st = dict(st)
+            copy_st["z"] = round(_as_float(st.get("z"), 0.0) - z_lo, 5)
+            new_stations.append(copy_st)
     part["stations"] = new_stations
     part["rot"] = [0.0, 0.0, 0.0]
     part["at"] = [
@@ -617,7 +630,34 @@ def _op_inverted_limb(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> Repai
     return RepairAction(
         "INVERTED_VERTICAL_LIMB_LOFT", f.get("part", ""),
         "stood the limb upright and re-zeroed its stations",
-        f"rot -> [0, 0, 0], stations.z -> 0..{span:.3f}m, at[2] -> {world_bottom:.3f}m",
+        f"rot -> [0, 0, 0], stations.z -> 0..{span_adj:.3f}m, at[2] -> {world_bottom:.3f}m",
+    )
+
+
+def _op_wing_cloth(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """WOVEN_CLOTH_WING_MEMBRANE: replace plaid woven_cloth with stitched_leather or scales_chitin."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    mats = bp.get("materials")
+    if not isinstance(mats, dict):
+        mats = {}
+        bp["materials"] = mats
+    old_mat = str(part.get("material") or "")
+    for mk, mv in mats.items():
+        if isinstance(mv, dict) and str(mv.get("preset") or "") in ("stitched_leather", "scales_chitin"):
+            part["material"] = mk
+            return RepairAction(
+                "WOVEN_CLOTH_WING_MEMBRANE", f.get("part", ""),
+                "switched wing membrane off woven_cloth",
+                f"material {old_mat} -> {mk}",
+            )
+    mats["wing_leather_auto"] = {"preset": "stitched_leather", "tint": [0.32, 0.14, 0.12], "roughness": 0.62}
+    part["material"] = "wing_leather_auto"
+    return RepairAction(
+        "WOVEN_CLOTH_WING_MEMBRANE", f.get("part", ""),
+        "switched wing membrane to stitched_leather preset",
+        f"material {old_mat} -> wing_leather_auto",
     )
 
 
@@ -819,6 +859,7 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
         "PROTRUDING_SECONDARY_BEFORE_FACE": _op_protruding_secondary,
         "LOFT_STATION_DOUBLE_OFFSET": _op_loft_double_offset,
         "INVERTED_VERTICAL_LIMB_LOFT": _op_inverted_limb,
+        "WOVEN_CLOTH_WING_MEMBRANE": _op_wing_cloth,
         "MISPLACED_PAW": _op_misplaced_paw,
         "BLOATED_BLOB_TORSO": _op_bloated_torso,
         "BURIED_LEGS": _op_body_clearance,

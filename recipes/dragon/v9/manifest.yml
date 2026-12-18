@@ -1,0 +1,50 @@
+id: dragon/v9
+rig: skeleton_bind_skin
+mesh_blueprint: blueprint.yml
+mesh_tex_size: 512
+mesh_out: build/dragon_mesh.glb
+script: dragon_pack.bd
+render_mode: character
+fps: 30
+clips:
+- idle
+expect:
+  clips_count: 1
+  animations_min: 1
+  rig_mode: skinned
+exports:
+- out/dragon.glb
+- out/dragon.godot.tscn
+- out/dragon.godot.glb
+- out/dragon.unity.glb
+- out/dragon.ue.glb
+- out/dragon.ue.usda
+- out/dragon.usda
+- out/dragon.contact.png
+judge_canary:
+  id: canary_not_a_plate
+  q: Is this a flat rectangular mechanical plate with circular holes?
+  want: 'no'
+judge_questions:
+- id: subject_identity
+  view: three_quarter
+  q: Does the render clearly show a recognizable 3D Dragon?
+  want: 'yes'
+- id: sculpted_silhouette
+  view: three_quarter
+  q: Does the Dragon have sculpted multi-part 3D silhouette detail (primary massing
+    + secondary features + tertiary trim) rather than a plain primitive block?
+  want: 'yes'
+- id: not_a_mechanical_part
+  view: beauty
+  q: Is the subject an unrelated flat rectangular plate with circular holes?
+  want: 'no'
+- id: material_contrast
+  view: three_quarter
+  q: Does the Dragon display contrasting PBR surface materials and colors rather than
+    a single flat untextured surface?
+  want: 'yes'
+- id: coherent_body
+  view: beauty
+  q: Does the Dragon form one cohesive connected 3D asset without stray floating pieces?
+  want: 'yes'

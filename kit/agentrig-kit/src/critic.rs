@@ -695,9 +695,10 @@ pub fn critic_doc(
                         .get(format!("{}{}", target_name, suffix).as_str())
                         .or_else(|| part_by_name.get(target_name.as_str()));
                     if let Some(par) = parent {
+                        let attach_tol = (diag * 0.005).max(0.004).min(0.012);
                         let (dv, dist) =
                             aabb_gap_vec(child.min_zup, child.max_zup, par.min_zup, par.max_zup);
-                        if dist > 0.015 {
+                        if dist > attach_tol {
                             findings.push(CriticFinding {
                                 severity: "major".into(),
                                 part: cname.clone(),
@@ -720,7 +721,7 @@ pub fn critic_doc(
 
     // 3. Connected-component floating part check across ALL parts
     if parts.len() > 1 {
-        let weld_tol = (diag * 0.015).max(0.025).min(0.06);
+        let weld_tol = (diag * 0.004).max(0.003).min(0.010);
         let n = parts.len();
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
         for i in 0..n {

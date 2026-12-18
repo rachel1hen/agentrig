@@ -306,6 +306,7 @@ jobs:
           python verify/godot/check_log.py --self-test
           python3 verify/improve/skill_eval.py --self-test
           python3 verify/improve/local_gen3d.py --probe
+          python3 verify/test_local_gen3d_t4.py
           python3 verify/test_improve.py
       - name: Surgical Stage-2 blueprint repair loop converges
         run: python verify/test_surgical_repair.py
@@ -1008,7 +1009,7 @@ jobs:
                   -d "{\"title\":\"chore(skill): record failure lessons from run #${GITHUB_RUN_NUMBER}\",\"head\":\"${bot_branch}\",\"base\":\"main\",\"body\":\"Automated PR recording Stage-2/Stage-5 failure lessons.\"}" >/dev/null || true
               fi
             else
-              git pull --rebase -X theirs origin "${base_branch}" || { git rebase --abort || true; }
+              git -c rebase.autoStash=true pull --rebase -X theirs origin "${base_branch}" || { git rebase --abort || true; }
               git push origin "HEAD:${base_branch}" || echo "::warning::could not push failure lessons (non-fatal)"
             fi
           fi
@@ -1586,7 +1587,7 @@ jobs:
                 --title "chore(recipes,skill): promote verified winner (run #${GITHUB_RUN_NUMBER})" \
                 --body "Automated promotion PR from run #${GITHUB_RUN_NUMBER}. Promoted versions passed the >=50 quality gate and structural re-gate. Review and merge into \`main\`."
             else
-              git pull --rebase -X theirs origin "${base_branch}" || { git rebase --abort || true; }
+              git -c rebase.autoStash=true pull --rebase -X theirs origin "${base_branch}" || { git rebase --abort || true; }
               git push origin "HEAD:${base_branch}"
             fi
           else

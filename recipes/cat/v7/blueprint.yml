@@ -1,0 +1,848 @@
+version: 1
+asset:
+  name: cat_v6
+  category: quadruped
+  ground_z: 0.0
+  scale: 1.0
+materials:
+  orange_fur:
+    preset: fur_coat
+    tint:
+    - 0.88
+    - 0.44
+    - 0.14
+    roughness: 0.72
+  cream_fur:
+    preset: fur_coat
+    tint:
+    - 0.96
+    - 0.88
+    - 0.74
+    roughness: 0.72
+  tabby_stripe:
+    preset: fur_coat
+    tint:
+    - 0.58
+    - 0.24
+    - 0.06
+    roughness: 0.74
+  inner_ear:
+    preset: skin_warm
+    tint:
+    - 0.92
+    - 0.62
+    - 0.58
+    roughness: 0.62
+  pink_nose:
+    preset: skin_warm
+    tint:
+    - 0.9
+    - 0.46
+    - 0.48
+    roughness: 0.42
+  emerald_eye:
+    preset: ceramic_gloss
+    tint:
+    - 0.14
+    - 0.82
+    - 0.34
+    roughness: 0.08
+    emissive:
+    - 0.06
+    - 0.28
+    - 0.1
+  eye_pupil:
+    preset: ceramic_gloss
+    tint:
+    - 0.04
+    - 0.04
+    - 0.05
+    roughness: 0.06
+  collar_crimson:
+    preset: stitched_leather
+    tint:
+    - 0.74
+    - 0.14
+    - 0.14
+    roughness: 0.54
+  bell_brass:
+    preset: gilded_gold
+    tint:
+    - 0.95
+    - 0.76
+    - 0.22
+    roughness: 0.22
+    metallic: 0.94
+  paw_pad:
+    preset: matte_rubber
+    tint:
+    - 0.22
+    - 0.15
+    - 0.14
+    roughness: 0.78
+parts:
+- name: torso_body
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.165
+  - 0.0
+  - 0.174
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  crease_deg: 45.0
+  subdiv_levels: 1
+  smooth_passes: 3
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.024
+    ry: 0.024
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.045
+    rx: 0.068
+    ry: 0.062
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.15
+    rx: 0.072
+    ry: 0.064
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.28
+    rx: 0.068
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.39
+    rx: 0.074
+    ry: 0.065
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.435
+    rx: 0.058
+    ry: 0.052
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.46
+    rx: 0.026
+    ry: 0.026
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 24
+- name: dorsal_stripe_1
+  tier: tertiary
+  material: tabby_stripe
+  at:
+  - -0.04
+  - 0.0
+  - 0.226
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: torso_body
+  primitive: capsule
+  r: 0.012
+  len: 0.22
+  axis: z
+  segments: 20
+  rings: 8
+- name: cream_chest_bib
+  tier: secondary
+  material: cream_fur
+  at:
+  - 0.278
+  - 0.0
+  - 0.175
+  rot:
+  - 0.0
+  - 35.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: torso_body
+  primitive: loft
+  stations:
+  - z: -0.04
+    rx: 0.042
+    ry: 0.044
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.0
+    rx: 0.05
+    ry: 0.05
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.055
+    rx: 0.036
+    ry: 0.038
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: neck_arch
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.245
+  - 0.0
+  - 0.195
+  rot:
+  - 0.0
+  - 46.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: torso_body
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.052
+    ry: 0.048
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.05
+    rx: 0.046
+    ry: 0.044
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.105
+    rx: 0.042
+    ry: 0.042
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: collar_band
+  tier: secondary
+  material: collar_crimson
+  at:
+  - 0.29
+  - 0.0
+  - 0.232
+  rot:
+  - 0.0
+  - 46.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: neck_arch
+  primitive: torus
+  major_r: 0.047
+  minor_r: 0.011
+  segments: 24
+  tube_segments: 12
+- name: collar_bell
+  tier: tertiary
+  material: bell_brass
+  at:
+  - 0.335
+  - 0.0
+  - 0.198
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: collar_band
+  primitive: sphere
+  r: 0.02
+  segments: 18
+  rings: 12
+- name: head_cranium
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.34
+  - 0.0
+  - 0.278
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: neck_arch
+  primitive: sphere
+  r: 0.068
+  segments: 24
+  rings: 16
+- name: cheek_fluff_L
+  tier: secondary
+  material: cream_fur
+  at:
+  - 0.346
+  - 0.048
+  - 0.258
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: head_cranium
+  primitive: sphere
+  r: 0.032
+  segments: 16
+  rings: 12
+- name: muzzle_puff_L
+  tier: secondary
+  material: cream_fur
+  at:
+  - 0.394
+  - 0.014
+  - 0.256
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: head_cranium
+  primitive: sphere
+  r: 0.021
+  segments: 16
+  rings: 12
+- name: chin_jaw
+  tier: secondary
+  material: cream_fur
+  at:
+  - 0.384
+  - 0.0
+  - 0.242
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: head_cranium
+  primitive: sphere
+  r: 0.02
+  segments: 16
+  rings: 10
+- name: nose_pad
+  tier: tertiary
+  material: pink_nose
+  at:
+  - 0.411
+  - 0.0
+  - 0.264
+  rot:
+  - 0.0
+  - 90.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: head_cranium
+  primitive: sphere
+  r: 0.011
+  segments: 14
+  rings: 10
+- name: eye_emerald_L
+  tier: tertiary
+  material: emerald_eye
+  at:
+  - 0.386
+  - 0.025
+  - 0.284
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: head_cranium
+  primitive: sphere
+  r: 0.016
+  segments: 18
+  rings: 12
+- name: eye_pupil_L
+  tier: tertiary
+  material: eye_pupil
+  at:
+  - 0.397
+  - 0.027
+  - 0.284
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: eye_emerald_L
+  primitive: sphere
+  r: 0.008
+  segments: 12
+  rings: 10
+- name: ear_outer_L
+  tier: secondary
+  material: orange_fur
+  at:
+  - 0.335
+  - 0.042
+  - 0.326
+  rot:
+  - 82.0
+  - 0.0
+  - 74.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: head_cranium
+  primitive: extrude_poly
+  points:
+  - - -0.024
+    - -0.012
+  - - 0.024
+    - -0.012
+  - - 0.0
+    - 0.056
+  depth: 0.016
+  bevel: 0.002
+- name: ear_inner_L
+  tier: tertiary
+  material: inner_ear
+  at:
+  - 0.344
+  - 0.04
+  - 0.326
+  rot:
+  - 82.0
+  - 0.0
+  - 74.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: ear_outer_L
+  primitive: extrude_poly
+  points:
+  - - -0.014
+    - -0.002
+  - - 0.014
+    - -0.002
+  - - 0.001
+    - 0.038
+  depth: 0.01
+  bevel: 0.002
+- name: front_leg_upper_L
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.172
+  - 0.036
+  - 0.08
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: torso_body
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.019
+    ry: 0.019
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.055
+    rx: 0.025
+    ry: 0.024
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.095
+    rx: 0.031
+    ry: 0.028
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.12
+    rx: 0.016
+    ry: 0.016
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: front_leg_lower_L
+  tier: primary
+  material: orange_fur
+  at:
+  - 0.172
+  - 0.038
+  - 0.02
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: front_leg_upper_L
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.016
+    ry: 0.016
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.042
+    rx: 0.019
+    ry: 0.018
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.085
+    rx: 0.023
+    ry: 0.021
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 18
+- name: front_paw_L
+  tier: primary
+  material: cream_fur
+  at:
+  - 0.179
+  - 0.038
+  - 0.016
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: front_leg_lower_L
+  primitive: beveled_box
+  size:
+  - 0.046
+  - 0.038
+  - 0.032
+  bevel: 0.01
+  segments: 2
+- name: front_claw_L
+  tier: tertiary
+  material: paw_pad
+  at:
+  - 0.195
+  - 0.025
+  - 0.008
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: front_paw_L
+  primitive: cone
+  r_bottom: 0.006
+  r_top: 0.001
+  h: 0.018
+  segments: 12
+- name: back_leg_upper_L
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.122
+  - 0.036
+  - 0.08
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: torso_body
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.021
+    ry: 0.02
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.055
+    rx: 0.029
+    ry: 0.025
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.095
+    rx: 0.035
+    ry: 0.029
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.12
+    rx: 0.018
+    ry: 0.016
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 20
+- name: back_leg_lower_L
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.126
+  - 0.038
+  - 0.02
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: back_leg_upper_L
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.016
+    ry: 0.016
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.042
+    rx: 0.02
+    ry: 0.019
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.085
+    rx: 0.024
+    ry: 0.022
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 18
+- name: back_paw_L
+  tier: primary
+  material: cream_fur
+  at:
+  - -0.117
+  - 0.038
+  - 0.016
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: back_leg_lower_L
+  primitive: beveled_box
+  size:
+  - 0.048
+  - 0.038
+  - 0.032
+  bevel: 0.01
+  segments: 2
+- name: back_claw_L
+  tier: tertiary
+  material: paw_pad
+  at:
+  - -0.105
+  - 0.025
+  - 0.008
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: true
+  attach_to: back_paw_L
+  primitive: cone
+  r_bottom: 0.006
+  r_top: 0.001
+  h: 0.018
+  segments: 12
+- name: tail_base
+  tier: primary
+  material: orange_fur
+  at:
+  - -0.135
+  - 0.0
+  - 0.195
+  rot:
+  - 0.0
+  - -52.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: torso_body
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.023
+    ry: 0.023
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.085
+    rx: 0.019
+    ry: 0.019
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 16
+- name: tail_mid
+  tier: secondary
+  material: tabby_stripe
+  at:
+  - -0.196
+  - 0.0
+  - 0.244
+  rot:
+  - 0.0
+  - -34.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: tail_base
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.019
+    ry: 0.019
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.08
+    rx: 0.016
+    ry: 0.016
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 16
+- name: tail_tip
+  tier: secondary
+  material: cream_fur
+  at:
+  - -0.218
+  - 0.0
+  - 0.305
+  rot:
+  - 0.0
+  - -45.0
+  - 0.0
+  scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  mirror_y: false
+  attach_to: tail_mid
+  primitive: loft
+  stations:
+  - z: 0.0
+    rx: 0.016
+    ry: 0.016
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.06
+    rx: 0.013
+    ry: 0.013
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  - z: 0.075
+    rx: 0.06
+    ry: 0.06
+    ox: 0.0
+    oy: 0.0
+    squareness: 2.0
+  segments: 16

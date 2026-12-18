@@ -1,0 +1,59 @@
+# AgentRig recipe manifest — medieval castle with moat and exterior greenery (v1)
+id: castle/v1
+mesh_script: mesh.py
+mesh_out: build/castle_mesh.glb
+preserve_source_mesh: true
+script: castle.bd
+render_mode: architecture
+fps: 30
+tri_budget: 75000
+design_spec: design_spec.yml
+reference_image: docs/agentrig/refs/castle_ref_0.jpg
+
+clips: [idle]
+
+expect:
+  clips_count: 1
+  animations_min: 1
+  rig_mode: rigid
+
+exports:
+  - out/castle.glb
+  - out/castle.godot.tscn
+  - out/castle.godot.glb
+  - out/castle.unity.glb
+  - out/castle.ue.glb
+  - out/castle.ue.usda
+  - out/castle.usda
+  - out/castle.contact.png
+
+judge_canary:
+  id: canary_not_a_plate
+  q: "Is this a flat rectangular mechanical plate with circular holes?"
+  want: "no"
+
+judge_questions:
+  - id: castle_silhouette
+    view: three_quarter
+    q: "Does the render clearly show a 3D medieval castle with a central keep, corner towers, and outer walls?"
+    want: "yes"
+  - id: moat_and_bridge
+    view: three_quarter
+    q: "Is the castle surrounded by a moat with an arched gatehouse or bridge entrance?"
+    want: "yes"
+  - id: greenery_outside
+    view: three_quarter
+    q: "Is there green foliage (grass, bushes, or trees) on the ground outside the castle walls and moat?"
+    want: "yes"
+  - id: material_contrast
+    view: beauty
+    q: "Does the asset show contrasting architectural colors and textures (grey stone walls, darker roofs, moat water, and green foliage) rather than a single flat clay color?"
+    want: "yes"
+  - id: coherent_structure
+    view: beauty
+    q: "Is the castle a cohesive grounded structure resting cleanly on its base without stray floating blobs?"
+    want: "yes"
+  - id: not_a_mechanical_part
+    view: beauty
+    q: "Is the subject a single machine component such as a flange, bracket, or plate?"
+    want: "no"

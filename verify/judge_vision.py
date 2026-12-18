@@ -641,10 +641,27 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         """Ask one question against the best matching view (or first reachable image)."""
         qid = q.get("id", q["q"][:40])
         view_hint = str(q.get("view") or "").strip().lower()
-        ordered = (
-            [p for p in image_paths if view_hint in p.name.lower()] + image_paths
-            if view_hint else image_paths
-        )
+        if view_hint:
+            exact = [p for p in image_paths if p.stem.lower() == view_hint]
+            token_pat = re.compile(rf"(?:^|[._-]){re.escape(view_hint)}(?:$|[._-])", re.I)
+            token_hits = [
+                p for p in image_paths
+                if token_pat.search(p.stem.lower())
+                and ("opposite_" in view_hint or not p.stem.lower().startswith("opposite_"))
+            ]
+            if view_hint == "beauty":
+                token_hits += [
+                    p for p in image_paths
+                    if "beauty.contact" in p.name.lower() or "castle.contact" in p.name.lower()
+                ]
+            substr = [
+                p for p in image_paths
+                if view_hint in p.name.lower()
+                and ("opposite_" in view_hint or not p.stem.lower().startswith("opposite_"))
+            ]
+            ordered = exact + token_hits + substr + image_paths
+        else:
+            ordered = image_paths
         # Preserve order without duplicates.
         seen_imgs: set[Path] = set()
         targets = [p for p in ordered if not (p in seen_imgs or seen_imgs.add(p))]
