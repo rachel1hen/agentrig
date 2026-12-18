@@ -2823,7 +2823,7 @@ def build_scaffold_prompt(
     plan_txt = format_skeleton_plan(skeleton_plan)
     parts += [
         "",
-        _archetype_guidance(name, archetype, str((design_spec.get("subject") or {}).get("brief") or "")),
+        _archetype_guidance(name, archetype, brief),
     ]
     if plan_txt:
         parts += ["", plan_txt[:1400] if compact else plan_txt]
@@ -3534,7 +3534,7 @@ def build_skeleton_prompt(
         f"STAGE 2 — BARE SKELETON STRUCTURE for: **{name}** (archetype: {archetype}).",
         "Build ONLY the clean neutral bare structural skeleton (10-16 core primary bone/frame blocks, neutral bone/stone materials) so it can pass end-to-end structural + visual silhouette review BEFORE adding mesh muscles or skin.",
         "",
-        _archetype_guidance(name, archetype),
+        _archetype_guidance(name, archetype, str((design_spec.get("subject") or {}).get("brief") or "")),
     ]
     if plan_txt:
         parts += ["", plan_txt[:1500] if compact else plan_txt]
