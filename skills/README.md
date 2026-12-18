@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 33
+- **Run:** 34
 - **Last stage:** castle
-- **Benchmark attempts:** 28 (best score: 0/100)
+- **Benchmark attempts:** 29 (best score: 0/100)
 
 ## Proven Recipe Winners
 - `biped/v2`: `base` (score `None`)
@@ -41,7 +41,7 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **33** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **34** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -80,4 +80,4 @@
 - [cat/v7 head_cranium] missing for 100/100: cheekbone definition and less spherical top; cranium is somewhat rounded and lacks distinct cheekbone structure -> refine zygomatic arch
 - [cat/v7 ear_inner_L] missing for 100/100: pink inner ear coloration and depth
 - godot measurement produced nothing — check the glb exports
-- engine rejected the script: eval failed rc=1: error: part_cyl() requires r
+- engine rejected the script: eval failed rc=1: error: part_box() requires size=(sx,sy,sz)

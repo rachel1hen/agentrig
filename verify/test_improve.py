@@ -5561,6 +5561,14 @@ def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
         setup_sh = (ROOT / "verify" / "improve" / "setup_triposr.sh").read_text(encoding="utf-8")
         assert "https://github.com/VAST-AI-Research/TripoSR.git" in setup_sh
         assert "stabilityai/TripoSR" not in setup_sh
+        for dep in ("opencv-python-headless", "jsonschema", "xatlas", "moderngl"):
+            assert dep in setup_sh, f"missing {dep} in setup_triposr.sh"
+        assert "import cv2" in setup_sh
+        import blueprint_scaffold as bsc
+        bus_man = bsc.synthesize_manifest("School bus", "school_bus", "prop_creature", ["idle"], None, brief="American School Bus")
+        bus_q = {q["id"]: q["q"] for q in bus_man["judge_questions"]}
+        assert "tail" not in bus_q["side_profile_layout"].lower(), bus_q["side_profile_layout"]
+        assert "limbs" not in bus_q["appendage_orientation"].lower() and "wheels" in bus_q["appendage_orientation"].lower(), bus_q["appendage_orientation"]
         wf_yml = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
         assert "triposr-cpu-v2-" in wf_yml
 
