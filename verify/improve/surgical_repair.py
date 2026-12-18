@@ -1135,6 +1135,280 @@ def _op_vehicle_facing_backwards(bp: dict[str, Any], f: dict[str, str], ctx: _Ct
     )
 
 
+def _set_world_box_x(p: dict[str, Any], target_lo_x: float, target_hi_x: float, global_scale: float) -> bool:
+    """Resize/reposition an axis-aligned beveled_box along world X without rotating it."""
+    prim = bs._PRIMITIVE_ALIASES.get(str(p.get("primitive") or "").strip().lower(), str(p.get("primitive") or "").strip().lower())
+    sz = p.get("size")
+    rot = _vec3(p.get("rot"))
+    if (
+        prim == "beveled_box"
+        and isinstance(sz, (list, tuple)) and len(sz) >= 3
+        and abs(rot[0]) < 5.0 and abs(rot[1]) < 5.0 and abs(rot[2]) < 5.0
+        and target_hi_x - target_lo_x >= 0.05
+    ):
+        sc = _vec3(p.get("scale"), (1.0, 1.0, 1.0))
+        new_sx = (target_hi_x - target_lo_x) / (global_scale * max(sc[0], 0.01))
+        new_cx = 0.5 * (target_lo_x + target_hi_x) / global_scale
+        p["size"] = [round(new_sx, 5), sz[1], sz[2]]
+        return _set_at(p, 0, new_cx)
+    return False
+
+
+def _op_vehicle_chassis_protruding(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_CHASSIS_PROTRUDING: trim chassis rails cleanly inside the front/rear bumpers & body ends."""
+    cab_hood_boxes = [
+        pbs[0] for p, pbs in zip(ctx.parts, ctx.boxes)
+        if (
+            re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage|hood|bonnet|nose|bumper)", _name(p), re.I)
+            and not re.search(r"(?:chassis|frame|undercarriage|subframe)", _name(p), re.I)
+            and not bs._WHEEL_NAME_RE.search(_name(p))
+        )
+    ]
+    if not cab_hood_boxes:
+        return None
+    outer_lo_x = min(b[0][0] for b in cab_hood_boxes)
+    outer_hi_x = max(b[1][0] for b in cab_hood_boxes)
+    pname = str(f.get("part") or "chassis_frame")
+    target = ctx.by_name.get(pname)
+    if target is None:
+        return None
+    tbs = ctx.boxes_of(target)
+    if not tbs:
+        return None
+    ch_lo_x, ch_hi_x = tbs[0][0][0], tbs[0][1][0]
+    new_lo_x = max(ch_lo_x, outer_lo_x + 0.12)
+    new_hi_x = min(ch_hi_x, outer_hi_x - 0.12)
+    if new_hi_x <= new_lo_x + 0.5:
+        return None
+    if new_lo_x <= ch_lo_x + 0.005 and new_hi_x >= ch_hi_x - 0.005:
+        return None
+    if not _set_world_box_x(target, new_lo_x, new_hi_x, ctx.scale):
+        return None
+    # Also slightly tuck overly wide chassis beams inward so wheel arches/tires read cleanly from the side
+    cab_ws = [
+        pbs[0][1][1] - pbs[0][0][1]
+        for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:body|shell|cabin|cab)", _name(p), re.I)
+    ]
+    has_axles = any(re.search(r"axle", _name(p), re.I) for p in ctx.parts)
+    sz = target.get("size")
+    if cab_ws and has_axles and isinstance(sz, list) and len(sz) >= 3:
+        max_cab_w = max(cab_ws)
+        cur_w = tbs[0][1][1] - tbs[0][0][1]
+        if cur_w > 0.80 * max_cab_w:
+            sc = _vec3(target.get("scale"), (1.0, 1.0, 1.0))
+            target["size"] = [sz[0], round(0.70 * max_cab_w / (ctx.scale * max(sc[1], 0.01)), 5), sz[2]]
+    return RepairAction(
+        "VEHICLE_CHASSIS_PROTRUDING", pname,
+        "trimmed chassis frame inside front and rear bumpers",
+        f"X span [{ch_lo_x:.2f}, {ch_hi_x:.2f}] -> [{new_lo_x:.2f}, {new_hi_x:.2f}]",
+    )
+
+
+def _op_vehicle_landmark_buried(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_LANDMARK_BURIED: expose buried hood/nose, windshield, and grille/lamps."""
+    pname = str(f.get("part") or "")
+    target = ctx.by_name.get(pname)
+    if target is None:
+        return None
+    tboxes = ctx.boxes_of(target)
+    if not tboxes:
+        return None
+    tb = tboxes[0]
+    cab_items = [
+        (p, pbs[0]) for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage|front_?face)", _name(p), re.I)
+        and not re.search(r"(?:chassis|frame|undercarriage|subframe)", _name(p), re.I)
+    ]
+    hood_items = [
+        (p, pbs[0]) for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:^|_)(?:hood|bonnet|nose|engine_hood)(?:_|$|\d)", _name(p), re.I)
+        and not re.search(r"(?:bumper|grille|ornament|scoop|mirror|light|lamp)", _name(p), re.I)
+    ]
+    if not cab_items:
+        return None
+    cab_lo_x = min(b[0][0] for _p, b in cab_items)
+    cab_hi_x = max(b[1][0] for _p, b in cab_items)
+    cab_len = max(0.5, cab_hi_x - cab_lo_x)
+    cab_w = max(b[1][1] - b[0][1] for _p, b in cab_items)
+
+    # Case A: buried hood/nose inside body_shell/cabin
+    if re.search(r"(?:^|_)(?:hood|bonnet|nose|engine_hood)(?:_|$|\d)", pname, re.I):
+        h_lo_x, h_hi_x = tb[0][0], tb[1][0]
+        new_cab_hi_x = h_lo_x + 0.06
+        if (new_cab_hi_x - cab_lo_x) >= max(2.0, 0.55 * cab_len) and (h_hi_x - new_cab_hi_x) >= 0.50:
+            trimmed: list[str] = []
+            for p, pb in zip(ctx.parts, ctx.boxes):
+                nm = _name(p)
+                b = pb[0]
+                if b[1][0] <= new_cab_hi_x + 0.02:
+                    continue
+                if re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage|roof_?panel|roof)", nm, re.I) and not re.search(
+                    r"(?:chassis|frame|bumper|hood|grille|headlight|beacon|hatch|rack)", nm, re.I
+                ):
+                    if _set_world_box_x(p, b[0][0], new_cab_hi_x, ctx.scale):
+                        trimmed.append(nm)
+                elif re.search(r"(?:window|door|step)", nm, re.I) and not re.search(r"(?:windshield|windscreen)", nm, re.I):
+                    if b[0][0] < new_cab_hi_x - 0.35:
+                        if _set_world_box_x(p, b[0][0], new_cab_hi_x - 0.08, ctx.scale):
+                            trimmed.append(nm)
+                    else:
+                        _shift(p, dx=(new_cab_hi_x - 0.08 - b[1][0]) / ctx.scale)
+                        trimmed.append(nm)
+                elif re.search(r"mirror", nm, re.I):
+                    _shift(p, dx=(new_cab_hi_x - 0.16 - 0.5 * (b[0][0] + b[1][0])) / ctx.scale)
+                    trimmed.append(nm)
+            # Ensure windshield sits proud on the trimmed cabin front above the hood
+            for p, pb in zip(ctx.parts, ctx.boxes):
+                nm = _name(p)
+                b = pb[0]
+                if re.search(r"(?:^|_)(?:windshield|windscreen|front_glass)(?:_|$|\d)", nm, re.I):
+                    target_lo = new_cab_hi_x - 0.08
+                    target_hi = new_cab_hi_x + 0.08
+                    if not _set_world_box_x(p, target_lo, target_hi, ctx.scale):
+                        _shift(p, dx=(target_hi - b[1][0]) / ctx.scale)
+                    trimmed.append(nm)
+            # Slightly step hood width inward vs cab width so nose shoulders read clearly in front/3/4 views
+            hood_w = tb[1][1] - tb[0][1]
+            hsz = target.get("size")
+            if cab_w >= 1.5 and hood_w >= 0.96 * cab_w and isinstance(hsz, list) and len(hsz) >= 3:
+                hsc = _vec3(target.get("scale"), (1.0, 1.0, 1.0))
+                target["size"] = [hsz[0], round(0.88 * cab_w / (ctx.scale * max(hsc[1], 0.01)), 5), hsz[2]]
+            # Ensure headlights aren't buried inside front_bumper vertically
+            bumper_hi_z = max(
+                (pb[0][1][2] for p, pb in zip(ctx.parts, ctx.boxes) if re.search(r"front_?bumper", _name(p), re.I)),
+                default=tb[0][2],
+            )
+            for p, pb in zip(ctx.parts, ctx.boxes):
+                nm = _name(p)
+                if re.search(r"(?:headlight|headlamp)", nm, re.I):
+                    b = pb[0]
+                    if b[0][2] < bumper_hi_z - 0.03 and tb[1][2] >= bumper_hi_z + 0.25:
+                        _shift(p, dz=(bumper_hi_z + 0.02 - b[0][2]) / ctx.scale)
+            return RepairAction(
+                "VEHICLE_LANDMARK_BURIED", pname,
+                "trimmed cabin/roof back behind hood so front nose and windshield protrude clearly",
+                f"cabin front X -> {new_cab_hi_x:.2f}m; adjusted {', '.join(trimmed) or pname}",
+            )
+        # Fallback: push hood + front details forward beyond cab_hi_x
+        target_hi_x = cab_hi_x + max(0.75, 0.08 * cab_len)
+        dx = target_hi_x - h_hi_x
+        if h_lo_x + dx > cab_hi_x - 0.08:
+            # Stretch/extend hood back edge to stay overlapped into cabin if needed
+            _set_world_box_x(target, min(h_lo_x + dx, cab_hi_x - 0.08), target_hi_x, ctx.scale)
+        else:
+            _shift(target, dx=dx / ctx.scale)
+        moved = [pname]
+        for p, pb in zip(ctx.parts, ctx.boxes):
+            nm = _name(p)
+            if p is target:
+                continue
+            if re.search(r"(?:front_?bumper|front_?grille|grille|headlight|headlamp)", nm, re.I):
+                _shift(p, dx=dx / ctx.scale)
+                moved.append(nm)
+        return RepairAction(
+            "VEHICLE_LANDMARK_BURIED", pname,
+            "extended hood and front details forward ahead of cabin face",
+            f"shifted {', '.join(moved)} by dX={dx:+.3f}m",
+        )
+
+    # Case B: buried windshield
+    if re.search(r"(?:^|_)(?:windshield|windscreen|front_glass)(?:_|$|\d)", pname, re.I):
+        sx_w = max(0.10, tb[1][0] - tb[0][0])
+        target_hi = cab_hi_x + max(0.05, 0.45 * sx_w)
+        target_lo = min(cab_hi_x - 0.04, target_hi - sx_w)
+        if not _set_world_box_x(target, target_lo, target_hi, ctx.scale):
+            _shift(target, dx=(target_hi - tb[1][0]) / ctx.scale)
+        return RepairAction(
+            "VEHICLE_LANDMARK_BURIED", pname,
+            "moved windshield proud onto front cabin face",
+            f"{pname} X=[{target_lo:.2f}, {target_hi:.2f}] (cab max X={cab_hi_x:.2f})",
+        )
+
+    # Case C: buried front_grille / headlight
+    front_face_x = max([cab_hi_x] + [b[1][0] for _p, b in hood_items])
+    sx_f = max(0.08, tb[1][0] - tb[0][0])
+    target_hi = front_face_x + max(0.04, 0.40 * sx_f)
+    target_lo = min(front_face_x - 0.03, target_hi - sx_f)
+    if not _set_world_box_x(target, target_lo, target_hi, ctx.scale):
+        _shift(target, dx=(target_hi - tb[1][0]) / ctx.scale)
+    return RepairAction(
+        "VEHICLE_LANDMARK_BURIED", pname,
+        "brought front vehicle detail proud in front of hood/body face",
+        f"{pname} X=[{target_lo:.2f}, {target_hi:.2f}]",
+    )
+
+
+def _op_vehicle_wheel_at_tip(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_WHEEL_AT_TIP: inset front/rear wheels & axle beams cleanly inside the wheelbase."""
+    pname = str(f.get("part") or "")
+    target = ctx.by_name.get(pname)
+    if target is None:
+        return None
+    tbs = ctx.boxes_of(target)
+    if not tbs:
+        return None
+    wb = tbs[0]
+    wx = 0.5 * (wb[0][0] + wb[1][0])
+    wheel_boxes = [
+        b for p, pbs in zip(ctx.parts, ctx.boxes)
+        if bs._WHEEL_NAME_RE.search(_name(p))
+        for b in pbs
+    ]
+    w_diam = max(0.18, max(b[1][2] for b in wheel_boxes) - min(b[0][2] for b in wheel_boxes)) if wheel_boxes else (wb[1][2] - wb[0][2])
+
+    cab_items = [
+        (p, pbs[0]) for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage)", _name(p), re.I)
+        and not re.search(r"(?:chassis|frame|undercarriage|subframe)", _name(p), re.I)
+    ]
+    hood_items = [
+        (p, pbs[0]) for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:^|_)(?:hood|bonnet|nose|engine_hood)(?:_|$|\d)", _name(p), re.I)
+        and not re.search(r"(?:bumper|grille|ornament|scoop|mirror|light|lamp)", _name(p), re.I)
+    ]
+    shell_boxes = [b for _p, b in (cab_items + hood_items)]
+    if not shell_boxes:
+        return None
+    sh_lo_x = min(b[0][0] for b in shell_boxes)
+    sh_hi_x = max(b[1][0] for b in shell_boxes)
+    sh_len = max(0.5, sh_hi_x - sh_lo_x)
+    cab_hi_x = max((b[1][0] for _p, b in cab_items), default=sh_hi_x)
+
+    if wx > 0.0:
+        protruding_hoods = [b for _p, b in hood_items if b[1][0] > cab_hi_x + 0.25]
+        if protruding_hoods:
+            h_lo = min(b[0][0] for b in protruding_hoods)
+            h_hi = max(b[1][0] for b in protruding_hoods)
+            target_x = max(h_lo + 0.28 * w_diam, min(h_hi - max(0.58 * w_diam, 0.055 * sh_len), 0.55 * h_hi + 0.45 * h_lo))
+        else:
+            target_x = sh_hi_x - max(0.88 * w_diam, 0.11 * sh_len)
+    else:
+        target_x = sh_lo_x + max(1.10 * w_diam, 0.14 * sh_len)
+
+    dx = target_x - wx
+    if abs(dx) < 0.05:
+        return None
+
+    moved = [pname]
+    _shift(target, dx=dx / ctx.scale)
+    # Move matching axle beam / hub along with the wheel
+    for p, pbs in zip(ctx.parts, ctx.boxes):
+        nm = _name(p)
+        if p is target:
+            continue
+        if re.search(r"(?:axle|hub|rim|fender)", nm, re.I):
+            px = 0.5 * (pbs[0][0][0] + pbs[0][1][0])
+            if abs(px - wx) <= 0.45:
+                _shift(p, dx=dx / ctx.scale)
+                moved.append(nm)
+    return RepairAction(
+        "VEHICLE_WHEEL_AT_TIP", pname,
+        "inset vehicle wheels and axle inward off extreme bumper tip into wheelbase",
+        f"shifted {', '.join(moved)} from X={wx:.2f}m to X={target_x:.2f}m (dX={dx:+.3f}m)",
+    )
+
+
 def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx], RepairAction | None] | None:
     return {
         "MIDLINE_PART_OFF_CENTER": _op_midline,
@@ -1157,6 +1431,9 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
         "VEHICLE_GROUND_SCRAPE": _op_vehicle_ground_scrape,
         "VEHICLE_FACING_BACKWARDS": _op_vehicle_facing_backwards,
         "VEHICLE_BUMPER_ELEVATED": _op_vehicle_bumper_elevated,
+        "VEHICLE_CHASSIS_PROTRUDING": _op_vehicle_chassis_protruding,
+        "VEHICLE_LANDMARK_BURIED": _op_vehicle_landmark_buried,
+        "VEHICLE_WHEEL_AT_TIP": _op_vehicle_wheel_at_tip,
     }.get(code)
 
 
@@ -1169,7 +1446,10 @@ _FINDING_PRIORITY: dict[str, int] = {
     "VEHICLE_WHEEL_ORIENTATION": 9,
     "MISPLACED_PAW": 10,
     "VEHICLE_BUMPER_ELEVATED": 11,
+    "VEHICLE_CHASSIS_PROTRUDING": 11,
     "VEHICLE_GROUND_SCRAPE": 12,
+    "VEHICLE_LANDMARK_BURIED": 13,
+    "VEHICLE_WHEEL_AT_TIP": 14,
     "TELESCOPED_LEG_SEGMENTS": 20,
     "LOFT_STATION_DOUBLE_OFFSET": 30,
     "INVERTED_VERTICAL_LIMB_LOFT": 30,
