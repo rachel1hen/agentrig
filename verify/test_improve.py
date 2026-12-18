@@ -2768,12 +2768,12 @@ keep = assembly()
         '  | part_box("floor", size=[w + 1.0, 26.0, 0.4], at=[-w / 2.0, 0.0, 0.0])\n'
         'pack = pack_clips([idle]) | lint(swept_collision=false)'
     )
-    conv = rw.parse_script(bracketed)
+    conv = rewrite_mod.parse_script(bracketed)
     assert "size=(w + 1.0, 26.0, 0.4)" in conv and "at=(-w / 2.0, 0.0, 0.0)" in conv, conv
     assert "pack_clips([idle])" in conv, conv
-    assert rw.diagnose_bd_syntax(CANNED_CASTLE) == []
+    assert rewrite_mod.diagnose_bd_syntax(CANNED_CASTLE) == []
     bad_list = 'keep = assembly()\npack = pack_clips([idle | wind_sway(speed=0.5)])'
-    diags = rw.diagnose_bd_syntax(bad_list)
+    diags = rewrite_mod.diagnose_bd_syntax(bad_list)
     assert diags and "line 2:" in diags[0] and "expected ']'" in diags[0], diags
     captured.clear()
     fm_br = FakeModel("fake/repair-bracket", CANNED_CASTLE)
