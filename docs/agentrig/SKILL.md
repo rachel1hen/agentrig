@@ -95,16 +95,17 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 | `architecture` | rigid | 1 | 85.0/100 | 0/10 | `castle/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `biped` | skinned | 8 | 95.0/100 | 0/51 | `biped/v10`, `biped/v11`, `biped/v12` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
+| `creature` | skinned/rigid | — | — | — | — | Z=0 grounded, +X forward, positive +Z limb sockets |
 | `prop_creature` | skinned | 1 | 95.0/100 | 0/63 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `quadruped` | skinned | 5 | 95.0/100 | 0/80 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Head, Headwear & Crown:**
-  - (horn_brow_L-type part) Proactively include: better integration with head
-  - (neck_loft-type part) Proactively include: smoother transition to head
+  - Ensure skeleton: Does the side profile show chassis frame bottom at ~0.40-0.55m, body shell bottom at ~0.65m, front wheels centered under hood (~+3.7m) and rear wheels inside rear
+  - Ensure skin_tone: Does the render show high-chroma school bus yellow (RGB ~0.95,0.72,0.07) on body/hood/roof, matte black rubber tires/bumpers (RGB ~0.12)
 - **Torso, Outerwear & Layering:**
-  - (torso_body-type part) Proactively include: subtle waist taper and feline muscle definition; slightly elongated and blocky torso reduces feline grace -> taper torso slightly
   - (torso_body-type part) Avoid slightly elongated and blocky proportions — taper torso slightly and refine waistline
+  - Chassis/body floating with no visible ground clearance (chassis bottom >=0.40m, body bottom >=0.65m)
 - **Limbs, Joints & Footwear:**
   - (hind_thigh_L-type part) Proactively include: length and muscle volume; hind legs are stubby and blocky, reducing clearance -> lengthen and refine hind leg segments to lift body
   - (front_paw_L-type part) Proactively include: toe separation and paw pad detail
@@ -112,19 +113,19 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - (helmet_nasal-type part) Proactively include: Defined nasal guard protrusion
   - (hip_scabbard_chape-type part) Proactively include: metal tip geometry; scabbard tip is blunt and lacks a metal chape -> add tapered metal tip geometry
 - **Materials, PBR Contrast & Surface Detail:**
-  - (eye_emerald_L-type part) Proactively include: subtle iris texture variation
   - (horn_main_L-type part) Proactively include: surface texture and base blending
+  - High-chroma school bus yellow body (roughness ~0.35) vs matte black rubber tires/bumpers (roughness ~0.85) vs dark charcoal steel grille/chassis/hubs (metallic ~0.7) vs cool
 - **Rigging, Grounding & Silhouette Hygiene:**
-  - (castle_main-type part) Proactively include: crisp crenellation geometry and stone wear details; tower crenellations read as soft rounded bumps rather than sharp battlements in
   - (front_leg_upper_L-type part) Avoid legs appear somewhat stiff and cylindrical — add subtle muscle definition and joint articulation
+  - Stage failure for School bus: stage-2 bare skeleton failed review for 'School bus' after 4 attempt(s): stage-2 skeleton vision review failed: side_profile_layout: In side profile
 - **General Multi-Part Geometry:**
-  - (wing_finger_4_L-type part) Proactively include: segment detail
-  - Mesh 'hoof_BR' has 40/160 (25.0%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
+  - Wheels modeled as beveled_box or wrong rotation (must be lathe rot=[-90,0,0] or capsule axis=y)
+  - Previous attempt for School bus scored 35.0/100 and looked like 'A low-poly, blocky school bus' instead of School bus — rebuild core silhouette proportions, posture
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [cat/v6 head_cranium] missing for 100/100: cheekbone definition and less spherical top; cranium is somewhat rounded and lacks distinct cheekbone structure -> refine zygomatic arch
-- [cat/v6 ear_inner_L] missing for 100/100: pink inner ear coloration and depth
-- [cat/v6 torso_body] slightly elongated and blocky proportions -> taper torso slightly and refine waistline
-- [cat/v6 front_leg_upper_L] legs appear somewhat stiff and cylindrical -> add subtle muscle definition and joint articulation
-- [cat/v6 head_cranium] head shape is slightly too rounded -> refine cranium to better match feline anatomy
+- [creature] Failure lesson: Fix missed mesh requirement: Does the front view show a wide horizontal grille with slats at lower tier (Z=0.75..1.35m)
+- [creature] Stage-5 silhouette watch-out: Does the front 3/4 view show a clear protruding hood (+3.85..+5.2m) stepping down from an upright windshield at +3.9m
+- [creature] Stage-5 skeleton watch-out: Does the side profile show chassis frame bottom at ~0.40-0.55m, body shell bottom at ~0.65m
+- [creature] Stage-5 skin_tone watch-out: Does the render show high-chroma school bus yellow (RGB ~0.95,0.72,0.07) on body/hood/roof, matte black rubber tires/bumpers (RGB ~0.12)
+- [creature] Failure lesson: Stage failure for School bus: stage-2 bare skeleton failed review for 'School bus' after 4 attempt(s): stage-2 skeleton vision review failed
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

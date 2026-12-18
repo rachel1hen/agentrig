@@ -26,38 +26,6 @@ castle:
   history: []
 eval_history: []
 lessons:
-- '[biped/v6 tabard_back] back tabard hangs flat without fold or hem detail -> add
-  bottom hem edge and subtle drape folds'
-- '[cat/v1] promoted llm_r1_minimax-m3.1-flash_0 (quality 60.41): mesh rewrite by
-  minimaxai/minimax-m3.1-flash'
-- '[quadruped/v3] promoted idle_breathe-0.3 (quality 86.05): idle_breathe=0.3'
-- '[cat/v6 back_claw] missing for 100/100: Floating/disconnected part ''back_claw_L''
-  is 0.082m away from nearest body part ''belly_fluff''. -> Translate ''back_claw_L''
-  by [+0.064, -0.051,; Floating/disconnected part ''back_claw_'
-- '[cat/v6 back_leg_lower] missing for 100/100: Mesh ''back_leg_lower_L_L'' has 464
-  degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh
-  ''back_leg_lower_L_R'' has 464 degenerate triangles. -> Check b'
-- '[biped/v8 helmet_plume] missing for 100/100: Feather/hair strands and flow direction'
-- '[biped/v8 helmet_crest] missing for 100/100: Volume and swept-back plume shape;
-  Crest/plume is a small red stub with no volume or flow. -> Extrude into a tapered
-  feather or horsehair plume with backward sweep.'
-- '[biped/v8 cuirass_keel] missing for 100/100: Stronger central ridge definition;
-  Center keel ridge is too subtle to read as structural armor. -> Strengthen the vertical
-  ridge line on the chest plate.'
-- '[biped/v7 helmet_visor] Visor reads as a flat dark band rather than a sculpted
-  slit or grill. -> Add recessed slit geometry or alpha-masked grill detail.'
-- '[biped/v7 tabard_front] Cross emblem is a flat decal with no embroidery or relief.
-  -> Add slight bevel or normal-map detail to the cross.'
-- '[dragon/v9 nostril_L] missing for 100/100: defined nostril openings'
-- '[dragon/v9 tail_spade] missing for 100/100: distinct spade shape; tail tip is not
-  clearly defined as a spade -> sculpt a distinct spade shape at tail end'
-- '[dragon/v9 eye_L] missing for 100/100: pupil and reflection'
-- '[biped/v10 helmet_visor] missing for 100/100: extruded depth and dark eye cavity;
-  visor reads as a flat slit with no depth or eye recess -> extrude visor plate and
-  add dark eye cavity'
-- '[biped/v14 tabard_back] missing for 100/100: hem fold, side split, and cloth drape;
-  back tabard hangs as a flat pink rectangle with no hem fold or side split -> add
-  bottom hem edge and slight side split for cloth drape'
 - '[biped/v10 cuirass_keel] missing for 100/100: sharp center ridge and flanking plate
   seams; center keel is a subtle ridge lacking defined plate separation -> sharpen
   keel edge and add flanking plate seams'
@@ -165,6 +133,46 @@ lessons:
   muscle definition and joint articulation'
 - '[cat/v6 head_cranium] head shape is slightly too rounded -> refine cranium to better
   match feline anatomy'
+- '[creature] 5-stage skeleton clearance: keep torso_bottom_z~0.65m for height_z~3.05m
+  so legs stay articulated and unburied.'
+- '[creature] Avoid: Body shell spans over hood or windshield (must end at +3.9m,
+  hood protrudes to +5.2m)'
+- '[creature] Avoid: Wheels placed at extreme bumper tips (must be inset at ~+3.7m
+  front, ~-3.7m rear)'
+- '[creature] Avoid: Chassis/body floating with no visible ground clearance (chassis
+  bottom >=0.40m, body bottom >=0.65m)'
+- '[creature] Avoid: Wheels modeled as beveled_box or wrong rotation (must be lathe
+  rot=[-90,0,0] or capsule axis=y)'
+- '[creature] Skin & tone finish: High-chroma school bus yellow body (roughness ~0.35)
+  vs matte black rubber tires/bumpers (roughness ~0.85) vs dark charcoal steel grille/chassis/hubs
+  (metallic ~0.7) vs cool green-blue tinted glass (roughness ~0.05) vs emissive'
+- '[creature] Failed <50 quality gate for School bus (score=35.0/100, looked like
+  ''A low-poly, blocky school bus'') — enforce strict Stage-2 skeleton symmetry, limb
+  separation, and silhouette accuracy.'
+- '[creature] Failure lesson: Previous attempt for School bus scored 35.0/100 and
+  looked like ''A low-poly, blocky school bus'' instead of School bus — rebuild core
+  silhouette proportions, posture, and signature landmarks cleanly.'
+- '[creature] Failure lesson: Fix missed silhouette requirement: Does the front 3/4
+  view show a clear protruding hood (+3.85..+5.2m) stepping down from an upright windshield
+  at +3.9m, with the yellow body shell ending behind the hood (not swallo'
+- '[creature] Failure lesson: Fix missed skeleton requirement: Does the side profile
+  show chassis frame bottom at ~0.40-0.55m, body shell bottom at ~0.65m, front wheels
+  centered under hood (~+3.7m) and rear wheels inside rear overhang (~-3.7m)'
+- '[creature] Failure lesson: Fix missed mesh requirement: Does the front view show
+  a wide horizontal grille with slats at lower tier (Z=0.75..1.35m), dual round headlights
+  outboard of grille, upright two-pane windshield above hood line (Z'
+- '[creature] Stage-5 silhouette watch-out: Does the front 3/4 view show a clear protruding
+  hood (+3.85..+5.2m) stepping down from an upright windshield at +3.9m, with the
+  yellow body shell ending behind the hood (not swallowing it)'
+- '[creature] Stage-5 skeleton watch-out: Does the side profile show chassis frame
+  bottom at ~0.40-0.55m, body shell bottom at ~0.65m, front wheels centered under
+  hood (~+3.7m) and rear wheels inside rear overhang (~-3.7m)'
+- '[creature] Stage-5 skin_tone watch-out: Does the render show high-chroma school
+  bus yellow (RGB ~0.95,0.72,0.07) on body/hood/roof, matte black rubber tires/bumpers
+  (RGB ~0.12), dark charcoal steel grille/chassis/hubs (RGB ~0.18'
+- '[creature] Failure lesson: Stage failure for School bus: stage-2 bare skeleton
+  failed review for ''School bus'' after 4 attempt(s): stage-2 skeleton vision review
+  failed: side_profile_layout: In side profile, does the School bus show accur'
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
@@ -180,14 +188,13 @@ part_craft_rules:
   - '(wing_finger_4_L-type part) Proactively include: segment detail'
   - Mesh 'hoof_BR' has 40/160 (25.0%) zero-area triangles. -> Avoid duplicate loft/lathe
     rings at the same Z or zero radii
+  - Wheels placed at extreme bumper tips (must be inset at ~+3.7m front, ~-3.7m rear)
+  - Wheels modeled as beveled_box or wrong rotation (must be lathe rot=[-90,0,0] or
+    capsule axis=y)
+  - Previous attempt for School bus scored 35.0/100 and looked like 'A low-poly, blocky
+    school bus' instead of School bus — rebuild core silhouette proportions, posture,
+    and signature landmarks cleanly.
   head_and_crown:
-  - '(helmet_beak_visor-type part) Proactively include: brow overhang and depth; visor
-    reads as a flat horizontal slit rather than a sculpted beak or brow -> add depth
-    and brow overhang to visor geometry'
-  - '(helmet_skull-type part) Proactively include: plate seams and rivets; skull dome
-    is smooth and lacks rivet or plate seam detail -> add subtle armor plate seams
-    and rivets'
-  - '(ear_inner_L-type part) Proactively include: pink inner ear coloration and depth'
   - '(head_cranium-type part) Proactively include: cheekbone definition and less spherical
     top; cranium is somewhat rounded and lacks distinct cheekbone structure -> refine
     zygomatic arch and flatten top of head slightly'
@@ -196,6 +203,30 @@ part_craft_rules:
     to better match feline anatomy
   - '(horn_brow_L-type part) Proactively include: better integration with head'
   - '(neck_loft-type part) Proactively include: smoother transition to head'
+  - Body shell spans over hood or windshield (must end at +3.9m, hood protrudes to
+    +5.2m)
+  - 'Fix missed silhouette requirement: Does the front 3/4 view show a clear protruding
+    hood (+3.85..+5.2m) stepping down from an upright windshield at +3.9m, with the
+    yellow body shell ending behind the hood (not swallo'
+  - 'Fix missed skeleton requirement: Does the side profile show chassis frame bottom
+    at ~0.40-0.55m, body shell bottom at ~0.65m, front wheels centered under hood
+    (~+3.7m) and rear wheels inside rear overhang (~-3.7m)'
+  - 'Ensure mesh: Does the front view show a wide horizontal grille with slats at
+    lower tier (Z=0.75..1.35m), dual round headlights outboard of grille, upright
+    two-pane windshield above hood line (Z=1.45..2.4m), black rubber bumper proud
+    at front (Z=0.55..0.85m), and overall wi'
+  - 'Ensure silhouette: Does the front 3/4 view show a clear protruding hood (+3.85..+5.2m)
+    stepping down from an upright windshield at +3.9m, with the yellow body shell
+    ending behind the hood (not swallowing it), four inset wheels on visible axles,
+    and a flat rear wall at -5.0m?'
+  - 'Ensure skeleton: Does the side profile show chassis frame bottom at ~0.40-0.55m,
+    body shell bottom at ~0.65m, front wheels centered under hood (~+3.7m) and rear
+    wheels inside rear overhang (~-3.7m), with clear daylight visible under the body
+    between axles?'
+  - 'Ensure skin_tone: Does the render show high-chroma school bus yellow (RGB ~0.95,0.72,0.07)
+    on body/hood/roof, matte black rubber tires/bumpers (RGB ~0.12), dark charcoal
+    steel grille/chassis/hubs (RGB ~0.18, metallic ~0.7), and cool green-blue tinted
+    glass (RGB ~0.24,0.40,0.56)'
   held_props_and_attachments:
   - Mesh 'shield' lacks TEXCOORD_0 UVs. -> Run agentrig-kit graft or generate UVs
     in blueprint/mesh script
@@ -243,6 +274,10 @@ part_craft_rules:
     -> Check bevel or cap rings for collapsed vertices'
   - '(eye_emerald_L-type part) Proactively include: subtle iris texture variation'
   - '(horn_main_L-type part) Proactively include: surface texture and base blending'
+  - High-chroma school bus yellow body (roughness ~0.35) vs matte black rubber tires/bumpers
+    (roughness ~0.85) vs dark charcoal steel grille/chassis/hubs (metallic ~0.7) vs
+    cool green-blue tinted glass (roughness ~0.05) vs emissive red taillights/stop
+    sign.
   rig_and_grounding:
   - '(wing_arm_L-type part) Proactively include: joint definition'
   - '(knight-type part) Proactively include: tighter joint weighting at elbows and
@@ -261,6 +296,9 @@ part_craft_rules:
     con'
   - (front_leg_upper_L-type part) Avoid legs appear somewhat stiff and cylindrical
     — add subtle muscle definition and joint articulation
+  - 'Stage failure for School bus: stage-2 bare skeleton failed review for ''School
+    bus'' after 4 attempt(s): stage-2 skeleton vision review failed: side_profile_layout:
+    In side profile, does the School bus show accur'
   torso_and_outerwear:
   - 'Law: never ship a hero torso as one unbroken lathe or sphere blob - build a segmented
     stack (pelvis, waist, abdomen, spine, ribcage, chest), each segment its own mesh
@@ -284,6 +322,8 @@ part_craft_rules:
     torso slightly toward rear and add subtle waist indentation'
   - (torso_body-type part) Avoid slightly elongated and blocky proportions — taper
     torso slightly and refine waistline
+  - Chassis/body floating with no visible ground clearance (chassis bottom >=0.40m,
+    body bottom >=0.65m)
 promotion_log:
 - '[biped/v7] promoted greatsword_scale-1.0 (quality 86.05): greatsword_scale=1.0'
 - '[cat/v2] promoted llm_r1_step-5-preview_0 (quality 77.86): mesh rewrite by stepfun-ai/step-5-preview'
@@ -550,6 +590,32 @@ skeleton_archetypes:
     total_parts: 0
     verified_recipes:
     - Cat
+  creature:
+    best_score: 0.0
+    core_parts:
+    - chassis_frame
+    - front_axle_beam
+    - rear_axle_beam
+    - wheel_FL
+    - wheel_RL
+    - wheel_hub_FL
+    - wheel_hub_RL
+    - body_shell
+    - hood
+    - front_grille
+    - front_bumper
+    - headlight_L
+    - windshield
+    - roof_panel
+    - side_window_row_L
+    - rear_wall
+    - rear_bumper
+    - taillight_L
+    - entry_door_L
+    family: creature
+    recipes:
+    - school_bus/v1
+    rig_type: creature
   prop_creature:
     best_quality: 95.0
     best_score: 5/5
