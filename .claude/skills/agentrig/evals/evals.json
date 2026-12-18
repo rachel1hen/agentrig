@@ -146,6 +146,26 @@
           "description": "Behavioral check: Euler laws intact + >=3 progressive disclosure references present"
         }
       ]
+    },
+    {
+      "id": "crispness_connectivity_and_rig_hygiene",
+      "category": "crispness_and_connectivity",
+      "prompt": "Author crisp >=512px PBR assets with connected attach_to hierarchy, upright legs, and leather wing membranes.",
+      "expected_output": "Enforces 512px+ textures, crease_deg 35-55, attach_to connectivity (<=0.004m gap), upright rot=[0,0,0] legs, and non-plaid wing membranes.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["512", "attach_to", "crease_deg", "stitched_leather"],
+          "weight": 1.0,
+          "description": "Skill documents 512px crisp PBR, attach_to overlap, crease_deg sharpness, and leather wing membranes"
+        },
+        {
+          "type": "executable_verifier",
+          "verifier": "crispness_and_connectivity_audit",
+          "weight": 2.0,
+          "description": "Behavioral check: shipped blueprints pass strict weld/audit checks and surgical repair resolves rotated legs + plaid wings"
+        }
+      ]
     }
   ]
 }

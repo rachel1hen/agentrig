@@ -193,6 +193,70 @@ def _ensure_png_image_bytes(raw: bytes, mime: str) -> tuple[bytes, str]:
         return raw, mime or "image/png"
 
 
+def _maybe_enhance_neural_textures(
+    out_gltf: dict[str, Any],
+    new_images: list[dict[str, Any]],
+    new_bin: bytearray,
+) -> None:
+    """Sharpen soft neural baseColor PNGs and synthesize tangent-space normal maps when absent."""
+    mats = out_gltf.get("materials") or []
+    texs = out_gltf.get("textures") or []
+    if not mats or not texs or not new_images:
+        return
+    try:
+        from PIL import Image  # type: ignore[import-not-found]
+        import io as _io
+    except Exception:
+        return
+    try:
+        import sys as _sys
+        _sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "verify"))
+        from meshkit.textures import sharpen_albedo_and_derive_normal
+    except Exception:
+        return
+
+    for mat in mats:
+        pbr = mat.get("pbrMetallicRoughness") or {}
+        btex = pbr.get("baseColorTexture")
+        if not isinstance(btex, dict) or btex.get("index") is None:
+            continue
+        ti = int(btex["index"])
+        if ti < 0 or ti >= len(texs):
+            continue
+        si = int(texs[ti].get("source", -1))
+        if si < 0 or si >= len(new_images):
+            continue
+        bv = out_gltf["bufferViews"][int(new_images[si]["bufferView"])]
+        bo = int(bv.get("byteOffset") or 0)
+        bl = int(bv["byteLength"])
+        raw_png = bytes(new_bin[bo:bo + bl])
+        try:
+            with Image.open(_io.BytesIO(raw_png)) as im:
+                w, h = im.size
+        except Exception:
+            continue
+        if min(w, h) < 128:
+            continue
+        sharp_png, nrm_png = sharpen_albedo_and_derive_normal(raw_png, strength=0.70, bump=2.2)
+        _align4(new_bin)
+        s_off = len(new_bin)
+        new_bin.extend(sharp_png)
+        bv["byteOffset"] = s_off
+        bv["byteLength"] = len(sharp_png)
+
+        if "normalTexture" not in mat and nrm_png:
+            _align4(new_bin)
+            n_off = len(new_bin)
+            new_bin.extend(nrm_png)
+            nbv_idx = len(out_gltf["bufferViews"])
+            out_gltf["bufferViews"].append({"buffer": 0, "byteOffset": n_off, "byteLength": len(nrm_png)})
+            nimg_idx = len(new_images)
+            new_images.append({"bufferView": nbv_idx, "mimeType": "image/png"})
+            ntex_idx = len(texs)
+            texs.append({"sampler": int(texs[ti].get("sampler", 0)), "source": nimg_idx})
+            mat["normalTexture"] = {"index": ntex_idx, "scale": 1.0}
+
+
 def normalize_castle_glb(
     in_glb: Path | str,
     out_glb: Path | str,
@@ -200,6 +264,7 @@ def normalize_castle_glb(
     target_span_m: float = 20.0,
     max_faces: int = 60000,
     mesh_name: str = "castle_main",
+    enhance_textures: bool = False,
 ) -> dict[str, Any]:
     """Normalize `in_glb` and write an AgentRig-ready Y-up GLB at `out_glb`."""
     in_p = Path(in_glb)
@@ -369,6 +434,8 @@ def normalize_castle_glb(
             out_gltf[opt_k] = gltf[opt_k]
     if new_images:
         out_gltf["images"] = new_images
+    if enhance_textures and new_images:
+        _maybe_enhance_neural_textures(out_gltf, new_images, new_bin)
 
     write_glb(out_p, out_gltf, new_bin)
     all_n = np.vstack(norm_positions)
@@ -396,6 +463,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--target-span-m", type=float, default=20.0)
     ap.add_argument("--max-faces", type=int, default=60000)
     ap.add_argument("--mesh-name", default="castle_main")
+    ap.add_argument("--enhance-textures", action="store_true")
     args = ap.parse_args(argv)
     info = normalize_castle_glb(
         args.inp,
@@ -403,6 +471,7 @@ def main(argv: list[str] | None = None) -> int:
         target_span_m=args.target_span_m,
         max_faces=args.max_faces,
         mesh_name=args.mesh_name,
+        enhance_textures=args.enhance_textures,
     )
     print(json.dumps(info, indent=2))
     return 0

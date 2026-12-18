@@ -1,1568 +1,740 @@
 version: 1
 asset:
-  name: dragon_hero
+  name: dragon_v8
   category: creature
   ground_z: 0.0
   scale: 1.0
 materials:
-  scales_main:
+  crimson_scales:
     preset: scales_chitin
-    tint:
-    - 0.32
-    - 0.16
-    - 0.12
-    roughness: 0.62
-    metallic: 0.08
-    wear: 0.22
-  scales_accent:
-    preset: scales_chitin
-    tint:
-    - 0.72
-    - 0.42
-    - 0.14
+    tint: [0.58, 0.14, 0.11]
     roughness: 0.42
-    metallic: 0.22
-    wear: 0.18
-  scales_belly:
+    metallic: 0.15
+  ochre_belly:
     preset: scales_chitin
-    tint:
-    - 0.62
-    - 0.42
-    - 0.24
-    roughness: 0.55
-    metallic: 0.05
-    wear: 0.2
-  horn_bone:
-    preset: bone_horn
-    tint:
-    - 0.92
-    - 0.86
-    - 0.72
-    roughness: 0.38
-    metallic: 0.0
-    wear: 0.28
-  wing_membrane:
-    preset: woven_cloth
-    tint:
-    - 0.26
-    - 0.08
-    - 0.11
-    roughness: 0.74
-    metallic: 0.0
-    wear: 0.14
-  eye_emissive:
-    preset: emissive_accent
-    tint:
-    - 1.0
-    - 0.72
-    - 0.18
-    roughness: 0.08
-    metallic: 0.0
-    wear: 0.0
-    emissive:
-    - 1.0
-    - 0.45
-    - 0.05
-  eye_pupil:
+    tint: [0.80, 0.58, 0.28]
+    roughness: 0.50
+  obsidian_ridge:
     preset: blackened_steel
-    tint:
-    - 0.02
-    - 0.015
-    - 0.01
-    roughness: 0.12
+    tint: [0.16, 0.15, 0.18]
+    roughness: 0.38
     metallic: 0.35
-    wear: 0.0
-  claw_horn:
-    preset: bone_horn
-    tint:
-    - 0.16
-    - 0.12
-    - 0.09
-    roughness: 0.28
-    metallic: 0.0
-    wear: 0.32
-  belly_leather:
+  wing_leather:
     preset: stitched_leather
-    tint:
-    - 0.42
-    - 0.24
-    - 0.14
-    roughness: 0.66
-    metallic: 0.0
-    wear: 0.3
+    tint: [0.36, 0.11, 0.09]
+    roughness: 0.62
+  horn_ivory:
+    preset: bone_horn
+    tint: [0.90, 0.82, 0.64]
+    roughness: 0.44
+  ember_eye:
+    preset: emissive_accent
+    tint: [1.0, 0.68, 0.12]
+    roughness: 0.10
+    emissive: [0.95, 0.55, 0.08]
+  claw_onyx:
+    preset: matte_rubber
+    tint: [0.08, 0.08, 0.09]
+    roughness: 0.35
 parts:
-- name: torso_loft
-  tier: primary
-  material: scales_main
-  at:
-  - 0.0
-  - 0.0
-  - 1.09
-  rot:
-  - 0.0
-  - 90.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  subdiv_levels: 1
-  smooth_passes: 3
-  primitive: loft
-  stations:
-  - z: -0.55
-    rx: 0.3
-    ry: 0.34
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.6
-  - z: -0.25
-    rx: 0.38
-    ry: 0.44
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.6
-  - z: 0.05
-    rx: 0.42
-    ry: 0.5
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.6
-  - z: 0.35
-    rx: 0.38
-    ry: 0.46
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.6
-  - z: 0.6
-    rx: 0.3
-    ry: 0.36
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.6
-  segments: 20
-- name: belly_plate_loft
-  tier: secondary
-  material: scales_belly
-  at:
-  - 0.02
-  - 0.0
-  - 0.99
-  rot:
-  - 0.0
-  - 90.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  subdiv_levels: 1
-  smooth_passes: 2
-  primitive: loft
-  stations:
-  - z: -0.42
-    rx: 0.24
-    ry: 0.3
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: -0.1
-    rx: 0.3
-    ry: 0.36
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.25
-    rx: 0.26
-    ry: 0.32
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  segments: 20
-- name: chest_keel
-  tier: secondary
-  material: scales_accent
-  at:
-  - 0.42
-  - 0.0
-  - 1.25
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  crease_deg: 45.0
-  primitive: beveled_box
-  size:
-  - 0.16
-  - 0.1
-  - 0.5
-  bevel: 0.02
-  segments: 2
-- name: neck_loft
-  tier: primary
-  material: scales_main
-  at:
-  - 0.5
-  - 0.0
-  - 1.35
-  rot:
-  - 0.0
-  - 55.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  subdiv_levels: 1
-  smooth_passes: 3
-  primitive: loft
-  stations:
-  - z: -0.12
-    rx: 0.24
-    ry: 0.26
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  - z: 0.18
-    rx: 0.2
-    ry: 0.22
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  - z: 0.5
-    rx: 0.16
-    ry: 0.18
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  - z: 0.78
-    rx: 0.15
-    ry: 0.17
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  segments: 20
-- name: neck_collar
-  tier: secondary
-  material: scales_accent
-  at:
-  - 0.56
-  - 0.0
-  - 1.37
-  rot:
-  - 0.0
-  - 55.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: torus
-  major_r: 0.2
-  minor_r: 0.035
-  segments: 24
-  tube_segments: 12
-- name: head_loft
-  tier: primary
-  material: scales_main
-  at:
-  - 1.16
-  - 0.0
-  - 1.79
-  rot:
-  - 0.0
-  - 55.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  subdiv_levels: 1
-  smooth_passes: 3
-  primitive: loft
-  stations:
-  - z: -0.16
-    rx: 0.17
-    ry: 0.19
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  - z: 0.0
-    rx: 0.2
-    ry: 0.23
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  - z: 0.16
-    rx: 0.21
-    ry: 0.25
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  - z: 0.3
-    rx: 0.16
-    ry: 0.2
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  segments: 20
-- name: snout_upper_loft
-  tier: primary
-  material: scales_main
-  at:
-  - 1.36
-  - 0.0
-  - 1.73
-  rot:
-  - 0.0
-  - 55.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  subdiv_levels: 1
-  smooth_passes: 2
-  primitive: loft
-  stations:
-  - z: -0.08
-    rx: 0.13
-    ry: 0.15
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.12
-    rx: 0.1
-    ry: 0.12
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.34
-    rx: 0.06
-    ry: 0.08
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  segments: 20
-- name: snout_lower_loft
-  tier: primary
-  material: scales_belly
-  at:
-  - 1.34
-  - 0.0
-  - 1.65
-  rot:
-  - 0.0
-  - 55.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  subdiv_levels: 1
-  smooth_passes: 2
-  primitive: loft
-  stations:
-  - z: -0.06
-    rx: 0.11
-    ry: 0.13
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.14
-    rx: 0.08
-    ry: 0.1
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.3
-    rx: 0.05
-    ry: 0.07
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  segments: 20
-- name: jawline
-  tier: secondary
-  material: scales_accent
-  at:
-  - 1.5
-  - 0.0
-  - 1.67
-  rot:
-  - 0.0
-  - 55.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  crease_deg: 45.0
-  primitive: beveled_box
-  size:
-  - 0.34
-  - 0.16
-  - 0.05
-  bevel: 0.015
-  segments: 2
-- name: mouth_line
-  tier: tertiary
-  material: eye_pupil
-  at:
-  - 1.5
-  - 0.0
-  - 1.705
-  rot:
-  - 0.0
-  - 55.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: beveled_box
-  size:
-  - 0.3
-  - 0.02
-  - 0.02
-  bevel: 0.005
-  segments: 2
-- name: eye_L
-  tier: tertiary
-  material: eye_emissive
-  at:
-  - 1.26
-  - 0.16
-  - 1.85
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: sphere
-  r: 0.045
-  segments: 20
-  rings: 14
-- name: pupil_L
-  tier: tertiary
-  material: eye_pupil
-  at:
-  - 1.295
-  - 0.175
-  - 1.85
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: sphere
-  r: 0.018
-  segments: 16
-  rings: 10
-- name: nostril_L
-  tier: tertiary
-  material: eye_pupil
-  at:
-  - 1.63
-  - 0.055
-  - 1.77
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: sphere
-  r: 0.022
-  segments: 16
-  rings: 10
-- name: nostril_rim_L
-  tier: tertiary
-  material: scales_accent
-  at:
-  - 1.63
-  - 0.055
-  - 1.77
-  rot:
-  - 0.0
-  - 90.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: torus
-  major_r: 0.026
-  minor_r: 0.008
-  segments: 20
-  tube_segments: 10
-- name: horn_main_L
-  tier: secondary
-  material: horn_bone
-  at:
-  - 1.08
-  - 0.13
-  - 1.99
-  rot:
-  - -25.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: cone
-  r_bottom: 0.05
-  r_top: 0.006
-  h: 0.34
-  segments: 20
-- name: horn_brow_L
-  tier: tertiary
-  material: horn_bone
-  at:
-  - 1.24
-  - 0.16
-  - 1.91
-  rot:
-  - -15.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: cone
-  r_bottom: 0.028
-  r_top: 0.004
-  h: 0.16
-  segments: 20
-- name: ear_frill_L
-  tier: secondary
-  material: wing_membrane
-  at:
-  - 1.02
-  - 0.3
-  - 1.85
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: extrude_poly
-  points:
-  - - -0.02
-    - -0.12
-  - - 0.16
-    - 0.0
-  - - -0.02
-    - 0.12
-  - - -0.08
-    - 0.0
-  depth: 0.03
-  bevel: 0.006
-- name: haunch_loft
-  tier: primary
-  material: scales_main
-  at:
-  - -0.62
-  - 0.0
-  - 0.99
-  rot:
-  - 0.0
-  - 90.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  subdiv_levels: 1
-  smooth_passes: 3
-  primitive: loft
-  stations:
-  - z: -0.3
-    rx: 0.26
-    ry: 0.3
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  - z: 0.0
-    rx: 0.32
-    ry: 0.38
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  - z: 0.3
-    rx: 0.26
-    ry: 0.3
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.5
-  segments: 20
-- name: tail_loft
-  tier: primary
-  material: scales_main
-  at:
-  - -0.85
-  - 0.0
-  - 1.02
-  rot:
-  - 0.0
-  - -90.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  subdiv_levels: 1
-  smooth_passes: 3
-  primitive: loft
-  stations:
-  - z: -0.1
-    rx: 0.24
-    ry: 0.26
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.35
-    rx: 0.19
-    ry: 0.21
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.85
-    rx: 0.14
-    ry: 0.16
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 1.35
-    rx: 0.09
-    ry: 0.11
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 1.8
-    rx: 0.05
-    ry: 0.07
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  segments: 20
-- name: tail_spade
-  tier: secondary
-  material: scales_accent
-  at:
-  - -2.62
-  - 0.0
-  - 1.02
-  rot:
-  - 0.0
-  - -90.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: extrude_poly
-  points:
-  - - -0.05
-    - -0.16
-  - - 0.0
-    - 0.2
-  - - 0.05
-    - -0.16
-  - - 0.0
-    - -0.05
-  depth: 0.06
-  bevel: 0.012
-- name: tail_spade_rib
-  tier: tertiary
-  material: horn_bone
-  at:
-  - -2.6
-  - 0.0
-  - 1.02
-  rot:
-  - 0.0
-  - -90.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: beveled_box
-  size:
-  - 0.28
-  - 0.03
-  - 0.03
-  bevel: 0.008
-  segments: 2
-- name: wing_arm_L
-  tier: primary
-  material: scales_main
-  at:
-  - 0.1
-  - 0.42
-  - 1.35
-  rot:
-  - -90.0
-  - 0.0
-  - -20.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  subdiv_levels: 1
-  smooth_passes: 3
-  primitive: loft
-  stations:
-  - z: -0.08
-    rx: 0.07
-    ry: 0.07
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  - z: 0.25
-    rx: 0.1
-    ry: 0.13
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  - z: 0.62
-    rx: 0.14
-    ry: 0.18
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  segments: 20
-- name: wing_membrane_L
-  tier: secondary
-  material: wing_membrane
-  at:
-  - -0.15
-  - 0.95
-  - 1.57
-  rot:
-  - -90.0
-  - 0.0
-  - -20.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: extrude_poly
-  points:
-  - - -0.55
-    - -0.35
-  - - 0.1
-    - -0.5
-  - - 0.75
-    - -0.2
-  - - 0.55
-    - 0.35
-  - - -0.15
-    - 0.5
-  - - -0.6
-    - 0.1
-  depth: 0.025
-  bevel: 0.006
-- name: wing_finger_1_L
-  tier: secondary
-  material: scales_main
-  at:
-  - -0.1
-  - 0.62
-  - 1.49
-  rot:
-  - -90.0
-  - 0.0
-  - -20.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  subdiv_levels: 1
-  smooth_passes: 2
-  primitive: loft
-  stations:
-  - z: 0.0
-    rx: 0.035
-    ry: 0.035
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  - z: 0.45
-    rx: 0.025
-    ry: 0.025
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  - z: 0.85
-    rx: 0.012
-    ry: 0.012
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  segments: 16
-- name: wing_finger_2_L
-  tier: secondary
-  material: scales_main
-  at:
-  - -0.2
-  - 0.95
-  - 1.57
-  rot:
-  - -90.0
-  - 0.0
-  - -20.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  subdiv_levels: 1
-  smooth_passes: 2
-  primitive: loft
-  stations:
-  - z: 0.0
-    rx: 0.035
-    ry: 0.035
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  - z: 0.5
-    rx: 0.025
-    ry: 0.025
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  - z: 0.95
-    rx: 0.012
-    ry: 0.012
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  segments: 16
-- name: wing_finger_3_L
-  tier: secondary
-  material: scales_main
-  at:
-  - -0.35
-  - 1.25
-  - 1.62
-  rot:
-  - -90.0
-  - 0.0
-  - -20.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  subdiv_levels: 1
-  smooth_passes: 2
-  primitive: loft
-  stations:
-  - z: 0.0
-    rx: 0.03
-    ry: 0.03
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  - z: 0.45
-    rx: 0.022
-    ry: 0.022
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  - z: 0.85
-    rx: 0.01
-    ry: 0.01
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  segments: 16
-- name: wing_finger_4_L
-  tier: secondary
-  material: scales_main
-  at:
-  - -0.5
-  - 1.5
-  - 1.62
-  rot:
-  - -90.0
-  - 0.0
-  - -20.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  subdiv_levels: 1
-  smooth_passes: 2
-  primitive: loft
-  stations:
-  - z: 0.0
-    rx: 0.028
-    ry: 0.028
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  - z: 0.4
-    rx: 0.02
-    ry: 0.02
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  - z: 0.75
-    rx: 0.01
-    ry: 0.01
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.2
-  segments: 16
-- name: wing_membrane_rib_1_L
-  tier: tertiary
-  material: scales_accent
-  at:
-  - -0.05
-  - 0.8
-  - 1.52
-  rot:
-  - 0.0
-  - 0.0
-  - -20.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: beveled_box
-  size:
-  - 0.75
-  - 0.025
-  - 0.025
-  bevel: 0.006
-  segments: 2
-- name: wing_membrane_rib_2_L
-  tier: tertiary
-  material: scales_accent
-  at:
-  - -0.2
-  - 1.1
-  - 1.57
-  rot:
-  - 0.0
-  - 0.0
-  - -20.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: beveled_box
-  size:
-  - 0.6
-  - 0.025
-  - 0.025
-  bevel: 0.006
-  segments: 2
-- name: spike_back_1
-  tier: secondary
-  material: horn_bone
-  at:
-  - -0.35
-  - 0.0
-  - 1.49
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.05
-  r_top: 0.005
-  h: 0.22
-  segments: 20
-- name: spike_back_2
-  tier: secondary
-  material: horn_bone
-  at:
-  - -0.05
-  - 0.0
-  - 1.57
-  rot:
-  - -10.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.045
-  r_top: 0.005
-  h: 0.2
-  segments: 20
-- name: spike_back_3
-  tier: secondary
-  material: horn_bone
-  at:
-  - 0.25
-  - 0.0
-  - 1.59
-  rot:
-  - -15.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.04
-  r_top: 0.004
-  h: 0.18
-  segments: 20
-- name: spike_back_4
-  tier: secondary
-  material: horn_bone
-  at:
-  - 0.5
-  - 0.0
-  - 1.55
-  rot:
-  - -20.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.035
-  r_top: 0.004
-  h: 0.16
-  segments: 20
-- name: spike_back_5
-  tier: secondary
-  material: horn_bone
-  at:
-  - 0.72
-  - 0.0
-  - 1.47
-  rot:
-  - -25.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.03
-  r_top: 0.003
-  h: 0.14
-  segments: 20
-- name: spike_back_6
-  tier: secondary
-  material: horn_bone
-  at:
-  - -0.6
-  - 0.0
-  - 1.39
-  rot:
-  - 10.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.045
-  r_top: 0.005
-  h: 0.18
-  segments: 20
-- name: spike_back_7
-  tier: secondary
-  material: horn_bone
-  at:
-  - -0.85
-  - 0.0
-  - 1.27
-  rot:
-  - 15.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.04
-  r_top: 0.004
-  h: 0.16
-  segments: 20
-- name: spike_back_8
-  tier: secondary
-  material: horn_bone
-  at:
-  - -1.05
-  - 0.0
-  - 1.15
-  rot:
-  - 20.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.035
-  r_top: 0.004
-  h: 0.14
-  segments: 20
-- name: spike_back_9
-  tier: secondary
-  material: horn_bone
-  at:
-  - -1.25
-  - 0.0
-  - 1.09
-  rot:
-  - 25.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.03
-  r_top: 0.003
-  h: 0.12
-  segments: 20
-- name: spike_back_10
-  tier: secondary
-  material: horn_bone
-  at:
-  - -1.45
-  - 0.0
-  - 1.05
-  rot:
-  - 30.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.025
-  r_top: 0.003
-  h: 0.1
-  segments: 20
-- name: spike_back_11
-  tier: secondary
-  material: horn_bone
-  at:
-  - -1.65
-  - 0.0
-  - 1.03
-  rot:
-  - 35.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.022
-  r_top: 0.002
-  h: 0.09
-  segments: 20
-- name: spike_back_12
-  tier: secondary
-  material: horn_bone
-  at:
-  - -1.85
-  - 0.0
-  - 1.02
-  rot:
-  - 40.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.018
-  r_top: 0.002
-  h: 0.08
-  segments: 20
-- name: spike_back_13
-  tier: secondary
-  material: horn_bone
-  at:
-  - -2.05
-  - 0.0
-  - 1.02
-  rot:
-  - 45.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.015
-  r_top: 0.002
-  h: 0.07
-  segments: 20
-- name: spike_back_14
-  tier: secondary
-  material: horn_bone
-  at:
-  - -2.25
-  - 0.0
-  - 1.02
-  rot:
-  - 50.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.012
-  r_top: 0.001
-  h: 0.06
-  segments: 20
-- name: spike_back_15
-  tier: secondary
-  material: horn_bone
-  at:
-  - -2.45
-  - 0.0
-  - 1.02
-  rot:
-  - 55.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: false
-  primitive: cone
-  r_bottom: 0.01
-  r_top: 0.001
-  h: 0.05
-  segments: 20
-- name: hind_leg_upper_L
-  tier: primary
-  material: scales_main
-  at:
-  - -0.62
-  - 0.26
-  - 0.69
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  subdiv_levels: 1
-  smooth_passes: 3
-  primitive: loft
-  stations:
-  - z: 0.0
-    rx: 0.16
-    ry: 0.18
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.22
-    rx: 0.14
-    ry: 0.16
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.42
-    rx: 0.11
-    ry: 0.13
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  segments: 20
-- name: hind_knee_L
-  tier: secondary
-  material: scales_accent
-  at:
-  - -0.62
-  - 0.26
-  - 0.47
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: sphere
-  r: 0.1
-  segments: 18
-  rings: 12
-- name: hind_leg_lower_L
-  tier: primary
-  material: scales_main
-  at:
-  - -0.62
-  - 0.26
-  - 0.47
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  subdiv_levels: 1
-  smooth_passes: 3
-  primitive: loft
-  stations:
-  - z: 0.0
-    rx: 0.09
-    ry: 0.11
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.18
-    rx: 0.075
-    ry: 0.09
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.34
-    rx: 0.07
-    ry: 0.085
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  segments: 20
-- name: hind_paw_L
-  tier: secondary
-  material: scales_accent
-  at:
-  - -0.62
-  - 0.26
-  - 0.05
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  subdiv_levels: 1
-  smooth_passes: 2
-  primitive: loft
-  stations:
-  - z: 0.0
-    rx: 0.09
-    ry: 0.12
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.08
-    rx: 0.08
-    ry: 0.11
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.16
-    rx: 0.06
-    ry: 0.09
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  segments: 20
-- name: hind_claw_1_L
-  tier: tertiary
-  material: claw_horn
-  at:
-  - -0.5
-  - 0.2
-  - 0.05
-  rot:
-  - 0.0
-  - 90.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: beveled_box
-  size:
-  - 0.1
-  - 0.03
-  - 0.03
-  bevel: 0.008
-  segments: 2
-- name: hind_claw_2_L
-  tier: tertiary
-  material: claw_horn
-  at:
-  - -0.5
-  - 0.26
-  - 0.05
-  rot:
-  - 0.0
-  - 90.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: beveled_box
-  size:
-  - 0.1
-  - 0.03
-  - 0.03
-  bevel: 0.008
-  segments: 2
-- name: hind_claw_3_L
-  tier: tertiary
-  material: claw_horn
-  at:
-  - -0.5
-  - 0.32
-  - 0.05
-  rot:
-  - 0.0
-  - 90.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  primitive: beveled_box
-  size:
-  - 0.1
-  - 0.03
-  - 0.03
-  bevel: 0.008
-  segments: 2
-- name: front_leg_upper_L
-  tier: primary
-  material: scales_main
-  at:
-  - 0.28
-  - 0.24
-  - 0.73
-  rot:
-  - 0.0
-  - 0.0
-  - 0.0
-  scale:
-  - 1.0
-  - 1.0
-  - 1.0
-  mirror_y: true
-  subdiv_levels: 1
-  smooth_passes: 3
-  primitive: loft
-  stations:
-  - z: 0.0
-    rx: 0.13
-    ry: 0.15
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.2
-    rx: 0.11
-    ry: 0.13
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  - z: 0.38
-    rx: 0.09
-    ry: 0.11
-    ox: 0.0
-    oy: 0.0
-    squareness: 1.4
-  segments: 20
+  # 1. Sculpted Dragon Torso (smooth tapered ends -> ZERO flat sawed log cross-section!)
+  - name: torso_main
+    tier: primary
+    material: crimson_scales
+    at: [-0.72, 0.0, 0.92]
+    rot: [0.0, 82.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.12, ry: 0.12, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.18, rx: 0.28, ry: 0.27, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.55, rx: 0.30, ry: 0.28, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.95, rx: 0.38, ry: 0.34, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 1.32, rx: 0.36, ry: 0.32, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 1.54, rx: 0.22, ry: 0.21, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 24
+
+  # Overlapping golden-ochre armored belly scute plates
+  - name: belly_scute_chest
+    tier: secondary
+    material: ochre_belly
+    attach_to: torso_main
+    at: [0.42, 0.0, 0.92]
+    rot: [0.0, 74.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: loft
+    stations:
+      - {z: -0.35, rx: 0.22, ry: 0.26, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.00, rx: 0.26, ry: 0.28, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.32, rx: 0.20, ry: 0.22, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 20
+
+  - name: belly_scute_pelvis
+    tier: secondary
+    material: ochre_belly
+    attach_to: torso_main
+    at: [-0.28, 0.0, 0.80]
+    rot: [0.0, 84.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: loft
+    stations:
+      - {z: -0.28, rx: 0.16, ry: 0.20, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.05, rx: 0.22, ry: 0.24, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.32, rx: 0.22, ry: 0.24, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 20
+
+  # 2. S-Curved Dragon Neck & Golden Throat Scutes
+  - name: neck_lower
+    tier: primary
+    material: crimson_scales
+    attach_to: torso_main
+    at: [0.70, 0.0, 1.15]
+    rot: [0.0, 42.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.25, ry: 0.23, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.25, rx: 0.20, ry: 0.18, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.50, rx: 0.17, ry: 0.16, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 20
+
+  - name: neck_upper
+    tier: primary
+    material: crimson_scales
+    attach_to: neck_lower
+    at: [0.98, 0.0, 1.48]
+    rot: [0.0, 22.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.18, ry: 0.17, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.22, rx: 0.16, ry: 0.15, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.42, rx: 0.16, ry: 0.15, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 20
+
+  - name: neck_throat_guard
+    tier: secondary
+    material: ochre_belly
+    attach_to: neck_lower
+    at: [0.76, 0.0, 1.12]
+    rot: [0.0, 42.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.06, ry: 0.08, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.08, rx: 0.16, ry: 0.17, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.30, rx: 0.14, ry: 0.14, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.52, rx: 0.08, ry: 0.09, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 18
+
+  # 3. Fierce Horned Dragon Skull, Articulated Jaws, Seated Ember Eyes & Ivory Horns
+  - name: skull_cranium
+    tier: primary
+    material: crimson_scales
+    attach_to: neck_upper
+    at: [1.10, 0.0, 1.84]
+    rot: [0.0, 96.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: loft
+    stations:
+      - {z: -0.06, rx: 0.15, ry: 0.16, ox: 0.0, oy: 0.0, squareness: 2.5}
+      - {z: 0.10, rx: 0.14, ry: 0.17, ox: 0.0, oy: 0.0, squareness: 2.5}
+      - {z: 0.25, rx: 0.11, ry: 0.14, ox: 0.0, oy: 0.0, squareness: 2.5}
+    segments: 20
+    crease_deg: 36.0
+
+  - name: snout_upper
+    tier: primary
+    material: crimson_scales
+    attach_to: skull_cranium
+    at: [1.28, 0.0, 1.82]
+    rot: [0.0, 96.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.11, ry: 0.13, ox: 0.0, oy: 0.0, squareness: 2.8}
+      - {z: 0.18, rx: 0.085, ry: 0.10, ox: 0.0, oy: 0.0, squareness: 2.8}
+      - {z: 0.34, rx: 0.055, ry: 0.072, ox: 0.0, oy: 0.0, squareness: 2.8}
+      - {z: 0.40, rx: 0.028, ry: 0.036, ox: 0.0, oy: 0.0, squareness: 2.4}
+    segments: 18
+    crease_deg: 36.0
+
+  - name: jaw_lower
+    tier: secondary
+    material: crimson_scales
+    attach_to: skull_cranium
+    at: [1.25, 0.0, 1.755]
+    rot: [0.0, 99.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.072, ry: 0.105, ox: 0.0, oy: 0.0, squareness: 2.5}
+      - {z: 0.20, rx: 0.048, ry: 0.072, ox: 0.0, oy: 0.0, squareness: 2.5}
+      - {z: 0.36, rx: 0.018, ry: 0.025, ox: 0.0, oy: 0.0, squareness: 2.5}
+    segments: 16
+    crease_deg: 36.0
+
+  # Recessed fierce brow ridge & nested glowing amber dragon eyes (visible outside skull & under brow)
+  - name: brow_ridge_L
+    tier: secondary
+    material: obsidian_ridge
+    attach_to: skull_cranium
+    at: [1.31, 0.122, 1.905]
+    rot: [10.0, 12.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: beveled_box
+    size: [0.16, 0.055, 0.040]
+    bevel: 0.012
+    segments: 2
+
+  - name: eye_ember_L
+    tier: tertiary
+    material: ember_eye
+    attach_to: brow_ridge_L
+    at: [1.32, 0.128, 1.855]
+    rot: [0.0, 0.0, 0.0]
+    scale: [1.1, 0.72, 0.85]
+    mirror_y: true
+    primitive: sphere
+    r: 0.032
+    segments: 16
+    rings: 10
+
+  - name: nasal_horn
+    tier: secondary
+    material: horn_ivory
+    attach_to: snout_upper
+    at: [1.58, 0.0, 1.84]
+    rot: [0.0, 22.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: cone
+    r_bottom: 0.028
+    r_top: 0.005
+    h: 0.11
+    segments: 12
+
+  - name: fang_L
+    tier: tertiary
+    material: horn_ivory
+    attach_to: snout_upper
+    at: [1.54, 0.048, 1.74]
+    rot: [0.0, 175.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: cone
+    r_bottom: 0.014
+    r_top: 0.003
+    h: 0.055
+    segments: 10
+
+  - name: horn_main_L
+    tier: secondary
+    material: horn_ivory
+    attach_to: skull_cranium
+    at: [1.06, 0.105, 1.97]
+    rot: [-18.0, -56.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: cone
+    r_bottom: 0.048
+    r_top: 0.006
+    h: 0.42
+    segments: 16
+
+  - name: cheek_horn_L
+    tier: secondary
+    material: obsidian_ridge
+    attach_to: skull_cranium
+    at: [1.14, 0.132, 1.815]
+    rot: [-28.0, -76.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: cone
+    r_bottom: 0.032
+    r_top: 0.004
+    h: 0.24
+    segments: 12
+
+  # 4. Connected Four-Legged Stance Grounded Flush at Z = 0.000m (tapered tops inside hips/shoulders!)
+  - name: hind_thigh_L
+    tier: primary
+    material: crimson_scales
+    attach_to: torso_main
+    at: [-0.46, 0.21, 0.50]
+    rot: [0.0, 0.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.125, ry: 0.105, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.24, rx: 0.165, ry: 0.135, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.40, rx: 0.185, ry: 0.145, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.48, rx: 0.085, ry: 0.075, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 20
+
+  - name: hind_knee_L
+    tier: secondary
+    material: obsidian_ridge
+    attach_to: hind_thigh_L
+    at: [-0.44, 0.22, 0.50]
+    rot: [0.0, 0.0, 0.0]
+    scale: [1.05, 0.90, 1.05]
+    mirror_y: true
+    primitive: sphere
+    r: 0.115
+    segments: 16
+    rings: 12
+
+  - name: hind_shin_L
+    tier: primary
+    material: crimson_scales
+    attach_to: hind_thigh_L
+    at: [-0.47, 0.22, 0.08]
+    rot: [0.0, 0.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.095, ry: 0.088, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.24, rx: 0.110, ry: 0.098, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.44, rx: 0.125, ry: 0.105, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 18
+
+  - name: hind_paw_L
+    tier: primary
+    material: ochre_belly
+    attach_to: hind_shin_L
+    at: [-0.38, 0.22, 0.055]
+    rot: [0.0, 0.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: beveled_box
+    size: [0.28, 0.22, 0.11]
+    bevel: 0.025
+    segments: 2
+
+  - name: hind_claw_1_L
+    tier: tertiary
+    material: claw_onyx
+    attach_to: hind_paw_L
+    at: [-0.21, 0.16, 0.025]
+    rot: [0.0, 90.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: cone
+    r_bottom: 0.026
+    r_top: 0.004
+    h: 0.11
+    segments: 10
+
+  - name: hind_claw_2_L
+    tier: tertiary
+    material: claw_onyx
+    attach_to: hind_paw_L
+    at: [-0.20, 0.22, 0.025]
+    rot: [0.0, 90.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: cone
+    r_bottom: 0.028
+    r_top: 0.004
+    h: 0.12
+    segments: 10
+
+  - name: hind_claw_3_L
+    tier: tertiary
+    material: claw_onyx
+    attach_to: hind_paw_L
+    at: [-0.21, 0.28, 0.025]
+    rot: [0.0, 90.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: cone
+    r_bottom: 0.026
+    r_top: 0.004
+    h: 0.11
+    segments: 10
+
+  # Muscular Forelegs grounded cleanly on Z=0.000 supporting anterior chest weight
+  - name: fore_upper_L
+    tier: primary
+    material: crimson_scales
+    attach_to: torso_main
+    at: [0.46, 0.22, 0.50]
+    rot: [0.0, 0.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.110, ry: 0.098, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.24, rx: 0.138, ry: 0.118, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.42, rx: 0.155, ry: 0.130, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.50, rx: 0.075, ry: 0.070, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 20
+
+  - name: fore_lower_L
+    tier: primary
+    material: crimson_scales
+    attach_to: fore_upper_L
+    at: [0.48, 0.23, 0.08]
+    rot: [0.0, 0.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.088, ry: 0.082, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.22, rx: 0.098, ry: 0.090, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.44, rx: 0.112, ry: 0.098, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 18
+
+  - name: fore_paw_L
+    tier: primary
+    material: ochre_belly
+    attach_to: fore_lower_L
+    at: [0.56, 0.23, 0.055]
+    rot: [0.0, 0.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: beveled_box
+    size: [0.26, 0.20, 0.11]
+    bevel: 0.024
+    segments: 2
+
+  - name: fore_claw_1_L
+    tier: tertiary
+    material: claw_onyx
+    attach_to: fore_paw_L
+    at: [0.71, 0.17, 0.025]
+    rot: [0.0, 90.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: cone
+    r_bottom: 0.024
+    r_top: 0.004
+    h: 0.10
+    segments: 10
+
+  - name: fore_claw_2_L
+    tier: tertiary
+    material: claw_onyx
+    attach_to: fore_paw_L
+    at: [0.72, 0.23, 0.025]
+    rot: [0.0, 90.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: cone
+    r_bottom: 0.026
+    r_top: 0.004
+    h: 0.11
+    segments: 10
+
+  - name: fore_claw_3_L
+    tier: tertiary
+    material: claw_onyx
+    attach_to: fore_paw_L
+    at: [0.71, 0.29, 0.025]
+    rot: [0.0, 90.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: cone
+    r_bottom: 0.024
+    r_top: 0.004
+    h: 0.10
+    segments: 10
+
+  # 5. Coplanar Articulated Bat-Wing Arm, Radiating Loft Finger Spars & Scalloped Leather Membrane
+  # Under rot=[-62, 0, +20], local +Z runs along (-0.30, +0.83, +0.47) cleanly meeting wrist at (-0.11, 1.44, 1.66)
+  - name: wing_shoulder_L
+    tier: primary
+    material: crimson_scales
+    attach_to: torso_main
+    at: [0.32, 0.28, 1.24]
+    rot: [-62.0, 0.0, 20.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.095, ry: 0.085, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.34, rx: 0.084, ry: 0.078, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.65, rx: 0.072, ry: 0.068, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 16
+
+  - name: wing_arm_L
+    tier: primary
+    material: crimson_scales
+    attach_to: wing_shoulder_L
+    at: [0.13, 0.80, 1.52]
+    rot: [-78.0, 0.0, 20.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.074, ry: 0.070, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.36, rx: 0.065, ry: 0.062, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.72, rx: 0.056, ry: 0.054, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 16
+
+  - name: wing_wrist_L
+    tier: secondary
+    material: crimson_scales
+    attach_to: wing_arm_L
+    at: [-0.10, 1.44, 1.66]
+    rot: [0.0, 0.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: sphere
+    r: 0.068
+    segments: 14
+    rings: 10
+
+  - name: wing_thumb_claw_L
+    tier: tertiary
+    material: horn_ivory
+    attach_to: wing_wrist_L
+    at: [-0.07, 1.46, 1.74]
+    rot: [0.0, 28.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: cone
+    r_bottom: 0.032
+    r_top: 0.005
+    h: 0.14
+    segments: 10
+
+  # Three radiating wing finger lofts starting cleanly AT z=0.0 from wing_wrist_L (ZERO backwards cone spoke!)
+  - name: wing_spar_1_L
+    tier: secondary
+    material: obsidian_ridge
+    attach_to: wing_wrist_L
+    at: [-0.10, 1.44, 1.66]
+    rot: [-86.0, 0.0, 20.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.038, ry: 0.036, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.55, rx: 0.024, ry: 0.022, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 1.02, rx: 0.008, ry: 0.008, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 10
+
+  - name: wing_spar_2_L
+    tier: secondary
+    material: obsidian_ridge
+    attach_to: wing_wrist_L
+    at: [-0.10, 1.44, 1.65]
+    rot: [-112.0, 0.0, 20.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.034, ry: 0.032, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.50, rx: 0.022, ry: 0.020, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.92, rx: 0.008, ry: 0.008, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 10
+
+  - name: wing_spar_3_L
+    tier: secondary
+    material: obsidian_ridge
+    attach_to: wing_wrist_L
+    at: [-0.10, 1.44, 1.64]
+    rot: [-138.0, 0.0, 20.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.030, ry: 0.028, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.45, rx: 0.018, ry: 0.018, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.85, rx: 0.008, ry: 0.008, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 10
+
+  # Scalloped leathery bat-wing membrane fitted cleanly from shoulder -> wrist -> 3 finger spar tips -> flank!
+  - name: wing_membrane_L
+    tier: secondary
+    material: wing_leather
+    attach_to: wing_wrist_L
+    at: [0.30, 0.30, 1.24]
+    rot: [90.0, 0.0, 110.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: true
+    primitive: extrude_poly
+    points:
+      - [0.00, 0.00]
+      - [0.55, 0.28]
+      - [1.22, 0.42]
+      - [2.18, 0.49]
+      - [1.74, 0.14]
+      - [2.04, 0.06]
+      - [1.46, -0.14]
+      - [1.80, -0.26]
+      - [0.78, -0.24]
+      - [0.00, -0.24]
+    depth: 0.024
+    bevel: 0.005
+
+  # 6. Sweeping Tapered Dragon Tail, Dorsal Obsidian Spines & Spade Tip Fin
+  - name: tail_base
+    tier: primary
+    material: crimson_scales
+    attach_to: torso_main
+    at: [-0.66, 0.0, 0.88]
+    rot: [0.0, -96.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.24, ry: 0.22, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.45, rx: 0.18, ry: 0.17, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.90, rx: 0.125, ry: 0.120, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 20
+
+  - name: tail_tip
+    tier: primary
+    material: crimson_scales
+    attach_to: tail_base
+    at: [-1.48, 0.0, 0.80]
+    rot: [0.0, -76.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    subdiv_levels: 1
+    smooth_passes: 2
+    primitive: loft
+    stations:
+      - {z: 0.00, rx: 0.130, ry: 0.125, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 0.55, rx: 0.078, ry: 0.075, ox: 0.0, oy: 0.0, squareness: 2.0}
+      - {z: 1.05, rx: 0.036, ry: 0.036, ox: 0.0, oy: 0.0, squareness: 2.0}
+    segments: 18
+
+  - name: tail_spade_fin
+    tier: tertiary
+    material: wing_leather
+    attach_to: tail_tip
+    at: [-2.42, 0.0, 1.04]
+    rot: [0.0, 14.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: extrude_poly
+    points:
+      - [0.10, 0.00]
+      - [-0.05, -0.18]
+      - [-0.34, 0.00]
+      - [-0.05, 0.18]
+    depth: 0.024
+    bevel: 0.005
+
+  # Crisp Dorsal Obsidian Ridge Spines running down neck -> back -> tail
+  - name: spine_spike_1
+    tier: tertiary
+    material: horn_ivory
+    attach_to: neck_upper
+    at: [0.98, 0.0, 1.78]
+    rot: [0.0, -18.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: cone
+    r_bottom: 0.038
+    r_top: 0.004
+    h: 0.20
+    segments: 10
+
+  - name: spine_spike_2
+    tier: tertiary
+    material: horn_ivory
+    attach_to: neck_lower
+    at: [0.74, 0.0, 1.48]
+    rot: [0.0, -22.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: cone
+    r_bottom: 0.042
+    r_top: 0.004
+    h: 0.22
+    segments: 10
+
+  - name: spine_spike_3
+    tier: tertiary
+    material: horn_ivory
+    attach_to: torso_main
+    at: [0.36, 0.0, 1.38]
+    rot: [0.0, -24.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: cone
+    r_bottom: 0.048
+    r_top: 0.005
+    h: 0.26
+    segments: 10
+
+  - name: spine_spike_4
+    tier: tertiary
+    material: horn_ivory
+    attach_to: torso_main
+    at: [0.04, 0.0, 1.30]
+    rot: [0.0, -24.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: cone
+    r_bottom: 0.045
+    r_top: 0.005
+    h: 0.24
+    segments: 10
+
+  - name: spine_spike_5
+    tier: tertiary
+    material: horn_ivory
+    attach_to: torso_main
+    at: [-0.30, 0.0, 1.20]
+    rot: [0.0, -24.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: cone
+    r_bottom: 0.040
+    r_top: 0.005
+    h: 0.20
+    segments: 10
+
+  - name: spine_spike_6
+    tier: tertiary
+    material: horn_ivory
+    attach_to: tail_base
+    at: [-0.72, 0.0, 1.05]
+    rot: [0.0, -24.0, 0.0]
+    scale: [1.0, 1.0, 1.0]
+    mirror_y: false
+    primitive: cone
+    r_bottom: 0.035
+    r_top: 0.004
+    h: 0.16
+    segments: 10

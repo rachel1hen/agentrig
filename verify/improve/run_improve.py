@@ -1934,6 +1934,8 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
                     shutil.copy2(p, best / p.name)
             if (src_out / "renders").is_dir():
                 shutil.copytree(src_out / "renders", best / "renders", dirs_exist_ok=True)
+        elif (src / "renders").is_dir():
+            shutil.copytree(src / "renders", best / "renders", dirs_exist_ok=True)
         (best / "variant.name").write_text(winner + "\n", encoding="utf-8")
         if result.get("part_ledger"):
             part_climb.save_ledger(

@@ -1,0 +1,45 @@
+// Auto-scaffolded AgentRig quadruped wrapper for cat (archetype: quadruped)
+asset_body = load("build/cat_mesh.glb")
+rig = asset_body
+  | skeleton("cat")
+  | bone("pelvis", head=(-0.119, 0.000, 0.168), tail=(0.031, 0.000, 0.174), tag="pelvis")
+  | bone("spine", parent="pelvis", head=(0.031, 0.000, 0.174), tail=(0.167, 0.000, 0.180), tag="spine")
+  | bone("chest", parent="spine", head=(0.167, 0.000, 0.180), tail=(0.263, 0.000, 0.210), tag="chest")
+  | bone("neck", parent="chest", head=(0.263, 0.000, 0.210), tail=(0.331, 0.000, 0.252), tag="neck")
+  | bone("head", parent="neck", head=(0.331, 0.000, 0.252), tail=(0.399, 0.000, 0.264), tag="head")
+  | bone("tail_1", parent="pelvis", head=(-0.119, 0.000, 0.168), tail=(-0.201, 0.000, 0.183), tag="tail")
+  | bone("tail_2", parent="tail_1", head=(-0.201, 0.000, 0.183), tail=(-0.283, 0.000, 0.210), tag="tail")
+  | bone("thigh_FL", parent="chest", head=(0.167, 0.043, 0.168), tail=(0.167, 0.043, 0.084), tag="leg_FL")
+  | bone("shin_FL", parent="thigh_FL", head=(0.167, 0.043, 0.084), tail=(0.167, 0.043, 0.006), tag="foot_FL")
+  | bone("thigh_FR", parent="chest", head=(0.167, -0.043, 0.168), tail=(0.167, -0.043, 0.084), tag="leg_FR")
+  | bone("shin_FR", parent="thigh_FR", head=(0.167, -0.043, 0.084), tail=(0.167, -0.043, 0.006), tag="foot_FR")
+  | bone("thigh_BL", parent="pelvis", head=(-0.119, 0.043, 0.168), tail=(-0.119, 0.043, 0.084), tag="leg_BL")
+  | bone("shin_BL", parent="thigh_BL", head=(-0.119, 0.043, 0.084), tail=(-0.119, 0.043, 0.006), tag="foot_BL")
+  | bone("thigh_BR", parent="pelvis", head=(-0.119, -0.043, 0.168), tail=(-0.119, -0.043, 0.084), tag="leg_BR")
+  | bone("shin_BR", parent="thigh_BR", head=(-0.119, -0.043, 0.084), tail=(-0.119, -0.043, 0.006), tag="foot_BR")
+  | bind_skin(mesh="asset_body", res=32, mode="cor")
+
+idle = rig
+  | animate(name="idle", duration=1.6, fps=30, loop=true)
+  | idle_breathe(amp=0.45)
+
+trot = rig
+  | animate(name="trot", duration=0.8, fps=30, loop=true)
+  | quadruped_gait("trot", speed=0.95)
+
+gallop = rig
+  | animate(name="gallop", duration=0.6, fps=30, loop=true)
+  | quadruped_gait("gallop", speed=1.77)
+
+pack = pack_clips([idle, trot, gallop])
+  | state_machine(
+      name="QuadrupedSM",
+      entry="idle",
+      transitions=[
+        ("idle", "trot", 0.20, "speed > 0.1"),
+        ("trot", "gallop", 0.20, "speed > 2.5"),
+        ("gallop", "trot", 0.20, "speed <= 2.5"),
+        ("trot", "idle", 0.25, "speed <= 0.1")
+      ]
+    )
+  | lint(swept_collision=false)

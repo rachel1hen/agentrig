@@ -28,6 +28,19 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# T4/Colab backends (TRELLIS2 etc.) receive the raw caller prompt with no skill
+# context, which is how the blurry castle happened. This contract is appended to
+# every neural-generation prompt so open-weight 3D models are conditioned toward
+# game-engine-grade detail from pass 1 (registry: no_single_primitive_torso_heroes,
+# texture_bake_minimum_512, render_supersample_minimum_1280_aniso8_env).
+CRISP_ASSET_CONTRACT = (
+    "CRISP GAME-ASSET CONTRACT (hard floor - output is a game-engine asset, not a display piece): "
+    "never one unbroken blob; build a segmented hero structure (distinct head/crown, torso stack, limbs, base) "
+    "with 3+ silhouette breaks readable at 25% zoom (crown, shoulder/hip, hem); surface must carry crisp detail "
+    "(plates, straps, folds, bevels) that survives a 2m close-up; hero grade >= 25000 triangles; geometry must be "
+    "PBR-ready (clean baseColor + metallicRoughness surfaces); target quality score > 90/100 on the vision judge."
+)
+
 
 @dataclass
 class ComputeProfile:
@@ -473,6 +486,7 @@ def generate_local_mesh(
     prefer_backend: str = "auto",
     profile: ComputeProfile | None = None,
     strict_backend: bool = False,
+    crisp_contract: bool = True,
 ) -> Gen3DResult:
     """Route 3D mesh creation across local GPU open-weight models or local CPU Blender/BoneDry."""
     t0 = time.monotonic()
@@ -497,6 +511,11 @@ def generate_local_mesh(
     )
     if active_candidates:
         neural_candidates = active_candidates
+        effective_prompt = prompt
+        if prompt and crisp_contract:
+            effective_prompt = f"{prompt}\n\n{CRISP_ASSET_CONTRACT}"
+            notes.append("crisp game-asset contract injected into generation prompt")
+        prompt = effective_prompt
         for backend in neural_candidates:
             ok, msg = _run_local_neural_runner(
                 backend,
@@ -552,6 +571,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--reference-image", default="", help="Optional local reference image path")
     ap.add_argument("--poly-budget", default="", help="Optional triangle budget (e.g. 8k, lowpoly, hero)")
     ap.add_argument("--backend", default="auto", help="Preferred local backend (auto, trellis2, hunyuan3d, triposr, local_blender_procedural)")
+    ap.add_argument("--no-crisp-contract", action="store_true", help="Do not append the crisp game-asset contract to the prompt")
     ap.add_argument("--out", default="", help="Output GLB path")
     args = ap.parse_args(argv)
 
@@ -567,6 +587,7 @@ def main(argv: list[str]) -> int:
         poly_budget=args.poly_budget or None,
         prefer_backend=args.backend,
         profile=prof,
+        crisp_contract=not args.no_crisp_contract,
     )
     print(json.dumps(res.to_dict(), indent=2))
     return 0 if res.ok else 1

@@ -465,8 +465,8 @@ Rules:
 - Reply with ONLY the complete revised Python script. No markdown fences or prose outside Python.
 - Keep `ROOT` auto-discovery (`verify/meshkit`), CLI `--out`, `write_glb(asm, out_path)`, and canonical bone/joint anchor positions intact so rigging & skinning continue to match.
 - Coordinate system: right-handed Z-up meters, `+X` forward, `+Y` left, `-Y` right, `Z = 0` ground.
-- Facing contract: `extrude_poly` front is `+Z_local`. Under `rot=(90, 0, rz)`, `+Z_local` faces `(+sin(rz), -cos(rz), 0)` — keep directional plates/emblems/front details facing outward with mounting grips/fasteners behind.
-- Fix EVERY reported `[kit_critic]`, `[socket]`, `[score_hint]`, and `[visual]` defect and `FIX:` hint decisively — each directly raises the numeric quality score. Use `subdiv_levels=1..2` (crease-aware Loop subdivision) and `smooth_passes=2..6` (volume-preserving Taubin smoothing) on organic or beveled parts that look faceted, while preserving clean multi-part PBR craftsmanship (Primary -> Secondary -> Tertiary detail layering).
+- Facing & Anchor contract: `extrude_poly` front is `+Z_local`. Under `rot=(90, 0, rz)`, `+Z_local` faces `(+sin(rz), -cos(rz), 0)` — keep directional plates/emblems/front details facing outward with mounting grips/fasteners behind. Remember `meshkit.cone(..., h=H, at=(x,y,z))` centers `at[2]` at midpoint `[z-H/2..z+H/2]`; use `loft()` from `z=0.0` for directional trunks, branches, poles, and wing spars anchored at one end.
+- Fix EVERY reported `[kit_critic]`, `[socket]`, `[score_hint]`, and `[visual]` defect and `FIX:` hint decisively — each directly raises the numeric quality score. Generate crisp `>=512px` PBR maps (no blurry <=256px textures), use `crease_deg=35..55` (crease-aware Loop subdivision `subdiv_levels=1..2`, volume-preserving Taubin smoothing `smooth_passes=2..4`), and overlap child parts 5-10% (`gap <= 0.004m`, zero floating parts).
 """
 
 
@@ -678,10 +678,10 @@ Rules:
   * BACKWARD `-X` (tail/exhaust/rudder): `[0.0, -90.0, 0.0]` — NEVER `[0, 90, 0]` on a tail (that shoots it forward into the torso!).
   * OUTWARD LEFT `+Y` (wings/arms/fins/booms): `[-90.0, 0.0, 0.0]` (swept back: `[-90.0, 0.0, -20.0]`) — NEVER Z-only yaw `[0, 0, angle]`!
   * Every `loft` station MUST have BOTH `rx > 0` AND `ry > 0` (never 0).
-- PRIMITIVE-TO-FORM & SYMMETRY: Use `extrude_poly` or thin `beveled_box` for flat wing membranes, fins, blades, sails, capes (NEVER `lathe` — `lathe` is a 360-deg revolved cup!). Use upper+lower jaw `loft`s for non-bird snouts (never a yellow cone beak). Put `mirror_y: true` ONLY on left (`+Y`) parts — NEVER author both `_L` and `_R` with `mirror_y: true`.
-- Layer Primary -> Secondary -> Detail parts with contrasting PBR material presets (`fur_coat`, `scales_chitin`, `foliage_leaf`, `bone_horn`, `brick_masonry`, `roof_slate`, `forged_steel`, `gilded_gold`, `stitched_leather`, `woven_cloth`, `emissive_accent`, etc.) and `crease_deg`.
-- Every part must physically overlap its parent by >= 0.02 m (zero floating gaps), and the lowest foot/paw/base must rest flush on `asset.ground_z` (0.0).
-- Use `subdiv_levels: 1..2` and `smooth_passes: 2..6` on organic curved parts, and fix EVERY reported `[blueprint_audit]`, `[kit_critic]`, `[score_hint]`, `[visual]`, and Technical Director directive decisively."""
+- PRIMITIVE-TO-FORM & SYMMETRY: Use `extrude_poly` or thin `beveled_box` for flat wing membranes, fins, blades, sails, capes (NEVER `lathe` — `lathe` is a 360-deg revolved cup!). Use `stitched_leather` or `scales_chitin` for creature wings (NEVER `woven_cloth`!). Keep vertical legs (`thigh`, `shin`, `leg`) upright (`rot: [0, 0, 0]`, NEVER `[0, 90, 0]`). Use upper+lower jaw `loft`s for non-bird snouts (never a yellow cone beak). Put `mirror_y: true` ONLY on left (`+Y`) parts — NEVER author both `_L` and `_R` with `mirror_y: true`.
+- Layer Primary -> Secondary -> Detail parts with contrasting high-detail PBR material presets (`fur_coat`, `scales_chitin`, `foliage_leaf`, `bone_horn`, `brick_masonry`, `roof_slate`, `forged_steel`, `gilded_gold`, `stitched_leather`, `woven_cloth`, `emissive_accent`, etc.) and `crease_deg: 35..55` for crisp silhouette edges.
+- Every child part must declare `attach_to: <parent>` and physically overlap its parent by 5-10% (`gap <= 0.004m`, zero floating components), with the lowest foot/paw/base resting flush on `asset.ground_z` (0.0).
+- Use `subdiv_levels: 1..2` and `smooth_passes: 2..4` on organic curved parts, and fix EVERY reported `[blueprint_audit]`, `[kit_critic]`, `[score_hint]`, `[visual]`, and Technical Director directive decisively."""
 
 
 def kit_schema_context() -> str:

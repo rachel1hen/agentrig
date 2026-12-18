@@ -222,3 +222,16 @@ constraints:
       Any Python mesh_script copied into a sweep variant dir resolves the repo root
       via `next(p for p in (*Path(__file__).resolve().parents, Path.cwd(), *Path.cwd().parents)
       if (p / "verify" / "meshkit").exists())` instead of a fixed `.parents[N]` index.
+  - texture_bake_minimum_512: >-
+      PBR texture bakes below 512px do not survive a 2m close-up — 256px bakes read
+      as smooth primary-color plastic. Bake albedo/MR/normal at >= 512px (agentrig-kit
+      sculpt --tex-size >= 512).
+  - render_supersample_minimum_1280_aniso8_env: >-
+      Final renders must be >= 1280px wide with 2x supersampling, anisotropy 8 and
+      scene.environment always set — 960px unsupersampled captures blur exactly the
+      surface detail the blob-guard judge question counts.
+  - no_single_primitive_torso_heroes: >-
+      A hero whose torso is one unbroken lathe/sphere blob is rejected before judging
+      (biped_v13 degenerated into a single smooth blob). Segment the torso
+      (pelvis/waist/abdomen/spine/ribcage/chest) and meet the part floors: hero
+      biped >= 55, hero quadruped >= 40, cat/dragon/others >= 35.

@@ -151,12 +151,15 @@ cfg_p.mkdir(parents=True, exist_ok=True)
 orig_cfg = json.loads(Path(hf_hub_download("microsoft/TRELLIS.2-4B", "pipeline.json")).read_text(encoding="utf-8"))
 args = orig_cfg["args"]
 models = args["models"]
-for drop_k in ("shape_slat_flow_model_1024", "tex_slat_flow_model_1024"):
-    models.pop(drop_k, None)
+# Allow selecting 1024_cascade via AGENTRIG_T2_PIPELINE=1024_cascade when enough RAM/VRAM exists.
+_T2_PIPELINE_MODE = os.environ.get("AGENTRIG_T2_PIPELINE", "512")
+if _T2_PIPELINE_MODE == "512":
+    for drop_k in ("shape_slat_flow_model_1024", "tex_slat_flow_model_1024"):
+        models.pop(drop_k, None)
 for k, v in list(models.items()):
     if v.startswith("ckpts/"):
         models[k] = "microsoft/TRELLIS.2-4B/" + v
-args["default_pipeline_type"] = "512"
+args["default_pipeline_type"] = _T2_PIPELINE_MODE if _T2_PIPELINE_MODE in ("512", "1024", "1024_cascade") else "512"
 args["low_vram"] = True
 
 dino_repo = args["image_cond_model"]["args"]["model_name"]
@@ -354,7 +357,7 @@ glb = o_voxel.postprocess.to_glb(
     texture_size=2048,
     remesh=True,
     remesh_band=1,
-    remesh_project=0,
+    remesh_project=0.1,
     verbose=True,
 )
 _mem_stat("stage 6/6: export raw glb")
@@ -373,7 +376,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--t2-dir", default=str(DEFAULT_T2_DIR))
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--target-span-m", type=float, default=20.0)
-    ap.add_argument("--max-faces", type=int, default=60000)
+    ap.add_argument("--max-faces", type=int, default=80000)
+    ap.add_argument("--pipeline", default=os.environ.get("AGENTRIG_T2_PIPELINE", "512"), choices=["512", "1024", "1024_cascade"])
     args = ap.parse_args(argv)
 
     t2_dir = Path(args.t2_dir).resolve()
@@ -402,7 +406,9 @@ def main(argv: list[str] | None = None) -> int:
             ),
             encoding="utf-8",
         )
-        subprocess.run([py_exe, str(run_py)], cwd=str(t2_dir), check=True)
+        env = os.environ.copy()
+        env["AGENTRIG_T2_PIPELINE"] = str(args.pipeline)
+        subprocess.run([py_exe, str(run_py)], cwd=str(t2_dir), env=env, check=True)
 
         norm_script = ROOT / "scripts" / "normalize_glb.py"
         subprocess.run(
@@ -413,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
                 "--target-span-m", str(args.target_span_m),
                 "--max-faces", str(args.max_faces),
                 "--mesh-name", "castle_main",
+                "--enhance-textures",
             ],
             check=True,
         )

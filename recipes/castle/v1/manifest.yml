@@ -6,6 +6,7 @@ preserve_source_mesh: true
 script: castle.bd
 render_mode: architecture
 fps: 30
+tri_budget: 75000
 design_spec: design_spec.yml
 reference_image: docs/agentrig/refs/castle_ref_0.jpg
 
