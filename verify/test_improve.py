@@ -3935,6 +3935,16 @@ def test_quality_gate_below_50_retry_stop_and_learn(tmp: Path) -> None:
         assert len(caught.report["generations"]) == 2, caught.report["generations"]
         assert len(briefs_seen) == 2 and "CRITICAL FIXES LEARNED" in briefs_seen[1], briefs_seen
         assert not (out_dir / "manifest.yml").exists(), "failed <50 recipe must not ship manifest.yml"
+        wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+        assert "needs.discover-recipes.outputs.recipes != format('[\"{0}\"]', needs.discover-recipes.outputs.scaffold_recipe)" in wf_txt, (
+            "improve-loop must not start when the only requested recipe is a failed scaffold"
+        )
+        assert "needs.discover-recipes.outputs.gate_recipes != format('[\"{0}\"]', needs.discover-recipes.outputs.scaffold_recipe)" in wf_txt, (
+            "recipe-gate must not start when the only requested recipe is a failed scaffold"
+        )
+        assert "steps.check_manifest.outputs.exists == 'true'" in wf_txt, (
+            "recipe-gate and improve-loop must verify manifest.yml exists before downloading binaries or warming Gemma"
+        )
         assert (out_dir / "_failed_diagnostics" / "stage_comparison.json").is_file()
         st_loaded = sk.load(st_path)
         assert any("Failed <50 quality gate" in l for l in (st_loaded.get("lessons") or [])), st_loaded.get("lessons")

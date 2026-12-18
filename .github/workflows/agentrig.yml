@@ -322,7 +322,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: [wasm, native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
-    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && needs.discover-recipes.result == 'success' && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure') && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && needs.discover-recipes.result == 'success' && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || (needs.scaffold-recipe.result == 'failure' && needs.discover-recipes.outputs.scaffold_recipe != '' && needs.discover-recipes.outputs.gate_recipes != format('["{0}"]', needs.discover-recipes.outputs.scaffold_recipe))) && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
@@ -347,25 +347,41 @@ jobs:
           name: agentrig-scaffolded-recipe
           path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
 
+      - name: Check recipe manifest exists before provisioning gate
+        id: check_manifest
+        shell: bash
+        run: |
+          if [ -f "recipes/${{ matrix.recipe }}/manifest.yml" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Skipping recipe-gate for ${{ matrix.recipe }}: manifest.yml not written (scaffold-recipe did not succeed)"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Fetch native linux binary
+        if: steps.check_manifest.outputs.exists == 'true'
         uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
       - name: Fetch agentrig-kit binary
+        if: steps.check_manifest.outputs.exists == 'true'
         uses: actions/download-artifact@v7
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
           path: kit/target/release
       - name: Make agentrig-kit executable
+        if: steps.check_manifest.outputs.exists == 'true'
         shell: bash
         run: chmod +x kit/target/release/agentrig-kit
       - name: Fetch WASM npm artifact
+        if: steps.check_manifest.outputs.exists == 'true'
         uses: actions/download-artifact@v7
         with:
           name: agentrig-wasm-npm
           path: artifacts/agentrig-wasm-npm
       - name: Assemble engine
+        if: steps.check_manifest.outputs.exists == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -377,6 +393,7 @@ jobs:
           ./target/release/bonedry spec --core | head -5
 
       - name: Link pre-baked three.js & Playwright Chromium lane
+        if: steps.check_manifest.outputs.exists == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -391,6 +408,7 @@ jobs:
 
       - name: Run active recipe through the gate
         id: run
+        if: steps.check_manifest.outputs.exists == 'true'
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
@@ -1050,7 +1068,7 @@ jobs:
       needs.wasm.result == 'success' &&
       needs.agentrig-kit.result == 'success' &&
       needs.discover-recipes.result == 'success' &&
-      (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure') &&
+      (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || (needs.scaffold-recipe.result == 'failure' && needs.discover-recipes.outputs.scaffold_recipe != '' && needs.discover-recipes.outputs.recipes != format('["{0}"]', needs.discover-recipes.outputs.scaffold_recipe))) &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
       (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure') &&
       (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'skipped' || (github.event_name == 'workflow_dispatch' && needs.recipe-gate.result == 'failure'))
@@ -1083,25 +1101,41 @@ jobs:
           name: agentrig-scaffolded-recipe
           path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
 
+      - name: Check recipe manifest exists before provisioning runner
+        id: check_manifest
+        shell: bash
+        run: |
+          if [ -f "recipes/${{ matrix.recipe }}/manifest.yml" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Skipping improve-loop for ${{ matrix.recipe }}: manifest.yml not written (scaffold-recipe did not succeed)"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Fetch native linux binary
+        if: steps.check_manifest.outputs.exists == 'true'
         uses: actions/download-artifact@v7
         with:
           name: agentrig-native-x86_64-unknown-linux-gnu
           path: artifacts/agentrig-native-x86_64-unknown-linux-gnu
       - name: Fetch agentrig-kit binary
+        if: steps.check_manifest.outputs.exists == 'true'
         uses: actions/download-artifact@v7
         with:
           name: agentrig-kit-x86_64-unknown-linux-gnu
           path: kit/target/release
       - name: Make agentrig-kit executable
+        if: steps.check_manifest.outputs.exists == 'true'
         shell: bash
         run: chmod +x kit/target/release/agentrig-kit
       - name: Fetch WASM npm artifact
+        if: steps.check_manifest.outputs.exists == 'true'
         uses: actions/download-artifact@v7
         with:
           name: agentrig-wasm-npm
           path: artifacts/agentrig-wasm-npm
       - name: Assemble engine
+        if: steps.check_manifest.outputs.exists == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -1111,6 +1145,7 @@ jobs:
           cp artifacts/agentrig-wasm-npm/bonedry.wasm npm/wasm/bonedry.wasm
 
       - name: Link pre-baked three.js & Playwright Chromium lane
+        if: steps.check_manifest.outputs.exists == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -1124,12 +1159,12 @@ jobs:
           fi
 
       - name: Reclaim workspace & temp disk space before GGUF weights
-        if: (inputs.provider_mode || 'hybrid') != 'cloud'
+        if: steps.check_manifest.outputs.exists == 'true' && (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         run: bash os/scripts/debloat_runner.sh || true
 
       - name: Cache llama.cpp build and local GGUF VLM weights
-        if: (inputs.provider_mode || 'hybrid') != 'cloud'
+        if: steps.check_manifest.outputs.exists == 'true' && (inputs.provider_mode || 'hybrid') != 'cloud'
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
@@ -1141,7 +1176,7 @@ jobs:
             llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
 
       - name: Build and start local llama.cpp GGUF server (dedicated VM)
-        if: (inputs.provider_mode || 'hybrid') != 'cloud'
+        if: steps.check_manifest.outputs.exists == 'true' && (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
           AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
@@ -1159,6 +1194,7 @@ jobs:
           fi
 
       - name: Configure providers.ci.yml for ${{ inputs.provider_mode || 'hybrid' }} mode
+        if: steps.check_manifest.outputs.exists == 'true'
         shell: bash
         env:
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
@@ -1334,7 +1370,7 @@ jobs:
           fi
 
       - name: Which text models are reachable (index 0 only, paced under global 40 RPM)
-        if: strategy.job-index == 0
+        if: steps.check_manifest.outputs.exists == 'true' && strategy.job-index == 0
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
@@ -1343,6 +1379,7 @@ jobs:
           python3 -u verify/improve/which_models.py --providers providers.ci.yml             --role text --probe 3 || true
 
       - name: Run improve loop for ${{ matrix.recipe }}
+        if: steps.check_manifest.outputs.exists == 'true'
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
@@ -1440,7 +1477,7 @@ jobs:
           pkill -f llama-server 2>/dev/null || true
 
       - name: Upload per-recipe ranked report and winning exports
-        if: always()
+        if: always() && steps.check_manifest.outputs.exists == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: agentrig-improve-part-${{ strategy.job-index }}
