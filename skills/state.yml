@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 30
+  attempts: 31
   best_score: 0
   history:
   - lessons: []
@@ -214,11 +214,16 @@ castle:
     run: 35
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unknown math function
+      ''wind_sway'''
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 36
+    score: 0
+    target: castle
 eval_history: []
 lessons:
-- '[biped/v6 tabard_back] missing for 100/100: center back split and drape folds;
-  back hem hangs straight without side split or fold variation -> add center-back
-  split and subtle drape folds'
 - '[biped/v7 helmet_visor] missing for 100/100: articulated slit depth; visor reads
   as a flat dark band rather than articulated geometry -> add slight bevel or slit
   depth to visor'
@@ -348,6 +353,7 @@ lessons:
 - 'engine rejected the script: eval failed rc=1: error: part_box() requires size=(sx,sy,sz)'
 - 'engine rejected the script: eval failed rc=1: error: unknown BoneDry-Pipe operation
   ''assembly_root'''
+- 'engine rejected the script: eval failed rc=1: error: unknown math function ''wind_sway'''
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
@@ -538,7 +544,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 35
+run: 36
 skeleton_archetypes:
   architecture:
     best_quality: 80.6
