@@ -847,6 +847,165 @@ UNRESOLVABLE_CODES = frozenset({
 })
 
 
+def _op_vehicle_box_wheels(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_BOX_WHEELS: convert rectangular `beveled_box` wheels into round `lathe` tires."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    boxes = ctx.boxes_of(part)
+    if not boxes:
+        return None
+    lo, hi = boxes[0]
+    sx = max(0.05, hi[0] - lo[0])
+    sy = max(0.05, hi[1] - lo[1])
+    sz = max(0.05, hi[2] - lo[2])
+    diam_w = max(sz, 0.36)
+    tire_w = max(0.14, min(sx, sy, 0.45)) / ctx.scale
+    radius = (0.5 * diam_w) / ctx.scale
+    cx = 0.5 * (lo[0] + hi[0]) / ctx.scale
+    cy = 0.5 * (lo[1] + hi[1]) / ctx.scale
+    cz = (lo[2] / ctx.scale) + radius
+    hub_r = round(max(0.02, radius * 0.14), 4)
+    sh_r = round(radius * 0.86, 4)
+    outer_r = round(radius, 4)
+    hw = 0.5 * tire_w
+    cw = 0.36 * tire_w
+    part["primitive"] = "lathe"
+    part["at"] = [round(cx, 5), round(cy, 5), round(cz, 5)]
+    part["rot"] = [-90.0, 0.0, 0.0]
+    part["scale"] = [1.0, 1.0, 1.0]
+    part["segments"] = 24
+    part["profile"] = [
+        [hub_r, round(-hw, 4)],
+        [sh_r, round(-hw, 4)],
+        [outer_r, round(-cw, 4)],
+        [outer_r, round(cw, 4)],
+        [sh_r, round(hw, 4)],
+        [hub_r, round(hw, 4)],
+    ]
+    for stale in ("size", "bevel", "axis", "radius", "length"):
+        part.pop(stale, None)
+    return RepairAction(
+        "VEHICLE_BOX_WHEELS", f.get("part", ""),
+        "converted box wheel into a cylindrical lathe tire",
+        f"primitive=lathe r={outer_r:.3f}m w={tire_w:.3f}m rot=[-90, 0, 0]",
+    )
+
+
+def _op_vehicle_wheel_orientation(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_WHEEL_ORIENTATION: align cylindrical wheel axle along world Y so it rolls along X."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    prim = str(part.get("primitive") or "").strip().lower()
+    prim = bs._PRIMITIVE_ALIASES.get(prim, prim)
+    if prim == "capsule":
+        part["axis"] = "y"
+        part["rot"] = [0.0, 0.0, 0.0]
+    else:
+        part["rot"] = [-90.0, 0.0, 0.0]
+        prof = part.get("profile")
+        if prim == "lathe" and isinstance(prof, list) and prof:
+            zs = [_as_float(pt[1], 0.0) for pt in prof if isinstance(pt, (list, tuple)) and len(pt) >= 2]
+            if zs:
+                zmid = 0.5 * (min(zs) + max(zs))
+                if abs(zmid) > 0.01:
+                    part["profile"] = [[pt[0], round(_as_float(pt[1], 0.0) - zmid, 4)] for pt in prof]
+    return RepairAction(
+        "VEHICLE_WHEEL_ORIENTATION", f.get("part", ""),
+        "aligned wheel axle along world Y",
+        f"primitive={prim} rot={part.get('rot')}",
+    )
+
+
+def _op_vehicle_ground_scrape(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_GROUND_SCRAPE: lift/trim chassis bottom off the floor while keeping wheel & bumper welds."""
+    wheel_boxes = [
+        b for p, pbs in zip(ctx.parts, ctx.boxes)
+        if bs._WHEEL_NAME_RE.search(_name(p))
+        for b in pbs
+    ]
+    if not wheel_boxes:
+        return None
+    wheel_min_z = min(b[0][2] for b in wheel_boxes)
+    wheel_max_z = max(b[1][2] for b in wheel_boxes)
+    wheel_h = max(0.12, wheel_max_z - wheel_min_z)
+    target_clear = min(max(0.20, 0.52 * wheel_h), max(0.14, wheel_max_z - 0.08))
+    new_lo_z = wheel_min_z + target_clear
+    moved: list[str] = []
+    for p, pbs in zip(ctx.parts, ctx.boxes):
+        nm = _name(p)
+        if not bs._VEH_BODY_NAME_RE.search(nm) or bs._WHEEL_NAME_RE.search(nm):
+            continue
+        lo, hi = pbs[0]
+        if lo[2] >= new_lo_z - 0.005:
+            continue
+        prim = str(p.get("primitive") or "").strip().lower()
+        prim = bs._PRIMITIVE_ALIASES.get(prim, prim)
+        sz = p.get("size")
+        rot = _vec3(p.get("rot"))
+        if (
+            prim == "beveled_box"
+            and isinstance(sz, (list, tuple)) and len(sz) >= 3
+            and abs(rot[0]) < 5.0 and abs(rot[1]) < 5.0
+            and hi[2] >= new_lo_z + 0.10
+        ):
+            sc = _vec3(p.get("scale"), (1.0, 1.0, 1.0))
+            new_h_world = hi[2] - new_lo_z
+            new_cz_world = 0.5 * (new_lo_z + hi[2])
+            p["size"] = [sz[0], sz[1], round(new_h_world / (ctx.scale * max(sc[2], 0.01)), 5)]
+            _set_at(p, 2, new_cz_world / ctx.scale)
+            moved.append(nm)
+        else:
+            dz = new_lo_z - lo[2]
+            if _shift(p, dz=dz / ctx.scale):
+                moved.append(nm)
+    if not moved:
+        return None
+    for p, pbs in zip(ctx.parts, ctx.boxes):
+        nm = _name(p)
+        if re.search(r"(?:bumper|grille|undercarriage|step)", nm, re.I) and not bs._WHEEL_NAME_RE.search(nm):
+            blo, bhi = pbs[0]
+            if bhi[2] < new_lo_z + 0.04:
+                _shift(p, dz=(new_lo_z + 0.04 - bhi[2]) / ctx.scale)
+    return RepairAction(
+        "VEHICLE_GROUND_SCRAPE", f.get("part", "chassis"),
+        "created underbody ground clearance above wheel bottom",
+        f"raised bottom of {', '.join(moved)} to Z={new_lo_z:.3f}m",
+    )
+
+
+def _op_vehicle_facing_backwards(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_FACING_BACKWARDS: flip X around center and center at X=0.0 so front faces +X."""
+    all_lo, all_hi = bs.estimate_blueprint_bounds(bp)
+    mid_x_world = 0.5 * (all_lo[0] + all_hi[0])
+    mid_x_local = mid_x_world / ctx.scale
+    for p in ctx.parts:
+        at = p.get("at")
+        if not isinstance(at, (list, tuple)) or len(at) < 3:
+            continue
+        prim = str(p.get("primitive") or "").strip().lower()
+        prim = bs._PRIMITIVE_ALIASES.get(prim, prim)
+        rot = _vec3(p.get("rot"))
+        new_x = round(mid_x_local - _as_float(at[0], 0.0), 5)
+        new_y = _as_float(at[1], 0.0)
+        x_sym = (
+            (prim == "beveled_box" and abs(rot[0]) < 1.0 and abs(rot[1]) < 1.0 and abs(rot[2] % 90.0) < 1.0)
+            or (prim in ("lathe", "capsule", "sphere", "torus") and abs(rot[1]) < 1.0 and abs(rot[2]) < 1.0)
+        )
+        if not x_sym:
+            new_rz = round(((rot[2] + 360.0) % 360.0) - 180.0, 4)
+            p["rot"] = [rot[0], rot[1], new_rz]
+            if not p.get("mirror_y"):
+                new_y = round(-new_y, 5)
+        p["at"] = [new_x, new_y, _as_float(at[2], 0.0)]
+    return RepairAction(
+        "VEHICLE_FACING_BACKWARDS", "front",
+        "flipped vehicle X coordinates around center so front faces +X",
+        f"mirrored X around {mid_x_world:.3f}m and centered at X=0.0",
+    )
+
+
 def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx], RepairAction | None] | None:
     return {
         "MIDLINE_PART_OFF_CENTER": _op_midline,
@@ -864,6 +1023,10 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
         "BLOATED_BLOB_TORSO": _op_bloated_torso,
         "BURIED_LEGS": _op_body_clearance,
         "STUBBY_QUADRUPED_LEGS": _op_body_clearance,
+        "VEHICLE_BOX_WHEELS": _op_vehicle_box_wheels,
+        "VEHICLE_WHEEL_ORIENTATION": _op_vehicle_wheel_orientation,
+        "VEHICLE_GROUND_SCRAPE": _op_vehicle_ground_scrape,
+        "VEHICLE_FACING_BACKWARDS": _op_vehicle_facing_backwards,
     }.get(code)
 
 
@@ -871,7 +1034,11 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
 #: that floats at mid-leg is a stance problem, and welding it into the leg before the leg
 #: is straightened only moves it further away from the floor.
 _FINDING_PRIORITY: dict[str, int] = {
+    "VEHICLE_FACING_BACKWARDS": 5,
+    "VEHICLE_BOX_WHEELS": 8,
+    "VEHICLE_WHEEL_ORIENTATION": 9,
     "MISPLACED_PAW": 10,
+    "VEHICLE_GROUND_SCRAPE": 12,
     "TELESCOPED_LEG_SEGMENTS": 20,
     "LOFT_STATION_DOUBLE_OFFSET": 30,
     "INVERTED_VERTICAL_LIMB_LOFT": 30,

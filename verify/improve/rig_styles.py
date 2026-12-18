@@ -711,7 +711,7 @@ def select_look_dev_style(name: str, archetype: str, brief: str = "") -> dict[st
         key = "enchanted_fabric_velvet"
     elif re.search(r"\b(dragon|wyvern|drake|lizard|dinosaur|rex|hydra|serpent|griffin|gargoyle|insect|beetle|scorpion)\b", blob):
         key = "chitin_scales_biolum"
-    elif re.search(r"\b(mech|robot|cyborg|android|drone|car|truck|tank|spaceship|starfighter|jet|bike|motorcycle|train|helicopter)\b", blob):
+    elif re.search(r"\b(mech|robot|cyborg|android|drone|car|sedan|suv|truck|pickup|bus|school_bus|van|taxi|ambulance|firetruck|fire_truck|tank|tractor|tram|trolley|locomotive|train|wagon|carriage|rover|spaceship|starfighter|jet|bike|motorcycle|helicopter|boat|ship|yacht|submarine|vehicle)\b", blob):
         key = "brushed_chassis_anodized"
     elif re.search(r"\b(orc|goblin|troll|ogre|knight|warrior|samurai|viking|gladiator|paladin|soldier|barbarian|dwarf|elf|pirate|cowboy|astronaut)\b", blob):
         key = "forged_bronze_patina"
