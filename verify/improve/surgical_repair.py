@@ -301,7 +301,15 @@ def ground_stance(bp: dict[str, Any], *, tolerance: float = 0.005) -> float:
             o_bottom = min(lo[2] for lo, _hi in ctx.boxes[i])
             if o_bottom < paw_bottom - 0.001:
                 _shift(ctx.parts[i], dz=(paw_bottom + 0.02 - o_bottom) / ctx.scale)
-    contact_idx = paw_idx or ctx.leg_group_idx
+    wheel_idx = {i for i, p in enumerate(ctx.parts) if bs._WHEEL_NAME_RE.search(_name(p))}
+    if wheel_idx:
+        contact_idx = wheel_idx
+    elif paw_idx:
+        contact_idx = paw_idx
+    elif ctx.leg_idx:
+        contact_idx = ctx.leg_group_idx
+    else:
+        contact_idx = set()
     if not contact_idx:
         lo, _hi = bs.estimate_blueprint_bounds(bp)
         dz = ctx.ground_z - lo[2]
@@ -388,7 +396,7 @@ def _op_detached(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairActi
     name = str(f.get("part") or "")
     target = next((g for g in groups if name in g["names"]), None)
     if target is None:
-        target = min(groups, key=lambda g: float(g["gap"]))
+        return None
     gap = float(target["gap"])
     if gap <= 0.0:
         return None
@@ -400,6 +408,58 @@ def _op_detached(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairActi
     # ... but a part that carries the ground contact may not be lifted off the floor.
     limit = bs.blueprint_max_lift(bp, list(target["members"]))
     if world[2] > 0.0 and limit < math.inf:
+        member_parts = [ctx.parts[i] for i in target["members"] if 0 <= i < len(ctx.parts)]
+        all_wheels = bool(member_parts) and all(bs._WHEEL_NAME_RE.search(_name(mp)) for mp in member_parts)
+        if all_wheels and world[2] > limit + 0.01:
+            grew = 0
+            max_wheel_top = -math.inf
+            wheel_min_z_all = math.inf
+            for i in target["members"]:
+                part = ctx.parts[i] if 0 <= i < len(ctx.parts) else None
+                if part is None:
+                    continue
+                pbs = ctx.boxes_of(part)
+                if not pbs:
+                    continue
+                w_lo_z = min(b[0][2] for b in pbs)
+                w_hi_z = max(b[1][2] for b in pbs)
+                wheel_min_z_all = min(wheel_min_z_all, w_lo_z)
+                cur_r = max(0.04, 0.5 * (w_hi_z - w_lo_z))
+                new_r = min(0.58, max(cur_r, cur_r + 0.5 * world[2]))
+                ratio = new_r / cur_r
+                prim = bs._PRIMITIVE_ALIASES.get(str(part.get("primitive") or "").lower(), str(part.get("primitive") or "").lower())
+                if prim == "lathe" and isinstance(part.get("profile"), list) and ratio > 1.005:
+                    part["profile"] = [
+                        [round(_as_float(pt[0], 0.05) * ratio, 5), _as_float(pt[1], 0.0)]
+                        for pt in part["profile"]
+                        if isinstance(pt, (list, tuple)) and len(pt) >= 2
+                    ]
+                    _shift(part, dx=world[0] / ctx.scale, dy=world[1] / ctx.scale, dz=(new_r - cur_r) / ctx.scale)
+                    grew += 1
+                    max_wheel_top = max(max_wheel_top, w_lo_z + 2.0 * new_r)
+                elif prim == "capsule" and ratio > 1.005:
+                    part["r"] = round(_as_float(part.get("r"), 0.15) * ratio, 5)
+                    _shift(part, dx=world[0] / ctx.scale, dy=world[1] / ctx.scale, dz=(new_r - cur_r) / ctx.scale)
+                    grew += 1
+                    max_wheel_top = max(max_wheel_top, w_lo_z + 2.0 * new_r)
+                else:
+                    max_wheel_top = max(max_wheel_top, w_hi_z)
+            if grew > 0:
+                nearest_part = ctx.by_name.get(nearest)
+                if nearest_part is not None:
+                    nboxes = ctx.boxes_of(nearest_part)
+                    if nboxes and nboxes[0][0][2] > max_wheel_top - 0.015:
+                        drop = (nboxes[0][0][2] - (max_wheel_top - OVERLAP_M))
+                        min_allowed_drop_z = wheel_min_z_all + max(0.22, 0.46 * max(0.12, max_wheel_top - wheel_min_z_all))
+                        if nboxes[0][0][2] - drop >= min_allowed_drop_z:
+                            for op in ctx.parts:
+                                if not bs._WHEEL_NAME_RE.search(_name(op)):
+                                    _shift(op, dz=-drop / ctx.scale)
+                return RepairAction(
+                    "DETACHED_PRIMARY_PART", f.get("part", ""),
+                    f"scaled grounded wheel(s) upward to weld cleanly into '{nearest}'",
+                    f"expanded tire radius while keeping Z=ground_z contact ({grew} wheel(s))",
+                )
         world[2] = min(world[2], limit)
     moved = 0
     for i in target["members"]:
@@ -919,7 +979,7 @@ def _op_vehicle_wheel_orientation(bp: dict[str, Any], f: dict[str, str], ctx: _C
 
 
 def _op_vehicle_ground_scrape(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
-    """VEHICLE_GROUND_SCRAPE: lift/trim chassis bottom off the floor while keeping wheel & bumper welds."""
+    """VEHICLE_GROUND_SCRAPE: lift/trim chassis & cabin bottom off the floor while keeping axles visible and wheel welds."""
     wheel_boxes = [
         b for p, pbs in zip(ctx.parts, ctx.boxes)
         if bs._WHEEL_NAME_RE.search(_name(p))
@@ -930,16 +990,21 @@ def _op_vehicle_ground_scrape(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) 
     wheel_min_z = min(b[0][2] for b in wheel_boxes)
     wheel_max_z = max(b[1][2] for b in wheel_boxes)
     wheel_h = max(0.12, wheel_max_z - wheel_min_z)
-    target_clear = min(max(0.20, 0.52 * wheel_h), max(0.14, wheel_max_z - 0.08))
-    new_lo_z = wheel_min_z + target_clear
-    moved: list[str] = []
-    for p, pbs in zip(ctx.parts, ctx.boxes):
-        nm = _name(p)
-        if not bs._VEH_BODY_NAME_RE.search(nm) or bs._WHEEL_NAME_RE.search(nm):
-            continue
-        lo, hi = pbs[0]
-        if lo[2] >= new_lo_z - 0.005:
-            continue
+    frame_clear = min(max(0.20, 0.48 * wheel_h), max(0.14, wheel_max_z - 0.08))
+    frame_lo_z = wheel_min_z + frame_clear
+    chassis_boxes = [
+        pbs[0] for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:chassis|frame|undercarriage|subframe)", _name(p), re.I)
+        and not bs._WHEEL_NAME_RE.search(_name(p))
+    ]
+    chassis_top = max(frame_lo_z + 0.10, max(b[1][2] for b in chassis_boxes)) if chassis_boxes else wheel_max_z
+    if chassis_boxes:
+        cabin_clear = min(max(0.24, 0.72 * wheel_h), max(frame_clear + 0.08, min(wheel_max_z - 0.05, chassis_top - wheel_min_z - 0.04)))
+    else:
+        cabin_clear = min(max(0.22, 0.56 * wheel_h), max(0.15, wheel_max_z - 0.06))
+    cabin_lo_z = wheel_min_z + cabin_clear
+
+    def _raise_part_bottom(p: dict[str, Any], lo: list[float], hi: list[float], target_lo_z: float) -> bool:
         prim = str(p.get("primitive") or "").strip().lower()
         prim = bs._PRIMITIVE_ALIASES.get(prim, prim)
         sz = p.get("size")
@@ -948,30 +1013,94 @@ def _op_vehicle_ground_scrape(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) 
             prim == "beveled_box"
             and isinstance(sz, (list, tuple)) and len(sz) >= 3
             and abs(rot[0]) < 5.0 and abs(rot[1]) < 5.0
-            and hi[2] >= new_lo_z + 0.10
+            and hi[2] >= target_lo_z + 0.10
         ):
             sc = _vec3(p.get("scale"), (1.0, 1.0, 1.0))
-            new_h_world = hi[2] - new_lo_z
-            new_cz_world = 0.5 * (new_lo_z + hi[2])
+            new_h_world = hi[2] - target_lo_z
+            new_cz_world = 0.5 * (target_lo_z + hi[2])
             p["size"] = [sz[0], sz[1], round(new_h_world / (ctx.scale * max(sc[2], 0.01)), 5)]
             _set_at(p, 2, new_cz_world / ctx.scale)
+            return True
+        dz = target_lo_z - lo[2]
+        return _shift(p, dz=dz / ctx.scale)
+
+    moved: list[str] = []
+    highest_new_lo = frame_lo_z
+    for p, pbs in zip(ctx.parts, ctx.boxes):
+        nm = _name(p)
+        if not bs._VEH_BODY_NAME_RE.search(nm) or bs._WHEEL_NAME_RE.search(nm):
+            continue
+        is_cabin = bool(re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage)", nm, re.I)) and not bool(
+            re.search(r"(?:chassis|frame|undercarriage|subframe)", nm, re.I)
+        )
+        target_lo_z = cabin_lo_z if is_cabin else frame_lo_z
+        lo, hi = pbs[0]
+        if lo[2] >= target_lo_z - 0.005:
+            continue
+        if _raise_part_bottom(p, lo, hi, target_lo_z):
             moved.append(nm)
-        else:
-            dz = new_lo_z - lo[2]
-            if _shift(p, dz=dz / ctx.scale):
-                moved.append(nm)
+            highest_new_lo = max(highest_new_lo, target_lo_z)
     if not moved:
         return None
     for p, pbs in zip(ctx.parts, ctx.boxes):
         nm = _name(p)
         if re.search(r"(?:bumper|grille|undercarriage|step)", nm, re.I) and not bs._WHEEL_NAME_RE.search(nm):
             blo, bhi = pbs[0]
-            if bhi[2] < new_lo_z + 0.04:
-                _shift(p, dz=(new_lo_z + 0.04 - bhi[2]) / ctx.scale)
+            if bhi[2] < frame_lo_z + 0.04:
+                _shift(p, dz=(frame_lo_z + 0.04 - bhi[2]) / ctx.scale)
     return RepairAction(
         "VEHICLE_GROUND_SCRAPE", f.get("part", "chassis"),
         "created underbody ground clearance above wheel bottom",
-        f"raised bottom of {', '.join(moved)} to Z={new_lo_z:.3f}m",
+        f"raised bottom of {', '.join(moved)} to Z={highest_new_lo:.3f}m",
+    )
+
+
+def _op_vehicle_bumper_elevated(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_BUMPER_ELEVATED: move roof-mounted bumpers/hood/grille/lights down to chassis height."""
+    body_boxes = [
+        pbs[0] for p, pbs in zip(ctx.parts, ctx.boxes)
+        if bs._VEH_BODY_NAME_RE.search(_name(p)) and not bs._WHEEL_NAME_RE.search(_name(p))
+    ]
+    wheel_boxes = [
+        b for p, pbs in zip(ctx.parts, ctx.boxes)
+        if bs._WHEEL_NAME_RE.search(_name(p))
+        for b in pbs
+    ]
+    if not body_boxes:
+        return None
+    body_lo_z = min(b[0][2] for b in body_boxes)
+    body_hi_z = max(b[1][2] for b in body_boxes)
+    wheel_max_z = max((b[1][2] for b in wheel_boxes), default=body_lo_z + 0.4)
+    target_mid_z = max(body_lo_z + 0.25, 0.5 * (body_lo_z + wheel_max_z) + 0.20)
+    target_mid_z = min(target_mid_z, body_lo_z + 0.35 * max(0.5, body_hi_z - body_lo_z))
+    pname = str(f.get("part") or "")
+    target = ctx.by_name.get(pname)
+    if target is None:
+        return None
+    tboxes = ctx.boxes_of(target)
+    if not tboxes:
+        return None
+    t_cz = 0.5 * (tboxes[0][0][2] + tboxes[0][1][2])
+    dz = target_mid_z - t_cz
+    if dz > -0.15:
+        return None
+    moved = [pname]
+    _shift(target, dz=dz / ctx.scale)
+    # Bring along only small secondary trim/lamps welded to the elevated bumper/hood (never pull another bumper up/down twice)
+    for op, obxs in zip(ctx.parts, ctx.boxes):
+        onm = _name(op)
+        if op is target or bs._WHEEL_NAME_RE.search(onm) or bs._VEH_BODY_NAME_RE.search(onm):
+            continue
+        if re.search(r"(?:roof|mirror|window|door|beacon|lightbar|sign|bumper|hood)", onm, re.I):
+            continue
+        oc_z = 0.5 * (obxs[0][0][2] + obxs[0][1][2])
+        if oc_z > body_lo_z + 0.55 * max(0.5, body_hi_z - body_lo_z) and _boxes_gap(tboxes, obxs)[0] <= 0.06:
+            _shift(op, dz=dz / ctx.scale)
+            moved.append(onm)
+    return RepairAction(
+        "VEHICLE_BUMPER_ELEVATED", pname,
+        "lowered bumper/grille assembly from roof down to chassis height",
+        f"shifted {', '.join(moved)} by dZ={dz:+.3f}m",
     )
 
 
@@ -1006,6 +1135,280 @@ def _op_vehicle_facing_backwards(bp: dict[str, Any], f: dict[str, str], ctx: _Ct
     )
 
 
+def _set_world_box_x(p: dict[str, Any], target_lo_x: float, target_hi_x: float, global_scale: float) -> bool:
+    """Resize/reposition an axis-aligned beveled_box along world X without rotating it."""
+    prim = bs._PRIMITIVE_ALIASES.get(str(p.get("primitive") or "").strip().lower(), str(p.get("primitive") or "").strip().lower())
+    sz = p.get("size")
+    rot = _vec3(p.get("rot"))
+    if (
+        prim == "beveled_box"
+        and isinstance(sz, (list, tuple)) and len(sz) >= 3
+        and abs(rot[0]) < 5.0 and abs(rot[1]) < 5.0 and abs(rot[2]) < 5.0
+        and target_hi_x - target_lo_x >= 0.05
+    ):
+        sc = _vec3(p.get("scale"), (1.0, 1.0, 1.0))
+        new_sx = (target_hi_x - target_lo_x) / (global_scale * max(sc[0], 0.01))
+        new_cx = 0.5 * (target_lo_x + target_hi_x) / global_scale
+        p["size"] = [round(new_sx, 5), sz[1], sz[2]]
+        return _set_at(p, 0, new_cx)
+    return False
+
+
+def _op_vehicle_chassis_protruding(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_CHASSIS_PROTRUDING: trim chassis rails cleanly inside the front/rear bumpers & body ends."""
+    cab_hood_boxes = [
+        pbs[0] for p, pbs in zip(ctx.parts, ctx.boxes)
+        if (
+            re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage|hood|bonnet|nose|bumper)", _name(p), re.I)
+            and not re.search(r"(?:chassis|frame|undercarriage|subframe)", _name(p), re.I)
+            and not bs._WHEEL_NAME_RE.search(_name(p))
+        )
+    ]
+    if not cab_hood_boxes:
+        return None
+    outer_lo_x = min(b[0][0] for b in cab_hood_boxes)
+    outer_hi_x = max(b[1][0] for b in cab_hood_boxes)
+    pname = str(f.get("part") or "chassis_frame")
+    target = ctx.by_name.get(pname)
+    if target is None:
+        return None
+    tbs = ctx.boxes_of(target)
+    if not tbs:
+        return None
+    ch_lo_x, ch_hi_x = tbs[0][0][0], tbs[0][1][0]
+    new_lo_x = max(ch_lo_x, outer_lo_x + 0.12)
+    new_hi_x = min(ch_hi_x, outer_hi_x - 0.12)
+    if new_hi_x <= new_lo_x + 0.5:
+        return None
+    if new_lo_x <= ch_lo_x + 0.005 and new_hi_x >= ch_hi_x - 0.005:
+        return None
+    if not _set_world_box_x(target, new_lo_x, new_hi_x, ctx.scale):
+        return None
+    # Also slightly tuck overly wide chassis beams inward so wheel arches/tires read cleanly from the side
+    cab_ws = [
+        pbs[0][1][1] - pbs[0][0][1]
+        for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:body|shell|cabin|cab)", _name(p), re.I)
+    ]
+    has_axles = any(re.search(r"axle", _name(p), re.I) for p in ctx.parts)
+    sz = target.get("size")
+    if cab_ws and has_axles and isinstance(sz, list) and len(sz) >= 3:
+        max_cab_w = max(cab_ws)
+        cur_w = tbs[0][1][1] - tbs[0][0][1]
+        if cur_w > 0.80 * max_cab_w:
+            sc = _vec3(target.get("scale"), (1.0, 1.0, 1.0))
+            target["size"] = [sz[0], round(0.70 * max_cab_w / (ctx.scale * max(sc[1], 0.01)), 5), sz[2]]
+    return RepairAction(
+        "VEHICLE_CHASSIS_PROTRUDING", pname,
+        "trimmed chassis frame inside front and rear bumpers",
+        f"X span [{ch_lo_x:.2f}, {ch_hi_x:.2f}] -> [{new_lo_x:.2f}, {new_hi_x:.2f}]",
+    )
+
+
+def _op_vehicle_landmark_buried(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_LANDMARK_BURIED: expose buried hood/nose, windshield, and grille/lamps."""
+    pname = str(f.get("part") or "")
+    target = ctx.by_name.get(pname)
+    if target is None:
+        return None
+    tboxes = ctx.boxes_of(target)
+    if not tboxes:
+        return None
+    tb = tboxes[0]
+    cab_items = [
+        (p, pbs[0]) for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage|front_?face)", _name(p), re.I)
+        and not re.search(r"(?:chassis|frame|undercarriage|subframe)", _name(p), re.I)
+    ]
+    hood_items = [
+        (p, pbs[0]) for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:^|_)(?:hood|bonnet|nose|engine_hood)(?:_|$|\d)", _name(p), re.I)
+        and not re.search(r"(?:bumper|grille|ornament|scoop|mirror|light|lamp)", _name(p), re.I)
+    ]
+    if not cab_items:
+        return None
+    cab_lo_x = min(b[0][0] for _p, b in cab_items)
+    cab_hi_x = max(b[1][0] for _p, b in cab_items)
+    cab_len = max(0.5, cab_hi_x - cab_lo_x)
+    cab_w = max(b[1][1] - b[0][1] for _p, b in cab_items)
+
+    # Case A: buried hood/nose inside body_shell/cabin
+    if re.search(r"(?:^|_)(?:hood|bonnet|nose|engine_hood)(?:_|$|\d)", pname, re.I):
+        h_lo_x, h_hi_x = tb[0][0], tb[1][0]
+        new_cab_hi_x = h_lo_x + 0.06
+        if (new_cab_hi_x - cab_lo_x) >= max(2.0, 0.55 * cab_len) and (h_hi_x - new_cab_hi_x) >= 0.50:
+            trimmed: list[str] = []
+            for p, pb in zip(ctx.parts, ctx.boxes):
+                nm = _name(p)
+                b = pb[0]
+                if b[1][0] <= new_cab_hi_x + 0.02:
+                    continue
+                if re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage|roof_?panel|roof)", nm, re.I) and not re.search(
+                    r"(?:chassis|frame|bumper|hood|grille|headlight|beacon|hatch|rack)", nm, re.I
+                ):
+                    if _set_world_box_x(p, b[0][0], new_cab_hi_x, ctx.scale):
+                        trimmed.append(nm)
+                elif re.search(r"(?:window|door|step)", nm, re.I) and not re.search(r"(?:windshield|windscreen)", nm, re.I):
+                    if b[0][0] < new_cab_hi_x - 0.35:
+                        if _set_world_box_x(p, b[0][0], new_cab_hi_x - 0.08, ctx.scale):
+                            trimmed.append(nm)
+                    else:
+                        _shift(p, dx=(new_cab_hi_x - 0.08 - b[1][0]) / ctx.scale)
+                        trimmed.append(nm)
+                elif re.search(r"mirror", nm, re.I):
+                    _shift(p, dx=(new_cab_hi_x - 0.16 - 0.5 * (b[0][0] + b[1][0])) / ctx.scale)
+                    trimmed.append(nm)
+            # Ensure windshield sits proud on the trimmed cabin front above the hood
+            for p, pb in zip(ctx.parts, ctx.boxes):
+                nm = _name(p)
+                b = pb[0]
+                if re.search(r"(?:^|_)(?:windshield|windscreen|front_glass)(?:_|$|\d)", nm, re.I):
+                    target_lo = new_cab_hi_x - 0.08
+                    target_hi = new_cab_hi_x + 0.08
+                    if not _set_world_box_x(p, target_lo, target_hi, ctx.scale):
+                        _shift(p, dx=(target_hi - b[1][0]) / ctx.scale)
+                    trimmed.append(nm)
+            # Slightly step hood width inward vs cab width so nose shoulders read clearly in front/3/4 views
+            hood_w = tb[1][1] - tb[0][1]
+            hsz = target.get("size")
+            if cab_w >= 1.5 and hood_w >= 0.96 * cab_w and isinstance(hsz, list) and len(hsz) >= 3:
+                hsc = _vec3(target.get("scale"), (1.0, 1.0, 1.0))
+                target["size"] = [hsz[0], round(0.88 * cab_w / (ctx.scale * max(hsc[1], 0.01)), 5), hsz[2]]
+            # Ensure headlights aren't buried inside front_bumper vertically
+            bumper_hi_z = max(
+                (pb[0][1][2] for p, pb in zip(ctx.parts, ctx.boxes) if re.search(r"front_?bumper", _name(p), re.I)),
+                default=tb[0][2],
+            )
+            for p, pb in zip(ctx.parts, ctx.boxes):
+                nm = _name(p)
+                if re.search(r"(?:headlight|headlamp)", nm, re.I):
+                    b = pb[0]
+                    if b[0][2] < bumper_hi_z - 0.03 and tb[1][2] >= bumper_hi_z + 0.25:
+                        _shift(p, dz=(bumper_hi_z + 0.02 - b[0][2]) / ctx.scale)
+            return RepairAction(
+                "VEHICLE_LANDMARK_BURIED", pname,
+                "trimmed cabin/roof back behind hood so front nose and windshield protrude clearly",
+                f"cabin front X -> {new_cab_hi_x:.2f}m; adjusted {', '.join(trimmed) or pname}",
+            )
+        # Fallback: push hood + front details forward beyond cab_hi_x
+        target_hi_x = cab_hi_x + max(0.75, 0.08 * cab_len)
+        dx = target_hi_x - h_hi_x
+        if h_lo_x + dx > cab_hi_x - 0.08:
+            # Stretch/extend hood back edge to stay overlapped into cabin if needed
+            _set_world_box_x(target, min(h_lo_x + dx, cab_hi_x - 0.08), target_hi_x, ctx.scale)
+        else:
+            _shift(target, dx=dx / ctx.scale)
+        moved = [pname]
+        for p, pb in zip(ctx.parts, ctx.boxes):
+            nm = _name(p)
+            if p is target:
+                continue
+            if re.search(r"(?:front_?bumper|front_?grille|grille|headlight|headlamp)", nm, re.I):
+                _shift(p, dx=dx / ctx.scale)
+                moved.append(nm)
+        return RepairAction(
+            "VEHICLE_LANDMARK_BURIED", pname,
+            "extended hood and front details forward ahead of cabin face",
+            f"shifted {', '.join(moved)} by dX={dx:+.3f}m",
+        )
+
+    # Case B: buried windshield
+    if re.search(r"(?:^|_)(?:windshield|windscreen|front_glass)(?:_|$|\d)", pname, re.I):
+        sx_w = max(0.10, tb[1][0] - tb[0][0])
+        target_hi = cab_hi_x + max(0.05, 0.45 * sx_w)
+        target_lo = min(cab_hi_x - 0.04, target_hi - sx_w)
+        if not _set_world_box_x(target, target_lo, target_hi, ctx.scale):
+            _shift(target, dx=(target_hi - tb[1][0]) / ctx.scale)
+        return RepairAction(
+            "VEHICLE_LANDMARK_BURIED", pname,
+            "moved windshield proud onto front cabin face",
+            f"{pname} X=[{target_lo:.2f}, {target_hi:.2f}] (cab max X={cab_hi_x:.2f})",
+        )
+
+    # Case C: buried front_grille / headlight
+    front_face_x = max([cab_hi_x] + [b[1][0] for _p, b in hood_items])
+    sx_f = max(0.08, tb[1][0] - tb[0][0])
+    target_hi = front_face_x + max(0.04, 0.40 * sx_f)
+    target_lo = min(front_face_x - 0.03, target_hi - sx_f)
+    if not _set_world_box_x(target, target_lo, target_hi, ctx.scale):
+        _shift(target, dx=(target_hi - tb[1][0]) / ctx.scale)
+    return RepairAction(
+        "VEHICLE_LANDMARK_BURIED", pname,
+        "brought front vehicle detail proud in front of hood/body face",
+        f"{pname} X=[{target_lo:.2f}, {target_hi:.2f}]",
+    )
+
+
+def _op_vehicle_wheel_at_tip(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """VEHICLE_WHEEL_AT_TIP: inset front/rear wheels & axle beams cleanly inside the wheelbase."""
+    pname = str(f.get("part") or "")
+    target = ctx.by_name.get(pname)
+    if target is None:
+        return None
+    tbs = ctx.boxes_of(target)
+    if not tbs:
+        return None
+    wb = tbs[0]
+    wx = 0.5 * (wb[0][0] + wb[1][0])
+    wheel_boxes = [
+        b for p, pbs in zip(ctx.parts, ctx.boxes)
+        if bs._WHEEL_NAME_RE.search(_name(p))
+        for b in pbs
+    ]
+    w_diam = max(0.18, max(b[1][2] for b in wheel_boxes) - min(b[0][2] for b in wheel_boxes)) if wheel_boxes else (wb[1][2] - wb[0][2])
+
+    cab_items = [
+        (p, pbs[0]) for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage)", _name(p), re.I)
+        and not re.search(r"(?:chassis|frame|undercarriage|subframe)", _name(p), re.I)
+    ]
+    hood_items = [
+        (p, pbs[0]) for p, pbs in zip(ctx.parts, ctx.boxes)
+        if re.search(r"(?:^|_)(?:hood|bonnet|nose|engine_hood)(?:_|$|\d)", _name(p), re.I)
+        and not re.search(r"(?:bumper|grille|ornament|scoop|mirror|light|lamp)", _name(p), re.I)
+    ]
+    shell_boxes = [b for _p, b in (cab_items + hood_items)]
+    if not shell_boxes:
+        return None
+    sh_lo_x = min(b[0][0] for b in shell_boxes)
+    sh_hi_x = max(b[1][0] for b in shell_boxes)
+    sh_len = max(0.5, sh_hi_x - sh_lo_x)
+    cab_hi_x = max((b[1][0] for _p, b in cab_items), default=sh_hi_x)
+
+    if wx > 0.0:
+        protruding_hoods = [b for _p, b in hood_items if b[1][0] > cab_hi_x + 0.25]
+        if protruding_hoods:
+            h_lo = min(b[0][0] for b in protruding_hoods)
+            h_hi = max(b[1][0] for b in protruding_hoods)
+            target_x = max(h_lo + 0.28 * w_diam, min(h_hi - max(0.58 * w_diam, 0.055 * sh_len), 0.55 * h_hi + 0.45 * h_lo))
+        else:
+            target_x = sh_hi_x - max(0.88 * w_diam, 0.11 * sh_len)
+    else:
+        target_x = sh_lo_x + max(1.10 * w_diam, 0.14 * sh_len)
+
+    dx = target_x - wx
+    if abs(dx) < 0.05:
+        return None
+
+    moved = [pname]
+    _shift(target, dx=dx / ctx.scale)
+    # Move matching axle beam / hub along with the wheel
+    for p, pbs in zip(ctx.parts, ctx.boxes):
+        nm = _name(p)
+        if p is target:
+            continue
+        if re.search(r"(?:axle|hub|rim|fender)", nm, re.I):
+            px = 0.5 * (pbs[0][0][0] + pbs[0][1][0])
+            if abs(px - wx) <= 0.45:
+                _shift(p, dx=dx / ctx.scale)
+                moved.append(nm)
+    return RepairAction(
+        "VEHICLE_WHEEL_AT_TIP", pname,
+        "inset vehicle wheels and axle inward off extreme bumper tip into wheelbase",
+        f"shifted {', '.join(moved)} from X={wx:.2f}m to X={target_x:.2f}m (dX={dx:+.3f}m)",
+    )
+
+
 def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx], RepairAction | None] | None:
     return {
         "MIDLINE_PART_OFF_CENTER": _op_midline,
@@ -1027,6 +1430,10 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
         "VEHICLE_WHEEL_ORIENTATION": _op_vehicle_wheel_orientation,
         "VEHICLE_GROUND_SCRAPE": _op_vehicle_ground_scrape,
         "VEHICLE_FACING_BACKWARDS": _op_vehicle_facing_backwards,
+        "VEHICLE_BUMPER_ELEVATED": _op_vehicle_bumper_elevated,
+        "VEHICLE_CHASSIS_PROTRUDING": _op_vehicle_chassis_protruding,
+        "VEHICLE_LANDMARK_BURIED": _op_vehicle_landmark_buried,
+        "VEHICLE_WHEEL_AT_TIP": _op_vehicle_wheel_at_tip,
     }.get(code)
 
 
@@ -1038,7 +1445,11 @@ _FINDING_PRIORITY: dict[str, int] = {
     "VEHICLE_BOX_WHEELS": 8,
     "VEHICLE_WHEEL_ORIENTATION": 9,
     "MISPLACED_PAW": 10,
+    "VEHICLE_BUMPER_ELEVATED": 11,
+    "VEHICLE_CHASSIS_PROTRUDING": 11,
     "VEHICLE_GROUND_SCRAPE": 12,
+    "VEHICLE_LANDMARK_BURIED": 13,
+    "VEHICLE_WHEEL_AT_TIP": 14,
     "TELESCOPED_LEG_SEGMENTS": 20,
     "LOFT_STATION_DOUBLE_OFFSET": 30,
     "INVERTED_VERTICAL_LIMB_LOFT": 30,

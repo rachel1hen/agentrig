@@ -289,9 +289,18 @@ def normalize_blueprint_dict(
         }
         tint = _as_rgb(spec_in.get("tint") or spec_in.get("color") or spec_in.get("albedo"))
         if tint is not None:
+            if spec_out["preset"] in ("matte_rubber", "dark_leather") and max(tint) < 0.13:
+                tint = [0.16, 0.165, 0.185]
+            elif _is_vehicle_subject(name, "") and spec_out["preset"] == "ceramic_gloss" and any(
+                k in clean_k for k in ("glass", "window", "windshield", "visor", "ceramic")
+            ) and max(tint) < 0.30:
+                tint = [max(tint[0], 0.24), max(tint[1], 0.40), max(tint[2], 0.56)]
             spec_out["tint"] = tint
         if spec_in.get("roughness") is not None:
-            spec_out["roughness"] = round(max(0.04, min(1.0, _as_float(spec_in["roughness"], 0.65))), 3)
+            rval = max(0.04, min(1.0, _as_float(spec_in["roughness"], 0.65)))
+            if _is_vehicle_subject(name, "") and spec_out["preset"] == "ceramic_gloss" and rval < 0.14:
+                rval = 0.16
+            spec_out["roughness"] = round(rval, 3)
         if spec_in.get("metallic") is not None:
             spec_out["metallic"] = round(max(0.0, min(1.0, _as_float(spec_in["metallic"], 0.0))), 3)
         if spec_in.get("wear") is not None:
@@ -322,12 +331,20 @@ def normalize_blueprint_dict(
         for lsfx, rsfx in _lr_pairs:
             if n_lo.endswith(lsfx) and len(n_lo) > len(lsfx):
                 return n_lo[: -len(lsfx)] + rsfx
+        if "_left_" in n_lo:
+            return n_lo.replace("_left_", "_right_", 1)
+        if n_lo.startswith("left_"):
+            return "right_" + n_lo[5:]
         return None
 
     def _pair_left(n_lo: str) -> str | None:
         for lsfx, rsfx in _lr_pairs:
             if n_lo.endswith(rsfx) and len(n_lo) > len(rsfx):
                 return n_lo[: -len(rsfx)] + lsfx
+        if "_right_" in n_lo:
+            return n_lo.replace("_right_", "_left_", 1)
+        if n_lo.startswith("right_"):
+            return "left_" + n_lo[6:]
         return None
 
     mirrored_right_drops: set[str] = set()
@@ -358,7 +375,7 @@ def normalize_blueprint_dict(
             mirror_y = False
         at_pre = _as_vec3(p.get("at", p.get("pos", p.get("position"))), (0.0, 0.0, 0.0))
         if mirror_y:
-            if abs(at_pre[1]) < 0.004 and not re.search(r"_(?:l|r|left|right|fl|fr|rl|rr|bl|br)$", base_name, re.I):
+            if abs(at_pre[1]) < 0.004 and not re.search(r"(?:^(?:left|right)_|_(?:l|r|left|right|fl|fr|rl|rr|bl|br)(?:$|_))", base_name, re.I):
                 mirror_y = False
             elif at_pre[1] < -0.004:
                 at_pre[1] = abs(at_pre[1])
@@ -913,6 +930,31 @@ def blueprint_detached_groups(bp: dict[str, Any]) -> list[dict[str, Any]]:
             "names": [str(parts[i].get("name") or "") for i in grp],
             **best,
         })
+    tol = blueprint_part_groups(bp)[1]
+    for i in main:
+        if len(boxes[i]) != 2:
+            continue
+        rbox = boxes[i][1]
+        best_r: dict[str, Any] | None = None
+        for j in main:
+            if j == i:
+                continue
+            for b in boxes[j]:
+                d_r, vec_r = _aabb_gap(rbox[0], rbox[1], b[0], b[1])
+                if best_r is None or d_r < best_r["gap"]:
+                    best_r = {
+                        "gap": d_r,
+                        "delta": [vec_r[0], -vec_r[1], vec_r[2]],
+                        "anchor": i,
+                        "anchor_name": str(parts[i].get("name") or ""),
+                        "nearest": str(parts[j].get("name") or ""),
+                    }
+        if best_r is not None and float(best_r["gap"]) > tol:
+            out.append({
+                "members": [i],
+                "names": [str(parts[i].get("name") or "")],
+                **best_r,
+            })
     return out
 
 
@@ -935,7 +977,7 @@ _SEGMENTED_TORSO_NAME_RE = re.compile(r"(?:ribcage|chest)", re.I)
 _LEG_NAME_RE = re.compile(r"(?:^|_)(?:leg|thigh|shin|shank|calf|femur|tibia|foreleg|hindleg|hind_leg|front_leg|back_leg|paw|hoof|foot|hock|ankle)(?:_|$|\d)", re.I)
 _HEAD_NECK_RE = re.compile(r"(?:^|_)(?:head|neck|skull|snout|jaw|muzzle|cranium)(?:_|$|\d)", re.I)
 _WHEEL_NAME_RE = re.compile(
-    r"(?:^|_)(?:wheel|tire|tyre)(?:_(?:[flrb]{1,2}|left|right|front|rear|mid|axle|\d+)|$)",
+    r"(?:^|_)(?:wheel|tire|tyre)(?:_(?:[flrb]{1,2}|left|right|front|rear|mid|axle|assembly|\d+)|$)",
     re.I,
 )
 _VEH_BODY_NAME_RE = re.compile(
@@ -1516,26 +1558,66 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
             wheel_min_z = min(b[0][2] for _p, pbs in wheel_items for b in pbs)
             wheel_max_z = max(b[1][2] for _p, pbs in wheel_items for b in pbs)
             wheel_h = max(0.12, wheel_max_z - wheel_min_z)
-            low_bodies = [(p, min(b[0][2] for b in pbs)) for p, pbs in veh_body_items]
-            lowest_part, body_min_z = min(low_bodies, key=lambda kv: kv[1])
+            low_bodies = [(p, min(b[0][2] for b in pbs), max(b[1][2] for b in pbs)) for p, pbs in veh_body_items]
+            lowest_part, body_min_z, _ = min(low_bodies, key=lambda kv: kv[1])
             clearance = body_min_z - wheel_min_z
-            min_required = min(0.24, max(0.10, 0.30 * wheel_h))
-            if clearance < min_required:
-                target_z = round(min(max(0.20, 0.50 * wheel_h), max(0.14, wheel_max_z - 0.08)), 2)
+            min_required = min(max(0.20, 0.45 * wheel_h), max(0.14, wheel_max_z - 0.06))
+            chassis_items = [
+                (p, lo_z, hi_z) for p, lo_z, hi_z in low_bodies
+                if re.search(r"(?:chassis|frame|undercarriage|subframe)", str(p.get("name") or ""), re.I)
+            ]
+            cabin_items = [
+                (p, lo_z, hi_z) for p, lo_z, hi_z in low_bodies
+                if re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage)", str(p.get("name") or ""), re.I)
+            ]
+            hidden_chassis = False
+            if chassis_items and cabin_items:
+                ch_lo = min(x[1] for x in chassis_items)
+                ch_hi = max(x[2] for x in chassis_items)
+                cab_part, cab_lo, cab_hi = min(cabin_items, key=lambda kv: kv[1])
+                if cab_hi > wheel_max_z + 0.15 and cab_lo <= ch_lo + 0.03 and cab_lo < min(wheel_max_z - 0.06, ch_hi - 0.04):
+                    hidden_chassis = True
+            if clearance < min_required or hidden_chassis:
+                bad_part = min(cabin_items, key=lambda kv: kv[1])[0] if hidden_chassis else lowest_part
+                bad_lo = min(cabin_items, key=lambda kv: kv[1])[1] if hidden_chassis else body_min_z
+                target_z = round(min(max(0.22, 0.56 * wheel_h), max(0.15, wheel_max_z - 0.06)), 2)
                 findings.append({
                     "code": "VEHICLE_GROUND_SCRAPE",
                     "severity": "major",
-                    "part": str(lowest_part.get("name") or "chassis_frame"),
+                    "part": str(bad_part.get("name") or "chassis_frame"),
                     "issue": (
-                        f"Vehicle chassis/body '{lowest_part.get('name')}' scrapes the ground "
-                        f"(bottom Z={body_min_z:.2f}m vs wheel bottom Z={wheel_min_z:.2f}m -> {clearance:.2f}m clearance), "
+                        f"Vehicle chassis/body '{bad_part.get('name')}' scrapes low or swallows undercarriage "
+                        f"(bottom Z={bad_lo:.2f}m vs wheel bottom Z={wheel_min_z:.2f}m -> {bad_lo - wheel_min_z:.2f}m clearance), "
                         "hiding undercarriage and axle clearance."
                     ),
                     "fix_hint": (
-                        f"Raise `{lowest_part.get('name')}` bottom to Z >= {target_z:.2f}m while keeping >= 0.05m "
-                        "overlap into upper wheels/axles and cabin floor."
+                        f"Raise `{bad_part.get('name')}` bottom to Z >= {target_z:.2f}m while keeping axles/chassis visible below and >= 0.04m "
+                        "overlap into upper wheels/axles."
                     ),
                 })
+
+            if total_z >= 1.2:
+                body_top_z = max(hi_z for _p, _lo_z, hi_z in low_bodies)
+                for p, pboxes in boxes_by_part:
+                    nm = str(p.get("name") or "part")
+                    if (
+                        re.search(r"(?:^|_)(?:front_?bumper|rear_?bumper|bumper|grille|hood|headlight|headlamp|taillight|taillamp)", nm, re.I)
+                        and not re.search(r"(?:roof|beacon|lightbar|marker|clearance|exhaust)", nm, re.I)
+                    ):
+                        cz_p = 0.5 * (pboxes[0][0][2] + pboxes[0][1][2])
+                        if cz_p > all_lo[2] + 0.62 * total_z and pboxes[0][0][2] > body_top_z - 0.35:
+                            findings.append({
+                                "code": "VEHICLE_BUMPER_ELEVATED",
+                                "severity": "major",
+                                "part": nm,
+                                "issue": (
+                                    f"Vehicle lower-front/rear part '{nm}' is placed on top of the roof (center Z={cz_p:.2f}m vs total height {total_z:.2f}m) "
+                                    "instead of at bumper/hood chassis height."
+                                ),
+                                "fix_hint": (
+                                    f"Lower `{nm}` down to the front/rear chassis & lower-body tier (Z ~ {wheel_min_z + 0.45 * wheel_h:.2f}..{wheel_max_z + 0.35:.2f}m) while overlapping the body."
+                                ),
+                            })
 
         if front_cxs:
             mid_x = 0.5 * (all_lo[0] + all_hi[0])
@@ -1555,6 +1637,169 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                         "windshield, grille, and front bumper sit on `+X` and rear parts sit on `-X`."
                     ),
                 })
+
+        is_backwards = any(f.get("code") == "VEHICLE_FACING_BACKWARDS" for f in findings)
+        if not is_backwards:
+            cab_parts = [
+                (p, pboxes[0])
+                for p, pboxes in veh_body_items
+                if re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage)", str(p.get("name") or ""), re.I)
+                and not re.search(r"(?:chassis|frame|undercarriage|subframe)", str(p.get("name") or ""), re.I)
+            ]
+            hood_parts = [
+                (p, pboxes[0])
+                for p, pboxes in boxes_by_part
+                if re.search(r"(?:^|_)(?:hood|bonnet|nose|engine_hood)(?:_|$|\d)", str(p.get("name") or ""), re.I)
+                and not re.search(r"(?:bumper|grille|ornament|scoop|mirror|light|lamp)", str(p.get("name") or ""), re.I)
+            ]
+            chassis_parts = [
+                (p, pboxes[0])
+                for p, pboxes in veh_body_items
+                if re.search(r"(?:chassis|frame|undercarriage|subframe)", str(p.get("name") or ""), re.I)
+            ]
+            bumper_boxes = [
+                pboxes[0]
+                for p, pboxes in boxes_by_part
+                if re.search(r"(?:^|_)(?:front_?bumper|rear_?bumper|bumper)(?:_|$|\d)", str(p.get("name") or ""), re.I)
+            ]
+
+            if cab_parts and hood_parts:
+                cab_mid_x = sum(0.5 * (b[0][0] + b[1][0]) for _p, b in cab_parts) / len(cab_parts)
+                cab_lo_x = min(b[0][0] for _p, b in cab_parts)
+                cab_hi_x = max(b[1][0] for _p, b in cab_parts)
+                cab_lo_y = min(b[0][1] for _p, b in cab_parts)
+                cab_hi_y = max(b[1][1] for _p, b in cab_parts)
+                cab_hi_z = max(b[1][2] for _p, b in cab_parts)
+                cab_nm = str(cab_parts[0][0].get("name") or "body_shell")
+                for hp, hb in hood_parts:
+                    hnm = str(hp.get("name") or "hood")
+                    h_lo_x, h_hi_x = hb[0][0], hb[1][0]
+                    h_len = max(0.05, h_hi_x - h_lo_x)
+                    overlap_x = max(0.0, min(cab_hi_x, h_hi_x) - max(cab_lo_x, h_lo_x))
+                    if (
+                        h_lo_x > cab_mid_x
+                        and h_hi_x <= cab_hi_x + 0.06
+                        and hb[0][1] >= cab_lo_y - 0.10
+                        and hb[1][1] <= cab_hi_y + 0.10
+                        and hb[1][2] <= cab_hi_z + 0.05
+                        and overlap_x >= 0.72 * h_len
+                    ):
+                        findings.append({
+                            "code": "VEHICLE_LANDMARK_BURIED",
+                            "severity": "major",
+                            "part": hnm,
+                            "issue": (
+                                f"Vehicle front hood/nose '{hnm}' (X={h_lo_x:.2f}..{h_hi_x:.2f}m) is buried inside body shell "
+                                f"'{cab_nm}' (X={cab_lo_x:.2f}..{cab_hi_x:.2f}m), hiding the front nose profile."
+                            ),
+                            "fix_hint": (
+                                f"End `{cab_nm}` (and `roof_panel`) behind the hood at X <= {max(cab_lo_x + 1.5, h_lo_x + 0.06):.2f}m "
+                                f"or extend `{hnm}` forward past `{cab_nm}` so the front hood clearly protrudes ahead of the windshield/cabin."
+                            ),
+                        })
+
+            if cab_parts:
+                cab_lo_x = min(b[0][0] for _p, b in cab_parts)
+                cab_hi_x = max(b[1][0] for _p, b in cab_parts)
+                cab_mid_x = 0.5 * (cab_lo_x + cab_hi_x)
+                cab_nm = str(cab_parts[0][0].get("name") or "body_shell")
+                front_face_x = max([cab_hi_x] + [b[1][0] for _hp, b in hood_parts])
+                for p, pboxes in boxes_by_part:
+                    nm = str(p.get("name") or "part")
+                    pb = pboxes[0]
+                    if re.search(r"(?:^|_)(?:windshield|windscreen|front_glass)(?:_|$|\d)", nm, re.I):
+                        if pb[0][0] > cab_mid_x and pb[1][0] <= cab_hi_x + 0.015:
+                            findings.append({
+                                "code": "VEHICLE_LANDMARK_BURIED",
+                                "severity": "major",
+                                "part": nm,
+                                "issue": (
+                                    f"Vehicle windshield '{nm}' (X={pb[0][0]:.2f}..{pb[1][0]:.2f}m) is buried behind the front face "
+                                    f"of '{cab_nm}' (max X={cab_hi_x:.2f}m)."
+                                ),
+                                "fix_hint": (
+                                    f"Move `{nm}` forward (or trim `{cab_nm}` behind it) so `{nm}` sits proud at the front cabin face."
+                                ),
+                            })
+                    elif re.search(r"(?:^|_)(?:front_?grille|grille|headlight|headlamp)(?:_|$|\d)", nm, re.I):
+                        if pb[0][0] > cab_mid_x and pb[1][0] <= front_face_x - 0.01:
+                            findings.append({
+                                "code": "VEHICLE_LANDMARK_BURIED",
+                                "severity": "major",
+                                "part": nm,
+                                "issue": (
+                                    f"Vehicle front detail '{nm}' (X={pb[0][0]:.2f}..{pb[1][0]:.2f}m) is buried behind the front body "
+                                    f"face (X={front_face_x:.2f}m)."
+                                ),
+                                "fix_hint": f"Bring `{nm}` forward past X={front_face_x + 0.03:.2f}m so it sits proud on the front nose.",
+                            })
+
+            # Chassis rails should not poke past the front/rear bumpers or outer body ends
+            shell_boxes = [b for _p, b in (cab_parts + hood_parts)] + bumper_boxes
+            if not shell_boxes:
+                shell_boxes = [b for _p, b in cab_parts]
+            if chassis_parts and shell_boxes:
+                outer_lo_x = min(b[0][0] for b in shell_boxes)
+                outer_hi_x = max(b[1][0] for b in shell_boxes)
+                for chp, chb in chassis_parts:
+                    chnm = str(chp.get("name") or "chassis_frame")
+                    if chb[1][0] > outer_hi_x + 0.04 or chb[0][0] < outer_lo_x - 0.04:
+                        findings.append({
+                            "code": "VEHICLE_CHASSIS_PROTRUDING",
+                            "severity": "major",
+                            "part": chnm,
+                            "issue": (
+                                f"Vehicle chassis frame '{chnm}' (X={chb[0][0]:.2f}..{chb[1][0]:.2f}m) protrudes past the front/rear "
+                                f"bumpers/body (X={outer_lo_x:.2f}..{outer_hi_x:.2f}m)."
+                            ),
+                            "fix_hint": (
+                                f"Trim `{chnm}` X span inside [{outer_lo_x + 0.05:.2f}, {outer_hi_x - 0.05:.2f}] so chassis beams do not stick past bumpers."
+                            ),
+                        })
+
+            # Wheels must sit inside the wheelbase, never poking beyond the front/rear bumper tips
+            body_shell_only = [b for _p, b in (cab_parts + hood_parts)]
+            if not body_shell_only:
+                body_shell_only = [pbs[0] for _p, pbs in veh_body_items]
+            if len(wheel_items) >= 2 and body_shell_only:
+                sh_lo_x = min(b[0][0] for b in body_shell_only)
+                sh_hi_x = max(b[1][0] for b in body_shell_only)
+                sh_len = max(0.5, sh_hi_x - sh_lo_x)
+                w_min_z = min(b[0][2] for _p, pbs in wheel_items for b in pbs)
+                w_max_z = max(b[1][2] for _p, pbs in wheel_items for b in pbs)
+                w_diam = max(0.18, w_max_z - w_min_z)
+                wheel_cxs = [0.5 * (pbs[0][0][0] + pbs[0][1][0]) for _p, pbs in wheel_items]
+                if sh_len >= 2.2 and (max(wheel_cxs) - min(wheel_cxs)) >= 0.8:
+                    for wp, wpbs in wheel_items:
+                        wnm = str(wp.get("name") or "wheel")
+                        wb = wpbs[0]
+                        wx = 0.5 * (wb[0][0] + wb[1][0])
+                        if wx > 0.0 and (wb[1][0] > sh_hi_x + 0.05 or wx > sh_hi_x - max(0.35 * w_diam, 0.035 * sh_len)):
+                            findings.append({
+                                "code": "VEHICLE_WHEEL_AT_TIP",
+                                "severity": "major",
+                                "part": wnm,
+                                "issue": (
+                                    f"Front wheel '{wnm}' sits at the extreme front tip (center X={wx:.2f}m, extends to {wb[1][0]:.2f}m "
+                                    f"vs body front {sh_hi_x:.2f}m) instead of inset under the front hood/cab."
+                                ),
+                                "fix_hint": (
+                                    f"Shift `{wnm}` (and `front_axle_beam`) inward under the front hood/cab behind the front bumper."
+                                ),
+                            })
+                        elif wx < 0.0 and (wb[0][0] < sh_lo_x - 0.05 or wx < sh_lo_x + max(0.45 * w_diam, 0.045 * sh_len)):
+                            findings.append({
+                                "code": "VEHICLE_WHEEL_AT_TIP",
+                                "severity": "major",
+                                "part": wnm,
+                                "issue": (
+                                    f"Rear wheel '{wnm}' sits at the extreme rear tip (center X={wx:.2f}m, extends to {wb[0][0]:.2f}m "
+                                    f"vs body rear {sh_lo_x:.2f}m) instead of inset inside the rear wheelbase."
+                                ),
+                                "fix_hint": (
+                                    f"Shift `{wnm}` (and `rear_axle_beam`) forward inside the rear overhang under the chassis."
+                                ),
+                            })
 
     return findings
 
@@ -1958,7 +2203,7 @@ def synthesize_manifest(
             {
                 "id": "appendage_orientation",
                 "view": "three_quarter",
-                "q": f"Are the {label}'s exterior structural assemblies (wheels/axles, bumpers, mirrors, roof, windshield, or wings/rotors) properly aligned and cleanly attached to the chassis/body?",
+                "q": f"Are the {label}'s exterior structural assemblies (wheels/axles, bumpers, mirrors, hood, roof, windshield) properly aligned and cleanly attached to the chassis/body?",
                 "want": "yes",
             },
             {
@@ -2178,7 +2423,7 @@ Hard coordinate rules (right-handed Z-up meters, +X forward, +Y left, -Y right, 
 - Upright bipeds (humanoid/orc/knight/mech): shoulders are wider along Y than chest depth X; legs stand vertically from Z=0.0 up to pelvis/hips (`torso_bottom_z >= 0.42*height_z`).
 - Horizontal quadrupeds/creatures/dragons: body spans along X (`length_x > width_y`), legs lift belly off ground (`torso_bottom_z >= 0.25*height_z`), tails point BACKWARD `-X` (`rot_deg: [0,-90,0]`).
 - Flat membranes/wings/fins/blades/capes MUST use `extrude_poly` or thin `beveled_box` — NEVER `lathe`.
-- Vehicles (bus/car/truck/train/ship): center at X=0.0, Y=0.0 facing +X (front/windshield/grille/bumper at +X, rear at -X); lift chassis above ground (`torso_bottom_z >= 0.16*height_z`); rectangular panels/windows/windshields/doors/chassis/roofs MUST use `beveled_box` (NEVER `extrude_poly`); round wheels MUST use `lathe` (`rot_deg: [-90,0,0]`) or `capsule` (`axis: "y"`, `rot_deg: [0,0,0]`), NEVER `beveled_box`.
+- Vehicles (bus/car/truck/train/ship): center at X=0.0, Y=0.0 facing +X (front/hood/windshield/grille/bumper at +X, rear at -X); on hooded buses/trucks, end `body_shell` (passenger cabin) and `roof_panel` BEHIND the front `hood` (e.g. for a [-5, +5]m bus, cabin [-5.0, +3.9]m, upright `windshield` at cabin front +3.9m ABOVE the hood, and `hood` visibly protruding forward [+3.85, +5.0]m at lower tier Z=0.65..1.45m — NEVER span `body_shell` over top of `hood`/`windshield`!); inset `wheel_FL`/`wheel_RL` inside the wheelbase under the hood and rear overhang (e.g. +0.35..+0.42*L and -0.38..-0.30*L, NEVER at ±half_length bumper tips!), keep `chassis_frame` inside the bumpers and lifted (`chassis_bottom_z >= 0.45*wheel_diameter`) with visible axles and daylight beneath; keep `hood`/`grille`/`front_bumper`/`rear_bumper`/`headlights`/`taillights` at LOWER front/rear tier (`Z = 0.12*H .. 0.48*H`, proud of hood/body front — NEVER buried or on roof!); rectangular panels/windows/windshields/doors/chassis/roofs MUST use `beveled_box`; round wheels MUST use `lathe` (`rot_deg: [-90,0,0]`) or `capsule` (`axis: "y"`, `rot_deg: [0,0,0]`), NEVER `beveled_box`.
 - Paired left/right parts MUST set `mirror_y: true` on the left (`+Y`) side ONLY (no separate `_R` entry).
 - Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views."""
 
@@ -2211,9 +2456,10 @@ def _archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
         return (
             f"Archetype: VEHICLE ({name}).\n"
             "- SKELETON FIRST: Centered at X=0.0, Y=0.0, facing +X (front bumper/hood/grille/windshield at +X, rear bumper at -X; NEVER put front at X=0 or -X!), lowest tires/wheels resting cleanly on Z=0.0.\n"
-            "- Ground Clearance & Wheels: Lift the main lower chassis/underbody cleanly above ground (`chassis_bottom_z >= 0.20m` and `>= 0.45 * wheel_diameter`) so axles & tires show clear daylight beneath the body; build 4+ mirrored round wheels on the `+Y` left side ONLY using `lathe(rot=[-90.0, 0.0, 0.0], mirror_y=true, profile=[[r_hub,-w/2],[r_tire,-w*0.36],[r_tire,w*0.36],[r_hub,w/2]])` OR `capsule(r, len, axis=\"y\", rot=[0.0, 0.0, 0.0], mirror_y=true)` — NEVER `beveled_box` wheels, NEVER `rot: [0, 0, 90]`, and NEVER emit both `_FL` (`mirror_y: true`) AND `_FR`!\n"
-            "- Connected Body Panels (ZERO FLOATING PARTS): Use `beveled_box` (NEVER `extrude_poly` with world coordinates!) for rectangular body shells, roofs, windshields, side window strips, hoods, grilles, bumpers, and doors; anchor every child part directly into the main body/chassis via `attach_to` with >= 0.03m physical overlap — NEVER leave roof panels, windshields, or lights hovering in mid-air.\n"
-            "- Build 16-36 distinct named parts with 4-6 contrasting PBR materials (`painted_car`/`forged_steel`, dark `matte_rubber` tires/rub-rails, tinted `ceramic_gloss` windows, chrome/emissive lamps) and `crease_deg: 35-55`."
+            "- Ground Clearance & Wheels: Lift `chassis_frame` and `body_shell` cleanly above ground (`chassis_bottom_z >= 0.20m` and `>= 0.45 * wheel_diameter`, e.g. for ~0.8-0.95m bus wheels keep `chassis_frame` bottom ~0.40-0.50m, visible `front_axle_beam`/`rear_axle_beam`, and `body_shell` bottom ~0.55-0.75m so clear daylight and axles show beneath the body!); build 4+ mirrored round wheels on the `+Y` left side ONLY using `lathe(rot=[-90.0, 0.0, 0.0], mirror_y=true, profile=[[r_hub,-w/2],[r_tire,-w*0.36],[r_tire,w*0.36],[r_hub,w/2]])` OR `capsule(r, len, axis=\"y\", rot=[0.0, 0.0, 0.0], mirror_y=true)` — NEVER `beveled_box` wheels, NEVER `rot: [0, 0, 90]`, and NEVER emit both `_FL`/`door_left_*` (`mirror_y: true`) AND `_FR`/`door_right_*`!\n"
+            "- Protruding Hood, Exposed Windshield & Inset Wheelbase (CRITICAL): End `body_shell` & `roof_panel` BEHIND the front `hood` (e.g. body_shell X=-5.0..+3.9m, upright `windshield` proud on cabin front X~+3.9m ABOVE the hood, and `hood` visibly protruding ahead [+3.85..+5.0]m at lower height Z~0.65..1.45m — NEVER let `body_shell` swallow `hood` or `windshield`!); inset `wheel_FL`/`front_axle_beam` cleanly under the front hood/cab and `wheel_RL`/`rear_axle_beam` inside rear overhang (NEVER at extreme ±half_length bumper tips!), keep `chassis_frame` inside bumpers!\n"
+            "- Vertical Z-Tiers & Connected Panels (ZERO FLOATING OR ROOF-BUMPER PARTS): Place `front_bumper`/`front_grille`/`rear_bumper`/`headlight_L`/`taillight_L` proud at the LOWER front/rear tier (`Z = 0.15*H .. 0.48*H`, NEVER on roof or buried!); span `roof_panel` across cabin top; use `beveled_box` (NEVER `extrude_poly`) for rectangular panels/windows/doors/hood/bumpers; keep dark charcoal rubber (`tint >= 0.15`, not pitch black) + visible steel wheel hubs (`wheel_hub_FL`/`RL`) and tinted glass (`[0.24, 0.40, 0.56]`) so tires and windows stay crisp against the dark backdrop.\n"
+            "- Build 16-36 distinct named parts with 4-6 contrasting PBR materials and `crease_deg: 35-55`."
         )
     return (
         f"Archetype: COMPLEX HERO CREATURE / VEHICLE / PROP ({name}).\n"
@@ -2251,6 +2497,10 @@ def _sanitize_skeleton_plan(raw_obj: Any) -> dict[str, Any] | None:
                 for lsfx, rsfx in _san_lr:
                     if pn.endswith(lsfx) and len(pn) > len(lsfx):
                         san_drop_rights.add(pn[: -len(lsfx)] + rsfx)
+                if "_left_" in pn:
+                    san_drop_rights.add(pn.replace("_left_", "_right_", 1))
+                if pn.startswith("left_"):
+                    san_drop_rights.add("right_" + pn[5:])
     sparts_out: list[dict[str, Any]] = []
     if isinstance(sparts_in, list):
         for item in sparts_in[:18]:
@@ -2573,7 +2823,7 @@ def build_scaffold_prompt(
     plan_txt = format_skeleton_plan(skeleton_plan)
     parts += [
         "",
-        _archetype_guidance(name, archetype),
+        _archetype_guidance(name, archetype, brief),
     ]
     if plan_txt:
         parts += ["", plan_txt[:1400] if compact else plan_txt]
@@ -2917,6 +3167,8 @@ def _format_critic_floating_hints(critic_rep: dict[str, Any] | None) -> str:
         if d > 1e-4:
             scale = (d + 0.025) / d
             dx, dy, dz = vec[0] * scale, vec[1] * scale, vec[2] * scale
+            if pname.endswith("_R"):
+                dy = -dy
             base_nm = re.sub(r"_(?:L|R)$", "", pname)
             if pname.endswith("_R") and any(f"'{base_nm}'" in h for h in hints):
                 continue
@@ -3282,7 +3534,7 @@ def build_skeleton_prompt(
         f"STAGE 2 — BARE SKELETON STRUCTURE for: **{name}** (archetype: {archetype}).",
         "Build ONLY the clean neutral bare structural skeleton (10-16 core primary bone/frame blocks, neutral bone/stone materials) so it can pass end-to-end structural + visual silhouette review BEFORE adding mesh muscles or skin.",
         "",
-        _archetype_guidance(name, archetype),
+        _archetype_guidance(name, archetype, str((design_spec.get("subject") or {}).get("brief") or "")),
     ]
     if plan_txt:
         parts += ["", plan_txt[:1500] if compact else plan_txt]
@@ -3483,6 +3735,80 @@ def review_skeleton_end_to_end(
                     skel_bp_path.write_text(yaml.safe_dump(skel_bp, sort_keys=False, allow_unicode=True), encoding="utf-8")
                     subprocess.run([str(kit_bin), "sculpt", "--in", str(skel_bp_path), "--out", str(skel_glb), "--json"], capture_output=True, text=True)
                     cdata = _critic_skel() or cdata
+            float_snaps = 0
+            c_findings = cdata.get("findings") or []
+            if any(isinstance(f, dict) and str(f.get("code") or "") == "floating_part" for f in c_findings):
+                sc_g = max(0.05, _as_float((skel_bp.get("asset") or {}).get("scale"), 1.0))
+                parts_meta = {
+                    str(pm.get("name") or ""): pm
+                    for pm in (cdata.get("parts") or [])
+                    if isinstance(pm, dict) and pm.get("name")
+                }
+                bp_parts_list = [p for p in (skel_bp.get("parts") or []) if isinstance(p, dict)]
+                bp_by_nm = {str(p.get("name") or ""): idx for idx, p in enumerate(bp_parts_list)}
+                snapped_idxs: set[int] = set()
+                for cf in c_findings:
+                    if not isinstance(cf, dict) or str(cf.get("code") or "") != "floating_part":
+                        continue
+                    c_issue = str(cf.get("issue") or "")
+                    m_flt = re.search(r"Floating/disconnected part '([^']+)' is ([0-9.]+)m away from nearest body part '([^']+)'", c_issue)
+                    if not m_flt:
+                        continue
+                    pname, dist_s, oname = m_flt.group(1), m_flt.group(2), m_flt.group(3)
+                    dist_val = _as_float(dist_s, 1.0)
+                    if not (0.0 < dist_val <= 0.14):
+                        continue
+                    base_nm = re.sub(r"_(?:L|R)$", "", pname)
+                    p_idx = bp_by_nm.get(pname) if pname in bp_by_nm else bp_by_nm.get(base_nm)
+                    if p_idx is None or p_idx in snapped_idxs:
+                        continue
+                    pm = parts_meta.get(pname)
+                    om = parts_meta.get(oname)
+                    if not pm or not om:
+                        continue
+                    plo, phi = pm.get("min_zup"), pm.get("max_zup")
+                    olo, ohi = om.get("min_zup"), om.get("max_zup")
+                    if not (isinstance(plo, list) and isinstance(phi, list) and isinstance(olo, list) and isinstance(ohi, list)):
+                        continue
+                    vec = [0.0, 0.0, 0.0]
+                    for ax in range(3):
+                        if float(phi[ax]) < float(olo[ax]):
+                            vec[ax] = float(olo[ax]) - float(phi[ax])
+                        elif float(plo[ax]) > float(ohi[ax]):
+                            vec[ax] = float(ohi[ax]) - float(plo[ax])
+                    d_v = math.sqrt(vec[0] ** 2 + vec[1] ** 2 + vec[2] ** 2)
+                    if d_v <= 1e-4:
+                        continue
+                    target_p = bp_parts_list[p_idx]
+                    at_cur = target_p.get("at")
+                    if not isinstance(at_cur, list) or len(at_cur) < 3:
+                        continue
+                    scale_f = (d_v + 0.025) / d_v
+                    dx, dy, dz = vec[0] * scale_f, vec[1] * scale_f, vec[2] * scale_f
+                    if pname.endswith("_R") and target_p.get("mirror_y"):
+                        dy = -dy
+                    if (not target_p.get("mirror_y")) and abs(_as_float(at_cur[1], 0.0)) < 0.015:
+                        dy = 0.0
+                    max_l = blueprint_max_lift(skel_bp, [p_idx])
+                    if dz > 0.0 and max_l < math.inf:
+                        dz = min(dz, max_l)
+                    if abs(dx) + abs(dy) + abs(dz) > 1e-4:
+                        target_p["at"] = [
+                            round(_as_float(at_cur[0], 0.0) + dx / sc_g, 5),
+                            round(_as_float(at_cur[1], 0.0) + dy / sc_g, 5),
+                            round(_as_float(at_cur[2], 0.0) + dz / sc_g, 5),
+                        ]
+                        snapped_idxs.add(p_idx)
+                        float_snaps += 1
+                if float_snaps > 0:
+                    skel_bp_path.write_text(yaml.safe_dump(skel_bp, sort_keys=False, allow_unicode=True), encoding="utf-8")
+                    resculpt_snap = subprocess.run(
+                        [str(kit_bin), "sculpt", "--in", str(skel_bp_path), "--out", str(skel_glb), "--json"],
+                        capture_output=True, text=True,
+                    )
+                    if resculpt_snap.returncode == 0:
+                        cdata = _critic_skel() or cdata
+                        details["critic_floating_auto_snapped"] = float_snaps
             details["skeleton_critic"] = cdata
             sev_set = ("critical",) if allow_major_warnings else ("critical", "major")
             blocking = [

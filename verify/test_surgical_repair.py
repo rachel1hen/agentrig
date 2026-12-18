@@ -860,6 +860,87 @@ def test_vehicle_repairs() -> None:
     check(wfl["primitive"] == "lathe" and wfl["rot"] == [-90.0, 0.0, 0.0], "box wheel converted to round lathe", f"{wfl}")
     check(ch["at"][2] - 0.5 * ch["size"][2] >= 0.20, "chassis has ground clearance above floor", f"{ch}")
 
+    # Run #263 regressions: mid-word door_left/right dedup, roof bumper lowering, chassis-vs-body separation,
+    # ground_stance keeping wheels at Z=0 despite floating exhaust, grounded wheel growth, and _R hint Y-sign.
+    bus_263 = {
+        "version": 1,
+        "asset": {"name": "school_bus", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"painted_car": {"preset": "forged_steel", "tint": [1.0, 0.85, 0.0]}},
+        "parts": [
+            {"name": "chassis_frame", "primitive": "beveled_box", "material": "painted_car", "at": [0.0, 0.0, 0.42], "size": [7.0, 2.2, 0.20], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "body_shell", "primitive": "beveled_box", "material": "painted_car", "at": [0.0, 0.0, 1.425], "size": [10.5, 2.5, 2.85], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "hood_grille_bumper", "primitive": "beveled_box", "material": "painted_car", "at": [6.125, 0.0, 3.17], "size": [1.75, 1.6, 0.5], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "rear_bumper", "primitive": "beveled_box", "material": "painted_car", "at": [-6.125, 0.0, 3.17], "size": [1.75, 1.6, 0.5], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "door_left_front", "primitive": "beveled_box", "material": "painted_car", "at": [-2.0, 0.65, 1.42], "size": [1.0, 1.2, 1.8], "rot": [0.0, 0.0, 0.0], "mirror_y": True},
+            {"name": "door_right_front", "primitive": "beveled_box", "material": "painted_car", "at": [2.0, -0.65, 1.42], "size": [1.0, 1.2, 1.8], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "wheel_FL", "primitive": "lathe", "material": "painted_car", "at": [3.5, 1.3, 0.325], "rot": [-90.0, 0.0, 0.0], "mirror_y": True, "profile": [[0.08, -0.15], [0.325, -0.15], [0.325, 0.15], [0.08, 0.15]]},
+            {"name": "wheel_RL", "primitive": "lathe", "material": "painted_car", "at": [-3.5, 1.3, 0.325], "rot": [-90.0, 0.0, 0.0], "mirror_y": True, "profile": [[0.08, -0.15], [0.325, -0.15], [0.325, 0.15], [0.08, 0.15]]},
+            {"name": "exhaust_pipe", "primitive": "capsule", "material": "painted_car", "at": [-6.125, -0.85, 2.20], "r": 0.05, "len": 0.6, "axis": "x", "rot": [0.0, 90.0, 0.0], "mirror_y": False},
+        ],
+    }
+    norm_263 = bs.normalize_blueprint_dict(bus_263, name="School bus", archetype="prop_creature")
+    n263_names = [p["name"] for p in norm_263["parts"]]
+    check("door_right_front" not in n263_names, "drops duplicate door_right_front when door_left_front mirrors", f"{n263_names}")
+    c263 = {f["code"] for f in bs.audit_blueprint_structure(norm_263)}
+    check({"VEHICLE_GROUND_SCRAPE", "VEHICLE_BUMPER_ELEVATED"} <= c263, "flags ground scrape and roof bumpers", f"{sorted(c263)}")
+    fixed_263, _log263, st263 = sr.repair_blueprint(norm_263, max_rounds=4)
+    check(st263 == "clean", "Run 263 bus converges cleanly without negative-Z stall", f"status={st263}, rem={bs.audit_blueprint_structure(fixed_263)}")
+    f263_boxes = {p["name"]: bs.part_world_boxes(p)[0] for p in fixed_263["parts"]}
+    check(abs(f263_boxes["wheel_FL"][0][2]) < 1e-4, "ground_stance pins wheels at Z=0 despite floating exhaust", f"{f263_boxes['wheel_FL']}")
+    check(f263_boxes["body_shell"][0][2] > f263_boxes["chassis_frame"][0][2] + 0.05, "body_shell lifted above chassis_frame so axles/chassis stay visible", f"chassis={f263_boxes['chassis_frame'][0][2]:.3f}, body={f263_boxes['body_shell'][0][2]:.3f}")
+    check(f263_boxes["hood_grille_bumper"][1][2] < 2.0, "roof-mounted hood/bumper lowered to chassis tier", f"{f263_boxes['hood_grille_bumper']}")
+
+    hint_r = bs._format_critic_floating_hints({
+        "findings": [{"code": "floating_part", "issue": "Floating/disconnected part 'stop_sign_arm_R' is 0.025m away from nearest body part 'body_shell'."}],
+        "parts": [
+            {"name": "stop_sign_arm_R", "min_zup": [-1.5, -1.375, 2.2], "max_zup": [-0.5, -1.275, 2.6]},
+            {"name": "body_shell", "min_zup": [-5.25, -1.25, 0.48], "max_zup": [5.25, 1.25, 3.1]},
+        ],
+    })
+    check("-0.050" in hint_r, "_R critic hint negates Y delta so blueprint at[1] moves inward", hint_r)
+
+    # Run #265 regression: buried hood + windshield inside body_shell, wheels at extreme +-5.0 tips,
+    # protruding chassis_frame beyond bumpers, and ultra-dark rubber/glass material readability.
+    bus_265 = {
+        "version": 1,
+        "asset": {"name": "school_bus", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+        "materials": {
+            "painted_car": {"preset": "forged_steel", "tint": [0.95, 0.75, 0.05], "roughness": 0.35, "metallic": 0.65},
+            "forged_steel": {"preset": "forged_steel", "tint": [0.25, 0.25, 0.28], "roughness": 0.45, "metallic": 0.85},
+            "matte_rubber": {"preset": "matte_rubber", "tint": [0.05, 0.05, 0.05], "roughness": 0.9},
+            "ceramic_gloss": {"preset": "ceramic_gloss", "tint": [0.1, 0.15, 0.25], "roughness": 0.05},
+        },
+        "parts": [
+            {"name": "chassis_frame", "primitive": "beveled_box", "material": "forged_steel", "at": [0.0, 0.0, 0.525], "size": [10.4, 2.2, 0.25], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "front_axle_beam", "primitive": "beveled_box", "material": "forged_steel", "at": [5.0, 0.0, 0.475], "size": [0.4, 2.4, 0.15], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "rear_axle_beam", "primitive": "beveled_box", "material": "forged_steel", "at": [-5.0, 0.0, 0.475], "size": [0.4, 2.4, 0.15], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "wheel_FL", "primitive": "lathe", "material": "matte_rubber", "at": [5.0, 1.2, 0.425], "rot": [-90.0, 0.0, 0.0], "mirror_y": True, "profile": [[0.12, -0.18], [0.425, -0.18], [0.425, 0.18], [0.12, 0.18]]},
+            {"name": "wheel_RL", "primitive": "lathe", "material": "matte_rubber", "at": [-5.0, 1.2, 0.425], "rot": [-90.0, 0.0, 0.0], "mirror_y": True, "profile": [[0.12, -0.18], [0.425, -0.18], [0.425, 0.18], [0.12, 0.18]]},
+            {"name": "body_shell", "primitive": "beveled_box", "material": "painted_car", "at": [0.0, 0.0, 1.85], "size": [10.0, 2.3, 2.4], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "hood", "primitive": "beveled_box", "material": "painted_car", "at": [4.6, 0.0, 1.05], "size": [0.8, 2.3, 0.8], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "front_grille", "primitive": "beveled_box", "material": "forged_steel", "at": [5.0, 0.0, 1.05], "size": [0.1, 1.6, 0.6], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "front_bumper", "primitive": "beveled_box", "material": "forged_steel", "at": [5.025, 0.0, 0.8], "size": [0.15, 2.4, 0.3], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "windshield", "primitive": "beveled_box", "material": "ceramic_gloss", "at": [4.2, 0.0, 1.9], "size": [0.2, 2.0, 0.9], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "side_windows_row", "primitive": "beveled_box", "material": "ceramic_gloss", "at": [-0.25, 1.15, 1.65], "size": [8.5, 0.1, 0.9], "rot": [0.0, 0.0, 0.0], "mirror_y": True},
+            {"name": "roof_panel", "primitive": "beveled_box", "material": "painted_car", "at": [0.0, 0.0, 3.1], "size": [10.0, 2.3, 0.2], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "rear_bumper", "primitive": "beveled_box", "material": "forged_steel", "at": [-5.025, 0.0, 0.8], "size": [0.15, 2.4, 0.3], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "headlight_L", "primitive": "beveled_box", "material": "forged_steel", "at": [5.0, 0.8, 0.925], "size": [0.1, 0.4, 0.3], "rot": [0.0, 0.0, 0.0], "mirror_y": True},
+        ],
+    }
+    norm_265 = bs.normalize_blueprint_dict(bus_265, name="School bus", archetype="prop_creature")
+    check(max(norm_265["materials"]["matte_rubber"]["tint"]) >= 0.14, "lifts pitch-black rubber tint for dark backdrop visibility", f"{norm_265['materials']['matte_rubber']}")
+    c265 = {f["code"] for f in bs.audit_blueprint_structure(norm_265)}
+    check({"VEHICLE_LANDMARK_BURIED", "VEHICLE_WHEEL_AT_TIP", "VEHICLE_CHASSIS_PROTRUDING"} <= c265, "flags buried hood/windshield, tip wheels, and protruding chassis", f"{sorted(c265)}")
+    fixed_265, _log265, st265 = sr.repair_blueprint(norm_265, max_rounds=4)
+    check(st265 == "clean", "Run 265 bus converges cleanly", f"status={st265}, rem={bs.audit_blueprint_structure(fixed_265)}")
+    _, log_265_idem, st_265_idem = sr.repair_blueprint(fixed_265, max_rounds=2)
+    check(st_265_idem == "clean" and not any(r.get("actions") for r in log_265_idem), "Run 265 repair is idempotent", f"{log_265_idem}")
+    f265_boxes = {p["name"]: bs.part_world_boxes(p)[0] for p in fixed_265["parts"]}
+    check(f265_boxes["hood"][1][0] > f265_boxes["body_shell"][1][0] + 0.5, "hood protrudes clearly ahead of cabin body_shell", f"body={f265_boxes['body_shell'][1][0]:.2f}, hood={f265_boxes['hood'][1][0]:.2f}")
+    check(f265_boxes["windshield"][1][0] > f265_boxes["body_shell"][1][0] + 0.02, "windshield sits proud on front cabin face above hood", f"body={f265_boxes['body_shell'][1][0]:.2f}, ws={f265_boxes['windshield'][1][0]:.2f}")
+    check(f265_boxes["wheel_FL"][1][0] < f265_boxes["front_bumper"][0][0] and f265_boxes["wheel_RL"][0][0] > f265_boxes["rear_bumper"][1][0], "wheels inset inside front/rear bumper span", f"FL={f265_boxes['wheel_FL']}, RL={f265_boxes['wheel_RL']}")
+    check(f265_boxes["chassis_frame"][1][0] < f265_boxes["front_bumper"][1][0] and f265_boxes["chassis_frame"][0][0] > f265_boxes["rear_bumper"][0][0], "chassis trimmed cleanly inside bumpers", f"ch={f265_boxes['chassis_frame']}")
+
 
 def main() -> int:
     print("surgical repair loop - Stage-2 blueprint convergence\n")
