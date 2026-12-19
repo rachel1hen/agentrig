@@ -1282,7 +1282,7 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                             ),
                         })
 
-        if torso_boxes and not has_head_or_neck and len(parts) >= 5:
+        if is_upright_biped and torso_boxes and not has_head_or_neck and len(parts) >= 5:
             findings.append({
                 "code": "MISSING_HEAD",
                 "severity": "major",
@@ -4523,6 +4523,27 @@ def _run_five_stage_once(
                 return fb
         return list(cands)
 
+    best_structural_skeleton: tuple[int, int, dict[str, Any], dict[str, Any]] | None = None
+
+    def _record_clean_structure(cand_bp: dict[str, Any], det: dict[str, Any] | None) -> None:
+        nonlocal best_structural_skeleton
+        if not isinstance(det, dict) or det.get("skeleton_audit") or not det.get("skeleton_renders"):
+            return
+        critic = det.get("skeleton_critic")
+        if isinstance(critic, dict):
+            bad_c = [
+                f for f in (critic.get("findings") or [])
+                if isinstance(f, dict) and str(f.get("severity") or "").lower() in ("critical", "major")
+            ]
+            if bad_c:
+                return
+        vrep = det.get("skeleton_vision_judge") if isinstance(det.get("skeleton_vision_judge"), dict) else {}
+        vchecks = vrep.get("checks") or []
+        vpass = sum(1 for c in vchecks if isinstance(c, dict) and c.get("ok"))
+        score_key = (vpass, len(cand_bp.get("parts") or []))
+        if best_structural_skeleton is None or score_key > best_structural_skeleton[:2]:
+            best_structural_skeleton = (score_key[0], score_key[1], json.loads(json.dumps(cand_bp)), det)
+
     for attempt in range(skel_tries):
         healthy_cloud = _healthy_pool(active_pool)
         # Only stay on active_pool if at least one cloud model is still healthy
@@ -4559,6 +4580,7 @@ def _run_five_stage_once(
             providers_path=providers_path, judge_provider=judge_provider,
         )
         if not ok:
+            _record_clean_structure(sbp, sdet)
             print(f"[scaffold:{slug}] stage-2 review failed: {vmsg}")
             audit_findings = list((sdet or {}).get("skeleton_audit") or [])
             # 1) DETERMINISTIC SURGICAL REPAIR. The audit already computed the exact numeric
@@ -4590,6 +4612,7 @@ def _run_five_stage_once(
                         f"[scaffold:{slug}] stage-2 deterministic repair cleared the audit but the full "
                         f"review still failed: {vmsg_det}"
                     )
+                    _record_clean_structure(det_bp, sdet_det)
                     sbp, vmsg, sdet = det_bp, vmsg_det, sdet_det
                     audit_findings = list((sdet or {}).get("skeleton_audit") or [])
                 else:
@@ -4624,6 +4647,7 @@ def _run_five_stage_once(
                     print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED after surgical LLM repair ({rep_note}): {len(rep_bp.get('parts') or [])} structural block(s)")
                     break
                 print(f"[scaffold:{slug}] stage-2 surgical repair still failed: {vmsg_rep}")
+                _record_clean_structure(rep_bp, sdet_rep)
                 sbp, vmsg = rep_bp, vmsg_rep
             skel_last_err = vmsg
             skel_last_yaml = yaml.safe_dump(sbp, sort_keys=False, allow_unicode=True)
@@ -4634,7 +4658,21 @@ def _run_five_stage_once(
         print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED on attempt {attempt + 1}: {len(sbp.get('parts') or [])} structural block(s)")
         break
 
-    if approved_skeleton is None:
+    if approved_skeleton is None and best_structural_skeleton is not None:
+        _vp, _nparts, fb_bp, fb_det = best_structural_skeleton
+        approved_skeleton = fb_bp
+        skel_attempts.append({
+            "attempt": skel_tries,
+            "model": "structural-critic-fallback",
+            "status": "ok_with_vision_warning",
+            "details": fb_det,
+            "warning": skel_last_err,
+        })
+        print(
+            f"[scaffold:{slug}] WARNING: stage-2 vision checks did not pass after {skel_tries} attempt(s); "
+            f"proceeding with best audit-clean & critic-clean skeleton ({_nparts} part(s)) into Stage 3 mesh cover"
+        )
+    elif approved_skeleton is None:
         repair_note = ""
         if repair_history:
             from surgical_repair import summarize_repair_log

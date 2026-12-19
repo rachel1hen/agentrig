@@ -676,6 +676,127 @@ def test_stage1_truncation_and_design_spec_fallback_keeps_pbr_out_of_stage2() ->
     assert skel_sps and "pbr" not in skel_sps[0]["q"].lower(), skel_sps
 
 
+def test_torso_tilt_repair_and_quadruped_drake_head_exemption() -> None:
+    import surgical_repair as sr
+
+    drake = {
+        "version": 1,
+        "asset": {"name": "broken_drake", "category": "quadruped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"scales": {"preset": "scales_chitin"}, "cloth": {"preset": "woven_cloth"}},
+        "parts": [
+            {"name": "torso_loft", "primitive": "loft", "material": "scales", "at": [0.0, 0.0, 0.62], "rot": [0.0, 90.0, 0.0],
+             "stations": [{"z": -0.30, "rx": 0.11, "ry": 0.12}, {"z": 0.30, "rx": 0.11, "ry": 0.12}]},
+            {"name": "front_leg_thigh_L", "primitive": "loft", "material": "scales", "at": [0.22, 0.07, 0.41], "rot": [0.0, 90.0, 0.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.035, "ry": 0.035}, {"z": 0.28, "rx": 0.045, "ry": 0.045}]},
+            {"name": "front_leg_shin_L", "primitive": "capsule", "r": 0.025, "len": 0.24, "axis": "z", "material": "scales", "at": [0.22, 0.07, 0.18], "mirror_y": True},
+            {"name": "front_paw_L", "primitive": "sphere", "r": 0.035, "material": "scales", "at": [0.22, 0.07, 0.035], "mirror_y": True},
+            {"name": "wing_membrane_L", "primitive": "extrude_poly", "material": "cloth", "at": [0.0, 0.135, 0.66], "rot": [90.0, 0.0, 110.0], "mirror_y": True,
+             "points": [[0.0, 0.0], [0.4, 0.0], [0.2, -0.25]], "depth": 0.02, "bevel": 0.004},
+        ],
+    }
+    assert not any(f["code"] == "MISSING_HEAD" for f in bs.audit_blueprint_structure(drake))
+    fixed_drake, _log, d_status = sr.repair_blueprint(drake, max_rounds=5)
+    assert d_status == "clean", (d_status, bs.audit_blueprint_structure(fixed_drake))
+
+    tilted_witch = {
+        "version": 1,
+        "asset": {"name": "witch", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "woven_cloth"}},
+        "parts": [
+            {"name": "pelvis", "primitive": "beveled_box", "size": [0.24, 0.34, 0.18], "at": [0.0, 0.0, 0.78], "material": "m"},
+            {"name": "spine_torso", "primitive": "loft", "at": [0.0, 0.0, 0.85], "rot": [30.0, 0.0, 0.0], "material": "m",
+             "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.18}, {"z": 0.45, "rx": 0.12, "ry": 0.18}]},
+            {"name": "head", "primitive": "sphere", "r": 0.12, "at": [0.0, 0.0, 1.42], "material": "m"},
+            {"name": "thigh_L", "primitive": "capsule", "r": 0.06, "len": 0.40, "axis": "z", "at": [0.0, 0.14, 0.56], "mirror_y": True, "material": "m"},
+            {"name": "shin_L", "primitive": "capsule", "r": 0.05, "len": 0.42, "axis": "z", "at": [0.0, 0.14, 0.21], "mirror_y": True, "material": "m"},
+            {"name": "upper_arm_L", "primitive": "capsule", "r": 0.05, "len": 0.36, "axis": "x", "at": [0.16, 0.24, 1.18], "mirror_y": True, "material": "m"},
+        ],
+    }
+    fixed_w, _wlog, w_status = sr.repair_blueprint(tilted_witch, max_rounds=4)
+    assert w_status == "clean", (w_status, bs.audit_blueprint_structure(fixed_w))
+    torso = next(p for p in fixed_w["parts"] if p["name"] == "spine_torso")
+    arm = next(p for p in fixed_w["parts"] if p["name"] == "upper_arm_L")
+    assert torso["rot"][0] == 0.0 and torso["rot"][2] == 0.0, torso["rot"]
+    assert abs(arm["at"][1]) <= 0.32, arm["at"]
+
+
+def test_stage2_structural_fallback_proceeds_to_stage3_when_critic_clean() -> None:
+    import providers as prov
+
+    good_skel = {
+        "version": 1,
+        "asset": {"name": "witch_skeleton", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"bone": {"preset": "bone_horn"}},
+        "parts": [
+            {"name": "pelvis", "primitive": "beveled_box", "size": [0.22, 0.34, 0.16], "at": [0.0, 0.0, 0.78], "material": "bone"},
+            {"name": "torso", "primitive": "loft", "at": [0.0, 0.0, 0.86], "rot": [0.0, 0.0, 0.0], "material": "bone",
+             "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.18}, {"z": 0.42, "rx": 0.12, "ry": 0.18}]},
+            {"name": "head", "primitive": "sphere", "r": 0.12, "at": [0.0, 0.0, 1.40], "material": "bone"},
+            {"name": "thigh_L", "primitive": "capsule", "r": 0.06, "len": 0.38, "axis": "z", "at": [0.0, 0.14, 0.56], "mirror_y": True, "material": "bone"},
+            {"name": "shin_L", "primitive": "capsule", "r": 0.05, "len": 0.40, "axis": "z", "at": [0.0, 0.14, 0.22], "mirror_y": True, "material": "bone"},
+        ],
+    }
+    good_mesh = json.loads(json.dumps(good_skel))
+    good_mesh["asset"]["name"] = "witch"
+    good_mesh["materials"] = {"cloth": {"preset": "woven_cloth"}, "skin": {"preset": "skin_warm"}}
+    for p in good_mesh["parts"]:
+        p["material"] = "skin" if p["name"] == "head" else "cloth"
+
+    class _StubModel:
+        provider = prov.Provider(id="nvidia", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="nemotron")
+        model = "nvidia/nemotron-test"
+        def complete(self, msgs, **_kw):
+            sys_m = msgs[0]["content"]
+            if "executing Stage 1" in sys_m:
+                return json.dumps({
+                    "skeleton_summary": "Witch riding broom",
+                    "bounds_m": {"length_x": 1.2, "width_y": 0.9, "height_z": 1.72},
+                    "structural_parts": [{"part": "torso", "role": "primary", "extends_along": "+Z", "primitive": "loft", "rot_deg": [0, 0, 0], "world_span": "z=0.86..1.28"}],
+                    "saved_points": [
+                        {"id": "cp_skel", "category": "skeleton", "view": "front", "q": "Bare skeleton grip check?", "want": "yes"},
+                        {"id": "cp_final", "category": "silhouette", "view": "three_quarter", "q": "Does finished Witch read clearly?", "want": "yes"},
+                    ],
+                })
+            if "executing Stage 2" in sys_m or "Surgical 3D Blueprint Repair" in sys_m:
+                return json.dumps(good_skel)
+            return json.dumps(good_mesh)
+
+    with tempfile.TemporaryDirectory() as td:
+        out_dir = Path(td) / "witch_fb" / "v1"
+        fake_png = Path(td) / "shot.png"
+        fake_png.write_bytes(bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + bytes(64))
+        fake_j = prov.Provider(id="vl", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="fake-vl")
+
+        o_kit, o_render, o_pick = bs.find_kit_binary, bs.render_glb_turnaround, bs.pick_scaffold_vision_judge
+        o_jwith, o_cwith = prov.judge_with, prov.critique_with
+        stages_hit: list[str] = []
+        try:
+            bs.find_kit_binary = lambda *_a, **_kw: None
+            bs.render_glb_turnaround = lambda *_a, **_kw: [fake_png]
+            bs.pick_scaffold_vision_judge = lambda *_a, **_kw: fake_j
+            def _jwith(p, man, imgs, **_kw):
+                qs = man.get("judge_questions") or []
+                is_s2 = str(man.get("id", "")).endswith("/skeleton")
+                stages_hit.append("s2" if is_s2 else "s5")
+                return {
+                    "status": "FAIL" if is_s2 else "PASS",
+                    "checks": [{"id": q["id"], "view": "front", "question": q["q"], "want": "yes", "got": "no" if is_s2 else "yes", "ok": not is_s2} for q in qs],
+                }
+            prov.judge_with = _jwith
+            prov.critique_with = lambda *_a, **_kw: {"perceived_subject": "Witch", "silhouette_match": 8, "aesthetic_score": 8.0, "guidance": []}
+            _spec, _sk, bp, _cmp, slog, _jp = bs._run_five_stage_once(
+                "Witch", "witch", "biped", out_dir,
+                brief="Witch on a broom", ordered_attempts=[_StubModel()], remote_ms=[_StubModel()],
+                skill_lessons="", providers_path=None, repo_root=ROOT, verify_gate=False,
+                max_repairs=1, min_overall_score=50.0,
+            )
+            assert bp and "s5" in stages_hit, (stages_hit, slog)
+            assert slog["stage2_skeleton"]["attempts"][-1]["status"] == "ok_with_vision_warning", slog["stage2_skeleton"]
+        finally:
+            bs.find_kit_binary, bs.render_glb_turnaround, bs.pick_scaffold_vision_judge = o_kit, o_render, o_pick
+            prov.judge_with, prov.critique_with = o_jwith, o_cwith
+
+
 def test_ref_image_vlm_screen_rejects_off_topic_candidates() -> None:
     import os
     import struct
@@ -774,6 +895,8 @@ if __name__ == "__main__":
         test_compose_hybrid_glb_clamps_wide_front_sculpt_to_head_anchor,
         test_capsule_double_rotation_and_arm_above_shoulder_repair,
         test_stage1_truncation_and_design_spec_fallback_keeps_pbr_out_of_stage2,
+        test_torso_tilt_repair_and_quadruped_drake_head_exemption,
+        test_stage2_structural_fallback_proceeds_to_stage3_when_critic_clean,
         test_ref_image_vlm_screen_rejects_off_topic_candidates,
     ]
     for test in tests:

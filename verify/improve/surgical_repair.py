@@ -519,13 +519,16 @@ def _op_torso_tilt(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAc
     if part is None:
         return None
     rot = _vec3(part.get("rot"))
-    if abs(rot[0]) < 1e-6 and abs(rot[2]) < 1e-6:
+    if abs(rot[0]) <= 25.0 and abs(rot[2]) <= 30.0:
         return None
-    part["rot"] = [rot[0] if abs(rot[0]) > 1e-6 else 0.0, rot[1], 0.0]
+    # When Stage-1/2 accidentally puts forward lean (~15..30 deg) into X roll instead of Y pitch,
+    # rescue a bounded forward Y pitch rather than keeping sideways roll.
+    new_ry = max(-20.0, min(20.0, abs(rot[0]))) if (abs(rot[0]) >= 10.0 and abs(rot[1]) < 1.0) else rot[1]
+    part["rot"] = [0.0, round(new_ry, 2), 0.0]
     return RepairAction(
         "TORSO_SIDEWAYS_TILT", f.get("part", ""),
         "removed the sideways roll/twist from a midline torso part",
-        f"rot [{rot[0]:.1f}, {rot[1]:.1f}, {rot[2]:.1f}] -> [0.0, {rot[1]:.1f}, 0.0]",
+        f"rot [{rot[0]:.1f}, {rot[1]:.1f}, {rot[2]:.1f}] -> [0.0, {new_ry:.1f}, 0.0]",
     )
 
 
@@ -1476,6 +1479,7 @@ _FINDING_PRIORITY: dict[str, int] = {
     "VEHICLE_GROUND_SCRAPE": 12,
     "VEHICLE_LANDMARK_BURIED": 13,
     "VEHICLE_WHEEL_AT_TIP": 14,
+    "TORSO_SIDEWAYS_TILT": 15,
     "TELESCOPED_LEG_SEGMENTS": 20,
     "ARM_ABOVE_SHOULDER": 28,
     "LOFT_STATION_DOUBLE_OFFSET": 30,
