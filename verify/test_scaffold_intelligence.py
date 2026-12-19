@@ -6,9 +6,12 @@ Run: python verify/test_scaffold_intelligence.py
 """
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -228,6 +231,182 @@ def test_diagnostics_never_run_for_empty_or_image_less_input() -> None:
     assert report["diagnostics"] == []
 
 
+def test_synthesize_pack_bd_uses_higher_res_and_optional_skin_collapse_override() -> None:
+    bd_biped, clips_b, sm_b = bs.synthesize_pack_bd("witch", "biped")
+    assert 'bind_skin(mesh="asset_body", res=48, mode="cor")' in bd_biped
+    assert "  | lint(swept_collision=false)\n" in bd_biped
+    assert "skin_collapse=false" not in bd_biped
+    assert clips_b == ["idle", "walk", "run"] and sm_b == "BipedSM"
+
+    bd_quad, clips_q, sm_q = bs.synthesize_pack_bd("wolf", "quadruped")
+    assert 'bind_skin(mesh="asset_body", res=48, mode="cor")' in bd_quad
+    assert clips_q == ["idle", "trot", "gallop"] and sm_q == "QuadrupedSM"
+
+    bd_relaxed, _, _ = bs.synthesize_pack_bd("witch", "biped", disable_skin_collapse=True)
+    assert "  | lint(swept_collision=false, skin_collapse=false)\n" in bd_relaxed
+
+
+def test_verify_scaffold_dir_surfaces_verdict_problems_and_recovers_skin_collapse_only() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        bp = {
+            "asset": {"name": "Witch", "archetype": "biped"},
+            "parts": [{"name": "torso", "kind": "box", "size": [0.3, 0.3, 0.5], "at": [0, 0, 0.9]}],
+            "materials": {"cloth": {"base_color": [0.2, 0.1, 0.3]}},
+        }
+        orig_kit = bs.find_kit_binary
+        orig_bd = bs.find_bonedry_binary
+        orig_run = bs.subprocess.run
+        try:
+            bs.find_kit_binary = lambda *_a, **_kw: None
+            bs.find_bonedry_binary = lambda *_a, **_kw: tmp / "bonedry"
+
+            # Case A: SKIN_COLLAPSE recovered at res=64 without disabling lint.
+            r1 = tmp / "case_a"
+            bs.write_scaffold_files(r1, name="Witch", slug="witch", archetype="biped", blueprint=bp)
+            calls_a = {"n": 0}
+
+            def _run_a(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+                calls_a["n"] += 1
+                rep = Path(cmd[cmd.index("--report") + 1])
+                if calls_a["n"] == 1:
+                    rep.write_text(json.dumps({
+                        "status": "FAIL",
+                        "export": False,
+                        "problems": ["bonedry eval failed: [WARN SKIN_COLLAPSE] broom_bristles has 3.6% collapsed triangles"],
+                    }), encoding="utf-8")
+                    return subprocess.CompletedProcess(
+                        cmd, 1, stdout='{\n  "mesh_source": "witch_mesh.glb",\n  "export": false,\n  "status": "FAIL"\n}\n', stderr="",
+                    )
+                rep.write_text(json.dumps({"status": "PASS", "export": True}), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout='{"status":"PASS"}\n', stderr="")
+
+            bs.subprocess.run = _run_a
+            ok_a, msg_a, det_a = bs.verify_scaffold_dir(r1, verify_gate=True, allow_major_warnings=True)
+            assert ok_a and msg_a == "ok", (ok_a, msg_a, det_a)
+            assert det_a.get("bind_skin_res_bumped") == 64
+            assert "lint_skin_collapse_relaxed" not in det_a
+            bd_a = (r1 / "witch_pack.bd").read_text(encoding="utf-8")
+            assert 'res=64, mode="cor"' in bd_a and "skin_collapse=false" not in bd_a
+
+            # Case B: SKIN_COLLAPSE persists at res=64 -> falls back to skin_collapse=false.
+            r2 = tmp / "case_b"
+            bs.write_scaffold_files(r2, name="Witch", slug="witch", archetype="biped", blueprint=bp)
+            calls_b = {"n": 0}
+
+            def _run_b(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+                calls_b["n"] += 1
+                rep = Path(cmd[cmd.index("--report") + 1])
+                if calls_b["n"] <= 2:
+                    rep.write_text(json.dumps({
+                        "status": "FAIL",
+                        "problems": ["[WARN SKIN_COLLAPSE] persistent thin bristles collapse"],
+                    }), encoding="utf-8")
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+                rep.write_text(json.dumps({"status": "PASS"}), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            bs.subprocess.run = _run_b
+            ok_b, _, det_b = bs.verify_scaffold_dir(r2, verify_gate=True, allow_major_warnings=True)
+            assert ok_b and det_b.get("bind_skin_res_bumped") == 64
+            assert det_b.get("lint_skin_collapse_relaxed") is True
+            assert "skin_collapse=false" in (r2 / "witch_pack.bd").read_text(encoding="utf-8")
+
+            # Case C: Non-SKIN_COLLAPSE errors fail loudly with verdict.json problems text intact.
+            r3 = tmp / "case_c"
+            bs.write_scaffold_files(r3, name="Witch", slug="witch", archetype="biped", blueprint=bp)
+
+            def _run_c(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+                rep = Path(cmd[cmd.index("--report") + 1])
+                rep.write_text(json.dumps({
+                    "status": "FAIL",
+                    "problems": ["GLB validation failed: missing skin weights on witch.unity.glb"],
+                }), encoding="utf-8")
+                return subprocess.CompletedProcess(
+                    cmd, 1, stdout='{\n  "mesh_source": "witch_mesh.glb",\n  "export": false,\n  "status": "FAIL"\n}\n', stderr="",
+                )
+
+            bs.subprocess.run = _run_c
+            ok_c, msg_c, _ = bs.verify_scaffold_dir(r3, verify_gate=True, allow_major_warnings=True)
+            assert not ok_c
+            assert "GLB validation failed: missing skin weights on witch.unity.glb" in msg_c, msg_c
+            assert "skin_collapse=false" not in (r3 / "witch_pack.bd").read_text(encoding="utf-8")
+        finally:
+            bs.find_kit_binary = orig_kit
+            bs.find_bonedry_binary = orig_bd
+            bs.subprocess.run = orig_run
+
+
+def test_final_gate_failure_cleans_unshippable_files_and_skips_promotion() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        repo_root = tmp / "repo"
+        out_dir = tmp / "work" / "witch" / "v1"
+        spec = {"subject": {"name": "Witch", "archetype": "biped"}, "saved_points": []}
+        bp = {
+            "asset": {"name": "Witch", "archetype": "biped"},
+            "parts": [{"name": "torso", "kind": "box", "size": [0.3, 0.3, 0.5], "at": [0, 0, 0.9]}],
+            "materials": {"cloth": {"base_color": [0.2, 0.1, 0.3]}},
+        }
+        comp_ok = {"status": "pass", "passed": 4, "total": 4, "overall_score": 82.0, "threshold_passed": True}
+
+        orig_once = bs._run_five_stage_once
+        orig_verify = bs.verify_scaffold_dir
+        try:
+            bs._run_five_stage_once = lambda *_a, **_kw: (spec, bp, bp, dict(comp_ok), {}, None)
+            bs.verify_scaffold_dir = lambda *_a, **_kw: (False, "run_pipeline gate failed: simulated SKIN_COLLAPSE", {"stage": "gate"})
+            caught: RuntimeError | None = None
+            try:
+                bs._run_five_stage_scaffold(
+                    "Witch", "witch", "biped", out_dir,
+                    brief="Witch on a broom",
+                    ordered_attempts=[], remote_ms=[], skill_lessons="",
+                    skill_state_path=None, providers_path=None, repo_root=repo_root,
+                    verify_gate=True, max_repairs=1,
+                )
+            except RuntimeError as exc:
+                caught = exc
+            assert caught is not None and "final gate failed" in str(caught)
+            assert not (out_dir / "manifest.yml").exists()
+            assert not (out_dir / "blueprint.yml").exists()
+            assert not (out_dir / "witch_pack.bd").exists()
+            assert (out_dir / "_failed_diagnostics" / "final_gate_error.json").is_file()
+            assert (out_dir / "_failed_diagnostics" / "manifest.yml").is_file()
+            assert not (repo_root / "recipes" / "witch" / "v1").exists()
+        finally:
+            bs._run_five_stage_once = orig_once
+            bs.verify_scaffold_dir = orig_verify
+
+        # Verify failed comparison threshold never promotes, and same-dir promotion avoids SameFileError.
+        same_dir = repo_root / "recipes" / "witch" / "v1"
+        same_dir.mkdir(parents=True, exist_ok=True)
+        (same_dir / "manifest.yml").write_text("id: witch/v1\n", encoding="utf-8")
+        assert bs._promote_scaffold_output(
+            same_dir, name="Witch", slug="witch",
+            comp_report={"status": "fail_below_threshold", "threshold_passed": False},
+            repo_root=repo_root,
+        ) is False
+        assert bs._promote_scaffold_output(
+            same_dir, name="Witch", slug="witch",
+            comp_report=comp_ok,
+            repo_root=repo_root,
+        ) is True
+
+
+def test_pick_single_judge_image_prefers_single_angle_over_contact_sheet() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        contact = tmp / "beauty.contact.png"
+        front = tmp / "front.png"
+        tq = tmp / "three_quarter.png"
+        for p in (contact, front, tq):
+            p.write_bytes(b"png")
+        picked = bs._pick_single_judge_image([contact, front, tq])
+        assert picked is not None and picked.name == "three_quarter.png"
+        only_contact = bs._pick_single_judge_image([contact])
+        assert only_contact is not None and only_contact.name == "beauty.contact.png"
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -235,6 +414,10 @@ if __name__ == "__main__":
         test_diagnostics_never_run_for_empty_or_image_less_input,
         test_failed_review_passes_visual_diagnosis_into_repair_error,
         test_turnaround_renderer_cannot_reuse_stale_candidate_images,
+        test_synthesize_pack_bd_uses_higher_res_and_optional_skin_collapse_override,
+        test_verify_scaffold_dir_surfaces_verdict_problems_and_recovers_skin_collapse_only,
+        test_final_gate_failure_cleans_unshippable_files_and_skips_promotion,
+        test_pick_single_judge_image_prefers_single_angle_over_contact_sheet,
     ]
     for test in tests:
         test()
