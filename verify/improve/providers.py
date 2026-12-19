@@ -210,7 +210,9 @@ def resolve_judge_model(provider: Provider) -> str:
 
 
 def probe(provider: Provider, image: Path, question: str, want,
-          timeout: int = judge_vision.TIMEOUT_S) -> dict:
+          timeout: int = judge_vision.TIMEOUT_S,
+          *,
+          retries: int = 0) -> dict:
     """Ask one question of one provider. Never raises."""
     try:
         model = resolve_judge_model(provider)
@@ -220,14 +222,14 @@ def probe(provider: Provider, image: Path, question: str, want,
         got = judge_vision.ask_image(
             image, question, provider.api_key(), model=model, want=want,
             timeout=timeout, endpoint=provider.endpoint, extra_body=provider.extra_body,
-            retries=2,
+            retries=retries,
         )
         ok, note = judge_vision.answer_matches(got, want)
         return {"id": provider.id, "ok": ok, "model": model, "got": got[:120], "note": note}
     except judge_vision.JudgeError as e:
-        return {"id": provider.id, "ok": False, "error": str(e)[:200]}
+        return {"id": provider.id, "ok": False, "model": model, "error": str(e)[:200]}
     except Exception as e:  # noqa: BLE001 — a probe must never kill the run
-        return {"id": provider.id, "ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
+        return {"id": provider.id, "ok": False, "model": model, "error": f"{type(e).__name__}: {e}"[:200]}
 
 
 def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None = None,
@@ -271,23 +273,11 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
 
     candidates = [sub for p in providers for sub in expand_provider(p)]
     seen_probe_keys: set[tuple[str, str]] = set()
-    if not canary:
-        # No canary declared: fall back to the first reachable provider, but say so
-        # in the probe record — its verdicts then carry no trust signal.
-        for p in candidates:
-            if p.model.lower() in excluded:
-                continue
-            pkey = (p.base_url.rstrip("/"), p.model)
-            if pkey in seen_probe_keys:
-                continue
-            seen_probe_keys.add(pkey)
-            rec = probe(p, image, "Is this a flat rectangular mechanical plate "
-                                  "with circular holes?", "no", timeout)
-            rec["note"] = "manifest declares no canary; default probe used"
-            probes.append(rec)
-            if rec["ok"]:
-                return p, probes
-        return None, probes
+    question = "Is this a flat rectangular mechanical plate with circular holes?"
+    want = "no"
+    if canary:
+        question = canary["q"]
+        want = canary.get("want", "no")
     for p in candidates:
         if p.model.lower() in excluded:
             continue
@@ -295,11 +285,22 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
         if pkey in seen_probe_keys:
             continue
         seen_probe_keys.add(pkey)
-        rec = probe(p, image, canary["q"], canary.get("want", "no"), timeout)
-        rec["canary"] = True
+        if _is_judge_in_cooldown(pkey):
+            probes.append({
+                "id": p.id, "ok": False, "skipped": True,
+                "model": p.model, "error": "cached remote cooldown",
+            })
+            continue
+        rec = probe(p, image, question, want, timeout, retries=0)
+        if canary:
+            rec["canary"] = True
+        else:
+            rec["note"] = "manifest declares no canary; default probe used"
         probes.append(rec)
         if rec["ok"]:
             return p, probes
+        if rec.get("error"):
+            _mark_judge_bad(pkey, str(rec["error"]))
     return None, probes
 
 
@@ -321,11 +322,20 @@ def choose_secondary_judge(manifest: dict, image: Path, primary: Provider,
 def judge_with(provider: Provider, manifest: dict, renders: list[Path],
                timeout: int = judge_vision.TIMEOUT_S) -> dict:
     """Run a manifest's full question set through one selected provider."""
-    return judge_vision.judge_manifest(
-        manifest, renders, provider.api_key(),
-        model=resolve_judge_model(provider), endpoint=provider.endpoint,
-        extra_body=provider.extra_body, timeout=timeout,
-    )
+    model = resolve_judge_model(provider)
+    try:
+        res = judge_vision.judge_manifest(
+            manifest, renders, provider.api_key(),
+            model=model, endpoint=provider.endpoint,
+            extra_body=provider.extra_body, timeout=timeout,
+        )
+    except Exception as exc:
+        _mark_judge_bad((provider.base_url.rstrip("/"), model), str(exc))
+        raise
+    canary_note = str(((res.get("canary") or {}).get("note") or ""))
+    if res.get("status") == "INCONCLUSIVE" and "judge unreachable:" in canary_note.lower():
+        _mark_judge_bad((provider.base_url.rstrip("/"), model), canary_note)
+    return res
 
 
 def diagnose_with(provider: Provider, failed_checks: list[dict], renders: list[Path],
@@ -574,6 +584,40 @@ _CLOUD_TIMEOUTS: int = 0
 _CLOUD_TIMEOUT_THRESHOLD: int = 2
 _HEALTH_LATENCY: dict[tuple[str, str], float] = {}
 _QUICK_MODEL_CACHE: dict[str, tuple[str, float]] = {}
+_JUDGE_BAD_UNTIL: dict[tuple[str, str], float] = {}
+JUDGE_COOLDOWN_S: float = 300.0
+
+
+def reset_judge_health() -> None:
+    """Clear cached remote vision-judge cooldown state."""
+    with _HEALTH_LOCK:
+        _JUDGE_BAD_UNTIL.clear()
+
+
+def _is_judge_in_cooldown(key: tuple[str, str]) -> bool:
+    if not judge_vision.is_remote_endpoint(key[0]):
+        return False
+    now = time.monotonic()
+    with _HEALTH_LOCK:
+        until = _JUDGE_BAD_UNTIL.get(key)
+        if until is None:
+            return False
+        if now >= until:
+            _JUDGE_BAD_UNTIL.pop(key, None)
+            return False
+        return True
+
+
+def _mark_judge_bad(key: tuple[str, str], reason: str = "") -> None:
+    if not judge_vision.is_remote_endpoint(key[0]):
+        return
+    low = reason.lower()
+    if not low or any(tok in low for tok in (
+        "404", "429", "503", "timed out", "curl exited", "capacity",
+        "busy", "unreachable", "overload", "not found", "empty content",
+    )):
+        with _HEALTH_LOCK:
+            _JUDGE_BAD_UNTIL[key] = time.monotonic() + JUDGE_COOLDOWN_S
 
 # Verified live fast free NVIDIA NIM models used for quick-cloud smoke test right before local CPU fallback.
 QUICK_CLOUD_MODELS: tuple[str, ...] = (

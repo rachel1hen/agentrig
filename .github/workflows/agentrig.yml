@@ -1061,7 +1061,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: agentrig-scaffold-report
-          path: scaffold-report.json
+          path: |
+            scaffold-report.json
+            .llamacpp/server.log
           if-no-files-found: ignore
           retention-days: 14
 
@@ -1256,7 +1258,7 @@ jobs:
                 - google/gemma-3-27b-it
                 - nvidia/nemotron-3.5-bolt-e4b
               patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, gemma-4, gemma-3, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, mistral-small-3, pixtral, internvl, neva]
-              max_probe: 10
+              max_probe: 4
               extra_body:
                 chat_template_kwargs: {thinking: false}
           text:
@@ -1324,7 +1326,7 @@ jobs:
                 - google/gemma-3-27b-it
                 - nvidia/nemotron-3.5-bolt-e4b
               patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, gemma-4, gemma-3, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, mistral-small-3, pixtral, internvl, neva]
-              max_probe: 10
+              max_probe: 4
               extra_body:
                 chat_template_kwargs: {thinking: false}
             - id: llamacpp_gemma
@@ -1489,7 +1491,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: agentrig-improve-part-${{ strategy.job-index }}
-          path: improve-out/
+          path: |
+            improve-out/
+            .llamacpp/server.log
           if-no-files-found: ignore
           retention-days: 30
 

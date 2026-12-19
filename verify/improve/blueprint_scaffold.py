@@ -3522,6 +3522,24 @@ def _pick_single_judge_image(imgs: list[Path]) -> Path | None:
     return existing[0]
 
 
+def _format_judge_probes(probes: list[dict[str, Any]]) -> str:
+    """Format a compact 1-line summary of vision-judge canary probe outcomes."""
+    parts: list[str] = []
+    for rec in probes or []:
+        if not isinstance(rec, dict):
+            continue
+        pid = str(rec.get("id") or "judge")
+        if rec.get("ok"):
+            parts.append(f"{pid}=ok({rec.get('model') or '?'})")
+        elif rec.get("skipped"):
+            parts.append(f"{pid}=skip({str(rec.get('error') or 'skipped')[:45]})")
+        elif rec.get("error"):
+            parts.append(f"{pid}=err({str(rec.get('error'))[:55]})")
+        else:
+            parts.append(f"{pid}=canary_mismatch(got={str(rec.get('got') or '')[:25]!r})")
+    return "; ".join(parts)[:320]
+
+
 def pick_scaffold_vision_judge(
     name: str,
     archetype: str,
@@ -3529,12 +3547,14 @@ def pick_scaffold_vision_judge(
     *,
     providers_path: Path | None = None,
     timeout: int = 45,
+    exclude_models: set[str] | None = None,
 ) -> Any | None:
     """Resolve the best available vision judge (cloud NIM VL -> auto_nvidia -> local Gemma VLM)."""
     if sample_image is None or not sample_image.is_file():
         return None
+    slug = slugify_asset(name)
     canary_manifest = {
-        "id": f"{slugify_asset(name)}/v1",
+        "id": f"{slug}/v1",
         "kind": name,
         "judge_canary": {
             "q": "Does this render show a 3D model on a studio background?",
@@ -3543,15 +3563,59 @@ def pick_scaffold_vision_judge(
         "judge_questions": [],
     }
     try:
-        prov_obj, _probes = providers.choose_judge(
-            canary_manifest,
-            sample_image,
-            timeout=timeout,
-            providers_path=providers_path,
-        )
+        choose_kwargs: dict[str, Any] = {"timeout": timeout, "providers_path": providers_path}
+        if exclude_models:
+            choose_kwargs["exclude_models"] = exclude_models
+        prov_obj, probes = providers.choose_judge(canary_manifest, sample_image, **choose_kwargs)
+        summary = _format_judge_probes(probes)
+        if prov_obj is not None:
+            print(f"[scaffold:{slug}] vision judge selected: {prov_obj.id} ({prov_obj.model})" + (f" [{summary}]" if summary else ""))
+        elif summary:
+            print(f"[scaffold:{slug}] vision judge unavailable ({summary})")
         return prov_obj
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        print(f"[scaffold:{slug}] vision judge probe error ({type(exc).__name__}: {str(exc)[:140]})")
         return None
+
+
+def _run_judge_with_failover(
+    manifest: dict[str, Any],
+    imgs: list[Path],
+    *,
+    name: str,
+    archetype: str,
+    judge_provider: Any | None,
+    providers_path: Path | None,
+    sample_image: Path | None = None,
+) -> tuple[dict[str, Any] | None, Any | None, str | None]:
+    """Run `judge_with` and fall back once to another live canary-verified judge if needed."""
+    active = judge_provider
+    if active is None:
+        return None, None, None
+    last_err: str | None = None
+    try:
+        jrep = providers.judge_with(active, manifest, imgs)
+        if jrep.get("status") != "INCONCLUSIVE":
+            return jrep, active, None
+        last_err = str(jrep.get("reason") or "INCONCLUSIVE")
+    except Exception as exc:  # noqa: BLE001
+        last_err = f"{type(exc).__name__}: {str(exc)[:120]}"
+
+    failed_model = str(getattr(active, "model", "") or "")
+    fb_judge = pick_scaffold_vision_judge(
+        name,
+        archetype,
+        sample_image or _pick_single_judge_image(imgs),
+        providers_path=providers_path,
+        exclude_models=({failed_model} if failed_model else None),
+    )
+    if fb_judge is None:
+        return None, None, last_err
+    try:
+        jrep2 = providers.judge_with(fb_judge, manifest, imgs)
+        return jrep2, fb_judge, None
+    except Exception as exc:  # noqa: BLE001
+        return None, None, f"{type(exc).__name__}: {str(exc)[:120]}"
 
 
 def summarize_skeleton_anchors(skel_bp: dict[str, Any]) -> str:
@@ -3729,6 +3793,7 @@ def build_mesh_cover_prompt(
     previous_yaml: str = "",
     repair_error: str = "",
     compact: bool = False,
+    tri_budget: int | None = None,
 ) -> str:
     """Build Stage-3 mesh covering prompt locked to the approved Stage-2 skeleton."""
     skel_anchors = summarize_skeleton_anchors(approved_skeleton)
@@ -3764,6 +3829,11 @@ def build_mesh_cover_prompt(
         parts += ["", craft]
     if skill_lessons.strip():
         parts += ["", "Additional field lessons:", skill_lessons.strip()[: (450 if compact else 1000)]]
+    if tri_budget and int(tri_budget) > 0:
+        parts += [
+            "",
+            f"Target triangle budget: ~{int(tri_budget)} tris (soft budget) — use moderate lathe `segments` (14-24) and concise loft station counts while keeping silhouette fidelity crisp.",
+        ]
     if previous_yaml.strip() and repair_error.strip():
         parts += [
             "",
@@ -4008,7 +4078,16 @@ def review_skeleton_end_to_end(
                 "judge_questions": skel_qs,
             }
             try:
-                jrep = providers.judge_with(judge_provider, skel_manifest, skel_imgs)
+                jrep, judge_provider, j_err = _run_judge_with_failover(
+                    skel_manifest, skel_imgs,
+                    name=name, archetype=archetype,
+                    judge_provider=judge_provider,
+                    providers_path=providers_path,
+                    sample_image=_pick_single_judge_image(skel_imgs),
+                )
+                if jrep is None:
+                    details["skeleton_vision_note"] = f"advisory skip ({j_err or 'no judge'})"
+                    return True, "ok", details, judge_provider
                 details["skeleton_vision_judge"] = jrep
                 checks = jrep.get("checks") or []
                 failed_checks = [c for c in checks if isinstance(c, dict) and not c.get("ok")]
@@ -4168,10 +4247,15 @@ def compare_final_against_spec(
         ],
     }
     sp_by_id = {str(sp["id"]): sp for sp in saved_points}
-    try:
-        jrep = providers.judge_with(judge_provider, comp_manifest, imgs)
-    except Exception as e:  # noqa: BLE001
-        report["note"] = f"Stage-5 judge error: {e}"
+    jrep, judge_provider, j_err = _run_judge_with_failover(
+        comp_manifest, imgs,
+        name=name, archetype=archetype,
+        judge_provider=judge_provider,
+        providers_path=providers_path,
+        sample_image=_pick_single_judge_image(imgs),
+    )
+    if jrep is None:
+        report["note"] = f"Stage-5 judge unavailable after failover ({j_err or 'no judge'})"
         return report, judge_provider
 
     checks = jrep.get("checks") or []
@@ -4288,6 +4372,7 @@ def _run_five_stage_once(
     min_overall_score: float,
     judge_provider: Any | None = None,
     reference_image: Path | None = None,
+    tri_budget: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], Any | None]:
     """Run one complete pass of Stages 1 -> 2 -> 3 -> 4 -> 5 (+ targeted Stage-5 repair)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -4496,6 +4581,7 @@ def _run_five_stage_once(
             name, archetype, design_spec, approved_skeleton,
             skill_lessons=skill_lessons, previous_yaml=mesh_last_yaml,
             repair_error=mesh_last_err, compact=is_local,
+            tri_budget=tri_budget,
         )
         mbp, mstatus, mraw_fb = _invoke_blueprint_with_rescue(
             model, MESH_COVER_SYSTEM, mprompt,
@@ -4852,6 +4938,7 @@ def _run_five_stage_scaffold(
             min_overall_score=min_overall_score,
             judge_provider=judge_provider,
             reference_image=Path(reference_image) if reference_image else None,
+            tri_budget=tri_budget,
         )
         last_design_spec, last_final_bp, last_comp, last_stage_log = design_spec, final_bp, comp_report, stage_log
         ov = comp_report.get("overall_score")

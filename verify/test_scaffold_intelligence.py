@@ -407,6 +407,144 @@ def test_pick_single_judge_image_prefers_single_angle_over_contact_sheet() -> No
         assert only_contact is not None and only_contact.name == "beauty.contact.png"
 
 
+def test_choose_judge_uses_zero_retry_probes_and_remote_cooldown_cutover() -> None:
+    import providers as prov
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        img = tmp / "three_quarter.png"
+        img.write_bytes(b"png")
+        remote_p = prov.Provider(
+            id="nim_vl", kind="openai", base_url="https://integrate.api.nvidia.com/v1",
+            model="nvidia/busy-vl", api_key_env=None, extra_body={},
+        )
+        local_p = prov.Provider(
+            id="llamacpp_gemma", kind="openai", base_url="http://127.0.0.1:8080/v1",
+            model="gemma-local", api_key_env=None, extra_body={},
+        )
+        manifest = {"judge_canary": {"q": "Plate?", "want": "no"}, "judge_questions": []}
+        seen_calls: list[tuple[str, int]] = []
+        orig_ask = jv.ask_image
+        prov.reset_judge_health()
+        try:
+            def _fake_ask(_img: Path, _q: str, _key: str, *, model: str = "", retries: int = 3, endpoint: str = "", **_kw: Any) -> str:
+                seen_calls.append((model, retries))
+                if "integrate.api.nvidia.com" in endpoint:
+                    raise jv.JudgeError("curl exited 28: timed out")
+                return "no"
+
+            jv.ask_image = _fake_ask
+            chosen1, probes1 = prov.choose_judge(manifest, img, providers=[remote_p, local_p], timeout=45)
+            assert chosen1 is not None and chosen1.id == "llamacpp_gemma", (chosen1, probes1)
+            assert seen_calls == [("nvidia/busy-vl", 0), ("gemma-local", 0)], seen_calls
+
+            seen_calls.clear()
+            chosen2, probes2 = prov.choose_judge(manifest, img, providers=[remote_p, local_p], timeout=45)
+            assert chosen2 is not None and chosen2.id == "llamacpp_gemma"
+            assert probes2[0]["skipped"] is True and "cooldown" in probes2[0]["error"]
+            assert seen_calls == [("gemma-local", 0)], seen_calls
+        finally:
+            jv.ask_image = orig_ask
+            prov.reset_judge_health()
+
+
+def test_ask_image_uses_512px_fast_dim_only_for_short_local_checks() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        img = tmp / "three_quarter.png"
+        img.write_bytes(b"png")
+        dims_seen: list[tuple[str, int]] = []
+        orig_bytes = jv._image_bytes_for_endpoint
+        orig_curl = jv._curl_json
+        try:
+            def _fake_bytes(_path: Path, endpoint: str, max_dim: int = jv.LOCAL_VLM_MAX_DIM) -> bytes:
+                dims_seen.append((endpoint, max_dim))
+                return b"png"
+
+            jv._image_bytes_for_endpoint = _fake_bytes
+            jv._curl_json = lambda *_a, **_kw: {"choices": [{"message": {"content": "yes"}}]}
+
+            jv.ask_image(img, "Canary?", "k", want="yes", endpoint="http://127.0.0.1:8080/v1/chat/completions")
+            jv.ask_image(img, "Critique?", "k", want="json", endpoint="http://127.0.0.1:8080/v1/chat/completions")
+            jv.ask_image(img, "Remote?", "k", want="yes", endpoint="https://integrate.api.nvidia.com/v1/chat/completions")
+            assert dims_seen == [
+                ("http://127.0.0.1:8080/v1/chat/completions", 512),
+                ("http://127.0.0.1:8080/v1/chat/completions", 768),
+                ("https://integrate.api.nvidia.com/v1/chat/completions", 768),
+            ], dims_seen
+        finally:
+            jv._image_bytes_for_endpoint = orig_bytes
+            jv._curl_json = orig_curl
+
+
+def test_compare_final_against_spec_fails_over_when_carried_judge_becomes_inconclusive() -> None:
+    import providers as prov
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        out_dir = tmp / "witch" / "v1"
+        rdir = out_dir / "stage5_renders"
+        rdir.mkdir(parents=True, exist_ok=True)
+        shot = rdir / "three_quarter.png"
+        shot.write_bytes(b"png")
+        remote_judge = prov.Provider(id="nim_vl", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="remote-vl")
+        local_judge = prov.Provider(id="llamacpp_gemma", kind="openai", base_url="http://127.0.0.1:8080/v1", model="gemma-local")
+
+        spec = {
+            "subject": {"name": "Witch", "archetype": "biped", "brief": "Witch"},
+            "saved_points": [{"id": "hat", "category": "silhouette", "view": "three_quarter", "q": "Pointed hat?", "want": "yes"}],
+        }
+        orig_render = bs.render_glb_turnaround
+        orig_pick = bs.pick_scaffold_vision_judge
+        orig_jwith = prov.judge_with
+        orig_cwith = prov.critique_with
+        excluded_seen: list[set[str] | None] = []
+        try:
+            bs.render_glb_turnaround = lambda *_a, **_kw: [shot]
+
+            def _fake_pick(*_a: Any, exclude_models: set[str] | None = None, **_kw: Any) -> Any:
+                excluded_seen.append(exclude_models)
+                return local_judge
+
+            def _fake_jwith(provider: Any, manifest: dict[str, Any], _imgs: list[Path]) -> dict[str, Any]:
+                if provider.id == "nim_vl":
+                    return {"status": "INCONCLUSIVE", "reason": "503 queue full", "checks": []}
+                return {"status": "PASS", "checks": [{"id": q["id"], "want": "yes", "got": "yes", "ok": True} for q in manifest["judge_questions"]]}
+
+            bs.pick_scaffold_vision_judge = _fake_pick
+            prov.judge_with = _fake_jwith
+            prov.critique_with = lambda *_a, **_kw: {"perceived_subject": "Witch", "silhouette_match": 9, "aesthetic_score": 8.0, "guidance": []}
+
+            rep, new_judge = bs.compare_final_against_spec(out_dir, spec, name="Witch", archetype="biped", judge_provider=remote_judge)
+            assert rep["status"] == "pass" and rep["passed"] == 1 and rep["total"] == 1, rep
+            assert new_judge is local_judge
+            assert excluded_seen == [{"remote-vl"}], excluded_seen
+        finally:
+            bs.render_glb_turnaround = orig_render
+            bs.pick_scaffold_vision_judge = orig_pick
+            prov.judge_with = orig_jwith
+            prov.critique_with = orig_cwith
+
+
+def test_build_mesh_cover_prompt_includes_soft_tri_budget_and_reasoner_order() -> None:
+    import yaml
+
+    spec = {"subject": {"brief": "Witch on broom"}, "visual_understanding": {}, "saved_points": []}
+    skel = {"asset": {"name": "Witch", "scale": 1.0}, "parts": [{"name": "torso", "kind": "box", "size": [0.3, 0.3, 0.5], "at": [0, 0, 0.9]}]}
+    p_with = bs.build_mesh_cover_prompt("Witch", "biped", spec, skel, tri_budget=8000)
+    p_without = bs.build_mesh_cover_prompt("Witch", "biped", spec, skel)
+    assert "~8000 tris" in p_with
+    assert "~8000 tris" not in p_without
+
+    cfg = yaml.safe_load((ROOT / "verify" / "improve" / "providers.yml").read_text(encoding="utf-8"))
+    tpref = cfg["text"]["prefer"]
+    dpref = cfg["decider"]["prefer"]
+    assert tpref[0] == "nvidia/nemotron-3-ultra-550b-a55b"
+    assert dpref[0] == "nvidia/nemotron-3-ultra-550b-a55b"
+    for big in ("stepfun-ai/step-5-preview", "mistralai/mistral-large-4-1t-a52b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"):
+        assert tpref.index(big) < tpref.index("nvidia/nemotron-3.5-lightning-30b-a3b"), tpref
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -418,6 +556,10 @@ if __name__ == "__main__":
         test_verify_scaffold_dir_surfaces_verdict_problems_and_recovers_skin_collapse_only,
         test_final_gate_failure_cleans_unshippable_files_and_skips_promotion,
         test_pick_single_judge_image_prefers_single_angle_over_contact_sheet,
+        test_choose_judge_uses_zero_retry_probes_and_remote_cooldown_cutover,
+        test_ask_image_uses_512px_fast_dim_only_for_short_local_checks,
+        test_compare_final_against_spec_fails_over_when_carried_judge_becomes_inconclusive,
+        test_build_mesh_cover_prompt_includes_soft_tri_budget_and_reasoner_order,
     ]
     for test in tests:
         test()
