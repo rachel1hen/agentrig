@@ -942,6 +942,95 @@ def test_vehicle_repairs() -> None:
     check(f265_boxes["chassis_frame"][1][0] < f265_boxes["front_bumper"][1][0] and f265_boxes["chassis_frame"][0][0] > f265_boxes["rear_bumper"][0][0], "chassis trimmed cleanly inside bumpers", f"ch={f265_boxes['chassis_frame']}")
 
 
+def test_witch_run280_repairs() -> None:
+    """Run #280/#279 Witch regression: broom_head is NOT midline, unmirrored plural biped limbs
+    are split into mirrored bilateral pairs, and buried eye_L moves forward onto the head face."""
+    witch = {
+        "version": 1,
+        "asset": {"name": "Witch", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {
+            "skin_warm": {"preset": "skin_warm", "tint": [0.92, 0.8, 0.72]},
+            "velvet_dark": {"preset": "woven_cloth", "tint": [0.12, 0.08, 0.1]},
+            "leather": {"preset": "stitched_leather", "tint": [0.18, 0.12, 0.08]},
+            "wood": {"preset": "polished_wood", "tint": [0.6, 0.4, 0.2]},
+            "eye_glow": {"preset": "emissive_accent", "tint": [0.2, 0.6, 0.9]},
+        },
+        "parts": [
+            {"name": "boots", "primitive": "loft", "material": "leather", "at": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.18}, {"z": 0.1, "rx": 0.08, "ry": 0.12}]},
+            {"name": "shins", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 0.1], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.06, "ry": 0.16}, {"z": 0.38, "rx": 0.06, "ry": 0.16}]},
+            {"name": "thighs", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 0.48], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.20}, {"z": 0.42, "rx": 0.08, "ry": 0.20}]},
+            {"name": "pelvis_belt", "primitive": "beveled_box", "material": "leather", "at": [0.0, 0.0, 0.94], "size": [0.24, 0.44, 0.08], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "torso_bodice", "primitive": "loft", "material": "velvet_dark", "at": [0.0, 0.0, 0.98], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.10, "ry": 0.18}, {"z": 0.32, "rx": 0.10, "ry": 0.18}]},
+            {"name": "skirt", "primitive": "loft", "material": "velvet_dark", "at": [0.0, 0.0, 0.98], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": -0.43, "rx": 0.20, "ry": 0.30}, {"z": 0.0, "rx": 0.15, "ry": 0.25}]},
+            {"name": "shoulders", "primitive": "capsule", "material": "skin_warm", "at": [0.0, 0.0, 1.275], "rot": [-90.0, 0.0, 0.0], "r": 0.05, "len": 0.60, "axis": "z", "mirror_y": False},
+            {"name": "upper_arms", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 1.1], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": -0.30, "rx": 0.05, "ry": 0.05}, {"z": 0.0, "rx": 0.05, "ry": 0.05}]},
+            {"name": "forearms", "primitive": "loft", "material": "skin_warm", "at": [0.225, 0.0, 0.825], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.04, "ry": 0.04}, {"z": 0.25, "rx": 0.04, "ry": 0.04}]},
+            {"name": "hands", "primitive": "beveled_box", "material": "skin_warm", "at": [0.325, 0.0, 0.8], "size": [0.15, 0.24, 0.10], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "neck", "primitive": "capsule", "material": "skin_warm", "at": [0.0, 0.0, 1.35], "rot": [0.0, 0.0, 0.0], "r": 0.04, "len": 0.10, "axis": "z", "mirror_y": False},
+            {"name": "head", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 1.4], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.08}, {"z": 0.18, "rx": 0.08, "ry": 0.08}]},
+            {"name": "eye_L", "primitive": "sphere", "material": "eye_glow", "at": [-0.03, 0.03, 1.48], "r": 0.012, "mirror_y": True},
+            {"name": "broom_handle", "primitive": "capsule", "material": "wood", "at": [0.75, 0.35, 0.72], "rot": [0.0, 90.0, 0.0], "r": 0.02, "len": 0.94, "axis": "z", "mirror_y": False},
+            {"name": "broom_head", "primitive": "beveled_box", "material": "wood", "at": [0.15, 0.35, 0.65], "size": [0.42, 0.28, 0.20], "rot": [0.0, -20.0, -15.0], "mirror_y": False},
+        ],
+    }
+    findings = bs.audit_blueprint_structure(witch)
+    codes = {f["code"] for f in findings}
+    check(
+        not any(f["code"] == "MIDLINE_PART_OFF_CENTER" and f["part"] == "broom_head" for f in findings),
+        "held prop broom_head is NOT flagged as MIDLINE_PART_OFF_CENTER",
+        f"{findings}",
+    )
+    check(
+        {"BIPED_UNMIRRORED_LIMB", "HEAD_FEATURE_BURIED"} <= codes,
+        "flags unmirrored plural biped limbs and buried eye_L",
+        f"{sorted(codes)}",
+    )
+    # Compound non-midline words must never trigger MIDLINE_PART_OFF_CENTER
+    prop_bp = copy.deepcopy(witch)
+    prop_bp["parts"].extend([
+        {"name": "spearhead", "primitive": "cone", "material": "wood", "at": [0.2, 0.35, 1.0], "r_bottom": 0.04, "r_top": 0.0, "h": 0.12, "mirror_y": False},
+        {"name": "ponytail", "primitive": "capsule", "material": "velvet_dark", "at": [-0.15, 0.2, 1.3], "r": 0.03, "len": 0.25, "axis": "z", "mirror_y": False},
+    ])
+    p_findings = bs.audit_blueprint_structure(prop_bp)
+    check(
+        not any(f["code"] == "MIDLINE_PART_OFF_CENTER" and f["part"] in ("spearhead", "ponytail") for f in p_findings),
+        "spearhead and ponytail are NOT flagged as MIDLINE_PART_OFF_CENTER",
+        f"{[f for f in p_findings if f['code'] == 'MIDLINE_PART_OFF_CENTER']}",
+    )
+    fixed, _log, status = sr.repair_blueprint(witch, max_rounds=4)
+    check(
+        status == "clean",
+        "Run #280 witch converges cleanly after surgical repair",
+        f"status={status}, rem={bs.audit_blueprint_structure(fixed)}",
+    )
+    _, log_idem, status_idem = sr.repair_blueprint(fixed, max_rounds=2)
+    check(
+        status_idem == "clean" and not any(r.get("actions") for r in log_idem),
+        "Run #280 witch repair is idempotent",
+        f"{log_idem}",
+    )
+    by_name = {p["name"]: p for p in fixed["parts"]}
+    for limb in ("boots", "shins", "thighs", "upper_arms", "forearms", "hands"):
+        check(
+            bool(by_name[limb].get("mirror_y")) and by_name[limb]["at"][1] >= 0.09,
+            f"unmirrored {limb} converted to mirrored bilateral pair",
+            f"mirror_y={by_name[limb].get('mirror_y')}, at={by_name[limb]['at']}",
+        )
+    check(
+        by_name["eye_L"]["at"][0] > 0.04,
+        "buried eye_L moved forward onto +X front face of head",
+        f"at={by_name['eye_L']['at']}",
+    )
+
+
 def main() -> int:
     print("surgical repair loop - Stage-2 blueprint convergence\n")
     test_quadruped_converges()
@@ -955,6 +1044,7 @@ def main() -> int:
     test_repo_blueprints()
     test_stage2_uses_deterministic_repair()
     test_vehicle_repairs()
+    test_witch_run280_repairs()
     print()
     if FAILURES:
         print(f"{len(FAILURES)} TEST(S) FAILED:")

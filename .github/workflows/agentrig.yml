@@ -999,7 +999,7 @@ jobs:
           elif [ "${PROVIDER_MODE}" = "cloud" ]; then
             cp verify/improve/providers.yml providers.scaffold.yml
           else
-            python3 -c 'import yaml; cfg=yaml.safe_load(open("verify/improve/providers.yml", encoding="utf-8")); cfg["text"].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}); [j.update({"max_probe": 4}) for j in (cfg.get("judge") or []) if j.get("id") == "nvidia_vision_auto"]; open("providers.scaffold.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
+            python3 -c 'import yaml; cfg=yaml.safe_load(open("verify/improve/providers.yml", encoding="utf-8")); cfg["text"].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}); [j.update({"max_probe": 8}) for j in (cfg.get("judge") or []) if j.get("id") == "nvidia_vision_auto"]; open("providers.scaffold.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
           fi
           ARGS=(
             --name "${SCAFFOLD_NAME}"
@@ -1296,7 +1296,7 @@ jobs:
                 - google/gemma-3-27b-it
                 - nvidia/nemotron-3.5-bolt-e4b
               patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, gemma-4, gemma-3, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, mistral-small-3, pixtral, internvl, neva]
-              max_probe: 4
+              max_probe: 8
               extra_body:
                 chat_template_kwargs: {thinking: false}
           text:
@@ -1364,7 +1364,7 @@ jobs:
                 - google/gemma-3-27b-it
                 - nvidia/nemotron-3.5-bolt-e4b
               patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, gemma-4, gemma-3, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, mistral-small-3, pixtral, internvl, neva]
-              max_probe: 4
+              max_probe: 8
               extra_body:
                 chat_template_kwargs: {thinking: false}
             - id: llamacpp_gemma

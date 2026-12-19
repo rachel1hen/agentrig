@@ -37,7 +37,7 @@ judge:
       - nvidia/nemotron-3.5-bolt-e4b
     patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, gemma-4, gemma-3, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, mistral-small-3, pixtral, internvl, neva]
     exclude: [embed, nvclip, guard, safety, parakeet, canary, riva, reward, parse, ocr, deplot, kosmos, paddleocr, diffusion, flux, tts, asr]
-    max_probe: 4
+    max_probe: 8
     extra_body:
       chat_template_kwargs: {thinking: false}
     note: >-

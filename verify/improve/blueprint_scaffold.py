@@ -983,7 +983,7 @@ _OUTERWEAR_NAME_RE = re.compile(r"(?:cloak|cape|robe|skirt|dress|coat|mantle|pon
 #: judged as if it were the whole torso: a short segment of a tall segmented trunk is wider
 #: than it is tall, which is not a bloat.
 _SEGMENTED_TORSO_NAME_RE = re.compile(r"(?:ribcage|chest)", re.I)
-_LEG_NAME_RE = re.compile(r"(?:^|_)(?:leg|thigh|shin|shank|calf|femur|tibia|foreleg|hindleg|hind_leg|front_leg|back_leg|paw|hoof|foot|hock|ankle)(?:_|$|\d)", re.I)
+_LEG_NAME_RE = re.compile(r"(?:^|_)(?:legs?|thighs?|shins?|shanks?|calf|calves|femur|tibia|forelegs?|hindlegs?|hind_legs?|front_legs?|back_legs?|paws?|hoof|hooves|foot|feet|boots?|hocks?|ankles?)(?:_|$|\d)", re.I)
 _HEAD_NECK_RE = re.compile(r"(?:^|_)(?:head|neck|skull|snout|jaw|muzzle|cranium)(?:_|$|\d)", re.I)
 _WHEEL_NAME_RE = re.compile(
     r"(?:^|_)(?:wheel|tire|tyre)(?:_(?:[flrb]{1,2}|left|right|front|rear|mid|axle|assembly|\d+)|$)",
@@ -1205,7 +1205,7 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                     })
 
     # Check upright-biped torso sideways roll & arms collapsed inward into torso/thigh space
-    if total_z > 1.15 * max(total_x, 0.20) and leg_boxes:
+    if (is_upright_biped or total_z > 1.15 * max(total_x, 0.20)) and leg_boxes:
         for p, pboxes in boxes_by_part:
             nm = str(p.get("name") or "")
             lo, hi = pboxes[0]
@@ -1266,6 +1266,43 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                                 "for two distinct left/right hips."
                             ),
                         })
+                asset_name_chk = str((bp.get("asset") or {}).get("name") or "")
+                if (
+                    not _is_vehicle_subject(asset_name_chk, asset_cat_top)
+                    and not p.get("mirror_y")
+                    and not re.search(r"_(?:L|R)$", nm, re.I)
+                    and re.search(
+                        r"(?:^|_)(?:boots|feet|shins|calves|thighs|lower_?legs|upper_?legs|legs|arms|upper_?arms|forearms|hands)(?:_|$|\d)",
+                        nm, re.I,
+                    )
+                ):
+                    has_lr_sibling = any(
+                        str(op.get("name") or "").lower().startswith(nm.lower() + "_")
+                        and re.search(r"_(?:L|R)$", str(op.get("name") or ""), re.I)
+                        for op, _ in boxes_by_part
+                    )
+                    lo, hi = pboxes[0]
+                    limb_cy = 0.5 * (lo[1] + hi[1])
+                    if not has_lr_sibling and abs(limb_cy) < 0.055:
+                        is_arm_limb = bool(re.search(r"(?:arm|hand)", nm, re.I))
+                        tgt_y = (
+                            max(0.20, torso_half_y * 0.68 + 0.08)
+                            if is_arm_limb
+                            else max(0.10, min(0.18, torso_half_y * 0.60))
+                        )
+                        findings.append({
+                            "code": "BIPED_UNMIRRORED_LIMB",
+                            "severity": "major",
+                            "part": nm,
+                            "issue": (
+                                f"Plural biped limb '{nm}' is unmirrored on the Y=0 midline (center Y={limb_cy:.2f}m), "
+                                "collapsing paired left/right limbs into a single monopod/central pillar."
+                            ),
+                            "fix_hint": (
+                                f"Set `{nm}` `mirror_y: true`, shift `at[1]` to ~{tgt_y:.2f}m, and narrow its lateral "
+                                "width (`ry`/`size[1]`) so distinct left and right limbs appear."
+                            ),
+                        })
                 if re.search(r"(?:humerus|upper_?arm)", nm, re.I) and (pboxes[0][1][2] - pboxes[0][0][2]) > 0.16:
                     lo, hi = pboxes[0]
                     if hi[2] > torso_max_z + 0.12 and lo[2] > torso_min_z:
@@ -1296,6 +1333,43 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                     f"into the top of `torso` (`torso_max_z={torso_max_z:.2f}m`), plus signature headwear above `head` if specified."
                 ),
             })
+        # Check eyes/facial features accidentally buried behind the head's center plane (negative X)
+        _prop_excl = re.compile(
+            r"(?:^|_)(?:broom|staff|wand|sword|axe|spear|bow|arrow|hammer|mace|shield|lantern|torch|cane|club|scythe|pickaxe|dovetail|ponytail|pigtail|braid)(?:_|$|\d)",
+            re.I,
+        )
+        head_refs = [
+            pboxes[0]
+            for p, pboxes in boxes_by_part
+            if re.search(r"(?:^|_)head(?:_|$|\d)", str(p.get("name") or ""), re.I)
+            and not _prop_excl.search(str(p.get("name") or ""))
+        ]
+        if head_refs:
+            hlo, hhi = head_refs[0]
+            head_cx = 0.5 * (hlo[0] + hhi[0])
+            head_hx = max(0.04, 0.5 * (hhi[0] - hlo[0]))
+            for p, pboxes in boxes_by_part:
+                nm = str(p.get("name") or "")
+                if not re.search(r"(?:^|_)(?:eye|eyes|eyeball|pupil|iris)(?:_|$|\d)", nm, re.I):
+                    continue
+                elo, ehi = pboxes[0]
+                eye_cx = 0.5 * (elo[0] + ehi[0])
+                eye_cz = 0.5 * (elo[2] + ehi[2])
+                if hlo[2] - 0.05 <= eye_cz <= hhi[2] + 0.05 and eye_cx < head_cx - 0.01:
+                    target_x = head_cx + head_hx * 0.88
+                    findings.append({
+                        "code": "HEAD_FEATURE_BURIED",
+                        "severity": "major",
+                        "part": nm,
+                        "issue": (
+                            f"Facial feature '{nm}' is buried behind the head center (center X={eye_cx:+.3f}m vs "
+                            f"head center X={head_cx:+.3f}m, facing +X)."
+                        ),
+                        "fix_hint": (
+                            f"Move `{nm}` forward onto the +X front face of `head` (around X={target_x:+.3f}m) "
+                            "so it stays visible from front and three-quarter views."
+                        ),
+                    })
 
     if torso_boxes and leg_boxes and total_z >= 0.25:
         leg_min_z = min(b[0][2] for b in leg_boxes)
@@ -1412,9 +1486,18 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                 })
 
         # 2) Midline bilateral symmetry check for unpaired central parts
-        if not p.get("mirror_y") and re.search(
-            r"(?:nose|muzzle|snout|head|skull|neck|torso|ribcage|chest|pelvis|spine|tail|jaw|mouth|tongue|chest_fluff)",
-            nm, re.I,
+        # Exclude held props/weapons (`broom_head`, `spear_head`, etc.) and require word/underscore
+        # boundaries so compound words (`spearhead`, `dovetail`, `ponytail`) never false-positive.
+        if (
+            not p.get("mirror_y")
+            and not re.search(
+                r"(?:^|_)(?:broom|staff|wand|sword|axe|spear|bow|arrow|hammer|mace|shield|lantern|torch|cane|club|scythe|pickaxe|dovetail|ponytail|pigtail|braid)(?:_|$|\d)",
+                nm, re.I,
+            )
+            and re.search(
+                r"(?:^|_)(?:nose(?:_?pad)?|muzzle|snout|head|skull|neck|torso|ribcage|chest|pelvis|spine|tail|jaw|mouth|tongue|chest_fluff)(?:_|$|\d)",
+                nm, re.I,
+            )
         ):
             lo, hi = pboxes[0]
             cy = 0.5 * (lo[1] + hi[1])
@@ -2462,7 +2545,7 @@ Hard coordinate rules (right-handed Z-up meters, +X forward, +Y left, -Y right, 
 - Vehicles (bus/car/truck/train/ship): center at X=0.0, Y=0.0 facing +X (front/hood/windshield/grille/bumper at +X, rear at -X); on hooded buses/trucks, end `body_shell` (passenger cabin) and `roof_panel` BEHIND the front `hood` (e.g. for a [-5, +5]m bus, cabin [-5.0, +3.9]m, upright `windshield` at cabin front +3.9m ABOVE the hood, and `hood` visibly protruding forward [+3.85, +5.0]m at lower tier Z=0.65..1.45m — NEVER span `body_shell` over top of `hood`/`windshield`!); inset `wheel_FL`/`wheel_RL` inside the wheelbase under the hood and rear overhang (e.g. +0.35..+0.42*L and -0.38..-0.30*L, NEVER at ±half_length bumper tips!), keep `chassis_frame` inside the bumpers and lifted (`chassis_bottom_z >= 0.45*wheel_diameter`) with visible axles and daylight beneath; keep `hood`/`grille`/`front_bumper`/`rear_bumper`/`headlights`/`taillights` at LOWER front/rear tier (`Z = 0.12*H .. 0.48*H`, proud of hood/body front — NEVER buried or on roof!); rectangular panels/windows/windshields/doors/chassis/roofs MUST use `beveled_box`; round wheels MUST use `lathe` (`rot_deg: [-90,0,0]`) or `capsule` (`axis: "y"`, `rot_deg: [0,0,0]`), NEVER `beveled_box`.
 - Paired left/right parts MUST set `mirror_y: true` on the left (`+Y`) side ONLY (no separate `_R` entry).
 - Keep `structural_parts` compact (8-16 concise primary landmarks covering the FULL body through `neck`/`head` and iconic props) so the complete JSON always finishes cleanly through `skin_and_tone` and `saved_points`.
-- Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views. Each checkpoint MUST test exactly ONE independently observable property; never combine several requirements with `and`/`or`. Split clearance, support visibility, proportions, attachment, orientation, and surface quality into separate checkpoints where needed. `category: "skeleton"` checkpoints MUST test ONLY bare structural anatomy/props visible in the pre-mesh blockout (no clothing/dress/armor textures, and only request left/right asymmetric poses when paired parts are authored unmirrored without `mirror_y: true`). State which view can actually show the property; use `want: "yes"` for required presence and `want: "no"` only for a clearly defined anti-pattern."""
+- Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views. Each checkpoint MUST test exactly ONE independently observable property visible in a plain unscaled PNG render; NEVER cite exact meter heights (e.g. `1.72m`), exact Euler degrees (e.g. `-20 degrees yaw`), raw RGB tuples (e.g. `rgb ~0.95,0.85,0.45`), or YAML field names/coordinates (`mirror_y:true`, `Z=0.0`). Never combine several requirements with `and`/`or`. Split clearance, support visibility, proportions, attachment, orientation, and surface quality into separate checkpoints where needed. `category: "skeleton"` checkpoints MUST test ONLY bare structural anatomy/props visible in the pre-mesh blockout (no clothing/dress/armor textures, and only request left/right asymmetric poses when paired parts are authored unmirrored without `mirror_y: true`). State which view can actually show the property; use `want: "yes"` for required presence and `want: "no"` only for a clearly defined anti-pattern."""
 
 
 def _archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
@@ -2479,7 +2562,9 @@ def _archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
         return (
             f"Archetype: BIPED ({name}).\n"
             "- Upright humanoid standing on Z=0.0, facing +X, ~1.72m tall.\n"
-            "- Include: grounded boots/feet at Z=0.0, mirrored legs (shins + thighs), pelvis/belt with buckle, contoured `loft` torso/jacket/cuirass, mirrored shoulders/pauldrons + upper arms + forearms + hands, neck + sculpted head + headwear/hair/helmet + facial features, plus iconic props/accessories.\n"
+            "- Include: grounded `boot_L`/`foot_L`, `shin_L`, `thigh_L`, `upper_arm_L`, `forearm_L`, `hand_L` — EVERY paired left/right limb MUST set `mirror_y: true` on the `+Y` left side (NEVER author single unmirrored plural `boots`/`shins`/`thighs`/`arms` at `Y=0`!).\n"
+            "- Include pelvis/belt with buckle, contoured `loft` torso/jacket/cuirass, neck + sculpted head + forward-facing eyes (`eye_L` with `mirror_y: true` at positive `at[0] > 0`, NEVER negative `X`) + headwear/hair/helmet + iconic props/accessories.\n"
+            "- For round wide-brimmed hats (e.g. witch/wizard hats), build `hat_brim` as a thin circular disc/`lathe` (NEVER a square `beveled_box`) topped by a tall pointed `cone` (`h >= 0.35m`).\n"
             "- Keep every limb seamlessly anchored into torso/joints with zero floating parts."
         )
     if archetype == "architecture":

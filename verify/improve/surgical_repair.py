@@ -609,6 +609,89 @@ def _op_leg_collapsed(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> Repai
     )
 
 
+def _op_biped_unmirrored_limb(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """BIPED_UNMIRRORED_LIMB: split an unmirrored midline plural biped limb into a mirrored +Y pair."""
+    nm = f.get("part", "")
+    part = ctx.by_name.get(nm)
+    if part is None or part.get("mirror_y"):
+        return None
+    torso_boxes = _flat_boxes(ctx, ctx.torso_idx)
+    torso_half_y = max((max(abs(lo[1]), abs(hi[1])) for lo, hi in torso_boxes), default=0.18)
+    is_arm = bool(re.search(r"(?:arm|hand)", nm, re.I))
+    target_y = (
+        max(0.20, torso_half_y * 0.68 + 0.08)
+        if is_arm
+        else max(0.10, min(0.18, torso_half_y * 0.60))
+    )
+    boxes = ctx.boxes_of(part)
+    if not boxes:
+        return None
+    center_y = 0.5 * (boxes[0][0][1] + boxes[0][1][1])
+    half_y_part = 0.5 * (boxes[0][1][1] - boxes[0][0][1])
+    trimmed = False
+    if half_y_part > target_y * 0.72:
+        prim = str(part.get("primitive") or "")
+        if prim == "beveled_box" and isinstance(part.get("size"), list) and len(part["size"]) == 3:
+            part["size"][1] = round(max(0.05, float(part["size"][1]) * 0.50), 4)
+            trimmed = True
+        elif prim == "loft" and isinstance(part.get("stations"), list):
+            for st in part["stations"]:
+                if isinstance(st, dict) and "ry" in st:
+                    st["ry"] = round(max(0.035, float(st["ry"]) * 0.50), 4)
+                    trimmed = True
+    part["mirror_y"] = True
+    if not isinstance(part.get("at"), (list, tuple)):
+        part["at"] = [0.0, 0.0, 0.0]
+    delta = target_y - center_y
+    if not _shift(part, dy=delta / ctx.scale):
+        return None
+    note = " and narrowed lateral span" if trimmed else ""
+    return RepairAction(
+        "BIPED_UNMIRRORED_LIMB", nm,
+        f"converted unmirrored plural limb into a mirrored bilateral pair{note}",
+        f"mirror_y=true, at[1] += {delta / ctx.scale:+.3f}m (centre Y {center_y:.3f}m -> {target_y:.3f}m)",
+    )
+
+
+def _op_head_feature_buried(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """HEAD_FEATURE_BURIED: shift a buried eye/facial feature forward onto the +X front face of the head."""
+    nm = f.get("part", "")
+    part = ctx.by_name.get(nm)
+    if part is None:
+        return None
+    _prop_excl = re.compile(
+        r"(?:^|_)(?:broom|staff|wand|sword|axe|spear|bow|arrow|hammer|mace|shield|lantern|torch|cane|club|scythe|pickaxe|dovetail|ponytail|pigtail|braid)(?:_|$|\d)",
+        re.I,
+    )
+    head_box = None
+    for i, p in enumerate(ctx.parts):
+        pnm = _name(p)
+        if re.search(r"(?:^|_)head(?:_|$|\d)", pnm, re.I) and not _prop_excl.search(pnm):
+            if ctx.boxes[i]:
+                head_box = ctx.boxes[i][0]
+                break
+    if head_box is None:
+        return None
+    boxes = ctx.boxes_of(part)
+    if not boxes:
+        return None
+    hlo, hhi = head_box
+    head_cx = 0.5 * (hlo[0] + hhi[0])
+    head_hx = max(0.04, 0.5 * (hhi[0] - hlo[0]))
+    eye_cx = 0.5 * (boxes[0][0][0] + boxes[0][1][0])
+    target_x = head_cx + head_hx * 0.88
+    delta_x = target_x - eye_cx
+    if delta_x <= 1e-4:
+        return None
+    if not _shift(part, dx=delta_x / ctx.scale):
+        return None
+    return RepairAction(
+        "HEAD_FEATURE_BURIED", nm,
+        "moved buried facial feature forward onto the +X front face of the head",
+        f"at[0] += {delta_x / ctx.scale:+.3f}m (centre X {eye_cx:+.3f}m -> {target_x:+.3f}m)",
+    )
+
+
 def _op_protruding_secondary(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
     """PROTRUDING_SECONDARY_BEFORE_FACE: pull a floating prop back behind the muzzle."""
     part = ctx.by_name.get(f.get("part", ""))
@@ -1447,6 +1530,8 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
         "ARM_COLLAPSED_INWARD": _op_arm_collapsed,
         "ARM_ABOVE_SHOULDER": _op_arm_above_shoulder,
         "LEG_COLLAPSED_INWARD": _op_leg_collapsed,
+        "BIPED_UNMIRRORED_LIMB": _op_biped_unmirrored_limb,
+        "HEAD_FEATURE_BURIED": _op_head_feature_buried,
         "PROTRUDING_SECONDARY_BEFORE_FACE": _op_protruding_secondary,
         "LOFT_STATION_DOUBLE_OFFSET": _op_loft_double_offset,
         "INVERTED_VERTICAL_LIMB_LOFT": _op_inverted_limb,
@@ -1481,7 +1566,9 @@ _FINDING_PRIORITY: dict[str, int] = {
     "VEHICLE_WHEEL_AT_TIP": 14,
     "TORSO_SIDEWAYS_TILT": 15,
     "TELESCOPED_LEG_SEGMENTS": 20,
+    "BIPED_UNMIRRORED_LIMB": 24,
     "ARM_ABOVE_SHOULDER": 28,
+    "HEAD_FEATURE_BURIED": 35,
     "LOFT_STATION_DOUBLE_OFFSET": 30,
     "INVERTED_VERTICAL_LIMB_LOFT": 30,
     "MIDLINE_PART_OFF_CENTER": 40,
