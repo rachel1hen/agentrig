@@ -2351,29 +2351,19 @@ def synthesize_manifest(
 
 
 SCAFFOLD_SYSTEM = """You are a senior 3D game-asset technical director and sculptor authoring a strict JSON Blueprint for AgentRig's Rust `agentrig-kit` procedural sculptor.
-STRICT OUTPUT FORMAT: Reply with ONLY one valid raw JSON object (`{"version":1,"asset":{...},"materials":{...},"parts":[...]}`) — NO markdown fences (no ```), NO prose, NO comments, NO extra symbols before `{` or after `}`. Double-quote all keys/strings, no trailing commas.
-SKELETON-FIRST STRUCTURAL DISCIPLINE (so ANY complex design reads cleanly on pass #1):
+STRICT OUTPUT FORMAT: Reply with ONLY one valid raw JSON object (`{"version":1,"asset":{...},"materials":{...},"parts":[...]}`) — NO markdown fences, NO prose, NO comments, NO extra symbols before `{` or after `}`. Double-quote all keys/strings, no trailing commas.
+STRUCTURAL-FIRST DISCIPLINE:
 - Coordinate system: right-handed Z-up meters, +X forward, +Y left, -Y right, Z=0 ground plane.
-- Build an unmistakable PRIMARY STRUCTURAL SKELETON first (torso/chassis with ground clearance, articulated legs/supports down to Z=0, connected neck+head/front, trailing tail/rear, outward lateral wings/arms/fins) BEFORE adding spikes or trim.
-- EXACT EULER XYZ TABLE (`R = Rz * Ry * Rx`) for local `+Z` (`loft`, `cone`, `capsule(axis="z")`, `lathe`):
-  * UP (+Z): `rot: [0.0, 0.0, 0.0]` | DOWN (-Z): `rot: [0.0, 180.0, 0.0]`
-  * FORWARD (+X — torso, snout, prow, barrel): `rot: [0.0, 90.0, 0.0]` (angled up-forward neck: `[0.0, 55.0, 0.0]`)
-  * BACKWARD (-X — tail, exhaust, rudder, cape): `rot: [0.0, -90.0, 0.0]` — NEVER `[0, 90, 0]` on a tail (that drives the tail forward inside the torso!).
-  * OUTWARD LEFT (+Y — wings, arms, fins, booms, outriggers): `rot: [-90.0, 0.0, 0.0]` (swept slightly back: `[-90.0, 0.0, -20.0]`) — NEVER Z-only yaw `[0, 0, angle]` (that points a loft straight UP!).
-  * Every `loft` station MUST have BOTH `rx > 0` AND `ry > 0` (never 0).
-- PRIMITIVE-TO-FORM & CRISPNESS LAW:
-  * Use `extrude_poly` or thin `beveled_box` for flat/planar wing membranes, webs, fins, blades, sails, capes — NEVER `lathe` (`lathe` revolves 360 deg into a vertical cup/vase!).
-  * Use `stitched_leather` or `scales_chitin` for creature/bat/dragon wing membranes — NEVER `woven_cloth` (which renders plaid gingham!).
-  * Vertical legs (`thigh`, `shin`, `leg`) MUST stay upright (`rot: [0, 0, 0]` +/-15 deg) — NEVER `[0, 90, 0]` or `[0, 180, 0]`.
-  * Use `lathe` strictly for radially symmetric turned forms (towers, domes, nozzles, wheels, goblets).
-  * Use upper + lower tapered `loft`/`beveled_box` jaws for creature snouts — NEVER a yellow/tan cone unless sculpting a bird beak.
-- GROUND CLEARANCE & ANTI-BLOB LAW:
-  * On any legged creature/walker/mech, raise the torso cleanly (`torso_bottom_z >= 0.25 * total_height`) so legs visibly span from `Z=0.0` up to hip/shoulder sockets — NEVER bury legs inside a giant round egg belly!
-  * Never make a torso/body wider in Y than it is long in X on an articulated creature.
-- SYMMETRY & ATTACHMENT LAW:
-  * Set `mirror_y: true` ONLY on left-side (`+Y`, `at[1] > 0`) parts — NEVER author both `foo_L` and `foo_R` with `mirror_y: true`!
-  * Author 16 to 36 distinct, crisp named parts across Primary -> Secondary -> Tertiary tiers with 3-6 contrasting high-detail PBR materials (`512px+` textures), `subdiv_levels: 1..2` + `smooth_passes: 2..3` on organic forms, and `crease_deg: 35..55` on hard/creased edges.
-  * Every attached child part MUST set `attach_to: <parent_name>` and physically overlap its parent by 5-10% (world AABB gap `<= 0.004m`, zero floating components), with all feet/paws/bases resting cleanly at `Z = 0.0`."""
+- Read the archetype and Stage-1 design plan in the user prompt as the source of truth. Establish the asset's actual primary structure, support/contact points, main masses, and directional relationships before secondary detail.
+- Do not assume every asset has a torso, pelvis, head, neck, arms, legs, wings, wheels, chassis, tail, foundation, or any other named component. Include only parts appropriate to the supplied design and mandatory landmarks.
+- Ground intended support/contact points at Z=0.0. Keep dependent structural assemblies physically connected, preserve meaningful clearance, and make front/rear, upper/lower, and left/right relationships legible from the specified coordinate system.
+- For local +Z primitives (`loft`, `cone`, `capsule(axis="z")`, `lathe`), Euler XYZ (`R = Rz * Ry * Rx`): UP (+Z) `[0,0,0]`; DOWN (-Z) `[0,180,0]`; FORWARD (+X) `[0,90,0]`; BACKWARD (-X) `[0,-90,0]`; OUTWARD LEFT (+Y) `[-90,0,0]`.
+- Use primitives according to form: `extrude_poly` or thin `beveled_box` for flat/planar surfaces; `lathe` for radially symmetric turned forms; `beveled_box` for planar hard-surface panels; appropriate loft/capsule/sphere forms for organic or elongated volumes. Keep `loft` station coordinates local to their part; do not double-apply world offsets.
+- Use mirroring only for genuinely bilateral features and author only the source-side part required by the Blueprint mirroring convention. Keep paired components aligned and avoid duplicate mirrored siblings.
+- Derive part count from asset complexity and Stage-1 landmarks. Do not chase a universal count target or add decorative filler to satisfy a quota. Every part should contribute to silhouette, structure, function, attachment, or a defining visual landmark.
+- Assign coherent PBR materials appropriate to each surface class, with visible contrast in base color, roughness, and metallic response. Keep structural quality and visual identity ahead of micro-detail.
+- Every child part should be anchored to the correct parent where supported by the schema and overlap enough to avoid detached/floating geometry."""
+
 
 
 PLANNER_SYSTEM = """You are a Senior 3D Technical Director and Look-Dev Supervisor executing Stage 1 (Visual Understanding & Saved Design Spec) for AgentRig.
@@ -2411,10 +2401,10 @@ Output ONLY a raw valid JSON object (no markdown fences, no prose) with this exa
   },
   "anti_patterns": ["3-5 specific failure modes to prevent for this subject"],
   "saved_points": [
-    {"id": "cp_1", "category": "silhouette", "view": "three_quarter", "q": "Detailed falsifiable yes/no check verifying unmistakable subject identity & outline", "want": "yes"},
-    {"id": "cp_2", "category": "skeleton", "view": "side_profile", "q": "Detailed yes/no check verifying posture, spine/limb proportions, and ground clearance", "want": "yes"},
-    {"id": "cp_3", "category": "mesh", "view": "front", "q": "Detailed yes/no check verifying sculpted anatomical/armored volumes and focal head/gear landmarks", "want": "yes"},
-    {"id": "cp_4", "category": "skin_tone", "view": "three_quarter", "q": "Detailed yes/no check verifying accurate skin/hide base tone and contrasting secondary PBR materials", "want": "yes"}
+    {"id": "cp_1", "category": "silhouette", "view": "three_quarter", "q": "One independently verifiable yes/no visual criterion", "want": "yes"},
+    {"id": "cp_2", "category": "skeleton", "view": "side_profile", "q": "One independently verifiable yes/no structural criterion", "want": "yes"},
+    {"id": "cp_3", "category": "mesh", "view": "front", "q": "One independently verifiable yes/no surface or landmark criterion", "want": "yes"},
+    {"id": "cp_4", "category": "skin_tone", "view": "three_quarter", "q": "One independently verifiable yes/no material criterion", "want": "yes"}
   ]
 }
 Hard coordinate rules (right-handed Z-up meters, +X forward, +Y left, -Y right, Z=0 ground):
@@ -2425,7 +2415,7 @@ Hard coordinate rules (right-handed Z-up meters, +X forward, +Y left, -Y right, 
 - Flat membranes/wings/fins/blades/capes MUST use `extrude_poly` or thin `beveled_box` — NEVER `lathe`.
 - Vehicles (bus/car/truck/train/ship): center at X=0.0, Y=0.0 facing +X (front/hood/windshield/grille/bumper at +X, rear at -X); on hooded buses/trucks, end `body_shell` (passenger cabin) and `roof_panel` BEHIND the front `hood` (e.g. for a [-5, +5]m bus, cabin [-5.0, +3.9]m, upright `windshield` at cabin front +3.9m ABOVE the hood, and `hood` visibly protruding forward [+3.85, +5.0]m at lower tier Z=0.65..1.45m — NEVER span `body_shell` over top of `hood`/`windshield`!); inset `wheel_FL`/`wheel_RL` inside the wheelbase under the hood and rear overhang (e.g. +0.35..+0.42*L and -0.38..-0.30*L, NEVER at ±half_length bumper tips!), keep `chassis_frame` inside the bumpers and lifted (`chassis_bottom_z >= 0.45*wheel_diameter`) with visible axles and daylight beneath; keep `hood`/`grille`/`front_bumper`/`rear_bumper`/`headlights`/`taillights` at LOWER front/rear tier (`Z = 0.12*H .. 0.48*H`, proud of hood/body front — NEVER buried or on roof!); rectangular panels/windows/windshields/doors/chassis/roofs MUST use `beveled_box`; round wheels MUST use `lathe` (`rot_deg: [-90,0,0]`) or `capsule` (`axis: "y"`, `rot_deg: [0,0,0]`), NEVER `beveled_box`.
 - Paired left/right parts MUST set `mirror_y: true` on the left (`+Y`) side ONLY (no separate `_R` entry).
-- Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views."""
+- Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views. Each checkpoint MUST test exactly ONE independently observable property; never combine several requirements with `and`/`or`. Split clearance, support visibility, proportions, attachment, orientation, and surface quality into separate checkpoints where needed. State which view can actually show the property; use `want: "yes"` for required presence and `want: "no"` only for a clearly defined anti-pattern."""
 
 
 def _archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
@@ -2478,6 +2468,59 @@ _DIR_TO_ROT: dict[str, list[float]] = {
     "+y": [-90.0, 0.0, 0.0],
     "-y": [90.0, 0.0, 0.0],
 }
+
+
+def _skeleton_archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
+    """Return stage-2 structural constraints without leaking mesh/PBR instructions into blockout.
+
+    This is deliberately archetype-level, not asset-level: it describes reusable construction
+    relationships and leaves exact dimensions/landmarks to the Stage-1 plan.
+    """
+    if _is_vehicle_subject(name, brief):
+        return (
+            f"Stage-2 structural profile: VEHICLE ({name}).\n"
+            "- Establish a coherent primary frame/chassis, main body or cabin mass, front/rear structure, "
+            "wheel centers, and the axle/support relationships required by the Stage-1 landmarks.\n"
+            "- Wheels/supports must contact Z=0.0; position wheel centers inside the overall front/rear bounds "
+            "rather than at bumper extremes, and keep the primary frame elevated enough to expose meaningful "
+            "undercarriage clearance and axle structure.\n"
+            "- Where the design has a projecting engine/hood/nose, keep that front module distinct from and "
+            "forward of the cabin/body mass. Do not let one full-length shell erase that front-to-cabin step.\n"
+            "- Keep left/right running gear aligned and symmetric. Prioritize wheelbase, body/frame clearance, "
+            "front/rear ordering, and connected major masses; omit lights, glass trim, badges, and finish materials "
+            "unless Stage-1 explicitly marks one as a structural landmark."
+        )
+    if archetype == "quadruped":
+        return (
+            f"Stage-2 structural profile: QUADRUPED ({name}).\n"
+            "- Establish a horizontal primary body, front head/neck mass, rear tail or hind structure where "
+            "applicable, and four clearly separated support chains.\n"
+            "- Keep the main body lifted above the ground by the support structure; ground all intended paws/hooves "
+            "at Z=0.0 and keep upper/lower support segments connected. Keep paired supports symmetric."
+        )
+    if archetype == "biped":
+        return (
+            f"Stage-2 structural profile: BIPED ({name}).\n"
+            "- Establish a grounded lower support pair, pelvis/torso mass, upper support pair, and head/neck "
+            "where present in the Stage-1 plan.\n"
+            "- Stack connected limb segments in a plausible load path from ground to torso; preserve left/right "
+            "symmetry and keep the torso clear of the ground. Exclude clothing, armor trim, weapons and accessories "
+            "unless Stage-1 marks them as essential structural landmarks."
+        )
+    if archetype == "architecture":
+        return (
+            f"Stage-2 structural profile: ARCHITECTURE ({name}).\n"
+            "- Establish a grounded foundation and connected primary load-bearing masses such as walls, towers, "
+            "supports, floors, and roof volumes where required by the Stage-1 plan.\n"
+            "- Keep stacked elements seated on their supports; avoid floating roof/tower assemblies and preserve "
+            "openings or major facade setbacks that define the structure. Omit small facade decoration and finish."
+        )
+    return (
+        f"Stage-2 structural profile: {archetype.upper()} ({name}).\n"
+        "- Derive primary masses, supports, attachments, and directional features from the Stage-1 structural "
+        "landmarks. Ground intended contact points, preserve the planned silhouette and orientation, and connect "
+        "dependent assemblies without introducing category assumptions that are absent from the design."
+    )
 
 
 def _sanitize_skeleton_plan(raw_obj: Any) -> dict[str, Any] | None:
@@ -2709,7 +2752,7 @@ def plan_asset_skeleton(
         user_lines += ["", _archetype_guidance(name, archetype, brief)]
     user_lines += [
         "Focus on an unmistakable, anatomically/structurally sound skeleton silhouette FIRST (not an egg/blob).",
-        "Specify exact `extends_along` (`+X`, `-X`, `+Y`, `+Z`, `-Z`), verified `rot_deg`, proper primitives (`extrude_poly` for flat membranes/fins, never `lathe`), ground clearance (`torso_bottom_z`), and falsifiable yes/no `judge_questions` across `three_quarter`, `side_profile`, and `front` views that a vision model and decision director can use to verify and guide refinements.",
+        "Specify exact `extends_along` (`+X`, `-X`, `+Y`, `+Z`, `-Z`), verified `rot_deg`, appropriate primitives, support/contact relationships, and falsifiable yes/no `judge_questions` across `three_quarter`, `side_profile`, and `front` views. Each judge question MUST check exactly ONE independently observable property; do not combine multiple requirements in one yes/no question. Split proportions, clearance, visibility, attachment, orientation, and silhouette into separate checks where needed.",
         "Reply with ONLY the strict raw JSON plan.",
     ]
     msgs = [
@@ -2786,7 +2829,7 @@ def format_skeleton_plan(plan: dict[str, Any] | None) -> str:
         lines.append(f"- Target bounds (meters): {b_txt}")
     if plan.get("structural_parts"):
         lines.append("- Mandatory Primary Structural Blocks:")
-        for sp in plan["structural_parts"][:16]:
+        for sp in plan["structural_parts"][:18]:
             mir_s = " mirror_y=true" if sp.get("mirror_y") else ""
             lines.append(
                 f"  * {sp['part']} ({sp['role']}): primitive={sp['primitive']}, extends={sp['extends_along']}, "
@@ -3090,13 +3133,15 @@ def write_scaffold_files(
 # Stage 5: Final Comparison vs. Stage-1 Saved Points + Targeted Auto-Repair + Improve Handoff
 # ---------------------------------------------------------------------------
 
-SKELETON_SYSTEM = """You are a Senior 3D Rigging & Structural Blocking Artist executing Stage 2 (Bare Skeleton Structure) for AgentRig.
-Build ONLY a clean, lightweight bare structural skeleton in strict raw JSON (`agentrig-kit` Blueprint schema, no markdown fences, no prose).
+SKELETON_SYSTEM = """You are a Senior 3D Structural Blocking Artist executing Stage 2 (Bare Skeleton Structure) for AgentRig.
+Build ONLY a clean, lightweight structural blockout in strict raw JSON (`agentrig-kit` Blueprint schema, no markdown fences, no prose).
 Hard rules:
-1. Build 10-16 core primary structural blocks (pelvis, spine/ribcage frame, neck/skull/muzzle block, articulated thighs/shins/paws or feet, shoulders/upper arms/forearms/hands, tail/wing spars as applicable) matching EVERY Stage-1 landmark.
-2. Use simple neutral bone/joint materials (`bone_frame` preset `bone_horn`, `joint_marker` preset `carved_stone`) — DO NOT include tiny decorative props (flowers, collars, whiskers, fluff, jewelry, armor plates, trims) or skin textures in Stage 2; save props for Stage 3.
-3. GROUNDING, LEG STACKING & LOFT LOCAL-ZERO: Ground standing paws/feet cleanly at Z=0.0 (`at[2] = paw_height / 2`); for mounted/riding subjects (e.g. sitting on a broomstick/steed), ALWAYS keep thigh -> shin -> foot physically connected end-to-end with >=0.02m joint overlap (NEVER leave a foot on Z=0.0 disconnected from an elevated horizontal leg!), and ground the lowest foot or mount support cleanly at Z=0.0. stack lower legs strictly below upper legs using UPRIGHT `rot: [0, 0, 0]` (or slight pitch +/-15 deg — NEVER `rot: [0, 180, 0]`!), lift legged torsos cleanly off the ground (quadruped belly clearance >= 35% of shoulder height — NEVER stubby mouse/wheel legs!), keep `loft` `stations[].z` LOCAL starting at `0.0` (NEVER world coords + non-zero `at`!), overlap every connected segment by >=0.02m, and set `mirror_y: true` ONLY on left (`+Y`) paired parts.
-4. BILATERAL SYMMETRY & LIMB SEPARATION: Unpaired midline parts (`pelvis`, `spine`, `ribcage`, `torso`, `neck`, `skull`, `muzzle`, `nose`, `tail`) MUST have `at[1] = 0.0`, `rot[0] = 0`, and `rot[2] = 0` (use Y pitch only — NEVER tilt sideways!). For bipeds, place left arms (`humerus_L`, `forearm_L`, `hand_L`, `mirror_y: true`) OUTSIDE shoulder/ribcage width (`y >= torso_half_y + 0.08m`), NEVER inside the thigh/leg space."""
+1. Treat the Stage-1 structural landmarks and the archetype constraints in the user prompt as the specification. Represent every mandatory landmark with a distinct, correctly named structural part or a clearly justified shared assembly. Do not omit required structure, invent unrelated parts, or impose a fixed part-count quota.
+2. Keep this pass structural: use simple neutral materials and primary volumes, supports, joints, frames, and major silhouette masses. Do not add small decorative props, surface trim, skin textures, or final PBR look-dev; those belong to later stages unless a feature is itself a defining structural landmark.
+3. Respect the subject's actual construction: do not assume every asset has a pelvis, spine, head, arms, legs, wheels, chassis, or any other category-specific component. Follow the supplied archetype guidance and Stage-1 plan; never mix incompatible anatomy or construction systems.
+4. Coordinate and contact discipline: use the declared Z-up, meter, +X-forward coordinate system; ground the intended support/contact points at Z=0.0; keep dependent components physically connected with meaningful overlap; keep mirrored pairs symmetric and use `mirror_y: true` only on the authored +Y member where the blueprint schema expects mirroring.
+5. Primitive orientation and local coordinates: preserve the planned direction of each part; keep vertical supports upright; for `loft`, keep `stations[].z` local to the part and start at 0.0 unless the primitive schema explicitly defines otherwise. Do not apply world-space offsets twice.
+6. Build the simplest complete skeleton that can prove the asset's major proportions, stance, support, connectivity, and front/rear or top/bottom relationships before adding secondary detail."""
 
 MESH_COVER_SYSTEM = """You are a Lead 3D Character & Prop Sculptor executing Stage 3 (Mesh Covering Pass) for AgentRig.
 You are given the APPROVED Stage-2 skeleton blueprint and its exact world anchors. Wrap rich, cohesive sculpted anatomical/armored mesh volumes directly around that approved skeleton.
@@ -3334,6 +3379,18 @@ def render_glb_turnaround(
             except OSError:
                 pass
     render_dir.mkdir(parents=True, exist_ok=True)
+    # Each review must judge the current GLB, never a leftover image from an earlier
+    # candidate that happened to use the same output directory. Remove only files owned
+    # by this renderer; keep any unrelated diagnostics in the parent directory intact.
+    stale_shots = render_dir / "shots"
+    if stale_shots.is_symlink():
+        stale_shots.unlink()
+    elif stale_shots.is_dir():
+        shutil.rmtree(stale_shots, ignore_errors=True)
+    for stale_name in ("beauty.contact.png", "castle.contact.png", "index.json"):
+        stale_file = render_dir / stale_name
+        if stale_file.is_file():
+            stale_file.unlink()
     mode = "castle" if archetype == "architecture" else "character"
     idx_json = render_dir / "index.json"
     try:
@@ -3532,12 +3589,14 @@ def build_skeleton_prompt(
     })
     parts = [
         f"STAGE 2 — BARE SKELETON STRUCTURE for: **{name}** (archetype: {archetype}).",
-        "Build ONLY the clean neutral bare structural skeleton (10-16 core primary bone/frame blocks, neutral bone/stone materials) so it can pass end-to-end structural + visual silhouette review BEFORE adding mesh muscles or skin.",
+        "Build ONLY the clean neutral bare structural blockout needed to represent every Stage-1 structural landmark; use no fixed part-count quota. Keep the pass structural so it can pass end-to-end geometry and silhouette review BEFORE secondary mesh, decoration, or material polish.",
         "",
-        _archetype_guidance(name, archetype, str((design_spec.get("subject") or {}).get("brief") or "")),
+        _skeleton_archetype_guidance(name, archetype, str((design_spec.get("subject") or {}).get("brief") or "")),
     ]
     if plan_txt:
-        parts += ["", plan_txt[:1500] if compact else plan_txt]
+        # Keep the complete bounded Stage-1 landmark list even for compact/local models;
+        # truncating this block mid-list silently drops late structural requirements.
+        parts += ["", plan_txt[:4500] if compact else plan_txt]
     parts += [
         "",
         rig_styles.format_joint_schema_guide(),
@@ -3870,6 +3929,40 @@ def review_skeleton_end_to_end(
                         fmsg += f" | Vision perceived: {perc}"
                     if glist:
                         fmsg += " | Vision guidance: " + "; ".join(glist)
+                    # A yes/no checkpoint tells us WHAT failed, not WHY. On failure only,
+                    # ask the same selected judge for view-matched visual evidence and
+                    # bounded structural suggestions. This is advisory and never changes
+                    # the acceptance verdict; it exists to give the next repair attempt
+                    # better information than a compound binary question.
+                    if judge_provider is not None:
+                        failed_ids = {str(c.get("id") or "") for c in failed_checks if isinstance(c, dict)}
+                        failed_specs = [
+                            {
+                                "id": str(q.get("id") or "checkpoint"),
+                                "view": str(q.get("view") or "three_quarter"),
+                                "question": str(q.get("q") or ""),
+                                "want": str(q.get("want") or "yes"),
+                                "got": next((str(c.get("got") or "") for c in failed_checks
+                                             if isinstance(c, dict) and str(c.get("id") or "") == str(q.get("id") or "")), ""),
+                            }
+                            for q in skel_qs if str(q.get("id") or "") in failed_ids
+                        ]
+                        diagnosis = providers.diagnose_with(judge_provider, failed_specs, skel_imgs)
+                        details["skeleton_vision_diagnostics"] = diagnosis
+                        diag_rows = diagnosis.get("diagnostics") if isinstance(diagnosis, dict) else []
+                        for diag in (diag_rows or [])[:4]:
+                            if not isinstance(diag, dict) or not diag.get("id"):
+                                continue
+                            bits = []
+                            if diag.get("visible_evidence"):
+                                bits.append(f"evidence: {diag['visible_evidence']}")
+                            if diag.get("likely_cause"):
+                                bits.append(f"likely cause: {diag['likely_cause']}")
+                            suggestions = [str(x) for x in (diag.get("suggested_changes") or []) if str(x).strip()]
+                            if suggestions:
+                                bits.append("suggested changes: " + "; ".join(suggestions[:3]))
+                            if bits:
+                                fmsg += f" | Diagnostic {diag['id']} ({diag.get('confidence', 'low')} confidence): " + " | ".join(bits)
                     return False, f"stage-2 skeleton vision review failed: {fmsg}", details, judge_provider
             except Exception as e:  # noqa: BLE001
                 details["skeleton_vision_note"] = f"advisory skip ({type(e).__name__}: {str(e)[:120]})"

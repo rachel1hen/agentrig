@@ -616,6 +616,134 @@ def answer_matches(got: str, want) -> tuple[bool, str]:
     return want_s in got_l, "substring match"
 
 
+def _ordered_images_for_view(image_paths: list[Path], view_hint: str = "") -> list[Path]:
+    """Return renders ordered by an exact/near view match, preserving deterministic fallback order."""
+    if not view_hint:
+        return list(image_paths)
+    view = str(view_hint).strip().lower()
+    exact = [p for p in image_paths if p.stem.lower() == view]
+    token_pat = re.compile(rf"(?:^|[._-]){re.escape(view)}(?:$|[._-])", re.I)
+    token_hits = [
+        p for p in image_paths
+        if token_pat.search(p.stem.lower())
+        and ("opposite_" in view or not p.stem.lower().startswith("opposite_"))
+    ]
+    if view == "beauty":
+        token_hits += [
+            p for p in image_paths
+            if "beauty.contact" in p.name.lower() or "castle.contact" in p.name.lower()
+        ]
+    substr = [
+        p for p in image_paths
+        if view in p.name.lower()
+        and ("opposite_" in view or not p.stem.lower().startswith("opposite_"))
+    ]
+    ordered = exact + token_hits + substr + list(image_paths)
+    seen: set[Path] = set()
+    return [p for p in ordered if not (p in seen or seen.add(p))]
+
+
+def diagnose_failed_checkpoints(
+    failed_checks: list[dict],
+    image_paths: list[Path],
+    api_key: str,
+    *,
+    model: str = DEFAULT_MODEL,
+    endpoint: str = ENDPOINT,
+    extra_body: dict | None = None,
+    timeout: int = TIMEOUT_S,
+) -> dict:
+    """Explain failed binary checkpoints with view-matched, asset-neutral visual evidence.
+
+    This is diagnostic only: it never changes a gate verdict. One bounded VLM call is made
+    per distinct failed view, and the returned part references are constrained to supplied
+    blueprint part names when available.
+    """
+    if not failed_checks:
+        return {"status": "SKIPPED", "diagnostics": []}
+    if not image_paths:
+        return {"status": "UNAVAILABLE", "diagnostics": [], "reason": "no render images"}
+
+    by_view: dict[str, list[dict]] = {}
+    for item in failed_checks:
+        if not isinstance(item, dict):
+            continue
+        qid = str(item.get("id") or "checkpoint").strip()[:80]
+        question = str(item.get("question") or item.get("q") or "").strip()[:500]
+        view = str(item.get("view") or "three_quarter").strip().lower()
+        if question:
+            by_view.setdefault(view, []).append({
+                "id": qid,
+                "question": question,
+                "want": str(item.get("want") or "yes"),
+                "got": str(item.get("got") or "")[:80],
+            })
+
+    diagnostics: list[dict] = []
+    local_ep = not is_remote_endpoint(endpoint)
+    for view, items in by_view.items():
+        candidates = _ordered_images_for_view(image_paths, view)
+        if not candidates:
+            continue
+        image = candidates[0]
+        criteria = json.dumps(items, ensure_ascii=False)
+        prompt = (
+            "You are diagnosing failed visual acceptance checks for a procedurally generated 3D asset. "
+            "Inspect only what is actually visible in the supplied render. The checkpoint questions and "
+            "the previous yes/no verdict are included below. For each checkpoint, explain the visible "
+            "evidence that would cause a strict reviewer to reject it. Distinguish a feature that is absent, "
+            "occluded, outside this camera view, or ambiguous; do not claim hidden geometry is defective "
+            "when the image cannot establish that. Suggest small, structural, asset-agnostic corrections. "
+            "Do not invent exact coordinates, dimensions, part names, or asset-specific design rules. "
+            "When a visible blueprint part name is provided in a question, you may refer to it; otherwise "
+            "describe the spatial relationship. Return one JSON object with a `diagnostics` array; each item "
+            "must contain `id`, `visible_evidence`, `likely_cause`, `suggested_changes` (array), and "
+            "`confidence` (`low`, `medium`, or `high`). Use an empty array rather than guessing.\n\n"
+            f"Requested render view: {view}\nFailed checkpoints: {criteria}"
+        )
+        try:
+            raw = ask_image(
+                image, prompt, api_key, model=model, want="json", timeout=timeout,
+                endpoint=endpoint, extra_body=extra_body,
+                retries=0 if local_ep else 1, max_tokens=700,
+            )
+            parsed = _extract_json_obj(raw)
+            raw_rows = parsed.get("diagnostics") if isinstance(parsed, dict) else None
+            allowed_ids = {str(item["id"]) for item in items}
+            rows: list[dict] = []
+            for row in raw_rows if isinstance(raw_rows, list) else []:
+                if not isinstance(row, dict):
+                    continue
+                rid = str(row.get("id") or "").strip()
+                if rid not in allowed_ids:
+                    continue
+                changes = row.get("suggested_changes")
+                if not isinstance(changes, list):
+                    changes = [str(changes)] if changes else []
+                conf = str(row.get("confidence") or "low").lower()
+                rows.append({
+                    "id": rid,
+                    "visible_evidence": str(row.get("visible_evidence") or "").strip()[:360],
+                    "likely_cause": str(row.get("likely_cause") or "").strip()[:300],
+                    "suggested_changes": [str(x).strip()[:220] for x in changes if str(x).strip()][:3],
+                    "confidence": conf if conf in ("low", "medium", "high") else "low",
+                    "view": view,
+                    "image": image.name,
+                })
+            diagnostics.extend(rows)
+        except (JudgeError, ValueError, TypeError, KeyError) as exc:
+            diagnostics.append({
+                "view": view,
+                "image": image.name,
+                "error": f"diagnostic unavailable: {type(exc).__name__}: {str(exc)[:160]}",
+            })
+
+    explained = {str(d.get("id")) for d in diagnostics if d.get("id")}
+    expected = {str(item.get("id") or "checkpoint") for items in by_view.values() for item in items}
+    status = "OK" if expected and expected.issubset(explained) else ("PARTIAL" if diagnostics else "UNAVAILABLE")
+    return {"status": status, "diagnostics": diagnostics}
+
+
 def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                    model: str = DEFAULT_MODEL, endpoint: str = ENDPOINT,
                    extra_body: dict | None = None,
@@ -641,30 +769,7 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         """Ask one question against the best matching view (or first reachable image)."""
         qid = q.get("id", q["q"][:40])
         view_hint = str(q.get("view") or "").strip().lower()
-        if view_hint:
-            exact = [p for p in image_paths if p.stem.lower() == view_hint]
-            token_pat = re.compile(rf"(?:^|[._-]){re.escape(view_hint)}(?:$|[._-])", re.I)
-            token_hits = [
-                p for p in image_paths
-                if token_pat.search(p.stem.lower())
-                and ("opposite_" in view_hint or not p.stem.lower().startswith("opposite_"))
-            ]
-            if view_hint == "beauty":
-                token_hits += [
-                    p for p in image_paths
-                    if "beauty.contact" in p.name.lower() or "castle.contact" in p.name.lower()
-                ]
-            substr = [
-                p for p in image_paths
-                if view_hint in p.name.lower()
-                and ("opposite_" in view_hint or not p.stem.lower().startswith("opposite_"))
-            ]
-            ordered = exact + token_hits + substr + image_paths
-        else:
-            ordered = image_paths
-        # Preserve order without duplicates.
-        seen_imgs: set[Path] = set()
-        targets = [p for p in ordered if not (p in seen_imgs or seen_imgs.add(p))]
+        targets = _ordered_images_for_view(image_paths, view_hint)
         last_err = None
         for img in targets:
             try:

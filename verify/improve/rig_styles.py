@@ -725,19 +725,21 @@ def select_look_dev_style(name: str, archetype: str, brief: str = "") -> dict[st
 
 
 def format_joint_schema_guide() -> str:
-    """Concise prompt snippet teaching LLMs the `cpp-3d-styles`-inspired connected
-    joint-graph, `from_joint -> to_joint` bone volumes, 2-bone IK, and `wire` syntax.
+    """Return an asset-neutral structural anchor guide for the Blueprint author.
+
+    The same Stage-2/3 prompt path serves creatures, vehicles, machines, props, and
+    architecture; examples must therefore explain the graph mechanics without
+    assuming humanoid anatomy or a particular asset.
     """
     return "\n".join([
-        "CONNECTED JOINT-SPANNING AUTHORING (PREFERRED — ELIMINATES FLOATING LIMBS BY CONSTRUCTION):",
-        'You may include a top-level `"joints"` map of named 3D skeleton landmarks, and attach parts directly to bones/joints:',
-        '  - Root joint: `"pelvis": {"at": [0.0, 0.0, 0.42]}`',
-        '  - Child joint (relative chain, never detaches): `"chest": {"parent": "pelvis", "offset": [0.35, 0.0, 0.04]}`',
-        '  - 2-Bone IK hinge (`knee`/`elbow`): `"knee_L": {"ik_from": "hip_L", "ik_to": "ankle_L", "bend": [1.0, 0.0, 0.0], "len_a": 0.24, "len_b": 0.22}`',
-        "  - Bone-spanning tapered volume (auto-computes exact `at`, `rot`, and local-zero `stations`!):",
-        '    `{"name": "thigh_L", "tier": "primary", "material": "fur_body", "mirror_y": true, "from_joint": "hip_L", "to_joint": "knee_L", "rings": [{"t": 0.0, "rx": 0.08, "ry": 0.07}, {"t": 0.5, "rx": 0.07, "ry": 0.06}, {"t": 1.0, "rx": 0.05, "ry": 0.048}]}`',
-        "  - Smooth Bezier swept curve (`wire` for tails, braids, horns, brooms, capes):",
-        '    `{"name": "tail", "tier": "primary", "material": "fur_body", "primitive": "wire", "points": ["pelvis", [-0.22, 0.0, 0.50], [-0.36, 0.0, 0.62]], "r_start": 0.045, "r_end": 0.018, "samples": 8}`',
-        '  - Joint-anchored accessory (`anchor_joint` + `offset`): `{"name": "hat_cone", "anchor_joint": "head_top", "offset": [0.0, 0.0, 0.14], "primitive": "cone", ...}`',
-        "Using `joints` + `from_joint`/`to_joint` + `anchor_joint` mathematically guarantees ZERO floating arms, legs, heads, or props!",
+        "CONNECTED STRUCTURAL ANCHOR GRAPH (PREFERRED — REDUCES FLOATING OR MISALIGNED PARTS):",
+        'You may include a top-level `"joints"` map of named structural landmarks and anchor dependent parts to it:',
+        '  - Root anchor: `"root_anchor": {"at": [0.0, 0.0, 0.5]}` (place it at the primary load-bearing reference point).',
+        '  - Child anchor: `"node_front": {"parent": "root_anchor", "offset": [0.4, 0.0, 0.0]}` (offset is relative to its parent).',
+        '  - Connected member: `{"name": "structural_member", "tier": "primary", "material": "base", "from_joint": "root_anchor", "to_joint": "node_front", "rings": [{"t": 0.0, "rx": 0.06, "ry": 0.06}, {"t": 1.0, "rx": 0.04, "ry": 0.04}]}`.',
+        '  - Anchored component: `{"name": "attached_component", "anchor_joint": "node_front", "offset": [0.0, 0.0, 0.05], "primitive": "beveled_box", "size": [0.1, 0.1, 0.1]}`.',
+        '  - Swept path: use `wire` with a point list for curved structural runs when appropriate (cables, rails, hoses, tails, cables, or trim).',
+        '  - Use IK only when the asset actually contains an articulated chain that needs it; do not create humanoid joints for rigid structures.',
+        "Name anchors after the real structural role from Stage 1 (for example, a frame node, support hub, wall junction, or limb socket).",
+        "Use `joints`, `from_joint`/`to_joint`, and `anchor_joint` to encode true parent-child relationships; do not add a joint graph where simple connected geometry is clearer.",
     ])

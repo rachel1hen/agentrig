@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 34
+  attempts: 35
   best_score: 0
   history:
   - lessons: []
@@ -241,6 +241,14 @@ castle:
     - godot measurement produced nothing — check the glb exports
     parts: []
     run: 39
+    score: 0
+    target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unknown BoneDry-Pipe operation
+      ''clip'''
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 40
     score: 0
     target: castle
 eval_history: []
@@ -565,7 +573,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 39
+run: 40
 skeleton_archetypes:
   architecture:
     best_quality: 80.6
