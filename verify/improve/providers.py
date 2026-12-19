@@ -286,9 +286,12 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
             continue
         seen_probe_keys.add(pkey)
         if _is_judge_in_cooldown(pkey):
+            with _HEALTH_LOCK:
+                is_perm = pkey in _JUDGE_PERMANENT_BAD
             probes.append({
                 "id": p.id, "ok": False, "skipped": True,
-                "model": p.model, "error": "cached remote cooldown",
+                "model": p.model,
+                "error": "cached permanent 404/unprovisioned" if is_perm else "cached remote cooldown",
             })
             continue
         rec = probe(p, image, question, want, timeout, retries=0)
@@ -585,13 +588,24 @@ _CLOUD_TIMEOUT_THRESHOLD: int = 2
 _HEALTH_LATENCY: dict[tuple[str, str], float] = {}
 _QUICK_MODEL_CACHE: dict[str, tuple[str, float]] = {}
 _JUDGE_BAD_UNTIL: dict[tuple[str, str], float] = {}
+_JUDGE_PERMANENT_BAD: set[tuple[str, str]] = set()
 JUDGE_COOLDOWN_S: float = 300.0
 
 
+def _is_permanent_judge_error(reason: str) -> bool:
+    low = reason.lower()
+    return any(tok in low for tok in (
+        "404", "not found", "does not exist", "not a chat model",
+        "unsupported model", "no such model", "not provisioned",
+        "invalid extraction",
+    ))
+
+
 def reset_judge_health() -> None:
-    """Clear cached remote vision-judge cooldown state."""
+    """Clear cached remote vision-judge cooldown and permanent-404 state."""
     with _HEALTH_LOCK:
         _JUDGE_BAD_UNTIL.clear()
+        _JUDGE_PERMANENT_BAD.clear()
 
 
 def _is_judge_in_cooldown(key: tuple[str, str]) -> bool:
@@ -599,6 +613,8 @@ def _is_judge_in_cooldown(key: tuple[str, str]) -> bool:
         return False
     now = time.monotonic()
     with _HEALTH_LOCK:
+        if key in _JUDGE_PERMANENT_BAD:
+            return True
         until = _JUDGE_BAD_UNTIL.get(key)
         if until is None:
             return False
@@ -612,9 +628,14 @@ def _mark_judge_bad(key: tuple[str, str], reason: str = "") -> None:
     if not judge_vision.is_remote_endpoint(key[0]):
         return
     low = reason.lower()
+    if _is_permanent_judge_error(low):
+        with _HEALTH_LOCK:
+            _JUDGE_PERMANENT_BAD.add(key)
+            _JUDGE_BAD_UNTIL.pop(key, None)
+        return
     if not low or any(tok in low for tok in (
-        "404", "429", "500", "502", "503", "timed out", "curl exited",
-        "capacity", "busy", "unreachable", "overload", "not found",
+        "429", "500", "502", "503", "timed out", "curl exited",
+        "capacity", "busy", "unreachable", "overload",
         "empty content", "temporarily", "unavailable", "screening",
         "rate limit", "service",
     )):
@@ -846,6 +867,19 @@ def smoke_test_quick_model(models: list[TextModel], *, timeout: int = 20,
         cands = remotes[:4]
     cands.sort(key=lambda m: quick_rank.get(m.model, 999))
     cands = cands[:5]
+
+    # First check if any quick candidate already proved healthy in the startup probe — avoid extra probes.
+    verified_ok: list[tuple[float, TextModel]] = []
+    for m in cands:
+        key = (m.provider.base_url.rstrip("/"), m.model)
+        with _HEALTH_LOCK:
+            st = _HEALTH.get(key)
+            lat = _HEALTH_LATENCY.get(key)
+        if st == "ok":
+            verified_ok.append((float(lat if lat is not None else 99.0), m))
+    if verified_ok:
+        verified_ok.sort(key=lambda item: item[0])
+        return verified_ok[0][1]
 
     best: tuple[float, TextModel] | None = None
     for m in cands:

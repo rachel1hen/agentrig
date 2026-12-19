@@ -877,6 +877,135 @@ def test_ref_image_vlm_screen_rejects_off_topic_candidates() -> None:
                 os.environ[k] = v
 
 
+
+def test_dry_run_filter_and_permanent_404_skip() -> None:
+    import yaml
+    import providers as prov
+    import which_models as wm
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        img = tmp / "probe.png"
+        img.write_bytes(b"png")
+        dead_404 = prov.Provider(
+            id="nim_404", kind="openai", base_url="https://integrate.api.nvidia.com/v1",
+            model="nvidia/cosmos-reason2-8b", api_key_env=None, extra_body={},
+        )
+        local_p = prov.Provider(
+            id="llamacpp_gemma", kind="openai", base_url="http://127.0.0.1:8080/v1",
+            model="gemma-local", api_key_env=None, extra_body={},
+        )
+        manifest = {"judge_canary": {"q": "Plate?", "want": "no"}, "judge_questions": []}
+        seen: list[str] = []
+        orig_ask = jv.ask_image
+        orig_cd = prov.JUDGE_COOLDOWN_S
+        prov.reset_judge_health()
+        try:
+            def _fake_ask(_img: Path, _q: str, _key: str, *, model: str = "", endpoint: str = "", **_kw: Any) -> str:
+                seen.append(model)
+                if "integrate.api.nvidia.com" in endpoint:
+                    raise jv.JudgeError("Function 'abc': Not found for account")
+                return "no"
+
+            jv.ask_image = _fake_ask
+            c1, p1 = prov.choose_judge(manifest, img, providers=[dead_404, local_p], timeout=30)
+            assert c1 is not None and c1.id == "llamacpp_gemma", (c1, p1)
+            assert seen == ["nvidia/cosmos-reason2-8b", "gemma-local"], seen
+
+            # Even if cooldown drops to 0.0, permanent 404 is NEVER pinged a second time
+            seen.clear()
+            prov._JUDGE_BAD_UNTIL.clear()
+            c2, p2 = prov.choose_judge(manifest, img, providers=[dead_404, local_p], timeout=30)
+            assert c2 is not None and c2.id == "llamacpp_gemma"
+            assert p2[0]["skipped"] is True and "404" in p2[0]["error"], p2
+            assert seen == ["gemma-local"], f"404 model was re-pinged! seen={seen}"
+        finally:
+            jv.ask_image = orig_ask
+            prov.JUDGE_COOLDOWN_S = orig_cd
+            prov.reset_judge_health()
+
+        # smoke_test_quick_model returns verified "ok" quick model without probing unknown/404 slugs
+        hub_p = prov.Provider(
+            id="nim", kind="openai", base_url="https://integrate.api.nvidia.com/v1",
+            model="auto", api_key_env=None,
+        )
+        m_ok = prov.TextModel(hub_p, "nvidia/nemotron-3.5-lightning-30b-a3b")
+        m_unprobed = prov.TextModel(hub_p, "nvidia/nemotron-3.5-bolt-e4b")
+        probed_unverified: list[str] = []
+        orig_tm_h = prov.TextModel.health
+        try:
+            prov._HEALTH.clear()
+            prov._HEALTH_LATENCY.clear()
+            prov._HEALTH[(hub_p.base_url.rstrip("/"), m_ok.model)] = "ok"
+            prov._HEALTH_LATENCY[(hub_p.base_url.rstrip("/"), m_ok.model)] = 2.1
+
+            def _spy_h(self, *, timeout=None):
+                probed_unverified.append(self.model)
+                return "bad"
+
+            prov.TextModel.health = _spy_h
+            picked = prov.smoke_test_quick_model([m_ok, m_unprobed])
+            assert picked is not None and picked.model == m_ok.model, picked
+            assert probed_unverified == [], f"re-probed extra models despite verified ok quick model: {probed_unverified}"
+        finally:
+            prov.TextModel.health = orig_tm_h
+            prov._HEALTH.clear()
+            prov._HEALTH_LATENCY.clear()
+
+        # which_models.filter_providers_file strips 404 text + vision models and pins working ones
+        in_yml = tmp / "in_prov.yml"
+        out_yml = tmp / "out_prov.yml"
+        in_yml.write_text(yaml.safe_dump({
+            "version": 1,
+            "judge": [
+                {"id": "nvidia_nemotron_vl", "kind": "openai", "base_url": "https://integrate.api.nvidia.com/v1", "model": "bad/vision-404"},
+                {"id": "nvidia_vision_auto", "kind": "openai", "base_url": "https://integrate.api.nvidia.com/v1", "model": "auto_nvidia", "prefer": ["bad/vision-404", "good/vision-ok"], "max_probe": 4},
+                {"id": "llamacpp_gemma", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "gemma-local"},
+            ],
+            "text": {
+                "prefer": ["bad/text-404", "good/text-ok"],
+                "discover": True,
+                "rotate": True,
+                "local_fallback_url": "http://127.0.0.1:8080/v1",
+                "local_fallback_model": "gemma-local",
+            },
+            "decider": {
+                "prefer": ["bad/text-404", "good/text-ok"],
+                "discover": True,
+                "rotate": False,
+            },
+        }, sort_keys=False), encoding="utf-8")
+
+        orig_complete = prov.TextModel.complete
+        orig_nv = prov.nvidia_models
+        orig_probe = prov.probe
+        try:
+            prov.nvidia_models = lambda _hub: ["bad/vision-404", "good/vision-ok", "bad/text-404", "good/text-ok"]
+
+            def _fake_complete(self, *_a, **_kw):
+                if "404" in self.model:
+                    raise prov.ProviderError("404 Not found")
+                return "ok"
+
+            def _fake_probe(provider, *_a, **_kw):
+                if "404" in provider.model:
+                    return {"id": provider.id, "ok": False, "model": provider.model, "error": "404 Not found"}
+                return {"id": provider.id, "ok": True, "model": provider.model, "got": "no"}
+
+            prov.TextModel.complete = _fake_complete
+            prov.probe = _fake_probe
+            rep = wm.filter_providers_file(in_yml, out_yml, max_probe=6)
+            assert rep["text_ok"] == ["good/text-ok"] and rep["text_404_dropped"] == ["bad/text-404"], rep
+            assert rep["vision_ok"] == ["good/vision-ok"] and rep["vision_404_dropped"] == ["bad/vision-404"], rep
+            out_doc = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
+            assert out_doc["text"]["prefer"] == ["good/text-ok"] and out_doc["text"]["discover"] is False, out_doc["text"]
+            assert "bad/text-404" in out_doc["text"]["exclude"], out_doc["text"]
+            assert [j["model"] for j in out_doc["judge"]] == ["good/vision-ok", "gemma-local"], out_doc["judge"]
+        finally:
+            prov.TextModel.complete = orig_complete
+            prov.nvidia_models = orig_nv
+            prov.probe = orig_probe
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -898,6 +1027,7 @@ if __name__ == "__main__":
         test_torso_tilt_repair_and_quadruped_drake_head_exemption,
         test_stage2_structural_fallback_proceeds_to_stage3_when_critic_clean,
         test_ref_image_vlm_screen_rejects_off_topic_candidates,
+        test_dry_run_filter_and_permanent_404_skip,
     ]
     for test in tests:
         test()
