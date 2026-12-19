@@ -3766,7 +3766,7 @@ def pick_scaffold_vision_judge(
     sample_image: Path | None,
     *,
     providers_path: Path | None = None,
-    timeout: int = 18,
+    timeout: int = 45,
     exclude_models: set[str] | None = None,
 ) -> Any | None:
     """Resolve the best available vision judge (cloud NIM VL -> auto_nvidia -> local Gemma VLM)."""
@@ -4332,11 +4332,7 @@ def review_skeleton_end_to_end(
                     # bounded structural suggestions. This is advisory and never changes
                     # the acceptance verdict; it exists to give the next repair attempt
                     # better information than a compound binary question.
-                    jb_url = getattr(judge_provider, "base_url", None)
-                    is_slow_local_judge = bool(
-                        isinstance(jb_url, str) and jb_url.strip() and not providers.judge_vision.is_remote_endpoint(jb_url)
-                    )
-                    if judge_provider is not None and not is_slow_local_judge:
+                    if judge_provider is not None:
                         failed_ids = {str(c.get("id") or "") for c in failed_checks if isinstance(c, dict)}
                         failed_specs = [
                             {
@@ -4802,14 +4798,6 @@ def _run_five_stage_once(
             skel_last_err = vmsg
             skel_last_yaml = yaml.safe_dump(sbp, sort_keys=False, allow_unicode=True)
             skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": vmsg})
-            jb_s2 = getattr(judge_provider, "base_url", None)
-            if (
-                best_structural_skeleton is not None
-                and attempt >= 1
-                and isinstance(jb_s2, str) and jb_s2.strip()
-                and not providers.judge_vision.is_remote_endpoint(jb_s2)
-            ):
-                break
             continue
         approved_skeleton = sbp
         skel_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok", "details": sdet})

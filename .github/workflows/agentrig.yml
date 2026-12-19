@@ -858,7 +858,7 @@ jobs:
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
       (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure')
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 360
     permissions:
       contents: write
       pull-requests: write
