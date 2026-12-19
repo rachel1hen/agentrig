@@ -48,6 +48,45 @@ import sweep  # noqa: E402
 MIN_PROMOTION_QUALITY = 70.0
 MIN_PROMOTION_VISION_RATIO = 0.75
 
+# Running-best comparator margins (quality points). The judge is non-deterministic, so a
+# candidate has to clear the current best by a margin before it displaces it, and a
+# drop in judge pass count is only tolerated for a clearly larger quality jump.
+BEST_QUALITY_MARGIN = 0.5
+BEST_PASS_DROP_OVERRIDE = 3.0
+# A below-floor variant is saved as a work-in-progress checkpoint when it beats this
+# run's base by at least this many quality points (and was confirmed on a re-judge).
+CHECKPOINT_MIN_GAIN = 1.0
+
+
+def beats_running_best(cand_q: float, cand_score: int, best_q: float, best_score: int,
+                       *, focus_gain: bool = False) -> bool:
+    """Decide whether a candidate replaces the running best inside one improve run.
+
+    Quality is the ranking key (it already weighs the judge pass fraction at 45%), never the
+    raw pass count alone: a lucky 1-question swing must not displace a higher-quality
+    variant or lower the tracked best. Returns True only for a strict, margin-clearing
+    improvement, so the tracked best quality is non-decreasing by construction.
+    """
+    if cand_q >= best_q + BEST_QUALITY_MARGIN:
+        return cand_score >= best_score or cand_q >= best_q + BEST_PASS_DROP_OVERRIDE
+    # A verified focus-part gain may take over at equal-or-better quality (never lower).
+    return bool(focus_gain and cand_q >= best_q and cand_score >= best_score)
+
+
+def _rejudge_ratio(provider, manifest: dict, imgs: list, timeout: int) -> float | None:
+    """One extra independent judge pass over `imgs`; returns the pass fraction, or None if
+    there is nothing to judge or the judge was inconclusive (callers then skip the veto)."""
+    if not imgs:
+        return None
+    try:
+        rep = prov.judge_with(provider, manifest, imgs, timeout=timeout)
+    except Exception:  # noqa: BLE001 — a flaky confirm pass must never sink the run
+        return None
+    if rep.get("status") == "INCONCLUSIVE" or not rep.get("checks"):
+        return None
+    p, t, _ = score_variant(rep)
+    return (float(p) / float(t)) if t else None
+
 
 def _regressed_passing_question(base_rec: dict, cand_rec: dict) -> bool:
     """True if candidate broke a previously passing judge question without a net score gain (#47)."""
@@ -1045,9 +1084,10 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                             _log(verbose, f"[{recipe_id}] {cand.name}: locked part(s) regressed ({prog.get('locked_regressed')}) — holding {best_name}")
                             continue
                         cand_q = float((cand_rec or {}).get("quality_score") or 0.0)
-                        focus_gain = (float(prog.get("focus_delta") or 0.0) >= 1.0 or bool(prog.get("improved_parts"))) and cand_q >= best_quality - 0.1
-                        if cand.score > best_score or (cand.score == best_score and (cand_q > best_quality + 0.1 or focus_gain)):
-                            best_score, best_quality, best_name = cand.score, cand_q, cand.name
+                        focus_gain = (float(prog.get("focus_delta") or 0.0) >= 1.0 or bool(prog.get("improved_parts")))
+                        if beats_running_best(cand_q, int(cand.score), best_quality, int(best_score),
+                                              focus_gain=focus_gain):
+                            best_score, best_quality, best_name = int(cand.score), max(best_quality, cand_q), cand.name
                             if (cand_rec or {}).get("part_ledger"):
                                 active_ledger = cand_rec["part_ledger"]
 
@@ -1245,8 +1285,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     ranked = sorted(
         (v for v in result["variants"] if v.get("score") is not None),
         key=lambda v: (_locked_regressed(v),
-                       -v["score"], -int(v.get("ab_wins") or 0),
                        -float(v.get("quality_score") or 0.0),
+                       -v["score"], -int(v.get("ab_wins") or 0),
                        len(v.get("failures") or []), v["name"] != "base"))
     result["ranking"] = [v["name"] for v in ranked]
     top = ranked[0] if ranked else None
@@ -1325,6 +1365,25 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         and not _lost_ab_unanimously(top)
     )
     promo_blocked_reason = ""
+    # The judge is non-deterministic and the winner is the best of several noisy draws, so
+    # re-judge the winner and the base once more and require the AVERAGE pass fraction not
+    # to regress. A lucky single draw can no longer be promoted or checkpointed.
+    confirm_ok = True
+    if provider is not None and top is not None and top["name"] != "base" and total and passed is not None:
+        r_top = _rejudge_ratio(provider, manifest, renders_of(workdir / "variants" / str(top["name"]) / "out"), judge_timeout)
+        r_base = _rejudge_ratio(provider, manifest, renders_of(base_out), judge_timeout)
+        result["judge"]["spend"] += 2 * len(manifest.get("judge_questions") or [])
+        if r_top is not None and r_base is not None and top.get("total"):
+            top_avg = (float(top["score"]) / float(top["total"]) + r_top) / 2.0
+            base_avg = (float(passed) / float(total) + r_base) / 2.0
+            top["confirm"] = {"top_avg": round(top_avg, 3), "base_avg": round(base_avg, 3),
+                              "top_rejudge": round(r_top, 3), "base_rejudge": round(r_base, 3)}
+            confirm_ok = top_avg >= base_avg
+            _log(verbose, f"[{recipe_id}] confirm re-judge {top['name']}: avg {top_avg:.2f} vs base {base_avg:.2f} "
+                          f"-> {'confirmed' if confirm_ok else 'NOT confirmed'}")
+    if not confirm_ok:
+        promo_blocked_reason = (f"candidate {top['name']} not confirmed on re-judge "
+                                f"(avg pass {top['confirm']['top_avg']} < base {top['confirm']['base_avg']})")
     if top is not None and top["name"] != "base":
         top_dir = workdir / "variants" / str(top["name"])
         if top_dir.is_dir():
@@ -1367,6 +1426,30 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         result["winner"] = "base"
         result["part_ledger"] = base_ledger
         result["note"] = promo_blocked_reason or "no variant scored better than the shipped pack"
+    result["base_quality"] = base_q
+    # Work-in-progress ratchet: a variant that is genuinely better than this run's base but
+    # below the 70/75% promotion floor is still real progress. Record it as a checkpoint so
+    # the next run resumes from it instead of throwing it away and starting over (the floor
+    # keeps gating showcase/README promotion, not progress).
+    if (
+        not result.get("promoted")
+        and top is not None and top["name"] != "base"
+        and top.get("status") == "judged"
+        and not promo_blocked_reason
+        and not _locked_regressed(top)
+        and no_q_regression
+        and (top.get("score") or 0) >= (base.get("score") or 0)
+        and top_q >= base_q + CHECKPOINT_MIN_GAIN
+        and _major_defects(top) <= _major_defects(base)
+        and not _lost_ab_unanimously(top)
+    ):
+        result["checkpoint"] = {
+            "variant": top["name"], "quality_score": top_q, "base_quality": base_q,
+            "score": top.get("score"), "total": top.get("total"),
+            "meets_floor": meets_quality_floor, "confirm": top.get("confirm"),
+        }
+        _log(verbose, f"[{recipe_id}] checkpoint: {top['name']} quality {top_q} beats base {base_q} "
+                      f"(below promotion floor; saved as work-in-progress)")
     if decider_model is None:
         d_models = prov.text_models("decider", providers_path=providers_path)
         decider_model = d_models[0] if d_models else None
@@ -1556,12 +1639,28 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
                 rec["part_progress"] = part_climb.evaluate_part_progress(
                     base_ledger, cand_ledger, focus_parts or [],
                 )
+        # quality_score() has two formulas (with / without a craftsmanship critique). Scores
+        # from different formulas are not comparable, so every candidate is scored with the
+        # SAME formula as the base: if the base was critiqued, a candidate that skipped its
+        # critique inherits the base's craft/defects/silhouette (neutral, never a free win);
+        # if the base was not critiqued, no candidate's craft score enters its quality.
+        q_craft, q_defects, q_sil = None, _merge_defects(cand_suggestions, cand_defects), cand_sil
+        if base_has_craft:
+            if isinstance(cand_craft, (int, float)):
+                q_craft = float(cand_craft)
+            else:
+                q_craft = float((base_rec or {}).get("craftsmanship_score"))
+                q_defects = _merge_defects(cand_suggestions, list((base_rec or {}).get("visual_defects") or []))
+                q_sil = (base_rec or {}).get("silhouette_match")
+                rec["craft_imputed"] = True
         rec["quality_score"] = quality_score(
             verdict, passed, total,
-            craftsmanship_score=cand_craft,
-            defects=_merge_defects(cand_suggestions, cand_defects),
-            silhouette_match=cand_sil,
+            craftsmanship_score=q_craft,
+            defects=q_defects,
+            silhouette_match=q_sil,
         )
+        rec["judge_id"] = getattr(provider, "id", None)
+        rec["judge_model"] = getattr(provider, "model", None) or "auto"
         if rec.get("aesthetic_score") is None:
             fallback_src = cand_craft if isinstance(cand_craft, (int, float)) else rec.get("quality_score")
             if isinstance(fallback_src, (int, float)):
@@ -1575,7 +1674,8 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
         result["variants"].append(rec)
     if verbose:
         print(f"[{result['recipe']}] {variant.name}: {passed}/{total} "
-              f"(quality {rec['quality_score']}, judge {jrep.get('status')}) — "
+              f"(quality {rec['quality_score']}{' [craft=base]' if rec.get('craft_imputed') else ''}, "
+              f"judge {jrep.get('status')} via {getattr(provider, 'id', '?')}) — "
               f"{'; '.join(f['id'] for f in failures) or 'clean'}", flush=True)
 
 
@@ -1947,6 +2047,24 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
                 result["part_ledger"],
                 lock_threshold=float(result.get("part_lock_threshold") or part_climb.DEFAULT_LOCK_THRESHOLD),
             )
+    ckpt = result.get("checkpoint")
+    if ckpt:
+        # A complete, resumable recipe tree (sources + manifest + part ledger, no build output).
+        csrc = workdir / "variants" / str(ckpt.get("variant"))
+        if csrc.is_dir():
+            cdst = dest / "checkpoint"
+            if cdst.exists():
+                shutil.rmtree(cdst)
+            shutil.copytree(csrc, cdst, ignore=shutil.ignore_patterns(
+                "out", "__pycache__", "*.pyc", ".pytest_cache", "verdict.json"))
+            crec = next((v for v in (result.get("variants") or []) if v.get("name") == ckpt.get("variant")), {})
+            if crec.get("part_ledger"):
+                part_climb.save_ledger(
+                    cdst / part_climb.LEDGER_FILENAME,
+                    crec["part_ledger"],
+                    lock_threshold=float(result.get("part_lock_threshold") or part_climb.DEFAULT_LOCK_THRESHOLD),
+                )
+            (dest / "checkpoint.json").write_text(json.dumps(ckpt, indent=2), encoding="utf-8")
     return dest
 
 
