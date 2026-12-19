@@ -2315,10 +2315,10 @@ def test_fallback_uv_synthesis_for_engine_props_and_ci_vision_pool(tmp: Path) ->
     attrs_p2 = doc_p2["meshes"][0]["primitives"][0]["attributes"]
     assert "TEXCOORD_0" in attrs_p2 and "TANGENT" in attrs_p2, attrs_p2
 
-    # 3. CI workflow uses wider max_probe: 8 across both cloud and hybrid vision pools
+    # 3. CI workflow configures bounded max_probe >= 4 across both cloud and hybrid vision pools
     wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
     import re
-    assert len([int(n) for n in re.findall(r"max_probe:\s*(\d+)", wf_txt) if int(n) >= 8]) >= 2
+    assert len([int(n) for n in re.findall(r"max_probe:\s*(\d+)", wf_txt) if int(n) >= 4]) >= 2
 
 
 

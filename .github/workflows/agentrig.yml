@@ -1042,6 +1042,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$PWD"
@@ -1709,6 +1710,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$PWD"
@@ -1737,6 +1739,8 @@ jobs:
           if [ "${QUALITY_GATE_FAILED:-0}" = "1" ]; then
             echo "::error::Stopping run because newly scaffolded asset scored below 50/100 (learned lessons were still saved to SKILL.md)."
             exit 1
+          elif [ -n "${SCAFFOLD_RECIPE:-}" ]; then
+            git push origin --delete "wip/${SCAFFOLD_RECIPE//\//-}" 2>/dev/null || true
           fi
       - name: Upload pack assets
         if: always()
@@ -1931,6 +1935,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
         run: |
           set -euo pipefail
           bash verify/improve/persist_skill.sh commit "skill: run $(date -u +%Y%m%dT%H%M%SZ)"

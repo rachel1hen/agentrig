@@ -3532,12 +3532,12 @@ def _format_judge_probes(probes: list[dict[str, Any]]) -> str:
         if rec.get("ok"):
             parts.append(f"{pid}=ok({rec.get('model') or '?'})")
         elif rec.get("skipped"):
-            parts.append(f"{pid}=skip({str(rec.get('error') or 'skipped')[:45]})")
+            parts.append(f"{pid}=skip({str(rec.get('error') or 'skipped')[:28]})")
         elif rec.get("error"):
-            parts.append(f"{pid}=err({str(rec.get('error'))[:55]})")
+            parts.append(f"{pid}=err({str(rec.get('error'))[:35]})")
         else:
-            parts.append(f"{pid}=canary_mismatch(got={str(rec.get('got') or '')[:25]!r})")
-    return "; ".join(parts)[:320]
+            parts.append(f"{pid}=canary_mismatch(got={str(rec.get('got') or '')[:20]!r})")
+    return "; ".join(parts)[:520]
 
 
 def pick_scaffold_vision_judge(
@@ -3553,13 +3553,15 @@ def pick_scaffold_vision_judge(
     if sample_image is None or not sample_image.is_file():
         return None
     slug = slugify_asset(name)
+    is_plate_like = any(tok in name.lower() for tok in ("plate", "bracket", "flange", "panel"))
     canary_manifest = {
         "id": f"{slug}/v1",
         "kind": name,
-        "judge_canary": {
-            "q": "Does this render show a 3D model on a studio background?",
-            "want": "yes",
-        },
+        "judge_canary": (
+            {"q": "Does this render show a 3D model on a studio background?", "want": "yes"}
+            if is_plate_like
+            else {"q": "Is this a flat rectangular mechanical plate with circular holes?", "want": "no"}
+        ),
         "judge_questions": [],
     }
     try:
