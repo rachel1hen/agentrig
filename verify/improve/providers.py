@@ -613,8 +613,10 @@ def _mark_judge_bad(key: tuple[str, str], reason: str = "") -> None:
         return
     low = reason.lower()
     if not low or any(tok in low for tok in (
-        "404", "429", "503", "timed out", "curl exited", "capacity",
-        "busy", "unreachable", "overload", "not found", "empty content",
+        "404", "429", "500", "502", "503", "timed out", "curl exited",
+        "capacity", "busy", "unreachable", "overload", "not found",
+        "empty content", "temporarily", "unavailable", "screening",
+        "rate limit", "service",
     )):
         with _HEALTH_LOCK:
             _JUDGE_BAD_UNTIL[key] = time.monotonic() + JUDGE_COOLDOWN_S

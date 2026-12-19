@@ -545,6 +545,78 @@ def test_build_mesh_cover_prompt_includes_soft_tri_budget_and_reasoner_order() -
         assert tpref.index(big) < tpref.index("nvidia/nemotron-3.5-lightning-30b-a3b"), tpref
 
 
+def test_compose_hybrid_glb_clamps_wide_front_sculpt_to_head_anchor() -> None:
+    import numpy as np
+    import hybrid_front
+
+    def _box_glb(path: Path, node_name: str, lo: tuple[float, float, float], hi: tuple[float, float, float]) -> None:
+        x0, y0, z0 = lo
+        x1, y1, z1 = hi
+        v = np.array([
+            [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
+            [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1],
+        ], dtype=np.float32)
+        idx = np.array([
+            0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
+            0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2,
+            2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0,
+        ], dtype=np.uint32)
+        buf = bytearray()
+        pos_raw = v.tobytes()
+        buf.extend(pos_raw)
+        idx_off = len(buf)
+        idx_raw = idx.tobytes()
+        buf.extend(idx_raw)
+        gltf = {
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": node_name, "mesh": 0}],
+            "meshes": [{"name": node_name, "primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_raw), "target": 34962},
+                {"buffer": 0, "byteOffset": idx_off, "byteLength": len(idx_raw), "target": 34963},
+            ],
+            "accessors": [
+                {
+                    "bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
+                    "min": [float(x) for x in v.min(axis=0)], "max": [float(x) for x in v.max(axis=0)],
+                },
+                {"bufferView": 1, "componentType": 5125, "count": len(idx), "type": "SCALAR"},
+            ],
+            "buffers": [{"byteLength": len(buf)}],
+        }
+        hybrid_front.write_glb_raw(path, gltf, buf)
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        body = tmp / "body.glb"
+        wide_front = tmp / "wide_front.glb"
+        tall_front = tmp / "tall_front.glb"
+        out_wide = tmp / "out_wide.glb"
+        out_tall = tmp / "out_tall.glb"
+
+        _box_glb(body, "head", (-0.11, 1.45, -0.11), (0.11, 1.67, 0.11))
+        _box_glb(wide_front, "front_focal", (-0.10, 0.0, -0.27), (0.10, 0.22, 0.27))
+        _box_glb(tall_front, "front_focal", (-0.10, 0.0, -0.10), (0.10, 0.22, 0.10))
+
+        cmeta = hybrid_front.compose_hybrid_glb(body, wide_front, out_wide)
+        assert cmeta["status"] == "composed", cmeta
+        ogltf, obin, _ = hybrid_front.load_glb_raw(out_wide)
+        fnode = next(n for n in ogltf["nodes"] if n.get("name") == "front_focal")
+        fprim = ogltf["meshes"][fnode["mesh"]]["primitives"][0]
+        pts = hybrid_front._read_accessor(ogltf, obin, fprim["attributes"]["POSITION"])
+        span = pts.max(axis=0) - pts.min(axis=0)
+        assert span[0] <= 0.22 * 1.15 + 1e-4, span
+        assert span[1] <= 0.22 * 1.05 + 1e-4, span
+        assert span[2] <= 0.22 * 1.15 + 1e-4, span
+        mid_y = float(0.5 * (pts[:, 1].min() + pts[:, 1].max()))
+        assert abs(mid_y - 1.56) <= 0.02, mid_y
+
+        tmeta = hybrid_front.compose_hybrid_glb(body, tall_front, out_tall)
+        assert tmeta["status"] == "composed" and tmeta["scale"] >= 1.0, tmeta
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -560,6 +632,7 @@ if __name__ == "__main__":
         test_ask_image_uses_512px_fast_dim_only_for_short_local_checks,
         test_compare_final_against_spec_fails_over_when_carried_judge_becomes_inconclusive,
         test_build_mesh_cover_prompt_includes_soft_tri_budget_and_reasoner_order,
+        test_compose_hybrid_glb_clamps_wide_front_sculpt_to_head_anchor,
     ]
     for test in tests:
         test()

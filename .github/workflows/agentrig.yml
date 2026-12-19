@@ -23,6 +23,11 @@ on:
         required: false
         default: ""
         type: string
+      rescaffold:
+        description: "Discard the saved work-in-progress checkpoint (branch wip/<asset>) and scaffold the asset from scratch"
+        required: false
+        default: false
+        type: boolean
       rounds:
         description: "Improvement rounds per recipe"
         required: false
@@ -310,6 +315,8 @@ jobs:
           python3 verify/test_improve.py
       - name: Surgical Stage-2 blueprint repair loop converges
         run: python verify/test_surgical_repair.py
+      - name: Improve-loop ratchet (best never drops, WIP checkpoints, resume)
+        run: python3 verify/test_ratchet.py
       - name: AgentRig Video sub-skill evals & CPU pipeline self-test
         run: |
           python3 verify/improve/skill_eval.py eval --skill docs/agentrig-video/SKILL.md --evals docs/agentrig-video/evals/evals.json
@@ -922,7 +929,37 @@ jobs:
         shell: bash
         run: |
           bash verify/improve/setup_triposr.sh || echo "::warning::TripoSR optional setup skipped — using reference-guided procedural sculpt"
+      - name: Resume from work-in-progress checkpoint (skips re-scaffolding)
+        id: wip
+        shell: bash
+        env:
+          SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
+          RESCAFFOLD: ${{ inputs.rescaffold && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          echo "found=false" >> "$GITHUB_OUTPUT"
+          git config --global --add safe.directory "$PWD" 2>/dev/null || true
+          SLUG="${SCAFFOLD_RECIPE//\//-}"
+          if [ "${RESCAFFOLD}" = "true" ]; then
+            echo "rescaffold=true: ignoring any wip/${SLUG} checkpoint"
+            exit 0
+          fi
+          if git fetch --quiet --depth=1 origin "wip/${SLUG}" 2>/dev/null; then
+            mkdir -p _wip_resume
+            git archive FETCH_HEAD "recipes/${SCAFFOLD_RECIPE}" wip.json | tar -x -C _wip_resume
+            if [ -f "_wip_resume/recipes/${SCAFFOLD_RECIPE}/manifest.yml" ]; then
+              mkdir -p "recipes/${SCAFFOLD_RECIPE}"
+              cp -a "_wip_resume/recipes/${SCAFFOLD_RECIPE}/." "recipes/${SCAFFOLD_RECIPE}/"
+              echo "found=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::Resuming ${SCAFFOLD_RECIPE} from checkpoint wip/${SLUG} (skipping scaffold). $(tr -d '\n ' < _wip_resume/wip.json | cut -c1-240)"
+            else
+              echo "::warning::wip/${SLUG} exists but has no manifest for ${SCAFFOLD_RECIPE}; scaffolding from scratch"
+            fi
+          else
+            echo "no wip/${SLUG} checkpoint; scaffolding from scratch"
+          fi
       - name: Auto-scaffold sculpted PBR Blueprint recipe
+        if: steps.wip.outputs.found != 'true'
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
@@ -1005,6 +1042,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$PWD"
@@ -1575,7 +1613,12 @@ jobs:
             GLB="improve-out/${KEY}/best/${KIND}.glb"
             if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert not d.get("error"), d.get("error"); vs = d.get("variants") or []; wname = str(d.get("winner") or "base"); best = next((v for v in vs if v.get("name") == wname), None) or next((v for v in vs if v.get("name") != "base" and v.get("score") is not None), vs[0] if vs else {}); bname = best.get("name"); score = best.get("score"); total = best.get("total") or 0; qscore = best.get("quality_score"); jstat = str(best.get("judge_status") or "").upper(); pct = (100.0 * float(score) / float(total)) if (isinstance(score, (int, float)) and total > 0) else None; print(f"winner ({bname}) quality check: judge={jstat} score={score}/{total} ({pct}%) quality_score={qscore}"); bad = (jstat in ("PASS", "FAIL") and pct is not None and pct < 50.0) or (isinstance(qscore, (int, float)) and qscore < 50.0) or (jstat == "INCONCLUSIVE"); sys.exit(2 if bad else 0)' "${REP}"; then
               mkdir -p "recipes/${SCAFFOLD_RECIPE}"
-              cp -a _scaffolded_stage/. "recipes/${SCAFFOLD_RECIPE}/"
+              SRC_TREE="_scaffolded_stage"
+              if [ -f "improve-out/${KEY}/checkpoint/manifest.yml" ]; then
+                SRC_TREE="improve-out/${KEY}/checkpoint"
+                echo "Committing the improved checkpoint variant instead of the raw scaffold"
+              fi
+              cp -a "${SRC_TREE}/." "recipes/${SCAFFOLD_RECIPE}/"
               INCLUDE_ARGS+=(--include-scaffolded "${SCAFFOLD_RECIPE}")
               echo "Verified newly scaffolded recipe ${SCAFFOLD_RECIPE} (>=50 quality) — staged for PR & showcase"
             else
@@ -1610,6 +1653,53 @@ jobs:
           find pack-assets -type f | sort
           echo "QUALITY_GATE_FAILED=${QUALITY_GATE_FAILED}" >> "$GITHUB_ENV"
 
+      - name: Save work-in-progress checkpoint (scaffolded asset below the quality floor)
+        if: >-
+          success() &&
+          inputs.dry_run != true &&
+          env.QUALITY_GATE_FAILED == '1' &&
+          needs.discover-recipes.outputs.scaffold_recipe != '' &&
+          (github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository))
+        shell: bash
+        env:
+          SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$PWD"
+          SLUG="${SCAFFOLD_RECIPE//\//-}"
+          WIP_BRANCH="wip/${SLUG}"
+          mkdir -p _wip_existing
+          if git fetch --quiet --depth=1 origin "${WIP_BRANCH}" 2>/dev/null; then
+            git show FETCH_HEAD:wip.json > _wip_existing/wip.json 2>/dev/null || rm -f _wip_existing/wip.json
+          fi
+          EXISTING_ARGS=()
+          [ -f _wip_existing/wip.json ] && EXISTING_ARGS+=(--existing _wip_existing/wip.json)
+          PLAN="$(python3 verify/improve/wip_checkpoint.py \
+            --recipe "${SCAFFOLD_RECIPE}" --improve-dir improve-out \
+            --scaffolded _scaffolded_stage --out _wip_tree \
+            --run-id "${GITHUB_RUN_ID}" --run-number "${GITHUB_RUN_NUMBER}" \
+            "${EXISTING_ARGS[@]}")"
+          echo "checkpoint plan: ${PLAN}"
+          if [ "$(python3 -c 'import json,sys; print(str(json.loads(sys.argv[1]).get("save")).lower())' "${PLAN}")" != "true" ]; then
+            echo "no checkpoint written"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git worktree add -q --detach _wip_wt HEAD
+          (
+            cd _wip_wt
+            git checkout -q --orphan "${WIP_BRANCH}"
+            git rm -rqf . >/dev/null 2>&1 || true
+            cp -a ../_wip_tree/. .
+            git add -A
+            git commit -q -m "chore(wip): checkpoint ${SCAFFOLD_RECIPE} from run #${GITHUB_RUN_NUMBER} [skip ci]"
+            git push --force origin "HEAD:refs/heads/${WIP_BRANCH}"
+          )
+          git worktree remove --force _wip_wt || true
+          echo "::notice::Saved checkpoint ${SCAFFOLD_RECIPE} to ${WIP_BRANCH}; the next dispatch of this asset resumes from it (set rescaffold=true to start over)"
       - name: Open PR (or update non-main branch) with promoted recipes & evolved SKILL.md
         if: >-
           success() &&
@@ -1620,6 +1710,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$PWD"
@@ -1648,6 +1739,8 @@ jobs:
           if [ "${QUALITY_GATE_FAILED:-0}" = "1" ]; then
             echo "::error::Stopping run because newly scaffolded asset scored below 50/100 (learned lessons were still saved to SKILL.md)."
             exit 1
+          elif [ -n "${SCAFFOLD_RECIPE:-}" ]; then
+            git push origin --delete "wip/${SCAFFOLD_RECIPE//\//-}" 2>/dev/null || true
           fi
       - name: Upload pack assets
         if: always()
@@ -1842,6 +1935,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
         run: |
           set -euo pipefail
           bash verify/improve/persist_skill.sh commit "skill: run $(date -u +%Y%m%dT%H%M%SZ)"

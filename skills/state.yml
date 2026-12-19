@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 36
+  attempts: 37
   best_score: 0
   history:
   - lessons: []
@@ -257,6 +257,13 @@ castle:
     - godot measurement produced nothing — check the glb exports
     parts: []
     run: 41
+    score: 0
+    target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: part_cyl() requires r'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 42
     score: 0
     target: castle
 eval_history: []
@@ -580,7 +587,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 41
+run: 42
 skeleton_archetypes:
   architecture:
     best_quality: 80.6

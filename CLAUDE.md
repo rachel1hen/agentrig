@@ -210,6 +210,35 @@ session/model picking up `dev/agentrig-skill-loop` or `main` knows the live stat
   creation; `recipe-gate` downloads named native/WASM artifacts (avoiding
   `.dockerbuild` artifact failures); `improve-loop` README render step sets
   `shell: bash`.
+- **Improve-loop ratchet (2026-12-19, run #274 postmortem):** three bugs made the loop
+  look like it was regressing and made progress below the floor unrecoverable.
+  (1) `run_improve.py` picked the in-run winner by judge *pass count* with quality only as a
+  tiebreak, and overwrote `best_quality` with the winner's quality even when lower - so "best 39"
+  could become 34. It now ranks by `quality_score` via `beats_running_best()` (margin 0.5,
+  a pass-count drop needs a +3.0 jump, tracked best never decreases); the final ranking is
+  quality-first too. (2) `quality_score()` has two formulas (with/without a craftsmanship
+  critique) and the critique only runs for LLM rewrites or candidates passing >= base, so
+  scores were not comparable. A candidate that skips the critique now inherits the base's
+  craft/defects/silhouette (`craft_imputed`), i.e. it is scored with the base's formula and
+  can never win for free. (3) The winner is the max of several noisy judge draws, so it is
+  re-judged once together with the base and must not regress on the AVERAGE pass fraction
+  (`_rejudge_ratio`, reported as `confirm`); otherwise `promo_blocked_reason` says
+  "not confirmed on re-judge". Each variant line now logs the judge id used.
+  **Work-in-progress ratchet:** the 70/75% floor (and the >=50 scaffold gate) used to discard
+  everything below it, so a new asset's best (e.g. 39) was dropped and the next dispatch
+  re-scaffolded from scratch. `improve_recipe` now writes `result["checkpoint"]` when a
+  confirmed variant beats this run's base by >= `CHECKPOINT_MIN_GAIN` (1.0) but is below the
+  floor; `publish()` writes `<publish>/<id>/checkpoint/` (resumable recipe tree + part ledger)
+  and `checkpoint.json`. `improve-promote` runs `verify/improve/wip_checkpoint.py` and
+  force-pushes the tree to branch `wip/<kind>-<ver>` (`[skip ci]`; contains `recipes/<id>/` +
+  `wip.json`). The `scaffold-recipe` job resumes from that branch (skips scaffolding; the
+  run's base IS the previous best) unless the dispatch input `rescaffold` is true. Progress
+  is only ever measured against the base of the SAME run - quality numbers are never compared
+  across runs (non-deterministic judge, judge provider may change). When a recipe finally
+  clears the gate, the PR commits the improved checkpoint variant, not the raw scaffold.
+  The floor still gates showcase/README promotion. Limitation: resume covers the scaffold
+  flow only; recipes already in `recipes/` that sit below the floor are not yet resumed.
+  Covered by `verify/test_ratchet.py` (hermetic, in `verifier-tests`).
 - **Work stays on CI:** Do not run `cargo build` or long improve/castle loops
   locally; push to `dev/agentrig-skill-loop` (only when no CI run is active on
   the branch) and verify via GitHub Actions.
