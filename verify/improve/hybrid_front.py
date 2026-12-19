@@ -492,13 +492,19 @@ def compose_hybrid_glb(
     f_hi = f_all.max(axis=0)
     f_span = np.maximum(f_hi - f_lo, 1e-4)
 
-    scale = float(anchor_span[1] * 1.05 / max(float(f_span[1]), 1e-4))
+    # Cap scale uniformly across all three axes so wide/deep TripoSR front shells
+    # cannot balloon horizontally past the procedural head/crown anchor.
+    scale = min(
+        float(anchor_span[1] * 1.05 / max(float(f_span[1]), 1e-4)),
+        float(anchor_span[0] * 1.15 / max(float(f_span[0]), 1e-4)),
+        float(anchor_span[2] * 1.15 / max(float(f_span[2]), 1e-4)),
+    )
     scale = max(0.05, min(20.0, scale))
 
     f_mid = 0.5 * (f_lo + f_hi)
     a_mid = 0.5 * (anchor_lo + anchor_hi)
     dx = float(a_mid[0] + 0.015 - f_mid[0] * scale)
-    dy = float(anchor_lo[1] - f_lo[1] * scale)
+    dy = float(a_mid[1] - f_mid[1] * scale)
     dz = float(a_mid[2] - f_mid[2] * scale)
     shift = np.array([dx, dy, dz], dtype=np.float32)
 
