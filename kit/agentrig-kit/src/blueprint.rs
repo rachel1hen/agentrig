@@ -619,7 +619,7 @@ Primitives:
   loft:         stations: [{{ z, rx, ry, ox, oy, squareness }}], segments: 20
   lathe:        profile: [[r, z], ...], segments: 20
   extrude_poly: points: [[x, y], ...], depth: 0.04, bevel: 0.008  (front face is +Z_local)
-  capsule:      r: 0.06, len: 0.25, axis: x|y|z
+  capsule:      r: 0.06, len: 0.25, axis: x|y|z   # centered at 'at' (-len/2..+len/2) along axis; keep axis:z when using rot, or rot:[0,0,0] when axis!=z
   sphere:       r: 0.12
   cone:         r_bottom: 0.12, r_top: 0.04, h: 0.30
   torus:        major_r: 0.14, minor_r: 0.025
