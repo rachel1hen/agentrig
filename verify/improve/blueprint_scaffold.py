@@ -1282,6 +1282,21 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                             ),
                         })
 
+        if torso_boxes and not has_head_or_neck and len(parts) >= 5:
+            findings.append({
+                "code": "MISSING_HEAD",
+                "severity": "major",
+                "part": "head",
+                "issue": (
+                    f"Upright humanoid skeleton has torso and limbs ({len(parts)} parts) but no `head` or `neck` part "
+                    "(decapitated silhouette)."
+                ),
+                "fix_hint": (
+                    f"Add an upright `neck` and sculpted `head` (`at: [0.0, 0.0, {torso_max_z + 0.14:.2f}]`) overlapping cleanly "
+                    f"into the top of `torso` (`torso_max_z={torso_max_z:.2f}m`), plus signature headwear above `head` if specified."
+                ),
+            })
+
     if torso_boxes and leg_boxes and total_z >= 0.25:
         leg_min_z = min(b[0][2] for b in leg_boxes)
         leg_max_z = max(b[1][2] for b in leg_boxes)
@@ -2446,6 +2461,7 @@ Hard coordinate rules (right-handed Z-up meters, +X forward, +Y left, -Y right, 
 - Flat membranes/wings/fins/blades/capes MUST use `extrude_poly` or thin `beveled_box` — NEVER `lathe`.
 - Vehicles (bus/car/truck/train/ship): center at X=0.0, Y=0.0 facing +X (front/hood/windshield/grille/bumper at +X, rear at -X); on hooded buses/trucks, end `body_shell` (passenger cabin) and `roof_panel` BEHIND the front `hood` (e.g. for a [-5, +5]m bus, cabin [-5.0, +3.9]m, upright `windshield` at cabin front +3.9m ABOVE the hood, and `hood` visibly protruding forward [+3.85, +5.0]m at lower tier Z=0.65..1.45m — NEVER span `body_shell` over top of `hood`/`windshield`!); inset `wheel_FL`/`wheel_RL` inside the wheelbase under the hood and rear overhang (e.g. +0.35..+0.42*L and -0.38..-0.30*L, NEVER at ±half_length bumper tips!), keep `chassis_frame` inside the bumpers and lifted (`chassis_bottom_z >= 0.45*wheel_diameter`) with visible axles and daylight beneath; keep `hood`/`grille`/`front_bumper`/`rear_bumper`/`headlights`/`taillights` at LOWER front/rear tier (`Z = 0.12*H .. 0.48*H`, proud of hood/body front — NEVER buried or on roof!); rectangular panels/windows/windshields/doors/chassis/roofs MUST use `beveled_box`; round wheels MUST use `lathe` (`rot_deg: [-90,0,0]`) or `capsule` (`axis: "y"`, `rot_deg: [0,0,0]`), NEVER `beveled_box`.
 - Paired left/right parts MUST set `mirror_y: true` on the left (`+Y`) side ONLY (no separate `_R` entry).
+- Keep `structural_parts` compact (8-16 concise primary landmarks covering the FULL body through `neck`/`head` and iconic props) so the complete JSON always finishes cleanly through `skin_and_tone` and `saved_points`.
 - Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views. Each checkpoint MUST test exactly ONE independently observable property; never combine several requirements with `and`/`or`. Split clearance, support visibility, proportions, attachment, orientation, and surface quality into separate checkpoints where needed. `category: "skeleton"` checkpoints MUST test ONLY bare structural anatomy/props visible in the pre-mesh blockout (no clothing/dress/armor textures, and only request left/right asymmetric poses when paired parts are authored unmirrored without `mirror_y: true`). State which view can actually show the property; use `want: "yes"` for required presence and `want: "no"` only for a clearly defined anti-pattern."""
 
 
@@ -2532,12 +2548,13 @@ def _skeleton_archetype_guidance(name: str, archetype: str, brief: str = "") -> 
     if archetype == "biped":
         return (
             f"Stage-2 structural profile: BIPED ({name}).\n"
-            "- Establish a grounded lower support pair, pelvis/torso mass, upper support pair, and head/neck "
-            "where present in the Stage-1 plan.\n"
+            "- Establish a grounded lower support pair, pelvis/torso mass, upper support pair, and `neck`/`head` (plus iconic headwear silhouette if essential) "
+            "as required by the Stage-1 plan.\n"
             "- Stack connected limb segments in a plausible load path from ground to torso; preserve left/right "
             "symmetry and keep the torso clear of the ground. For centered `capsule` arm/leg segments, place `at` "
             "at the segment MIDPOINT (`shoulder_z - 0.5 * len` for downward upper arms, never at `shoulder_z` shooting upward into head/neck space). "
-            "Exclude clothing, armor trim, weapons and accessories unless Stage-1 marks them as essential structural landmarks."
+            "If the brief places the character astride/seated on a mount, vehicle, or held prop (such as a broom), preserve that seated pose and extend the horizontal prop shaft cleanly both behind (`-X`) and forward (`+X`) so hands reach onto the shaft rather than thin air. "
+            "Exclude clothing textures, armor trim, and finish materials unless Stage-1 marks a structural block."
         )
     if archetype == "architecture":
         return (
@@ -2796,7 +2813,7 @@ def plan_asset_skeleton(
         getattr(model, "provider", None)
         and not providers.judge_vision.is_remote_endpoint(model.provider.base_url)
     )
-    plan_tokens = 2048 if is_local_cpu else 4096
+    plan_tokens = 2048 if is_local_cpu else 10240
     reply = ""
     try:
         try:
@@ -3418,18 +3435,48 @@ def build_design_spec(
 ) -> dict[str, Any]:
     """Assemble the canonical per-recipe `design_spec.yml` document from Stage-1 understanding."""
     plan = skeleton_plan if isinstance(skeleton_plan, dict) else {}
-    saved_points = list(plan.get("saved_points") or plan.get("judge_questions") or [])
+    saved_points = [dict(sp) for sp in (plan.get("saved_points") or plan.get("judge_questions") or []) if isinstance(sp, dict)]
     if not saved_points:
         man_fb = synthesize_manifest(name, slug, archetype, ["idle"], None, brief=brief)
         for idx, mq in enumerate((man_fb.get("judge_questions") or [])[:5]):
-            cat = "silhouette" if idx == 0 else ("skeleton" if idx in (1, 2) else ("skin_tone" if "material" in str(mq.get("id", "")) else "mesh"))
+            qid = str(mq.get("id") or f"cp_{idx + 1}")
+            qlow = str(mq.get("q") or "").lower()
+            if (
+                qid in ("sculpted_silhouette", "architectural_details", "sculpted_materials", "surface_details")
+                or any(tok in qlow for tok in ("pbr material", "contrasting pbr", "outfit/armor", "surface detail"))
+            ):
+                cat = "skin_tone" if "material" in qid else "mesh"
+            elif qid in ("subject_identity", "not_a_mechanical_part", "coherent_body"):
+                cat = "silhouette" if qid == "subject_identity" else "mesh"
+            elif qid == "humanoid_posture" and re.search(r"\b(on a |riding|seated|mounted|flying|broom|horse|bike|chair)\b", brief or "", re.I):
+                # Do not demand standing on two feet when the brief explicitly calls for a seated/mounted pose.
+                continue
+            else:
+                cat = "skeleton"
             saved_points.append({
-                "id": str(mq.get("id") or f"cp_{idx + 1}"),
+                "id": qid,
                 "category": cat,
                 "view": str(mq.get("view") or "three_quarter"),
                 "q": str(mq.get("q") or ""),
                 "want": str(mq.get("want") or "yes"),
             })
+    # Ensure Stage 2 always has a genuine bare-skeleton structural checkpoint (never PBR/outfit criteria).
+    _mesh_only_re = re.compile(r"(?:pbr material|contrasting pbr|outfit/armor|contrasting surface|surface material)", re.I)
+    for sp in saved_points:
+        if sp.get("category") == "skeleton" and _mesh_only_re.search(str(sp.get("q") or "")):
+            sp["category"] = "mesh"
+    if not any(sp.get("category") == "skeleton" for sp in saved_points):
+        subj_desc = f"{name} ({brief.strip()[:90]})" if brief.strip() else name
+        saved_points.insert(0, {
+            "id": "skeleton_structure",
+            "category": "skeleton",
+            "view": "three_quarter",
+            "q": (
+                f"Does this bare neutral 3D structural blockout show connected primary masses, head/top structure, "
+                f"limbs, and overall pose/support layout matching {subj_desc} (ignoring surface textures and outfit detail)?"
+            ),
+            "want": "yes",
+        })
     return {
         "version": 1,
         "subject": {
@@ -4408,14 +4455,34 @@ def _run_five_stage_once(
     stage_log: dict[str, Any] = {}
 
     # STAGE 1: Visual Understanding & Saved Design Spec
+    def _is_plan_complete(p: dict[str, Any] | None) -> bool:
+        if not isinstance(p, dict):
+            return False
+        if not (p.get("saved_points") or p.get("judge_questions")):
+            return False
+        sp = p.get("structural_parts") or []
+        if archetype == "biped" and len(sp) >= 6:
+            if not any(_HEAD_NECK_RE.search(str(item.get("part") or "")) for item in sp if isinstance(item, dict)):
+                return False
+        return True
+
     skeleton_plan: dict[str, Any] | None = None
+    fallback_plan: dict[str, Any] | None = None
     plan_candidates = remote_ms[:2] if remote_ms else ordered_attempts[:1]
-    for plan_model in plan_candidates:
+    for idx_pc, plan_model in enumerate(plan_candidates):
         mname = getattr(plan_model, "model", None) or getattr(plan_model, "id", "model")
         print(f"[scaffold:{slug}] stage-1 visual understanding & design spec via {mname}...")
-        skeleton_plan = plan_asset_skeleton(name, archetype, plan_model, brief=brief, formatter_models=ordered_attempts)
-        if skeleton_plan:
+        cand_plan = plan_asset_skeleton(name, archetype, plan_model, brief=brief, formatter_models=ordered_attempts)
+        if cand_plan is None:
+            continue
+        if _is_plan_complete(cand_plan) or idx_pc == len(plan_candidates) - 1:
+            skeleton_plan = cand_plan
             break
+        print(f"[scaffold:{slug}] stage-1 plan via {mname} was truncated/incomplete; trying next candidate...")
+        if fallback_plan is None:
+            fallback_plan = cand_plan
+    if skeleton_plan is None:
+        skeleton_plan = fallback_plan
     design_spec = build_design_spec(name, slug, archetype, skeleton_plan, brief=brief)
     spec_path = save_design_spec(out_dir, design_spec)
     print(

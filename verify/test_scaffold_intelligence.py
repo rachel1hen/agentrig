@@ -628,6 +628,7 @@ def test_capsule_double_rotation_and_arm_above_shoulder_repair() -> None:
             {"name": "pelvis", "primitive": "beveled_box", "size": [0.22, 0.34, 0.16], "at": [0.0, 0.0, 0.78], "material": "cloth"},
             {"name": "torso", "primitive": "loft", "at": [0.0, 0.0, 0.86], "rot": [0.0, 0.0, 0.0],
              "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.20}, {"z": 0.42, "rx": 0.13, "ry": 0.21}], "material": "cloth"},
+            {"name": "head", "primitive": "sphere", "r": 0.12, "at": [0.0, 0.0, 1.40], "material": "cloth"},
             {"name": "broom_handle", "primitive": "capsule", "r": 0.04, "len": 1.2, "axis": "x",
              "at": [0.0, 0.0, 0.74], "rot": [0.0, 90.0, 0.0], "material": "cloth"},
             {"name": "thigh_L", "primitive": "capsule", "r": 0.06, "len": 0.45, "axis": "x",
@@ -655,6 +656,24 @@ def test_capsule_double_rotation_and_arm_above_shoulder_repair() -> None:
     arm = next(p for p in fixed["parts"] if p["name"] == "upper_arm_L")
     alo, ahi = bs.part_world_boxes(arm, 1.0)[0]
     assert ahi[2] <= 1.35, (alo, ahi)
+
+    headless = {**norm, "parts": [p for p in norm["parts"] if p["name"] != "head"]}
+    assert any(f["code"] == "MISSING_HEAD" for f in bs.audit_blueprint_structure(headless))
+
+
+def test_stage1_truncation_and_design_spec_fallback_keeps_pbr_out_of_stage2() -> None:
+    # Truncated Stage 1 plan with empty saved_points (like Run #278) must never push
+    # `sculpted_silhouette` (PBR/outfit) or standing-on-two-legs into Stage 2 skeleton checks.
+    spec = bs.build_design_spec(
+        "Witch", "witch", "biped",
+        {"skeleton_summary": "Seated witch on broom", "structural_parts": [], "saved_points": []},
+        brief="Witch on a broom",
+    )
+    by_id = {sp["id"]: sp for sp in spec["saved_points"]}
+    assert by_id["sculpted_silhouette"]["category"] != "skeleton", by_id["sculpted_silhouette"]
+    assert "humanoid_posture" not in by_id, by_id
+    skel_sps = [sp for sp in spec["saved_points"] if sp.get("category") == "skeleton"]
+    assert skel_sps and "pbr" not in skel_sps[0]["q"].lower(), skel_sps
 
 
 def test_ref_image_vlm_screen_rejects_off_topic_candidates() -> None:
@@ -754,6 +773,7 @@ if __name__ == "__main__":
         test_build_mesh_cover_prompt_includes_soft_tri_budget_and_reasoner_order,
         test_compose_hybrid_glb_clamps_wide_front_sculpt_to_head_anchor,
         test_capsule_double_rotation_and_arm_above_shoulder_repair,
+        test_stage1_truncation_and_design_spec_fallback_keeps_pbr_out_of_stage2,
         test_ref_image_vlm_screen_rejects_off_topic_candidates,
     ]
     for test in tests:

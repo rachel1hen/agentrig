@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 38
+  attempts: 39
   best_score: 0
   history:
   - lessons: []
@@ -273,10 +273,16 @@ castle:
     run: 43
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unknown BoneDry-Pipe operation
+      ''base_plinth'''
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 44
+    score: 0
+    target: castle
 eval_history: []
 lessons:
-- '[biped/v6 tabard_back] back tabard lacks visible seam or split detail -> add center
-  back seam or slight fold'
 - '[biped/v6 cuirass_keel] keel ridge is subtle and could read stronger -> extrude
   center keel slightly more'
 - '[cat/v1] promoted llm_r1_minimax-m3.1-flash_0 (quality 60.41): mesh rewrite by
@@ -404,6 +410,8 @@ lessons:
 - 'engine rejected the script: eval failed rc=1: error: unknown math function ''wind_sway'''
 - 'engine rejected the script: eval failed rc=1: error: unexpected character ''{''
   in DSL'
+- 'engine rejected the script: eval failed rc=1: error: unknown BoneDry-Pipe operation
+  ''base_plinth'''
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
@@ -594,7 +602,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 43
+run: 44
 skeleton_archetypes:
   architecture:
     best_quality: 80.6
