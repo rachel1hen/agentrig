@@ -10,7 +10,7 @@ axes_proven:
 - cape_length=0.94
 - mesh rewrite by nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 castle:
-  attempts: 35
+  attempts: 36
   best_score: 0
   history:
   - lessons: []
@@ -251,11 +251,16 @@ castle:
     run: 40
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: unexpected character ''{''
+      in DSL'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 41
+    score: 0
+    target: castle
 eval_history: []
 lessons:
-- '[biped/v7 helmet_visor] missing for 100/100: articulated slit depth; visor reads
-  as a flat dark band rather than articulated geometry -> add slight bevel or slit
-  depth to visor'
 - '[biped/v6 tabard_back] back tabard lacks visible seam or split detail -> add center
   back seam or slight fold'
 - '[biped/v6 cuirass_keel] keel ridge is subtle and could read stronger -> extrude
@@ -383,6 +388,8 @@ lessons:
 - 'engine rejected the script: eval failed rc=1: error: unknown BoneDry-Pipe operation
   ''assembly_root'''
 - 'engine rejected the script: eval failed rc=1: error: unknown math function ''wind_sway'''
+- 'engine rejected the script: eval failed rc=1: error: unexpected character ''{''
+  in DSL'
 pareto_frontier: []
 part_craft_rules:
   general_geometry:
@@ -573,7 +580,7 @@ recipes:
   witch/v1:
     score: 2
     winner: base
-run: 40
+run: 41
 skeleton_archetypes:
   architecture:
     best_quality: 80.6

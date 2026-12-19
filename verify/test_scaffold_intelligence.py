@@ -6,9 +6,12 @@ Run: python verify/test_scaffold_intelligence.py
 """
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -228,6 +231,320 @@ def test_diagnostics_never_run_for_empty_or_image_less_input() -> None:
     assert report["diagnostics"] == []
 
 
+def test_synthesize_pack_bd_uses_higher_res_and_optional_skin_collapse_override() -> None:
+    bd_biped, clips_b, sm_b = bs.synthesize_pack_bd("witch", "biped")
+    assert 'bind_skin(mesh="asset_body", res=48, mode="cor")' in bd_biped
+    assert "  | lint(swept_collision=false)\n" in bd_biped
+    assert "skin_collapse=false" not in bd_biped
+    assert clips_b == ["idle", "walk", "run"] and sm_b == "BipedSM"
+
+    bd_quad, clips_q, sm_q = bs.synthesize_pack_bd("wolf", "quadruped")
+    assert 'bind_skin(mesh="asset_body", res=48, mode="cor")' in bd_quad
+    assert clips_q == ["idle", "trot", "gallop"] and sm_q == "QuadrupedSM"
+
+    bd_relaxed, _, _ = bs.synthesize_pack_bd("witch", "biped", disable_skin_collapse=True)
+    assert "  | lint(swept_collision=false, skin_collapse=false)\n" in bd_relaxed
+
+
+def test_verify_scaffold_dir_surfaces_verdict_problems_and_recovers_skin_collapse_only() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        bp = {
+            "asset": {"name": "Witch", "archetype": "biped"},
+            "parts": [{"name": "torso", "kind": "box", "size": [0.3, 0.3, 0.5], "at": [0, 0, 0.9]}],
+            "materials": {"cloth": {"base_color": [0.2, 0.1, 0.3]}},
+        }
+        orig_kit = bs.find_kit_binary
+        orig_bd = bs.find_bonedry_binary
+        orig_run = bs.subprocess.run
+        try:
+            bs.find_kit_binary = lambda *_a, **_kw: None
+            bs.find_bonedry_binary = lambda *_a, **_kw: tmp / "bonedry"
+
+            # Case A: SKIN_COLLAPSE recovered at res=64 without disabling lint.
+            r1 = tmp / "case_a"
+            bs.write_scaffold_files(r1, name="Witch", slug="witch", archetype="biped", blueprint=bp)
+            calls_a = {"n": 0}
+
+            def _run_a(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+                calls_a["n"] += 1
+                rep = Path(cmd[cmd.index("--report") + 1])
+                if calls_a["n"] == 1:
+                    rep.write_text(json.dumps({
+                        "status": "FAIL",
+                        "export": False,
+                        "problems": ["bonedry eval failed: [WARN SKIN_COLLAPSE] broom_bristles has 3.6% collapsed triangles"],
+                    }), encoding="utf-8")
+                    return subprocess.CompletedProcess(
+                        cmd, 1, stdout='{\n  "mesh_source": "witch_mesh.glb",\n  "export": false,\n  "status": "FAIL"\n}\n', stderr="",
+                    )
+                rep.write_text(json.dumps({"status": "PASS", "export": True}), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout='{"status":"PASS"}\n', stderr="")
+
+            bs.subprocess.run = _run_a
+            ok_a, msg_a, det_a = bs.verify_scaffold_dir(r1, verify_gate=True, allow_major_warnings=True)
+            assert ok_a and msg_a == "ok", (ok_a, msg_a, det_a)
+            assert det_a.get("bind_skin_res_bumped") == 64
+            assert "lint_skin_collapse_relaxed" not in det_a
+            bd_a = (r1 / "witch_pack.bd").read_text(encoding="utf-8")
+            assert 'res=64, mode="cor"' in bd_a and "skin_collapse=false" not in bd_a
+
+            # Case B: SKIN_COLLAPSE persists at res=64 -> falls back to skin_collapse=false.
+            r2 = tmp / "case_b"
+            bs.write_scaffold_files(r2, name="Witch", slug="witch", archetype="biped", blueprint=bp)
+            calls_b = {"n": 0}
+
+            def _run_b(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+                calls_b["n"] += 1
+                rep = Path(cmd[cmd.index("--report") + 1])
+                if calls_b["n"] <= 2:
+                    rep.write_text(json.dumps({
+                        "status": "FAIL",
+                        "problems": ["[WARN SKIN_COLLAPSE] persistent thin bristles collapse"],
+                    }), encoding="utf-8")
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+                rep.write_text(json.dumps({"status": "PASS"}), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            bs.subprocess.run = _run_b
+            ok_b, _, det_b = bs.verify_scaffold_dir(r2, verify_gate=True, allow_major_warnings=True)
+            assert ok_b and det_b.get("bind_skin_res_bumped") == 64
+            assert det_b.get("lint_skin_collapse_relaxed") is True
+            assert "skin_collapse=false" in (r2 / "witch_pack.bd").read_text(encoding="utf-8")
+
+            # Case C: Non-SKIN_COLLAPSE errors fail loudly with verdict.json problems text intact.
+            r3 = tmp / "case_c"
+            bs.write_scaffold_files(r3, name="Witch", slug="witch", archetype="biped", blueprint=bp)
+
+            def _run_c(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+                rep = Path(cmd[cmd.index("--report") + 1])
+                rep.write_text(json.dumps({
+                    "status": "FAIL",
+                    "problems": ["GLB validation failed: missing skin weights on witch.unity.glb"],
+                }), encoding="utf-8")
+                return subprocess.CompletedProcess(
+                    cmd, 1, stdout='{\n  "mesh_source": "witch_mesh.glb",\n  "export": false,\n  "status": "FAIL"\n}\n', stderr="",
+                )
+
+            bs.subprocess.run = _run_c
+            ok_c, msg_c, _ = bs.verify_scaffold_dir(r3, verify_gate=True, allow_major_warnings=True)
+            assert not ok_c
+            assert "GLB validation failed: missing skin weights on witch.unity.glb" in msg_c, msg_c
+            assert "skin_collapse=false" not in (r3 / "witch_pack.bd").read_text(encoding="utf-8")
+        finally:
+            bs.find_kit_binary = orig_kit
+            bs.find_bonedry_binary = orig_bd
+            bs.subprocess.run = orig_run
+
+
+def test_final_gate_failure_cleans_unshippable_files_and_skips_promotion() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        repo_root = tmp / "repo"
+        out_dir = tmp / "work" / "witch" / "v1"
+        spec = {"subject": {"name": "Witch", "archetype": "biped"}, "saved_points": []}
+        bp = {
+            "asset": {"name": "Witch", "archetype": "biped"},
+            "parts": [{"name": "torso", "kind": "box", "size": [0.3, 0.3, 0.5], "at": [0, 0, 0.9]}],
+            "materials": {"cloth": {"base_color": [0.2, 0.1, 0.3]}},
+        }
+        comp_ok = {"status": "pass", "passed": 4, "total": 4, "overall_score": 82.0, "threshold_passed": True}
+
+        orig_once = bs._run_five_stage_once
+        orig_verify = bs.verify_scaffold_dir
+        try:
+            bs._run_five_stage_once = lambda *_a, **_kw: (spec, bp, bp, dict(comp_ok), {}, None)
+            bs.verify_scaffold_dir = lambda *_a, **_kw: (False, "run_pipeline gate failed: simulated SKIN_COLLAPSE", {"stage": "gate"})
+            caught: RuntimeError | None = None
+            try:
+                bs._run_five_stage_scaffold(
+                    "Witch", "witch", "biped", out_dir,
+                    brief="Witch on a broom",
+                    ordered_attempts=[], remote_ms=[], skill_lessons="",
+                    skill_state_path=None, providers_path=None, repo_root=repo_root,
+                    verify_gate=True, max_repairs=1,
+                )
+            except RuntimeError as exc:
+                caught = exc
+            assert caught is not None and "final gate failed" in str(caught)
+            assert not (out_dir / "manifest.yml").exists()
+            assert not (out_dir / "blueprint.yml").exists()
+            assert not (out_dir / "witch_pack.bd").exists()
+            assert (out_dir / "_failed_diagnostics" / "final_gate_error.json").is_file()
+            assert (out_dir / "_failed_diagnostics" / "manifest.yml").is_file()
+            assert not (repo_root / "recipes" / "witch" / "v1").exists()
+        finally:
+            bs._run_five_stage_once = orig_once
+            bs.verify_scaffold_dir = orig_verify
+
+        # Verify failed comparison threshold never promotes, and same-dir promotion avoids SameFileError.
+        same_dir = repo_root / "recipes" / "witch" / "v1"
+        same_dir.mkdir(parents=True, exist_ok=True)
+        (same_dir / "manifest.yml").write_text("id: witch/v1\n", encoding="utf-8")
+        assert bs._promote_scaffold_output(
+            same_dir, name="Witch", slug="witch",
+            comp_report={"status": "fail_below_threshold", "threshold_passed": False},
+            repo_root=repo_root,
+        ) is False
+        assert bs._promote_scaffold_output(
+            same_dir, name="Witch", slug="witch",
+            comp_report=comp_ok,
+            repo_root=repo_root,
+        ) is True
+
+
+def test_pick_single_judge_image_prefers_single_angle_over_contact_sheet() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        contact = tmp / "beauty.contact.png"
+        front = tmp / "front.png"
+        tq = tmp / "three_quarter.png"
+        for p in (contact, front, tq):
+            p.write_bytes(b"png")
+        picked = bs._pick_single_judge_image([contact, front, tq])
+        assert picked is not None and picked.name == "three_quarter.png"
+        only_contact = bs._pick_single_judge_image([contact])
+        assert only_contact is not None and only_contact.name == "beauty.contact.png"
+
+
+def test_choose_judge_uses_zero_retry_probes_and_remote_cooldown_cutover() -> None:
+    import providers as prov
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        img = tmp / "three_quarter.png"
+        img.write_bytes(b"png")
+        remote_p = prov.Provider(
+            id="nim_vl", kind="openai", base_url="https://integrate.api.nvidia.com/v1",
+            model="nvidia/busy-vl", api_key_env=None, extra_body={},
+        )
+        local_p = prov.Provider(
+            id="llamacpp_gemma", kind="openai", base_url="http://127.0.0.1:8080/v1",
+            model="gemma-local", api_key_env=None, extra_body={},
+        )
+        manifest = {"judge_canary": {"q": "Plate?", "want": "no"}, "judge_questions": []}
+        seen_calls: list[tuple[str, int]] = []
+        orig_ask = jv.ask_image
+        prov.reset_judge_health()
+        try:
+            def _fake_ask(_img: Path, _q: str, _key: str, *, model: str = "", retries: int = 3, endpoint: str = "", **_kw: Any) -> str:
+                seen_calls.append((model, retries))
+                if "integrate.api.nvidia.com" in endpoint:
+                    raise jv.JudgeError("curl exited 28: timed out")
+                return "no"
+
+            jv.ask_image = _fake_ask
+            chosen1, probes1 = prov.choose_judge(manifest, img, providers=[remote_p, local_p], timeout=45)
+            assert chosen1 is not None and chosen1.id == "llamacpp_gemma", (chosen1, probes1)
+            assert seen_calls == [("nvidia/busy-vl", 0), ("gemma-local", 0)], seen_calls
+
+            seen_calls.clear()
+            chosen2, probes2 = prov.choose_judge(manifest, img, providers=[remote_p, local_p], timeout=45)
+            assert chosen2 is not None and chosen2.id == "llamacpp_gemma"
+            assert probes2[0]["skipped"] is True and "cooldown" in probes2[0]["error"]
+            assert seen_calls == [("gemma-local", 0)], seen_calls
+        finally:
+            jv.ask_image = orig_ask
+            prov.reset_judge_health()
+
+
+def test_ask_image_uses_512px_fast_dim_only_for_short_local_checks() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        img = tmp / "three_quarter.png"
+        img.write_bytes(b"png")
+        dims_seen: list[tuple[str, int]] = []
+        orig_bytes = jv._image_bytes_for_endpoint
+        orig_curl = jv._curl_json
+        try:
+            def _fake_bytes(_path: Path, endpoint: str, max_dim: int = jv.LOCAL_VLM_MAX_DIM) -> bytes:
+                dims_seen.append((endpoint, max_dim))
+                return b"png"
+
+            jv._image_bytes_for_endpoint = _fake_bytes
+            jv._curl_json = lambda *_a, **_kw: {"choices": [{"message": {"content": "yes"}}]}
+
+            jv.ask_image(img, "Canary?", "k", want="yes", endpoint="http://127.0.0.1:8080/v1/chat/completions")
+            jv.ask_image(img, "Critique?", "k", want="json", endpoint="http://127.0.0.1:8080/v1/chat/completions")
+            jv.ask_image(img, "Remote?", "k", want="yes", endpoint="https://integrate.api.nvidia.com/v1/chat/completions")
+            assert dims_seen == [
+                ("http://127.0.0.1:8080/v1/chat/completions", 512),
+                ("http://127.0.0.1:8080/v1/chat/completions", 768),
+                ("https://integrate.api.nvidia.com/v1/chat/completions", 768),
+            ], dims_seen
+        finally:
+            jv._image_bytes_for_endpoint = orig_bytes
+            jv._curl_json = orig_curl
+
+
+def test_compare_final_against_spec_fails_over_when_carried_judge_becomes_inconclusive() -> None:
+    import providers as prov
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        out_dir = tmp / "witch" / "v1"
+        rdir = out_dir / "stage5_renders"
+        rdir.mkdir(parents=True, exist_ok=True)
+        shot = rdir / "three_quarter.png"
+        shot.write_bytes(b"png")
+        remote_judge = prov.Provider(id="nim_vl", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="remote-vl")
+        local_judge = prov.Provider(id="llamacpp_gemma", kind="openai", base_url="http://127.0.0.1:8080/v1", model="gemma-local")
+
+        spec = {
+            "subject": {"name": "Witch", "archetype": "biped", "brief": "Witch"},
+            "saved_points": [{"id": "hat", "category": "silhouette", "view": "three_quarter", "q": "Pointed hat?", "want": "yes"}],
+        }
+        orig_render = bs.render_glb_turnaround
+        orig_pick = bs.pick_scaffold_vision_judge
+        orig_jwith = prov.judge_with
+        orig_cwith = prov.critique_with
+        excluded_seen: list[set[str] | None] = []
+        try:
+            bs.render_glb_turnaround = lambda *_a, **_kw: [shot]
+
+            def _fake_pick(*_a: Any, exclude_models: set[str] | None = None, **_kw: Any) -> Any:
+                excluded_seen.append(exclude_models)
+                return local_judge
+
+            def _fake_jwith(provider: Any, manifest: dict[str, Any], _imgs: list[Path]) -> dict[str, Any]:
+                if provider.id == "nim_vl":
+                    return {"status": "INCONCLUSIVE", "reason": "503 queue full", "checks": []}
+                return {"status": "PASS", "checks": [{"id": q["id"], "want": "yes", "got": "yes", "ok": True} for q in manifest["judge_questions"]]}
+
+            bs.pick_scaffold_vision_judge = _fake_pick
+            prov.judge_with = _fake_jwith
+            prov.critique_with = lambda *_a, **_kw: {"perceived_subject": "Witch", "silhouette_match": 9, "aesthetic_score": 8.0, "guidance": []}
+
+            rep, new_judge = bs.compare_final_against_spec(out_dir, spec, name="Witch", archetype="biped", judge_provider=remote_judge)
+            assert rep["status"] == "pass" and rep["passed"] == 1 and rep["total"] == 1, rep
+            assert new_judge is local_judge
+            assert excluded_seen == [{"remote-vl"}], excluded_seen
+        finally:
+            bs.render_glb_turnaround = orig_render
+            bs.pick_scaffold_vision_judge = orig_pick
+            prov.judge_with = orig_jwith
+            prov.critique_with = orig_cwith
+
+
+def test_build_mesh_cover_prompt_includes_soft_tri_budget_and_reasoner_order() -> None:
+    import yaml
+
+    spec = {"subject": {"brief": "Witch on broom"}, "visual_understanding": {}, "saved_points": []}
+    skel = {"asset": {"name": "Witch", "scale": 1.0}, "parts": [{"name": "torso", "kind": "box", "size": [0.3, 0.3, 0.5], "at": [0, 0, 0.9]}]}
+    p_with = bs.build_mesh_cover_prompt("Witch", "biped", spec, skel, tri_budget=8000)
+    p_without = bs.build_mesh_cover_prompt("Witch", "biped", spec, skel)
+    assert "~8000 tris" in p_with
+    assert "~8000 tris" not in p_without
+
+    cfg = yaml.safe_load((ROOT / "verify" / "improve" / "providers.yml").read_text(encoding="utf-8"))
+    tpref = cfg["text"]["prefer"]
+    dpref = cfg["decider"]["prefer"]
+    assert tpref[0] == "nvidia/nemotron-3-ultra-550b-a55b"
+    assert dpref[0] == "nvidia/nemotron-3-ultra-550b-a55b"
+    for big in ("stepfun-ai/step-5-preview", "mistralai/mistral-large-4-1t-a52b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"):
+        assert tpref.index(big) < tpref.index("nvidia/nemotron-3.5-lightning-30b-a3b"), tpref
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -235,6 +552,14 @@ if __name__ == "__main__":
         test_diagnostics_never_run_for_empty_or_image_less_input,
         test_failed_review_passes_visual_diagnosis_into_repair_error,
         test_turnaround_renderer_cannot_reuse_stale_candidate_images,
+        test_synthesize_pack_bd_uses_higher_res_and_optional_skin_collapse_override,
+        test_verify_scaffold_dir_surfaces_verdict_problems_and_recovers_skin_collapse_only,
+        test_final_gate_failure_cleans_unshippable_files_and_skips_promotion,
+        test_pick_single_judge_image_prefers_single_angle_over_contact_sheet,
+        test_choose_judge_uses_zero_retry_probes_and_remote_cooldown_cutover,
+        test_ask_image_uses_512px_fast_dim_only_for_short_local_checks,
+        test_compare_final_against_spec_fails_over_when_carried_judge_becomes_inconclusive,
+        test_build_mesh_cover_prompt_includes_soft_tri_budget_and_reasoner_order,
     ]
     for test in tests:
         test()

@@ -911,7 +911,7 @@ jobs:
           fi
       - name: Cache optional TripoSR CPU runtime
         if: inputs.use_triposr_front != false
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .triposr
           key: triposr-cpu-v2-${{ runner.os }}-${{ hashFiles('verify/improve/setup_triposr.sh') }}
@@ -962,7 +962,7 @@ jobs:
           elif [ "${PROVIDER_MODE}" = "cloud" ]; then
             cp verify/improve/providers.yml providers.scaffold.yml
           else
-            python3 -c 'import yaml; cfg=yaml.safe_load(open("verify/improve/providers.yml", encoding="utf-8")); cfg["text"].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}); open("providers.scaffold.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
+            python3 -c 'import yaml; cfg=yaml.safe_load(open("verify/improve/providers.yml", encoding="utf-8")); cfg["text"].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}); [j.update({"max_probe": 4}) for j in (cfg.get("judge") or []) if j.get("id") == "nvidia_vision_auto"]; open("providers.scaffold.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
           fi
           ARGS=(
             --name "${SCAFFOLD_NAME}"
@@ -1017,14 +1017,22 @@ jobs:
             if [ "${base_branch}" = "main" ]; then
               bot_branch="bot/scaffold-lessons-${GITHUB_RUN_ID}"
               git push origin "HEAD:refs/heads/${bot_branch}"
+              pr_created=0
               if command -v gh >/dev/null 2>&1; then
-                gh pr create --base main --head "${bot_branch}" \
+                if gh pr create --base main --head "${bot_branch}" \
                   --title "chore(skill): record failure lessons from run #${GITHUB_RUN_NUMBER}" \
-                  --body "Automated PR recording Stage-2/Stage-5 failure lessons into \`skills/state.yml\` and \`SKILL.md\` (never pushes directly to \`main\`)." || true
+                  --body "Automated PR recording Stage-2/Stage-5 failure lessons into \`skills/state.yml\` and \`SKILL.md\` (never pushes directly to \`main\`)."; then
+                  pr_created=1
+                fi
               else
-                curl -fsS -X POST "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls" \
+                code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls" \
                   -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
-                  -d "{\"title\":\"chore(skill): record failure lessons from run #${GITHUB_RUN_NUMBER}\",\"head\":\"${bot_branch}\",\"base\":\"main\",\"body\":\"Automated PR recording Stage-2/Stage-5 failure lessons.\"}" >/dev/null || true
+                  -d "{\"title\":\"chore(skill): record failure lessons from run #${GITHUB_RUN_NUMBER}\",\"head\":\"${bot_branch}\",\"base\":\"main\",\"body\":\"Automated PR recording Stage-2/Stage-5 failure lessons.\"}" || true)
+                [ "${code}" = "201" ] && pr_created=1
+              fi
+              if [ "${pr_created}" != "1" ]; then
+                echo "::warning::PR creation not permitted for ${bot_branch}; deleting orphan bot branch"
+                git push origin --delete "${bot_branch}" || true
               fi
             else
               git -c rebase.autoStash=true pull --rebase -X theirs origin "${base_branch}" || { git rebase --abort || true; }
@@ -1053,7 +1061,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: agentrig-scaffold-report
-          path: scaffold-report.json
+          path: |
+            scaffold-report.json
+            .llamacpp/server.log
           if-no-files-found: ignore
           retention-days: 14
 
@@ -1248,7 +1258,7 @@ jobs:
                 - google/gemma-3-27b-it
                 - nvidia/nemotron-3.5-bolt-e4b
               patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, gemma-4, gemma-3, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, mistral-small-3, pixtral, internvl, neva]
-              max_probe: 10
+              max_probe: 4
               extra_body:
                 chat_template_kwargs: {thinking: false}
           text:
@@ -1316,7 +1326,7 @@ jobs:
                 - google/gemma-3-27b-it
                 - nvidia/nemotron-3.5-bolt-e4b
               patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, gemma-4, gemma-3, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, mistral-small-3, pixtral, internvl, neva]
-              max_probe: 10
+              max_probe: 4
               extra_body:
                 chat_template_kwargs: {thinking: false}
             - id: llamacpp_gemma
@@ -1481,7 +1491,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: agentrig-improve-part-${{ strategy.job-index }}
-          path: improve-out/
+          path: |
+            improve-out/
+            .llamacpp/server.log
           if-no-files-found: ignore
           retention-days: 30
 
@@ -1620,9 +1632,12 @@ jobs:
             if [ "${base_branch}" = "main" ]; then
               bot_branch="bot/promote-${GITHUB_RUN_ID}"
               git push origin "HEAD:refs/heads/${bot_branch}"
-              gh pr create --base main --head "${bot_branch}" \
+              if ! gh pr create --base main --head "${bot_branch}" \
                 --title "chore(recipes,skill): promote verified winner (run #${GITHUB_RUN_NUMBER})" \
-                --body "Automated promotion PR from run #${GITHUB_RUN_NUMBER}. Promoted versions passed the >=50 quality gate and structural re-gate. Review and merge into \`main\`."
+                --body "Automated promotion PR from run #${GITHUB_RUN_NUMBER}. Promoted versions passed the >=50 quality gate and structural re-gate. Review and merge into \`main\`."; then
+                echo "::warning::PR creation not permitted for ${bot_branch}; deleting orphan bot branch"
+                git push origin --delete "${bot_branch}" || true
+              fi
             else
               git -c rebase.autoStash=true pull --rebase -X theirs origin "${base_branch}" || { git rebase --abort || true; }
               git push origin "HEAD:${base_branch}"
@@ -1772,6 +1787,7 @@ jobs:
           path: recipes/${{ needs.discover-recipes.outputs.scaffold_recipe }}
 
       - name: Reuse pack reports from improve-loop (if present)
+        if: needs.improve-promote.result == 'success' || needs.improve-promote.result == 'failure'
         uses: actions/download-artifact@v7
         continue-on-error: true
         with:

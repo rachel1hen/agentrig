@@ -141,6 +141,7 @@ def load_api_key() -> str:
 _RESIZED_CACHE: dict[tuple[str, int, int, int], bytes] = {}
 _RESIZED_LOCK = threading.Lock()
 LOCAL_VLM_MAX_DIM = 768
+LOCAL_VLM_FAST_DIM = 512
 
 
 def _png_dimensions(raw: bytes) -> tuple[int, int] | None:
@@ -494,13 +495,19 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     # of reasoning before the verdict, which our polarity match then guesses at.
     prompt = f"{question}\n\n{_format_instruction(want)}"
     local_ep = not is_remote_endpoint(endpoint)
-    img_bytes = _image_bytes_for_endpoint(image_path, endpoint)
-    b64 = base64.b64encode(img_bytes).decode("ascii")
     eff_max_tokens = max_tokens
+    is_short_local = False
     if local_ep:
         want_s = str("yes" if want is True else "no" if want is False else (want or "")).strip().lower()
         if want_s in ("yes", "no", "left or right", "left/right") or re.fullmatch(r"-?\d+", want_s):
             eff_max_tokens = min(max_tokens, 32)
+            is_short_local = True
+    img_bytes = _image_bytes_for_endpoint(
+        image_path,
+        endpoint,
+        max_dim=(LOCAL_VLM_FAST_DIM if is_short_local else LOCAL_VLM_MAX_DIM),
+    )
+    b64 = base64.b64encode(img_bytes).decode("ascii")
     # Place `image_url` BEFORE `text` for local llama-server so repeated questions
     # on the same render share the vision KV-cache prefix (`cache_prompt: true`).
     content_parts = (
@@ -526,7 +533,7 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     resp: dict = {}
     for attempt in range(retries + 1):
         try:
-            eff_req_timeout = max(timeout, 240) if local_ep else timeout
+            eff_req_timeout = max(timeout, 180) if local_ep else timeout
             resp = _curl_json(payload, api_key, eff_req_timeout, endpoint)
         except JudgeError as e:
             if _is_capacity(str(e)) and attempt < retries:

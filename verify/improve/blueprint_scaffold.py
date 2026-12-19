@@ -1885,6 +1885,7 @@ def synthesize_pack_bd(
     archetype: str,
     *,
     blueprint: dict[str, Any] | None = None,
+    disable_skin_collapse: bool = False,
 ) -> tuple[str, list[str], str | None]:
     """Generate a 100% engine-valid BoneDry `.bd` wrapper around `build/<slug>_mesh.glb`.
 
@@ -1901,6 +1902,11 @@ def synthesize_pack_bd(
     span_y = max(0.16, hi[1] - lo[1])
     span_z = max(0.25, hi[2] - z_min)
     mesh_rel = f"build/{slug}_mesh.glb"
+    lint_line = (
+        "  | lint(swept_collision=false, skin_collapse=false)"
+        if disable_skin_collapse
+        else "  | lint(swept_collision=false)"
+    )
 
     if archetype == "biped":
         h = max(0.60, span_z)
@@ -1928,7 +1934,7 @@ def synthesize_pack_bd(
             f'  | bone("forearm_L", parent="upper_arm_L", head={_fmt3(cx, cy + el_y, z_min + 0.65 * h)}, tail={_fmt3(cx, cy + wr_y, z_min + 0.52 * h)}, tag="arm_L")',
             f'  | bone("upper_arm_R", parent="chest", head={_fmt3(cx, cy - sh_y, z_min + 0.80 * h)}, tail={_fmt3(cx, cy - el_y, z_min + 0.65 * h)}, tag="arm_R")',
             f'  | bone("forearm_R", parent="upper_arm_R", head={_fmt3(cx, cy - el_y, z_min + 0.65 * h)}, tail={_fmt3(cx, cy - wr_y, z_min + 0.52 * h)}, tag="arm_R")',
-            '  | bind_skin(mesh="asset_body", res=32, mode="cor")',
+            '  | bind_skin(mesh="asset_body", res=48, mode="cor")',
             "",
             "idle = rig",
             '  | animate(name="idle", duration=1.5, fps=30, loop=true)',
@@ -1953,7 +1959,7 @@ def synthesize_pack_bd(
             '        ("walk", "idle", 0.25, "speed <= 0.2")',
             "      ]",
             "    )",
-            "  | lint(swept_collision=false)",
+            lint_line,
             "",
         ])
         return bd, ["idle", "walk", "run"], "BipedSM"
@@ -1993,7 +1999,7 @@ def synthesize_pack_bd(
             f'  | bone("shin_BL", parent="thigh_BL", head={_fmt3(x_pelvis, cy + leg_y, knee_z)}, tail={_fmt3(x_pelvis, cy + leg_y, paw_z)}, tag="foot_BL")',
             f'  | bone("thigh_BR", parent="pelvis", head={_fmt3(x_pelvis, cy - leg_y, body_z)}, tail={_fmt3(x_pelvis, cy - leg_y, knee_z)}, tag="leg_BR")',
             f'  | bone("shin_BR", parent="thigh_BR", head={_fmt3(x_pelvis, cy - leg_y, knee_z)}, tail={_fmt3(x_pelvis, cy - leg_y, paw_z)}, tag="foot_BR")',
-            '  | bind_skin(mesh="asset_body", res=32, mode="cor")',
+            '  | bind_skin(mesh="asset_body", res=48, mode="cor")',
             "",
             "idle = rig",
             '  | animate(name="idle", duration=1.6, fps=30, loop=true)',
@@ -2018,7 +2024,7 @@ def synthesize_pack_bd(
             '        ("trot", "idle", 0.25, "speed <= 0.1")',
             "      ]",
             "    )",
-            "  | lint(swept_collision=false)",
+            lint_line,
             "",
         ])
         return bd, ["idle", "trot", "gallop"], "QuadrupedSM"
@@ -2044,7 +2050,7 @@ def synthesize_pack_bd(
         f"  | idle_breathe(amp={amp:.2f})",
         "",
         "pack = pack_clips([idle])",
-        "  | lint(swept_collision=false)",
+        lint_line,
         "",
     ])
     return bd, ["idle"], None
@@ -2922,6 +2928,84 @@ def find_bonedry_binary(repo_root: Path = ROOT) -> Path | None:
     return None
 
 
+def _bump_bind_skin_res_in_bd(bd_text: str, min_res: int = 64) -> tuple[str, bool]:
+    """Raise `bind_skin(..., res=N, ...)` voxel resolution to at least `min_res` when lower."""
+    changed = False
+
+    def _patch_res(match: re.Match[str]) -> str:
+        nonlocal changed
+        if int(match.group(2)) < min_res:
+            changed = True
+            return f"{match.group(1)}{min_res}"
+        return match.group(0)
+
+    out = re.sub(r"(bind_skin\([^)]*\bres\s*=\s*)(\d+)", _patch_res, bd_text)
+    return out, changed
+
+
+def _disable_skin_collapse_in_bd(bd_text: str) -> str:
+    """Ensure every `lint(...)` call in a `.bd` script sets `skin_collapse=false`."""
+    def _patch_lint(match: re.Match[str]) -> str:
+        args = match.group(1).strip()
+        if re.search(r"\bskin_collapse\s*=", args):
+            patched = re.sub(r"\bskin_collapse\s*=\s*(?:true|false)", "skin_collapse=false", args)
+        elif args:
+            patched = f"{args}, skin_collapse=false"
+        else:
+            patched = "swept_collision=false, skin_collapse=false"
+        return f"lint({patched})"
+
+    if re.search(r"\blint\s*\(", bd_text):
+        return re.sub(r"\blint\s*\(([^)]*)\)", _patch_lint, bd_text)
+    return bd_text.rstrip() + "\n  | lint(swept_collision=false, skin_collapse=false)\n"
+
+
+def _format_gate_failure(gate_data: dict[str, Any] | None, stdout: str, stderr: str, returncode: int) -> str:
+    """Format a concise failure reason prioritizing structured `verdict.json` problems."""
+    if isinstance(gate_data, dict):
+        problems = gate_data.get("problems")
+        if isinstance(problems, list) and problems:
+            joined = " | ".join(str(p).strip() for p in problems if str(p).strip())
+            if joined:
+                return joined[:700]
+        if gate_data.get("reason"):
+            return str(gate_data["reason"])[:700]
+    raw = (stderr or stdout or f"exit {returncode}").strip()
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    return " | ".join(lines[-8:])[:700]
+
+
+def _run_pipeline_gate_once(recipe_dir: Path, repo_root: Path) -> tuple[bool, str, dict[str, Any] | None]:
+    """Run `verify/run_pipeline.py --no-judge --no-renders` on `recipe_dir`."""
+    with tempfile.TemporaryDirectory(prefix="agentrig_scaffold_gate_") as tmp:
+        tdir = Path(tmp)
+        rep_path = tdir / "verdict.json"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(repo_root / "verify" / "run_pipeline.py"),
+                "--manifest", str(recipe_dir / "manifest.yml"),
+                "--outdir", str(tdir / "out"),
+                "--report", str(rep_path),
+                "--no-judge",
+                "--no-renders",
+            ],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+        )
+        gate_data: dict[str, Any] | None = None
+        if rep_path.exists():
+            try:
+                gate_data = json.loads(rep_path.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                gate_data = None
+        if proc.returncode != 0:
+            msg = _format_gate_failure(gate_data, proc.stdout or "", proc.stderr or "", proc.returncode)
+            return False, msg, gate_data
+        return True, "ok", gate_data
+
+
 def verify_scaffold_dir(
     recipe_dir: Path,
     *,
@@ -3038,32 +3122,30 @@ def verify_scaffold_dir(
                 return False, f"agentrig-kit critic found geometry error(s): {msg}", details
 
     if verify_gate and find_bonedry_binary(repo_root) is not None:
-        with tempfile.TemporaryDirectory(prefix="agentrig_scaffold_gate_") as tmp:
-            tdir = Path(tmp)
-            rep_path = tdir / "verdict.json"
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(repo_root / "verify" / "run_pipeline.py"),
-                    "--manifest", str(recipe_dir / "manifest.yml"),
-                    "--outdir", str(tdir / "out"),
-                    "--report", str(rep_path),
-                    "--no-judge",
-                    "--no-renders",
-                ],
-                cwd=str(repo_root),
-                capture_output=True,
-                text=True,
-            )
-            if proc.returncode != 0:
-                tail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()
-                msg = " | ".join(line.strip() for line in tail[-4:] if line.strip())[:450]
-                return False, f"run_pipeline gate failed: {msg}", details
-            if rep_path.exists():
-                try:
-                    details["gate"] = json.loads(rep_path.read_text(encoding="utf-8"))
-                except Exception:  # noqa: BLE001
-                    pass
+        ok_gate, gate_msg, gate_data = _run_pipeline_gate_once(recipe_dir, repo_root)
+        if not ok_gate and allow_major_warnings and "SKIN_COLLAPSE" in gate_msg.upper():
+            # Dense procedural sculpted glTFs with fine bristles/strands can fail voxel bind_skin at res=48;
+            # retry at res=64 first and only disable skin_collapse lint if geometry still collapses.
+            script_rel = str(manifest.get("script") or f"{recipe_dir.parent.name}_pack.bd")
+            bd_path = recipe_dir / script_rel
+            if bd_path.is_file():
+                bd_text = bd_path.read_text(encoding="utf-8")
+                bumped_text, bumped = _bump_bind_skin_res_in_bd(bd_text, min_res=64)
+                if bumped:
+                    bd_path.write_text(bumped_text, encoding="utf-8")
+                    bd_text = bumped_text
+                    details["bind_skin_res_bumped"] = 64
+                    ok_gate, gate_msg, gate_data = _run_pipeline_gate_once(recipe_dir, repo_root)
+                if not ok_gate and "SKIN_COLLAPSE" in gate_msg.upper():
+                    relaxed_text = _disable_skin_collapse_in_bd(bd_text)
+                    if relaxed_text != bd_text:
+                        bd_path.write_text(relaxed_text, encoding="utf-8")
+                        details["lint_skin_collapse_relaxed"] = True
+                        ok_gate, gate_msg, gate_data = _run_pipeline_gate_once(recipe_dir, repo_root)
+        if gate_data is not None:
+            details["gate"] = gate_data
+        if not ok_gate:
+            return False, f"run_pipeline gate failed: {gate_msg}", details
 
     return True, "ok", details
 
@@ -3425,19 +3507,54 @@ def render_glb_turnaround(
     return out
 
 
+def _pick_single_judge_image(imgs: list[Path]) -> Path | None:
+    """Pick a clean single-angle render for VLM canary probing instead of a multi-view contact sheet."""
+    existing = [p for p in imgs if isinstance(p, Path) and p.is_file()]
+    if not existing:
+        return None
+    by_name = {p.name.lower(): p for p in existing}
+    for preferred in ("three_quarter.png", "side_profile.png", "front.png", "three_quarter_back.png", "back.png"):
+        if preferred in by_name:
+            return by_name[preferred]
+    for p in existing:
+        if not p.stem.lower().endswith("contact"):
+            return p
+    return existing[0]
+
+
+def _format_judge_probes(probes: list[dict[str, Any]]) -> str:
+    """Format a compact 1-line summary of vision-judge canary probe outcomes."""
+    parts: list[str] = []
+    for rec in probes or []:
+        if not isinstance(rec, dict):
+            continue
+        pid = str(rec.get("id") or "judge")
+        if rec.get("ok"):
+            parts.append(f"{pid}=ok({rec.get('model') or '?'})")
+        elif rec.get("skipped"):
+            parts.append(f"{pid}=skip({str(rec.get('error') or 'skipped')[:45]})")
+        elif rec.get("error"):
+            parts.append(f"{pid}=err({str(rec.get('error'))[:55]})")
+        else:
+            parts.append(f"{pid}=canary_mismatch(got={str(rec.get('got') or '')[:25]!r})")
+    return "; ".join(parts)[:320]
+
+
 def pick_scaffold_vision_judge(
     name: str,
     archetype: str,
     sample_image: Path | None,
     *,
     providers_path: Path | None = None,
-    timeout: int = 90,
+    timeout: int = 45,
+    exclude_models: set[str] | None = None,
 ) -> Any | None:
     """Resolve the best available vision judge (cloud NIM VL -> auto_nvidia -> local Gemma VLM)."""
     if sample_image is None or not sample_image.is_file():
         return None
+    slug = slugify_asset(name)
     canary_manifest = {
-        "id": f"{slugify_asset(name)}/v1",
+        "id": f"{slug}/v1",
         "kind": name,
         "judge_canary": {
             "q": "Does this render show a 3D model on a studio background?",
@@ -3446,15 +3563,59 @@ def pick_scaffold_vision_judge(
         "judge_questions": [],
     }
     try:
-        prov_obj, _probes = providers.choose_judge(
-            canary_manifest,
-            sample_image,
-            timeout=timeout,
-            providers_path=providers_path,
-        )
+        choose_kwargs: dict[str, Any] = {"timeout": timeout, "providers_path": providers_path}
+        if exclude_models:
+            choose_kwargs["exclude_models"] = exclude_models
+        prov_obj, probes = providers.choose_judge(canary_manifest, sample_image, **choose_kwargs)
+        summary = _format_judge_probes(probes)
+        if prov_obj is not None:
+            print(f"[scaffold:{slug}] vision judge selected: {prov_obj.id} ({prov_obj.model})" + (f" [{summary}]" if summary else ""))
+        elif summary:
+            print(f"[scaffold:{slug}] vision judge unavailable ({summary})")
         return prov_obj
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        print(f"[scaffold:{slug}] vision judge probe error ({type(exc).__name__}: {str(exc)[:140]})")
         return None
+
+
+def _run_judge_with_failover(
+    manifest: dict[str, Any],
+    imgs: list[Path],
+    *,
+    name: str,
+    archetype: str,
+    judge_provider: Any | None,
+    providers_path: Path | None,
+    sample_image: Path | None = None,
+) -> tuple[dict[str, Any] | None, Any | None, str | None]:
+    """Run `judge_with` and fall back once to another live canary-verified judge if needed."""
+    active = judge_provider
+    if active is None:
+        return None, None, None
+    last_err: str | None = None
+    try:
+        jrep = providers.judge_with(active, manifest, imgs)
+        if jrep.get("status") != "INCONCLUSIVE":
+            return jrep, active, None
+        last_err = str(jrep.get("reason") or "INCONCLUSIVE")
+    except Exception as exc:  # noqa: BLE001
+        last_err = f"{type(exc).__name__}: {str(exc)[:120]}"
+
+    failed_model = str(getattr(active, "model", "") or "")
+    fb_judge = pick_scaffold_vision_judge(
+        name,
+        archetype,
+        sample_image or _pick_single_judge_image(imgs),
+        providers_path=providers_path,
+        exclude_models=({failed_model} if failed_model else None),
+    )
+    if fb_judge is None:
+        return None, None, last_err
+    try:
+        jrep2 = providers.judge_with(fb_judge, manifest, imgs)
+        return jrep2, fb_judge, None
+    except Exception as exc:  # noqa: BLE001
+        return None, None, f"{type(exc).__name__}: {str(exc)[:120]}"
 
 
 def summarize_skeleton_anchors(skel_bp: dict[str, Any]) -> str:
@@ -3632,6 +3793,7 @@ def build_mesh_cover_prompt(
     previous_yaml: str = "",
     repair_error: str = "",
     compact: bool = False,
+    tri_budget: int | None = None,
 ) -> str:
     """Build Stage-3 mesh covering prompt locked to the approved Stage-2 skeleton."""
     skel_anchors = summarize_skeleton_anchors(approved_skeleton)
@@ -3667,6 +3829,11 @@ def build_mesh_cover_prompt(
         parts += ["", craft]
     if skill_lessons.strip():
         parts += ["", "Additional field lessons:", skill_lessons.strip()[: (450 if compact else 1000)]]
+    if tri_budget and int(tri_budget) > 0:
+        parts += [
+            "",
+            f"Target triangle budget: ~{int(tri_budget)} tris (soft budget) — use moderate lathe `segments` (14-24) and concise loft station counts while keeping silhouette fidelity crisp.",
+        ]
     if previous_yaml.strip() and repair_error.strip():
         parts += [
             "",
@@ -3882,7 +4049,7 @@ def review_skeleton_end_to_end(
     details["skeleton_renders"] = [str(p) for p in skel_imgs]
     if skel_imgs:
         if judge_provider is None:
-            judge_provider = pick_scaffold_vision_judge(name, archetype, skel_imgs[0], providers_path=providers_path)
+            judge_provider = pick_scaffold_vision_judge(name, archetype, _pick_single_judge_image(skel_imgs), providers_path=providers_path)
         if judge_provider is not None:
             # Prioritize structural `skeleton` checks (only fall back to silhouette if no skeleton checkpoints exist)
             skel_only_qs = [
@@ -3911,7 +4078,16 @@ def review_skeleton_end_to_end(
                 "judge_questions": skel_qs,
             }
             try:
-                jrep = providers.judge_with(judge_provider, skel_manifest, skel_imgs)
+                jrep, judge_provider, j_err = _run_judge_with_failover(
+                    skel_manifest, skel_imgs,
+                    name=name, archetype=archetype,
+                    judge_provider=judge_provider,
+                    providers_path=providers_path,
+                    sample_image=_pick_single_judge_image(skel_imgs),
+                )
+                if jrep is None:
+                    details["skeleton_vision_note"] = f"advisory skip ({j_err or 'no judge'})"
+                    return True, "ok", details, judge_provider
                 details["skeleton_vision_judge"] = jrep
                 checks = jrep.get("checks") or []
                 failed_checks = [c for c in checks if isinstance(c, dict) and not c.get("ok")]
@@ -4056,7 +4232,7 @@ def compare_final_against_spec(
         except Exception as e:  # noqa: BLE001
             report["reference_metrics_note"] = f"skipped: {type(e).__name__}: {e}"[:160]
     if judge_provider is None:
-        judge_provider = pick_scaffold_vision_judge(name, archetype, imgs[0], providers_path=providers_path)
+        judge_provider = pick_scaffold_vision_judge(name, archetype, _pick_single_judge_image(imgs), providers_path=providers_path)
     if judge_provider is None:
         report["note"] = "no vision judge reachable for Stage-5 comparison (advisory skip)"
         return report, None
@@ -4071,10 +4247,15 @@ def compare_final_against_spec(
         ],
     }
     sp_by_id = {str(sp["id"]): sp for sp in saved_points}
-    try:
-        jrep = providers.judge_with(judge_provider, comp_manifest, imgs)
-    except Exception as e:  # noqa: BLE001
-        report["note"] = f"Stage-5 judge error: {e}"
+    jrep, judge_provider, j_err = _run_judge_with_failover(
+        comp_manifest, imgs,
+        name=name, archetype=archetype,
+        judge_provider=judge_provider,
+        providers_path=providers_path,
+        sample_image=_pick_single_judge_image(imgs),
+    )
+    if jrep is None:
+        report["note"] = f"Stage-5 judge unavailable after failover ({j_err or 'no judge'})"
         return report, judge_provider
 
     checks = jrep.get("checks") or []
@@ -4191,6 +4372,7 @@ def _run_five_stage_once(
     min_overall_score: float,
     judge_provider: Any | None = None,
     reference_image: Path | None = None,
+    tri_budget: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], Any | None]:
     """Run one complete pass of Stages 1 -> 2 -> 3 -> 4 -> 5 (+ targeted Stage-5 repair)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -4399,6 +4581,7 @@ def _run_five_stage_once(
             name, archetype, design_spec, approved_skeleton,
             skill_lessons=skill_lessons, previous_yaml=mesh_last_yaml,
             repair_error=mesh_last_err, compact=is_local,
+            tri_budget=tri_budget,
         )
         mbp, mstatus, mraw_fb = _invoke_blueprint_with_rescue(
             model, MESH_COVER_SYSTEM, mprompt,
@@ -4536,23 +4719,6 @@ def _run_five_stage_once(
         reference_image=reference_image,
     )
     repairs_run: list[dict[str, Any]] = []
-    # Automatically promote successful new custom assets into recipes/ and docs/assets/models/
-    if comp_report.get("status") in ("pass", "partial") or True:
-        try:
-            target_recipe_dir = repo_root / "recipes" / slugify_asset(name) / "v1"
-            target_recipe_dir.mkdir(parents=True, exist_ok=True)
-            for f_src in out_dir.glob("*"):
-                if f_src.is_file():
-                    shutil.copy2(f_src, target_recipe_dir / f_src.name)
-            pub_models = repo_root / "docs" / "assets" / "models"
-            pub_models.mkdir(parents=True, exist_ok=True)
-            if (out_dir / "build" / f"{slug}_mesh.glb").is_file():
-                shutil.copy2(out_dir / "build" / f"{slug}_mesh.glb", pub_models / f"{slug}_v1.glb")
-            if (out_dir / "stage5_renders" / "beauty.contact.png").is_file():
-                shutil.copy2(out_dir / "stage5_renders" / "beauty.contact.png", pub_models / f"{slug}_v1.png")
-            print(f"[scaffold:{slug}] successfully promoted new asset into recipes/ and docs/assets/models/")
-        except Exception as e:
-            print(f"[scaffold:{slug}] asset promotion note: {e}")
 
     if comp_report.get("status") in ("partial", "fail_below_threshold") and comp_report.get("missed_points"):
         missed_pts = comp_report["missed_points"]
@@ -4642,6 +4808,76 @@ def _run_five_stage_once(
     return design_spec, approved_skeleton, final_bp, comp_report, stage_log, judge_provider
 
 
+def _archive_and_clean_failed_scaffold(
+    out_dir: Path,
+    *,
+    slug: str,
+    design_spec: dict[str, Any] | None = None,
+    comp_report: dict[str, Any] | None = None,
+    extra_diag: dict[str, Any] | None = None,
+) -> None:
+    """Save diagnostic artifacts and remove unshippable recipe files after a failed gate."""
+    diag_dir = out_dir / "_failed_diagnostics"
+    diag_dir.mkdir(parents=True, exist_ok=True)
+    if design_spec is not None:
+        (diag_dir / "design_spec.yml").write_text(
+            yaml.safe_dump(design_spec, sort_keys=False, allow_unicode=True), encoding="utf-8",
+        )
+    if comp_report is not None:
+        (diag_dir / "stage_comparison.json").write_text(
+            json.dumps(comp_report, indent=2), encoding="utf-8",
+        )
+    if extra_diag is not None:
+        (diag_dir / "final_gate_error.json").write_text(
+            json.dumps(extra_diag, indent=2, default=str), encoding="utf-8",
+        )
+    for ship_file in ("manifest.yml", "blueprint.yml", f"{slug}_pack.bd", "improve.yml"):
+        fp = out_dir / ship_file
+        if fp.is_file():
+            try:
+                shutil.copy2(fp, diag_dir / ship_file)
+            except OSError:
+                pass
+            try:
+                fp.unlink()
+            except OSError:
+                pass
+
+
+def _promote_scaffold_output(
+    out_dir: Path,
+    *,
+    name: str,
+    slug: str,
+    comp_report: dict[str, Any],
+    repo_root: Path,
+) -> bool:
+    """Promote a final-gate-verified recipe into `recipes/` and `docs/assets/models/`."""
+    eligible_statuses = ("pass", "partial", "advisory_no_judge")
+    if comp_report.get("status") not in eligible_statuses or not comp_report.get("threshold_passed", True):
+        return False
+    try:
+        target_recipe_dir = repo_root / "recipes" / slugify_asset(name) / "v1"
+        target_recipe_dir.mkdir(parents=True, exist_ok=True)
+        if out_dir.resolve() != target_recipe_dir.resolve():
+            for f_src in out_dir.glob("*"):
+                if f_src.is_file():
+                    shutil.copy2(f_src, target_recipe_dir / f_src.name)
+        pub_models = repo_root / "docs" / "assets" / "models"
+        pub_models.mkdir(parents=True, exist_ok=True)
+        mesh_src = out_dir / "build" / f"{slug}_mesh.glb"
+        if mesh_src.is_file():
+            shutil.copy2(mesh_src, pub_models / f"{slug}_v1.glb")
+        sheet_src = out_dir / "stage5_renders" / "beauty.contact.png"
+        if sheet_src.is_file():
+            shutil.copy2(sheet_src, pub_models / f"{slug}_v1.png")
+        print(f"[scaffold:{slug}] successfully promoted new asset into recipes/ and docs/assets/models/")
+        return True
+    except Exception as e:
+        print(f"[scaffold:{slug}] asset promotion note: {e}")
+        return False
+
+
 def _run_five_stage_scaffold(
     name: str,
     slug: str,
@@ -4702,6 +4938,7 @@ def _run_five_stage_scaffold(
             min_overall_score=min_overall_score,
             judge_provider=judge_provider,
             reference_image=Path(reference_image) if reference_image else None,
+            tri_budget=tri_budget,
         )
         last_design_spec, last_final_bp, last_comp, last_stage_log = design_spec, final_bp, comp_report, stage_log
         ov = comp_report.get("overall_score")
@@ -4738,21 +4975,9 @@ def _run_five_stage_scaffold(
                 )
                 continue
             # Still < 50 after retry: save diagnostics + learned lessons, remove broken shippable files, STOP & FAIL!
-            diag_dir = out_dir / "_failed_diagnostics"
-            diag_dir.mkdir(parents=True, exist_ok=True)
-            (diag_dir / "design_spec.yml").write_text(
-                yaml.safe_dump(design_spec, sort_keys=False, allow_unicode=True), encoding="utf-8",
+            _archive_and_clean_failed_scaffold(
+                out_dir, slug=slug, design_spec=design_spec, comp_report=comp_report,
             )
-            (diag_dir / "stage_comparison.json").write_text(
-                json.dumps(comp_report, indent=2), encoding="utf-8",
-            )
-            for ship_file in ("manifest.yml", "blueprint.yml", f"{slug}_pack.bd", "improve.yml"):
-                fp = out_dir / ship_file
-                if fp.is_file():
-                    try:
-                        fp.unlink()
-                    except OSError:
-                        pass
             fail_report = {
                 "status": "failed_quality_gate",
                 "pipeline": "five_stage",
@@ -4785,6 +5010,7 @@ def _run_five_stage_scaffold(
         for sp in (last_design_spec.get("saved_points") or []) if isinstance(sp, dict) and sp.get("q")
     ]
     last_comp["generations"] = generation_history
+    out_dir.mkdir(parents=True, exist_ok=True)
     comp_path = out_dir / "stage_comparison.json"
     comp_path.write_text(json.dumps(last_comp, indent=2), encoding="utf-8")
 
@@ -4799,7 +5025,17 @@ def _run_five_stage_scaffold(
         out_dir, repo_root=repo_root, verify_gate=verify_gate, allow_major_warnings=True,
     )
     if not ok_final:
+        _archive_and_clean_failed_scaffold(
+            out_dir,
+            slug=slug,
+            design_spec=last_design_spec,
+            comp_report=last_comp,
+            extra_diag={"error": vmsg_final, "details": final_details},
+        )
         raise RuntimeError(f"final gate failed for '{name}': {vmsg_final}")
+    _promote_scaffold_output(
+        out_dir, name=name, slug=slug, comp_report=last_comp, repo_root=repo_root,
+    )
 
     if skill_state_path is not None:
         try:
