@@ -408,22 +408,36 @@ def extract_palette_hint(image_path: Path) -> dict[str, Any]:
     }
 
 
-def _vlm_score_candidate(img_path: Path, name: str, providers_path: Path | None) -> float:
-    """Optional fast VLM check: prefer clear front-facing single-subject studio views."""
+def _vlm_score_candidate(
+    img_path: Path,
+    name: str,
+    providers_path: Path | None,
+    *,
+    brief: str = "",
+    judge_cache: list[Any] | None = None,
+) -> float:
+    """Optional fast VLM check: prefer clear single-subject studio views and reject off-topic photos."""
     try:
-        from pathlib import Path as _P
         import providers
+        subj = f"{name} ({brief.strip()[:90]})" if brief.strip() else name
         manifest = {
             "id": "ref_screen/v1",
             "kind": name,
             "judge_questions": [{
                 "id": "front_ref",
                 "view": "front",
-                "q": f"Does this image show a clear unobstructed front/3-4 view of {name} suitable as a 3D modeling reference without cluttered text overlays?",
+                "q": f"Does this image clearly show {subj} itself as the main visible subject suitable for a 3D modeling reference (not an empty wall/room, missing main subject, logo, or text poster)?",
                 "want": "yes",
             }],
         }
-        prov, _ = providers.choose_judge(manifest, img_path, timeout=18, providers_path=providers_path)
+        prov = judge_cache[0] if (judge_cache and judge_cache[0] is not None) else None
+        if prov is None:
+            prov, _ = providers.choose_judge(manifest, img_path, timeout=18, providers_path=providers_path)
+            if judge_cache is not None and prov is not None:
+                if judge_cache:
+                    judge_cache[0] = prov
+                else:
+                    judge_cache.append(prov)
         if prov is None:
             return 0.0
         jrep = providers.judge_with(prov, manifest, [img_path], timeout=20)
@@ -434,6 +448,8 @@ def _vlm_score_candidate(img_path: Path, name: str, providers_path: Path | None)
             return 0.0
         return -1.5
     except Exception:  # noqa: BLE001
+        if judge_cache is not None:
+            judge_cache.clear()
         return 0.0
 
 
@@ -516,8 +532,12 @@ def resolve_or_fetch_reference(
             break
 
     best_score = -999.0
+    best_vlm = 0.0
+    vlm_judged = False
     best_meta: dict[str, Any] | None = None
     valid_checked = 0
+    max_to_check = 6 if enable_vlm_screen else 3
+    vlm_judge_cache: list[Any] = []
     temp_dir = dest.parent / "_ref_candidates"
     temp_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -531,10 +551,17 @@ def resolve_or_fetch_reference(
                 continue
             aspect_penalty = abs((w / max(1, h)) - 1.0)
             res_bonus = min(1.0, min(w, h) / 768.0)
-            vlm_bonus = _vlm_score_candidate(tmp_p, name, providers_path) if enable_vlm_screen else 0.0
+            vlm_bonus = (
+                _vlm_score_candidate(tmp_p, name, providers_path, brief=brief, judge_cache=vlm_judge_cache)
+                if enable_vlm_screen
+                else 0.0
+            )
+            if abs(vlm_bonus) > 0.05:
+                vlm_judged = True
             score = res_bonus - 0.5 * aspect_penalty + vlm_bonus
             if score > best_score:
                 best_score = score
+                best_vlm = vlm_bonus
                 best_meta = {
                     "tmp": tmp_p,
                     "source": cand["source"],
@@ -543,9 +570,18 @@ def resolve_or_fetch_reference(
                     "note": f"{cand.get('source', 'web')}: {msg}",
                 }
             valid_checked += 1
-            if valid_checked >= 3:
+            if vlm_bonus > 0.0 or valid_checked >= max_to_check:
                 break
         if best_meta is not None:
+            if enable_vlm_screen and vlm_judged and best_vlm < 0.0:
+                return {
+                    "status": "skipped",
+                    "source": "vlm_rejected",
+                    "url": "",
+                    "path": None,
+                    "palette_hint": {},
+                    "note": "fetched reference candidates failed VLM subject verification",
+                }
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(best_meta["tmp"], dest)
             return {

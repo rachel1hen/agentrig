@@ -535,6 +535,15 @@ def normalize_blueprint_dict(
             axis = str(p.get("axis") or "z").strip().lower()
             if axis not in ("x", "y", "z"):
                 axis = "z"
+            # Guard against Stage-1/2 double-rotation: `capsule` aligns along `axis` BEFORE `rot`,
+            # so combining `axis: x` with `rot: [0, +-90, 0]` (or `axis: y` with `[+-90, 0, 0]`)
+            # flips a horizontal capsule vertical. Normalize `axis` back to `"z"` when `rot`
+            # already carries that 90-deg axis orientation.
+            rx_d, ry_d, rz_d = part_out["rot"]
+            if axis == "x" and abs(rx_d) <= 8.0 and abs(abs(ry_d) - 90.0) <= 8.0 and abs(rz_d) <= 8.0:
+                axis = "z"
+            elif axis == "y" and abs(abs(rx_d) - 90.0) <= 8.0 and abs(ry_d) <= 8.0 and abs(rz_d) <= 8.0:
+                axis = "z"
             part_out["primitive"] = "capsule"
             part_out["r"] = round(r, 5)
             part_out["len"] = round(length, 5)
@@ -1255,6 +1264,21 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                             "fix_hint": (
                                 f"Separate `{nm}` laterally along +Y so its center Y >= {max(0.11, torso_half_y * 0.42):.2f}m "
                                 "for two distinct left/right hips."
+                            ),
+                        })
+                if re.search(r"(?:humerus|upper_?arm)", nm, re.I) and (pboxes[0][1][2] - pboxes[0][0][2]) > 0.16:
+                    lo, hi = pboxes[0]
+                    if hi[2] > torso_max_z + 0.12 and lo[2] > torso_min_z:
+                        findings.append({
+                            "code": "ARM_ABOVE_SHOULDER",
+                            "severity": "major",
+                            "part": nm,
+                            "issue": (
+                                f"Upper arm '{nm}' extends high above the shoulder line (top Z={hi[2]:.2f}m vs torso top Z={torso_max_z:.2f}m), "
+                                "typically from centering a capsule at the shoulder socket instead of the arm midpoint."
+                            ),
+                            "fix_hint": (
+                                f"Lower `{nm}` along Z by {torso_max_z - hi[2] + 0.02:+.2f}m so its top aligns at the shoulder socket and hangs downward."
                             ),
                         })
 
@@ -2363,7 +2387,7 @@ STRUCTURAL-FIRST DISCIPLINE:
 - Read the archetype and Stage-1 design plan in the user prompt as the source of truth. Establish the asset's actual primary structure, support/contact points, main masses, and directional relationships before secondary detail.
 - Do not assume every asset has a torso, pelvis, head, neck, arms, legs, wings, wheels, chassis, tail, foundation, or any other named component. Include only parts appropriate to the supplied design and mandatory landmarks.
 - Ground intended support/contact points at Z=0.0. Keep dependent structural assemblies physically connected, preserve meaningful clearance, and make front/rear, upper/lower, and left/right relationships legible from the specified coordinate system.
-- For local +Z primitives (`loft`, `cone`, `capsule(axis="z")`, `lathe`), Euler XYZ (`R = Rz * Ry * Rx`): UP (+Z) `[0,0,0]`; DOWN (-Z) `[0,180,0]`; FORWARD (+X) `[0,90,0]`; BACKWARD (-X) `[0,-90,0]`; OUTWARD LEFT (+Y) `[-90,0,0]`.
+- For local +Z primitives (`loft`, `cone`, `capsule(axis="z")`, `lathe`), Euler XYZ (`R = Rz * Ry * Rx`): UP (+Z) `[0,0,0]`; DOWN (-Z) `[0,180,0]`; FORWARD (+X) `[0,90,0]`; BACKWARD (-X) `[0,-90,0]`; OUTWARD LEFT (+Y) `[-90,0,0]`. Never combine `axis: "x"` with `rot: [0,90,0]` or `axis: "y"` with `rot: [-90,0,0]`, and remember `capsule` is CENTERED at `at` (`-len/2..+len/2`), so vertical limb midpoints sit at `top_joint_z - 0.5 * len`.
 - Use primitives according to form: `extrude_poly` or thin `beveled_box` for flat/planar surfaces; `lathe` for radially symmetric turned forms; `beveled_box` for planar hard-surface panels; appropriate loft/capsule/sphere forms for organic or elongated volumes. Keep `loft` station coordinates local to their part; do not double-apply world offsets.
 - Use mirroring only for genuinely bilateral features and author only the source-side part required by the Blueprint mirroring convention. Keep paired components aligned and avoid duplicate mirrored siblings.
 - Derive part count from asset complexity and Stage-1 landmarks. Do not chase a universal count target or add decorative filler to satisfy a quota. Every part should contribute to silhouette, structure, function, attachment, or a defining visual landmark.
@@ -2414,14 +2438,15 @@ Output ONLY a raw valid JSON object (no markdown fences, no prose) with this exa
   ]
 }
 Hard coordinate rules (right-handed Z-up meters, +X forward, +Y left, -Y right, Z=0 ground):
-- For local +Z primitives (`loft`, `capsule`, `cone`, `lathe`), Euler XYZ `R=Rz*Ry*Rx` maps local +Z as:
+- For local +Z primitives (`loft`, `cone`, `capsule` with default `axis: "z"`, `lathe`), Euler XYZ `R=Rz*Ry*Rx` maps local +Z as:
   UP `+Z`=[0,0,0], DOWN `-Z`=[0,180,0], FORWARD `+X`=[0,90,0], BACKWARD `-X`=[0,-90,0], OUTWARD LEFT `+Y`=[-90,0,0].
+  CRITICAL `capsule` RULE: `capsule` is centered on `at` (`[-len/2..+len/2]`) and aligned along `axis` (`z` by default) BEFORE `rot`; keep `axis: "z"` whenever setting non-zero `rot_deg` (NEVER combine `axis: "x"` with `rot_deg: [0,90,0]`).
 - Upright bipeds (humanoid/orc/knight/mech): shoulders are wider along Y than chest depth X; legs stand vertically from Z=0.0 up to pelvis/hips (`torso_bottom_z >= 0.42*height_z`).
 - Horizontal quadrupeds/creatures/dragons: body spans along X (`length_x > width_y`), legs lift belly off ground (`torso_bottom_z >= 0.25*height_z`), tails point BACKWARD `-X` (`rot_deg: [0,-90,0]`).
 - Flat membranes/wings/fins/blades/capes MUST use `extrude_poly` or thin `beveled_box` — NEVER `lathe`.
 - Vehicles (bus/car/truck/train/ship): center at X=0.0, Y=0.0 facing +X (front/hood/windshield/grille/bumper at +X, rear at -X); on hooded buses/trucks, end `body_shell` (passenger cabin) and `roof_panel` BEHIND the front `hood` (e.g. for a [-5, +5]m bus, cabin [-5.0, +3.9]m, upright `windshield` at cabin front +3.9m ABOVE the hood, and `hood` visibly protruding forward [+3.85, +5.0]m at lower tier Z=0.65..1.45m — NEVER span `body_shell` over top of `hood`/`windshield`!); inset `wheel_FL`/`wheel_RL` inside the wheelbase under the hood and rear overhang (e.g. +0.35..+0.42*L and -0.38..-0.30*L, NEVER at ±half_length bumper tips!), keep `chassis_frame` inside the bumpers and lifted (`chassis_bottom_z >= 0.45*wheel_diameter`) with visible axles and daylight beneath; keep `hood`/`grille`/`front_bumper`/`rear_bumper`/`headlights`/`taillights` at LOWER front/rear tier (`Z = 0.12*H .. 0.48*H`, proud of hood/body front — NEVER buried or on roof!); rectangular panels/windows/windshields/doors/chassis/roofs MUST use `beveled_box`; round wheels MUST use `lathe` (`rot_deg: [-90,0,0]`) or `capsule` (`axis: "y"`, `rot_deg: [0,0,0]`), NEVER `beveled_box`.
 - Paired left/right parts MUST set `mirror_y: true` on the left (`+Y`) side ONLY (no separate `_R` entry).
-- Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views. Each checkpoint MUST test exactly ONE independently observable property; never combine several requirements with `and`/`or`. Split clearance, support visibility, proportions, attachment, orientation, and surface quality into separate checkpoints where needed. State which view can actually show the property; use `want: "yes"` for required presence and `want: "no"` only for a clearly defined anti-pattern."""
+- Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views. Each checkpoint MUST test exactly ONE independently observable property; never combine several requirements with `and`/`or`. Split clearance, support visibility, proportions, attachment, orientation, and surface quality into separate checkpoints where needed. `category: "skeleton"` checkpoints MUST test ONLY bare structural anatomy/props visible in the pre-mesh blockout (no clothing/dress/armor textures, and only request left/right asymmetric poses when paired parts are authored unmirrored without `mirror_y: true`). State which view can actually show the property; use `want: "yes"` for required presence and `want: "no"` only for a clearly defined anti-pattern."""
 
 
 def _archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
@@ -2510,8 +2535,9 @@ def _skeleton_archetype_guidance(name: str, archetype: str, brief: str = "") -> 
             "- Establish a grounded lower support pair, pelvis/torso mass, upper support pair, and head/neck "
             "where present in the Stage-1 plan.\n"
             "- Stack connected limb segments in a plausible load path from ground to torso; preserve left/right "
-            "symmetry and keep the torso clear of the ground. Exclude clothing, armor trim, weapons and accessories "
-            "unless Stage-1 marks them as essential structural landmarks."
+            "symmetry and keep the torso clear of the ground. For centered `capsule` arm/leg segments, place `at` "
+            "at the segment MIDPOINT (`shoulder_z - 0.5 * len` for downward upper arms, never at `shoulder_z` shooting upward into head/neck space). "
+            "Exclude clothing, armor trim, weapons and accessories unless Stage-1 marks them as essential structural landmarks."
         )
     if archetype == "architecture":
         return (
@@ -2758,6 +2784,7 @@ def plan_asset_skeleton(
         user_lines += ["", _archetype_guidance(name, archetype, brief)]
     user_lines += [
         "Focus on an unmistakable, anatomically/structurally sound skeleton silhouette FIRST (not an egg/blob).",
+        *(["For bipedal subjects, ALWAYS include the full structural chain through `neck` and `head` (and defining headwear/hat/crown when specified) inside `structural_parts` — do not stop early after hands/limbs."] if archetype == "biped" else []),
         "Specify exact `extends_along` (`+X`, `-X`, `+Y`, `+Z`, `-Z`), verified `rot_deg`, appropriate primitives, support/contact relationships, and falsifiable yes/no `judge_questions` across `three_quarter`, `side_profile`, and `front` views. Each judge question MUST check exactly ONE independently observable property; do not combine multiple requirements in one yes/no question. Split proportions, clearance, visibility, attachment, orientation, and silhouette into separate checks where needed.",
         "Reply with ONLY the strict raw JSON plan.",
     ]
@@ -3222,7 +3249,7 @@ Hard rules:
 2. Keep this pass structural: use simple neutral materials and primary volumes, supports, joints, frames, and major silhouette masses. Do not add small decorative props, surface trim, skin textures, or final PBR look-dev; those belong to later stages unless a feature is itself a defining structural landmark.
 3. Respect the subject's actual construction: do not assume every asset has a pelvis, spine, head, arms, legs, wheels, chassis, or any other category-specific component. Follow the supplied archetype guidance and Stage-1 plan; never mix incompatible anatomy or construction systems.
 4. Coordinate and contact discipline: use the declared Z-up, meter, +X-forward coordinate system; ground the intended support/contact points at Z=0.0; keep dependent components physically connected with meaningful overlap; keep mirrored pairs symmetric and use `mirror_y: true` only on the authored +Y member where the blueprint schema expects mirroring.
-5. Primitive orientation and local coordinates: preserve the planned direction of each part; keep vertical supports upright; for `loft`, keep `stations[].z` local to the part and start at 0.0 unless the primitive schema explicitly defines otherwise. Do not apply world-space offsets twice.
+5. Primitive orientation and local coordinates: preserve the planned direction of each part; keep vertical supports upright; remember `capsule` is centered at `at` (`[-len/2..+len/2]`) along `axis` (keep `axis: "z"` whenever using `rot`, or keep `rot: [0,0,0]` when using `axis: "x"|"y"`, and place limb `at` at segment midpoint rather than shoulder/hip top); for `loft`, keep `stations[].z` local to the part and start at 0.0 unless the primitive schema explicitly defines otherwise. Do not apply world-space offsets twice.
 6. Build the simplest complete skeleton that can prove the asset's major proportions, stance, support, connectivity, and front/rear or top/bottom relationships before adding secondary detail."""
 
 MESH_COVER_SYSTEM = """You are a Lead 3D Character & Prop Sculptor executing Stage 3 (Mesh Covering Pass) for AgentRig.
@@ -5118,6 +5145,7 @@ def scaffold_new_recipe(
             repo_root=repo_root,
             auto_reference=auto_reference,
             providers_path=providers_path,
+            enable_vlm_screen=bool(providers_path),
             timeout=22.0,
         )
         if ref_meta.get("status") == "ok" and ref_meta.get("path"):

@@ -1058,7 +1058,7 @@ def kit_schema_context() -> str:
         "`parts: [{name, tier, material, at, rot, scale, mirror_y, crease_deg, attach_to, primitive, ...}]`. "
         "Primitives: beveled_box(size,bevel,segments), loft(stations:[{z,rx,ry,ox,oy,squareness}],segments,flute_count,flute_amp), "
         "lathe(profile:[[r,z],...],segments,flute_count,flute_amp), extrude_poly(points:[[x,y],...],depth,bevel), "
-        "capsule(r,len,axis), sphere(r), cone(r_bottom,r_top,h), torus(major_r,minor_r). "
+        "capsule(r,len,axis [centered at 'at'; keep axis='z' with rot, or rot=[0,0,0] with axis='x'|'y']), sphere(r), cone(r_bottom,r_top,h), torus(major_r,minor_r). "
         "Built-in PBR presets: forged_steel, brushed_titanium, blackened_steel, gilded_gold, chainmail, "
         "stitched_leather, matte_rubber, woven_cloth, cream_tabard, polished_wood, carved_stone, ceramic_gloss, "
         "skin_warm, emissive_accent, fur_coat, scales_chitin, foliage_leaf, bone_horn, brick_masonry, roof_slate."

@@ -617,6 +617,126 @@ def test_compose_hybrid_glb_clamps_wide_front_sculpt_to_head_anchor() -> None:
         assert tmeta["status"] == "composed" and tmeta["scale"] >= 1.0, tmeta
 
 
+def test_capsule_double_rotation_and_arm_above_shoulder_repair() -> None:
+    import surgical_repair as sr
+
+    raw_witch = {
+        "version": 1,
+        "asset": {"name": "witch", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"cloth": {"preset": "woven_cloth"}},
+        "parts": [
+            {"name": "pelvis", "primitive": "beveled_box", "size": [0.22, 0.34, 0.16], "at": [0.0, 0.0, 0.78], "material": "cloth"},
+            {"name": "torso", "primitive": "loft", "at": [0.0, 0.0, 0.86], "rot": [0.0, 0.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.20}, {"z": 0.42, "rx": 0.13, "ry": 0.21}], "material": "cloth"},
+            {"name": "broom_handle", "primitive": "capsule", "r": 0.04, "len": 1.2, "axis": "x",
+             "at": [0.0, 0.0, 0.74], "rot": [0.0, 90.0, 0.0], "material": "cloth"},
+            {"name": "thigh_L", "primitive": "capsule", "r": 0.06, "len": 0.45, "axis": "x",
+             "at": [0.10, 0.16, 0.74], "rot": [0.0, 90.0, 0.0], "mirror_y": True, "material": "cloth"},
+            {"name": "shin_L", "primitive": "capsule", "r": 0.055, "len": 0.65, "axis": "z",
+             "at": [0.30, 0.16, 0.38], "mirror_y": True, "material": "cloth"},
+            {"name": "foot_L", "primitive": "beveled_box", "size": [0.24, 0.14, 0.10],
+             "at": [0.34, 0.16, 0.05], "mirror_y": True, "material": "cloth"},
+            {"name": "upper_arm_L", "primitive": "capsule", "r": 0.05, "len": 0.45, "axis": "z",
+             "at": [0.0, 0.28, 1.24], "rot": [0.0, 0.0, 0.0], "mirror_y": True, "material": "cloth"},
+        ],
+    }
+    norm = bs.normalize_blueprint_dict(raw_witch, name="Witch", archetype="biped")
+    broom = next(p for p in norm["parts"] if p["name"] == "broom_handle")
+    assert broom["axis"] == "z" and broom["rot"] == [0.0, 90.0, 0.0], broom
+    blo, bhi = bs.part_world_boxes(broom, 1.0)[0]
+    assert (bhi[0] - blo[0]) > 1.1 and (bhi[2] - blo[2]) < 0.15, (blo, bhi)
+
+    findings = bs.audit_blueprint_structure(norm)
+    assert any(f["code"] == "ARM_ABOVE_SHOULDER" and f["part"] == "upper_arm_L" for f in findings), findings
+    fixed, _log, status = sr.repair_blueprint(norm, max_rounds=3)
+    assert status == "clean" or not any(
+        f["code"] == "ARM_ABOVE_SHOULDER" for f in bs.audit_blueprint_structure(fixed)
+    ), (status, bs.audit_blueprint_structure(fixed))
+    arm = next(p for p in fixed["parts"] if p["name"] == "upper_arm_L")
+    alo, ahi = bs.part_world_boxes(arm, 1.0)[0]
+    assert ahi[2] <= 1.35, (alo, ahi)
+
+
+def test_ref_image_vlm_screen_rejects_off_topic_candidates() -> None:
+    import os
+    import struct
+    import threading
+    import zlib
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import providers as prov
+    import ref_image
+
+    def _png_bytes() -> bytes:
+        w, h = 300, 300
+        row = b"\x00" + (b"\x40\x40\x40" * w)
+        idat = zlib.compress(row * h)
+        def _chk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _chk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + _chk(b"IDAT", idat)
+            + _chk(b"IEND", b"")
+        )
+
+    img_bytes = _png_bytes()
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            return
+        def do_GET(self):
+            if self.path.startswith("/img"):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.end_headers()
+                self.wfile.write(img_bytes)
+            elif self.path.startswith("/openverse"):
+                body = json.dumps({"results": [{"url": f"http://127.0.0.1:{self.server.server_address[1]}/img", "width": 300, "height": 300}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path.startswith("/wikimedia"):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"query":{"pages":{}}}')
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    prev_ov, prev_wm, prev_k = os.environ.get("AGENTRIG_OPENVERSE_API"), os.environ.get("AGENTRIG_WIKIMEDIA_API"), os.environ.get("NVIDIA_API_KEY")
+    orig_choose, orig_judge = prov.choose_judge, prov.judge_with
+    verdict = {"ok": False}
+    try:
+        os.environ["NVIDIA_API_KEY"] = ""
+        os.environ["AGENTRIG_OPENVERSE_API"] = f"http://127.0.0.1:{port}/openverse"
+        os.environ["AGENTRIG_WIKIMEDIA_API"] = f"http://127.0.0.1:{port}/wikimedia"
+        fake_p = prov.Provider(id="local", kind="openai", base_url="http://127.0.0.1:8080/v1", model="gemma-local")
+        prov.choose_judge = lambda *_a, **_kw: (fake_p, [{"id": "local", "ok": True}])
+        prov.judge_with = lambda *_a, **_kw: {"status": "FAIL" if not verdict["ok"] else "PASS", "checks": [{"id": "front_ref", "ok": verdict["ok"]}]}
+
+        with tempfile.TemporaryDirectory() as td:
+            out_p = Path(td) / "ref_front.png"
+            r_rej = ref_image.resolve_or_fetch_reference("Witch", "Witch on a broom", out_path=out_p, enable_vlm_screen=True)
+            assert r_rej["status"] == "skipped" and r_rej["source"] == "vlm_rejected" and not out_p.exists(), r_rej
+
+            verdict["ok"] = True
+            r_ok = ref_image.resolve_or_fetch_reference("Witch", "Witch on a broom", out_path=out_p, enable_vlm_screen=True)
+            assert r_ok["status"] == "ok" and out_p.is_file(), r_ok
+    finally:
+        prov.choose_judge, prov.judge_with = orig_choose, orig_judge
+        srv.shutdown()
+        srv.server_close()
+        for k, v in (("AGENTRIG_OPENVERSE_API", prev_ov), ("AGENTRIG_WIKIMEDIA_API", prev_wm), ("NVIDIA_API_KEY", prev_k)):
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -633,6 +753,8 @@ if __name__ == "__main__":
         test_compare_final_against_spec_fails_over_when_carried_judge_becomes_inconclusive,
         test_build_mesh_cover_prompt_includes_soft_tri_budget_and_reasoner_order,
         test_compose_hybrid_glb_clamps_wide_front_sculpt_to_head_anchor,
+        test_capsule_double_rotation_and_arm_above_shoulder_repair,
+        test_ref_image_vlm_screen_rejects_off_topic_candidates,
     ]
     for test in tests:
         test()
