@@ -430,14 +430,25 @@ def _vlm_score_candidate(
                 "want": "yes",
             }],
         }
-        prov = judge_cache[0] if (judge_cache and judge_cache[0] is not None) else None
+        if judge_cache and judge_cache[0] is False:
+            return 0.0
+        prov = judge_cache[0] if (judge_cache and judge_cache[0] not in (None, False)) else None
         if prov is None:
-            prov, _ = providers.choose_judge(manifest, img_path, timeout=18, providers_path=providers_path)
-            if judge_cache is not None and prov is not None:
-                if judge_cache:
-                    judge_cache[0] = prov
-                else:
-                    judge_cache.append(prov)
+            choose_kw: dict[str, Any] = {"timeout": 12, "providers_path": providers_path}
+            if providers_path is not None:
+                loaded = providers.load_providers(providers_path).get("judge") or []
+                remote_judges = [
+                    p for p in loaded
+                    if providers.judge_vision.is_remote_endpoint(getattr(p, "base_url", ""))
+                ]
+                if not remote_judges:
+                    if judge_cache is not None:
+                        judge_cache[:] = [False]
+                    return 0.0
+                choose_kw["providers"] = remote_judges
+            prov, _ = providers.choose_judge(manifest, img_path, **choose_kw)
+            if judge_cache is not None:
+                judge_cache[:] = [prov if prov is not None else False]
         if prov is None:
             return 0.0
         jrep = providers.judge_with(prov, manifest, [img_path], timeout=20)

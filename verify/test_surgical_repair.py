@@ -1030,6 +1030,51 @@ def test_witch_run280_repairs() -> None:
         f"at={by_name['eye_L']['at']}",
     )
 
+    # Run #282 regressions: pitch-black cloth vanishes on dark studio backdrop,
+    # duplicate hand_left/hand_right alongside mirrored hand, floating eye welded to hand instead of head,
+    # and broom_handle capsule(axis='y', rot=[0,90,0]) pointing sideways along Y.
+    witch_282 = {
+        "version": 1,
+        "asset": {"name": "Witch", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {
+            "hat_felt": {"preset": "woven_cloth", "tint": [0.05, 0.03, 0.04], "roughness": 0.9},
+            "cloak_dark": {"preset": "woven_cloth", "tint": [0.12, 0.08, 0.10], "roughness": 0.85},
+            "skin_warm": {"preset": "skin_warm", "tint": [0.90, 0.75, 0.65]},
+            "wood": {"preset": "polished_wood", "tint": [0.35, 0.22, 0.12]},
+            "eye_glow": {"preset": "emissive_accent", "tint": [0.9, 0.4, 0.15]},
+        },
+        "parts": [
+            {"name": "thigh_L", "primitive": "capsule", "material": "cloak_dark", "at": [0.0, 0.14, 0.645], "r": 0.05, "len": 0.35, "axis": "z", "mirror_y": True},
+            {"name": "shin_L", "primitive": "capsule", "material": "cloak_dark", "at": [0.0, 0.13, 0.295], "r": 0.04, "len": 0.35, "axis": "z", "mirror_y": True},
+            {"name": "foot_L", "primitive": "beveled_box", "material": "cloak_dark", "at": [0.05, 0.13, 0.04], "size": [0.18, 0.08, 0.08], "mirror_y": True},
+            {"name": "pelvis", "primitive": "loft", "material": "cloak_dark", "at": [0.0, 0.0, 0.82], "stations": [{"z": 0.0, "rx": 0.10, "ry": 0.18}, {"z": 0.15, "rx": 0.08, "ry": 0.18}]},
+            {"name": "spine", "primitive": "loft", "material": "cloak_dark", "at": [0.0, 0.0, 0.97], "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.12}, {"z": 0.45, "rx": 0.12, "ry": 0.18}]},
+            {"name": "neck", "primitive": "capsule", "material": "skin_warm", "at": [0.0, 0.0, 1.47], "r": 0.04, "len": 0.10, "axis": "z"},
+            {"name": "head", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 1.52], "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.10}, {"z": 0.20, "rx": 0.06, "ry": 0.08}]},
+            {"name": "hat_brim", "primitive": "lathe", "material": "hat_felt", "at": [0.0, 0.0, 1.72], "profile": [[0.25, 0.0], [0.25, 0.03], [0.08, 0.03]]},
+            {"name": "hat_cone", "primitive": "cone", "material": "hat_felt", "at": [0.0, 0.0, 1.75], "r_bottom": 0.12, "r_top": 0.01, "h": 0.37},
+            {"name": "upper_arm_L", "primitive": "capsule", "material": "skin_warm", "at": [0.15, 0.22, 1.32], "rot": [0.0, 75.0, 0.0], "r": 0.03, "len": 0.32, "axis": "z", "mirror_y": True},
+            {"name": "forearm_L", "primitive": "capsule", "material": "skin_warm", "at": [0.42, 0.16, 1.25], "rot": [0.0, 85.0, 0.0], "r": 0.025, "len": 0.28, "axis": "z", "mirror_y": True},
+            {"name": "hand", "primitive": "beveled_box", "material": "skin_warm", "at": [0.62, 0.11, 1.20], "size": [0.12, 0.06, 0.08], "mirror_y": True},
+            {"name": "hand_left", "primitive": "beveled_box", "material": "skin_warm", "at": [0.62, 0.11, 1.20], "size": [0.12, 0.06, 0.08], "mirror_y": False},
+            {"name": "hand_right", "primitive": "beveled_box", "material": "skin_warm", "at": [0.62, 0.11, 1.20], "size": [0.12, 0.06, 0.08], "mirror_y": False},
+            {"name": "eye", "primitive": "sphere", "material": "eye_glow", "at": [1.45, 0.05, 1.28], "r": 0.015, "mirror_y": True},
+            {"name": "broom_handle", "primitive": "capsule", "material": "wood", "at": [0.10, 0.0, 1.15], "rot": [0.0, 90.0, 0.0], "r": 0.02, "len": 1.30, "axis": "y"},
+        ],
+    }
+    norm_282 = bs.normalize_blueprint_dict(witch_282, name="Witch", archetype="biped")
+    check(max(norm_282["materials"]["hat_felt"]["tint"]) >= 0.22, "lifts pitch-black hat_felt tint above 0.22 for dark backdrop readability", f"{norm_282['materials']['hat_felt']}")
+    check(max(norm_282["materials"]["cloak_dark"]["tint"]) >= 0.22, "lifts near-black cloak_dark tint above 0.22", f"{norm_282['materials']['cloak_dark']}")
+    n282_names = {p["name"] for p in norm_282["parts"]}
+    check("hand" in n282_names and "hand_left" not in n282_names and "hand_right" not in n282_names, "drops redundant hand_left/hand_right clones when hand mirrors", f"{sorted(n282_names)}")
+    c282 = {f["code"] for f in bs.audit_blueprint_structure(norm_282)}
+    check({"HEAD_FEATURE_MISPLACED", "SIDEWAYS_SHAFT_ORIENTATION"} <= c282, "flags misplaced eye near hand and sideways broom_handle capsule(axis='y')", f"{sorted(c282)}")
+    fixed_282, _log282, st282 = sr.repair_blueprint(norm_282, max_rounds=4)
+    check(st282 == "clean", "Run 282 witch repairs cleanly to convergence", f"status={st282}, rem={bs.audit_blueprint_structure(fixed_282)}")
+    by282 = {p["name"]: p for p in fixed_282["parts"]}
+    check(by282["eye"]["at"][0] < 0.20 and by282["eye"]["at"][2] > 1.50, "floating eye snapped onto head front, NOT welded onto hand", f"eye at={by282['eye']['at']}")
+    check(by282["broom_handle"].get("axis") == "z", "sideways broom_handle capsule switched from axis='y' to axis='z'", f"{by282['broom_handle']}")
+
 
 def main() -> int:
     print("surgical repair loop - Stage-2 blueprint convergence\n")

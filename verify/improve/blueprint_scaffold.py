@@ -291,6 +291,17 @@ def normalize_blueprint_dict(
         if tint is not None:
             if spec_out["preset"] in ("matte_rubber", "dark_leather") and max(tint) < 0.13:
                 tint = [0.16, 0.165, 0.185]
+            elif (
+                spec_out["preset"] in ("woven_cloth", "stitched_leather", "fur_coat", "fur_warm", "fur_coarse", "polished_wood", "carved_stone")
+                and not any(tok in clean_k for tok in ("pupil", "iris", "shadow_hole", "void"))
+                and max(tint) < 0.22
+            ):
+                mval = max(tint)
+                if mval > 0.01:
+                    scale_t = 0.24 / mval
+                    tint = [round(min(1.0, max(0.08, c * scale_t)), 4) for c in tint]
+                else:
+                    tint = [0.22, 0.22, 0.25]
             elif _is_vehicle_subject(name, "") and spec_out["preset"] == "ceramic_gloss" and any(
                 k in clean_k for k in ("glass", "window", "windshield", "visor", "ceramic")
             ) and max(tint) < 0.30:
@@ -360,6 +371,9 @@ def normalize_blueprint_dict(
             rcand = _pair_right(nlo)
             if rcand:
                 mirrored_right_drops.add(rcand)
+            elif not re.search(r"_(?:l|r|left|right|fl|fr|rl|rr|bl|br)$", nlo):
+                for dup_sfx in ("_l", "_r", "_left", "_right"):
+                    mirrored_right_drops.add(nlo + dup_sfx)
 
     for idx, raw_p in enumerate(raw_parts):
         if not isinstance(raw_p, dict):
@@ -1347,15 +1361,37 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
         if head_refs:
             hlo, hhi = head_refs[0]
             head_cx = 0.5 * (hlo[0] + hhi[0])
+            head_cy = 0.5 * (hlo[1] + hhi[1])
+            head_cz = 0.5 * (hlo[2] + hhi[2])
             head_hx = max(0.04, 0.5 * (hhi[0] - hlo[0]))
+            head_hy = max(0.04, 0.5 * (hhi[1] - hlo[1]))
+            head_hz = max(0.04, 0.5 * (hhi[2] - hlo[2]))
+            head_reach = max(head_hx, head_hy, head_hz) + 0.14
             for p, pboxes in boxes_by_part:
                 nm = str(p.get("name") or "")
                 if not re.search(r"(?:^|_)(?:eye|eyes|eyeball|pupil|iris)(?:_|$|\d)", nm, re.I):
                     continue
                 elo, ehi = pboxes[0]
                 eye_cx = 0.5 * (elo[0] + ehi[0])
+                eye_cy = 0.5 * (elo[1] + ehi[1])
                 eye_cz = 0.5 * (elo[2] + ehi[2])
-                if hlo[2] - 0.05 <= eye_cz <= hhi[2] + 0.05 and eye_cx < head_cx - 0.01:
+                dist_head = math.sqrt((eye_cx - head_cx) ** 2 + (eye_cy - head_cy) ** 2 + (eye_cz - head_cz) ** 2)
+                if dist_head > head_reach:
+                    target_x = head_cx + head_hx * 0.88
+                    findings.append({
+                        "code": "HEAD_FEATURE_MISPLACED",
+                        "severity": "major",
+                        "part": nm,
+                        "issue": (
+                            f"Facial feature '{nm}' is misplaced far away from `head` ({dist_head:.2f}m from head center, "
+                            f"center=[{eye_cx:+.2f}, {eye_cy:+.2f}, {eye_cz:+.2f}])."
+                        ),
+                        "fix_hint": (
+                            f"Anchor `{nm}` onto the +X front face of `head` (around X={target_x:+.3f}m, Z={head_cz + head_hz * 0.12:+.3f}m) "
+                            "instead of floating or welding onto limbs."
+                        ),
+                    })
+                elif hlo[2] - 0.05 <= eye_cz <= hhi[2] + 0.05 and eye_cx < head_cx - 0.01:
                     target_x = head_cx + head_hx * 0.88
                     findings.append({
                         "code": "HEAD_FEATURE_BURIED",
@@ -1368,6 +1404,31 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                         "fix_hint": (
                             f"Move `{nm}` forward onto the +X front face of `head` (around X={target_x:+.3f}m) "
                             "so it stays visible from front and three-quarter views."
+                        ),
+                    })
+        for p, pboxes in boxes_by_part:
+            nm = str(p.get("name") or "")
+            prim = str(p.get("primitive") or "")
+            if (
+                prim == "capsule"
+                and str(p.get("axis") or "z").lower() == "y"
+                and not p.get("mirror_y")
+                and re.search(r"(?:^|_)(?:broom_?handle|broomstick|broom|staff|spear|lance|wand|pole)(?:_|$|\d)", nm, re.I)
+            ):
+                rot_v = _as_vec3(p.get("rot"), (0.0, 0.0, 0.0))
+                blo, bhi = pboxes[0]
+                sx, sy, sz = bhi[0] - blo[0], bhi[1] - blo[1], bhi[2] - blo[2]
+                if abs(rot_v[1]) >= 45.0 and sy > 1.5 * max(sx, sz, 0.05):
+                    findings.append({
+                        "code": "SIDEWAYS_SHAFT_ORIENTATION",
+                        "severity": "major",
+                        "part": nm,
+                        "issue": (
+                            f"Shaft '{nm}' uses `capsule(axis='y', rot={rot_v})`, leaving it oriented sideways along Y "
+                            f"(span_y={sy:.2f}m vs span_x={sx:.2f}m) instead of fore-and-aft along X."
+                        ),
+                        "fix_hint": (
+                            f"Set `{nm}` `axis: 'z'` with `rot: [0.0, 90.0, 0.0]` so the shaft extends cleanly fore-and-aft along X."
                         ),
                     })
 
@@ -2545,7 +2606,7 @@ Hard coordinate rules (right-handed Z-up meters, +X forward, +Y left, -Y right, 
 - Vehicles (bus/car/truck/train/ship): center at X=0.0, Y=0.0 facing +X (front/hood/windshield/grille/bumper at +X, rear at -X); on hooded buses/trucks, end `body_shell` (passenger cabin) and `roof_panel` BEHIND the front `hood` (e.g. for a [-5, +5]m bus, cabin [-5.0, +3.9]m, upright `windshield` at cabin front +3.9m ABOVE the hood, and `hood` visibly protruding forward [+3.85, +5.0]m at lower tier Z=0.65..1.45m — NEVER span `body_shell` over top of `hood`/`windshield`!); inset `wheel_FL`/`wheel_RL` inside the wheelbase under the hood and rear overhang (e.g. +0.35..+0.42*L and -0.38..-0.30*L, NEVER at ±half_length bumper tips!), keep `chassis_frame` inside the bumpers and lifted (`chassis_bottom_z >= 0.45*wheel_diameter`) with visible axles and daylight beneath; keep `hood`/`grille`/`front_bumper`/`rear_bumper`/`headlights`/`taillights` at LOWER front/rear tier (`Z = 0.12*H .. 0.48*H`, proud of hood/body front — NEVER buried or on roof!); rectangular panels/windows/windshields/doors/chassis/roofs MUST use `beveled_box`; round wheels MUST use `lathe` (`rot_deg: [-90,0,0]`) or `capsule` (`axis: "y"`, `rot_deg: [0,0,0]`), NEVER `beveled_box`.
 - Paired left/right parts MUST set `mirror_y: true` on the left (`+Y`) side ONLY (no separate `_R` entry).
 - Keep `structural_parts` compact (8-16 concise primary landmarks covering the FULL body through `neck`/`head` and iconic props) so the complete JSON always finishes cleanly through `skin_and_tone` and `saved_points`.
-- Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views. Each checkpoint MUST test exactly ONE independently observable property visible in a plain unscaled PNG render; NEVER cite exact meter heights (e.g. `1.72m`), exact Euler degrees (e.g. `-20 degrees yaw`), raw RGB tuples (e.g. `rgb ~0.95,0.85,0.45`), or YAML field names/coordinates (`mirror_y:true`, `Z=0.0`). Never combine several requirements with `and`/`or`. Split clearance, support visibility, proportions, attachment, orientation, and surface quality into separate checkpoints where needed. `category: "skeleton"` checkpoints MUST test ONLY bare structural anatomy/props visible in the pre-mesh blockout (no clothing/dress/armor textures, and only request left/right asymmetric poses when paired parts are authored unmirrored without `mirror_y: true`). State which view can actually show the property; use `want: "yes"` for required presence and `want: "no"` only for a clearly defined anti-pattern."""
+- Provide 5-8 sharp `saved_points` covering silhouette, skeleton, mesh, and skin_tone across `three_quarter`, `side_profile`, and `front` views. Each checkpoint MUST test exactly ONE independently observable property visible in a plain unscaled PNG render; NEVER cite exact meter heights (e.g. `1.72m`), any degree/angle measurements (e.g. `15 degrees`, `-20 degrees yaw`), raw RGB tuples (e.g. `rgb ~0.95,0.85,0.45`), or YAML field names/coordinates (`mirror_y:true`, `Z=0.0`). Never combine several requirements with `and`/`or`. Split clearance, support visibility, proportions, attachment, orientation, and surface quality into separate checkpoints where needed. `category: "skeleton"` checkpoints MUST test ONLY bare structural anatomy/props visible in the pre-mesh blockout (no clothing/dress/armor textures, and only request left/right asymmetric poses when paired parts are authored unmirrored without `mirror_y: true`). State which view can actually show the property; use `want: "yes"` for required presence and `want: "no"` only for a clearly defined anti-pattern."""
 
 
 def _archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
@@ -2562,10 +2623,10 @@ def _archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
         return (
             f"Archetype: BIPED ({name}).\n"
             "- Upright humanoid standing on Z=0.0, facing +X, ~1.72m tall.\n"
-            "- Include: grounded `boot_L`/`foot_L`, `shin_L`, `thigh_L`, `upper_arm_L`, `forearm_L`, `hand_L` — EVERY paired left/right limb MUST set `mirror_y: true` on the `+Y` left side (NEVER author single unmirrored plural `boots`/`shins`/`thighs`/`arms` at `Y=0`!).\n"
-            "- Include pelvis/belt with buckle, contoured `loft` torso/jacket/cuirass, neck + sculpted head + forward-facing eyes (`eye_L` with `mirror_y: true` at positive `at[0] > 0`, NEVER negative `X`) + headwear/hair/helmet + iconic props/accessories.\n"
-            "- For round wide-brimmed hats (e.g. witch/wizard hats), build `hat_brim` as a thin circular disc/`lathe` (NEVER a square `beveled_box`) topped by a tall pointed `cone` (`h >= 0.35m`).\n"
-            "- Keep every limb seamlessly anchored into torso/joints with zero floating parts."
+            "- Paired limbs (`boot_L`/`foot_L`, `shin_L`, `thigh_L`, `upper_arm_L`, `forearm_L`, `hand_L`) MUST set `mirror_y: true` on `+Y` (NEVER single plural limbs at `Y=0` or separate `_left`/`_right` clones).\n"
+            "- Include pelvis/belt, contoured `loft` torso, neck + head + forward `eye_L` (`mirror_y: true`, `at[0] > 0`) + headwear/hair + props.\n"
+            "- Wide hats: circular `hat_brim` `lathe` (not `beveled_box`) + tall pointed `cone` (`h >= 0.35m`). Horizontal `broom_handle`/`staff`: `capsule(axis=\"z\", rot=[0,90,0])` (NEVER `axis=\"y\"`!) with `broom_bristles` at `-X`.\n"
+            "- Keep dark hats/robes `max(rgb) >= 0.24` (rich charcoal/indigo/plum, never near-black) so silhouettes read on the dark backdrop; zero floating parts."
         )
     if archetype == "architecture":
         return (
@@ -3022,7 +3083,7 @@ def build_scaffold_prompt(
             repair_error.strip()[: (1000 if compact else 2400)],
             "",
             "Previous blueprint YAML:",
-            previous_yaml.strip()[: (2400 if compact else 6000)],
+            previous_yaml.strip()[: (1800 if compact else 6000)],
         ]
     parts += [
         "",
@@ -3705,7 +3766,7 @@ def pick_scaffold_vision_judge(
     sample_image: Path | None,
     *,
     providers_path: Path | None = None,
-    timeout: int = 45,
+    timeout: int = 18,
     exclude_models: set[str] | None = None,
 ) -> Any | None:
     """Resolve the best available vision judge (cloud NIM VL -> auto_nvidia -> local Gemma VLM)."""
@@ -4271,7 +4332,11 @@ def review_skeleton_end_to_end(
                     # bounded structural suggestions. This is advisory and never changes
                     # the acceptance verdict; it exists to give the next repair attempt
                     # better information than a compound binary question.
-                    if judge_provider is not None:
+                    jb_url = getattr(judge_provider, "base_url", None)
+                    is_slow_local_judge = bool(
+                        isinstance(jb_url, str) and jb_url.strip() and not providers.judge_vision.is_remote_endpoint(jb_url)
+                    )
+                    if judge_provider is not None and not is_slow_local_judge:
                         failed_ids = {str(c.get("id") or "") for c in failed_checks if isinstance(c, dict)}
                         failed_specs = [
                             {
@@ -4737,6 +4802,14 @@ def _run_five_stage_once(
             skel_last_err = vmsg
             skel_last_yaml = yaml.safe_dump(sbp, sort_keys=False, allow_unicode=True)
             skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": vmsg})
+            jb_s2 = getattr(judge_provider, "base_url", None)
+            if (
+                best_structural_skeleton is not None
+                and attempt >= 1
+                and isinstance(jb_s2, str) and jb_s2.strip()
+                and not providers.judge_vision.is_remote_endpoint(jb_s2)
+            ):
+                break
             continue
         approved_skeleton = sbp
         skel_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok", "details": sdet})

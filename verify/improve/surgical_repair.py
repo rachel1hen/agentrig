@@ -653,6 +653,70 @@ def _op_biped_unmirrored_limb(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) 
     )
 
 
+def _op_head_feature_misplaced(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """HEAD_FEATURE_MISPLACED: snap a detached eye/facial feature directly onto the +X front face of `head`."""
+    nm = f.get("part", "")
+    part = ctx.by_name.get(nm)
+    if part is None:
+        return None
+    _prop_excl = re.compile(
+        r"(?:^|_)(?:broom|staff|wand|sword|axe|spear|bow|arrow|hammer|mace|shield|lantern|torch|cane|club|scythe|pickaxe|dovetail|ponytail|pigtail|braid)(?:_|$|\d)",
+        re.I,
+    )
+    head_box = None
+    for i, p in enumerate(ctx.parts):
+        pnm = _name(p)
+        if re.search(r"(?:^|_)head(?:_|$|\d)", pnm, re.I) and not _prop_excl.search(pnm):
+            if ctx.boxes[i]:
+                head_box = ctx.boxes[i][0]
+                break
+    if head_box is None:
+        return None
+    boxes = ctx.boxes_of(part)
+    if not boxes:
+        return None
+    hlo, hhi = head_box
+    head_cx = 0.5 * (hlo[0] + hhi[0])
+    head_cy = 0.5 * (hlo[1] + hhi[1])
+    head_cz = 0.5 * (hlo[2] + hhi[2])
+    head_hx = max(0.04, 0.5 * (hhi[0] - hlo[0]))
+    head_hy = max(0.04, 0.5 * (hhi[1] - hlo[1]))
+    head_hz = max(0.04, 0.5 * (hhi[2] - hlo[2]))
+    f_cx = 0.5 * (boxes[0][0][0] + boxes[0][1][0])
+    f_cy = 0.5 * (boxes[0][0][1] + boxes[0][1][1])
+    f_cz = 0.5 * (boxes[0][0][2] + boxes[0][1][2])
+    target_x = head_cx + head_hx * 0.88
+    target_y = (head_cy + max(0.025, head_hy * 0.42)) if part.get("mirror_y") else head_cy
+    target_z = head_cz + head_hz * 0.12
+    dx = (target_x - f_cx) / ctx.scale
+    dy = (target_y - f_cy) / ctx.scale
+    dz = (target_z - f_cz) / ctx.scale
+    if not _shift(part, dx=dx, dy=dy, dz=dz):
+        return None
+    return RepairAction(
+        "HEAD_FEATURE_MISPLACED", nm,
+        "snapped misplaced facial feature onto +X front face of head",
+        f"moved center from [{f_cx:+.2f}, {f_cy:+.2f}, {f_cz:+.2f}] to [{target_x:+.2f}, {target_y:+.2f}, {target_z:+.2f}]",
+    )
+
+
+def _op_sideways_shaft(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """SIDEWAYS_SHAFT_ORIENTATION: fix capsule(axis='y', rot=[0,+-90,0]) shaft so it points along X."""
+    nm = f.get("part", "")
+    part = ctx.by_name.get(nm)
+    if part is None or str(part.get("primitive") or "") != "capsule":
+        return None
+    old_axis = str(part.get("axis") or "z")
+    if old_axis.lower() != "y":
+        return None
+    part["axis"] = "z"
+    return RepairAction(
+        "SIDEWAYS_SHAFT_ORIENTATION", nm,
+        "changed capsule axis from 'y' to 'z' so rot aligns shaft fore-and-aft along X",
+        "axis='y' -> axis='z'",
+    )
+
+
 def _op_head_feature_buried(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
     """HEAD_FEATURE_BURIED: shift a buried eye/facial feature forward onto the +X front face of the head."""
     nm = f.get("part", "")
@@ -1531,6 +1595,8 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
         "ARM_ABOVE_SHOULDER": _op_arm_above_shoulder,
         "LEG_COLLAPSED_INWARD": _op_leg_collapsed,
         "BIPED_UNMIRRORED_LIMB": _op_biped_unmirrored_limb,
+        "HEAD_FEATURE_MISPLACED": _op_head_feature_misplaced,
+        "SIDEWAYS_SHAFT_ORIENTATION": _op_sideways_shaft,
         "HEAD_FEATURE_BURIED": _op_head_feature_buried,
         "PROTRUDING_SECONDARY_BEFORE_FACE": _op_protruding_secondary,
         "LOFT_STATION_DOUBLE_OFFSET": _op_loft_double_offset,
@@ -1566,6 +1632,8 @@ _FINDING_PRIORITY: dict[str, int] = {
     "VEHICLE_WHEEL_AT_TIP": 14,
     "TORSO_SIDEWAYS_TILT": 15,
     "TELESCOPED_LEG_SEGMENTS": 20,
+    "HEAD_FEATURE_MISPLACED": 18,
+    "SIDEWAYS_SHAFT_ORIENTATION": 22,
     "BIPED_UNMIRRORED_LIMB": 24,
     "ARM_ABOVE_SHOULDER": 28,
     "HEAD_FEATURE_BURIED": 35,
