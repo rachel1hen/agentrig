@@ -170,6 +170,14 @@ eval_history:
   baseline_hash: c620ae7df6d9
   candidate_hash: c620ae7df6d9
   retracted: false
+- verdict: NEUTRAL
+  regression_detected: false
+  pass_rate_delta: 0.0
+  mean_score_delta: 0.0
+  regressed_cases: []
+  baseline_hash: c620ae7df6d9
+  candidate_hash: c620ae7df6d9
+  retracted: false
 pareto_frontier:
 - skill_hash: c620ae7df6d9
   label: SKILL_candidate.md
