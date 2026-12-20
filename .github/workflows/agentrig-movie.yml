@@ -155,7 +155,8 @@ permissions:
   pull-requests: write
 
 env:
-  AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+  AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Thinking-GGUF
+  AGENTRIG_LLAMACPP_CTX: "4096"
 
 jobs:
   plan-scene:
@@ -308,36 +309,52 @@ jobs:
             rm -rf verify/web/node_modules
             ln -s "${AGENTRIG_WEB_MODULES:-/opt/verify-web/node_modules}" verify/web/node_modules
           fi
+      - name: Restore or save PickScore v1 cache for 2D movie scoring
+        uses: actions/cache@v5
+        with:
+          path: .hf-cache/pickscore
+          key: pickscore-v1-hf-v1
+          restore-keys: |
+            pickscore-v1-hf-v1
+      - name: Install CPU PickScore v1 runtime (2D/movie scoring only)
+        run: |
+          mkdir -p .hf-cache/pickscore
+          python3 -c "import torch, transformers" 2>/dev/null || {
+            python3 -m pip install --break-system-packages --quiet --index-url https://download.pytorch.org/whl/cpu torch || true
+            python3 -m pip install --break-system-packages --quiet transformers safetensors pillow || true
+          }
 
-      - name: Restore shared Google QAT Gemma 4 E4B cache (read-only)
+      - name: Restore shared Qwen3-VL-8B-Thinking cache (read-only)
         if: inputs.provider_mode == 'hybrid' || inputs.provider_mode == 'local_gguf'
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF
           restore-keys: |
-            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF
 
-      - name: Start local Google QAT Gemma 4 E4B server (when cached)
+      - name: Start local Qwen3-VL-8B-Thinking server (when cached)
         if: inputs.provider_mode == 'hybrid' || inputs.provider_mode == 'local_gguf'
         env:
-          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Thinking-GGUF
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -f .llamacpp/models/.repo ] || [ "${{ inputs.provider_mode }}" = "local_gguf" ]; then
+          if [ -f .llamacpp/model.path ] || [ "${{ inputs.provider_mode }}" = "local_gguf" ]; then
             if bash verify/improve/setup_llamacpp.sh .llamacpp; then
-              bash verify/improve/start_llamacpp.sh .llamacpp 8080 ||                 echo "::warning::Local Gemma server did not become ready; proceeding with NIM / deterministic director"
+              bash verify/improve/start_llamacpp.sh .llamacpp 8080 ||                 echo "::warning::Local Qwen3-VL-8B-Thinking server did not become ready; proceeding with NIM / deterministic director"
             else
-              echo "::warning::Gemma cache warm-up skipped; proceeding with NIM / deterministic director"
+              echo "::warning::Qwen3-VL-8B-Thinking cache warm-up skipped; proceeding with NIM / deterministic director"
             fi
           else
-            echo "Local Gemma cache not warm yet — using NVIDIA NIM / deterministic director (run AgentRig once to warm cache)"
+            echo "Local Qwen3-VL-8B-Thinking cache not warm yet — using NVIDIA NIM / deterministic director (run AgentRig once to warm cache)"
           fi
 
       - name: Direct, workprint, refine, render, and verify movie via agentrig-video skill
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          HF_HOME: ${{ github.workspace }}/.hf-cache/pickscore
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
           MOVIE_PROMPT: ${{ inputs.prompt }}
           MOVIE_MODE: ${{ inputs.mode }}
           MOVIE_CAST: ${{ inputs.cast }}

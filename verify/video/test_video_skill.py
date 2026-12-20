@@ -39,12 +39,12 @@ def _write_minimal_glb(dest: Path, *, anim_name: str = "run") -> Path:
     ]
     # Build the 36 indices of the box by hand (two orientation-safe faces per side).
     indices = [
-        0, 2, 1, 0, 3, 2,  # bottom
-        4, 5, 6, 4, 6, 7,  # top
-        0, 1, 5, 0, 5, 4,  # front
-        1, 2, 6, 1, 6, 5,  # right
-        2, 3, 7, 2, 7, 6,  # back
-        3, 0, 4, 3, 4, 7,  # left
+        0, 1, 2, 0, 2, 3,  # bottom (-Y)
+        4, 6, 5, 4, 7, 6,  # top (+Y)
+        0, 5, 1, 0, 4, 5,  # back (-Z)
+        1, 6, 2, 1, 5, 6,  # right (+X)
+        2, 7, 3, 2, 6, 7,  # front (+Z)
+        3, 4, 0, 3, 7, 4,  # left (-X)
     ]
 
     def pack_f32(rows: list) -> bytes:
@@ -210,7 +210,7 @@ def main() -> int:
         movie_wf = ROOT / ".github" / "workflows" / "agentrig-movie.yml"
         assert movie_wf.is_file(), "missing .github/workflows/agentrig-movie.yml"
         wf_raw = movie_wf.read_text(encoding="utf-8")
-        for tok in ("workflow_dispatch", "plan_movie.py", "llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf", "output.mp4", "custom_code", "workprint", "video_skill_state.py"):
+        for tok in ("workflow_dispatch", "plan_movie.py", "llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF", "pickscore-v1-hf-v1", "output.mp4", "custom_code", "workprint", "video_skill_state.py"):
             assert tok in wf_raw, f"agentrig-movie.yml missing {tok}"
         dragon_fx = _write_minimal_glb(tmp / "cast_fx" / "dragon_fx.glb", anim_name="run")
         kind_d, glb_d = plan_movie.resolve_cast_glb(str(dragon_fx), "A crimson fire dragon soars above sunset peaks", repo_root=ROOT)

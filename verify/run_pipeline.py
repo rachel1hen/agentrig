@@ -542,9 +542,12 @@ def main(argv: list[str]) -> int:
             import scene_precheck
 
             tri_budget = args.tri_budget or manifest.get("tri_budget")
+            topo_cfg = manifest.get("topology") if isinstance(manifest.get("topology"), dict) else {}
             pre = scene_precheck.programmatic_precheck(
                 primary_glbs[0],
                 tri_budget=int(tri_budget) if tri_budget else None,
+                allow_open_shell=bool(manifest.get("allow_open_shell") or topo_cfg.get("allow_open_shell")),
+                strict_watertight=bool(manifest.get("strict_watertight") or topo_cfg.get("strict_watertight")),
             )
             report["precheck"] = pre
             report["scene_metrics"] = pre.get("stats") or {}
@@ -634,28 +637,27 @@ def main(argv: list[str]) -> int:
         _emit_report(report, args.report)
         return 1
 
-    # ---- bone-free 3D PBR turnaround renders (optional; requires Chromium) --
+    # ---- parallel Three.js PBR + Blender Workbench topology renders --------
     beauty_imgs: list[Path] = []
     mode = str(manifest.get("render_mode") or "character")
     if base_glb and not args.no_renders and mode != "none" and not os.environ.get("AGENTRIG_NO_BEAUTY_RENDERS"):
-        node = shutil.which("node")
-        render_js = ROOT / "verify" / "web" / "render_shots.mjs"
-        if node and render_js.exists():
-            rdir = outdir / "renders"
-            rproc = subprocess.run(
-                [node, str(render_js), "--file", str(base_glb),
-                 "--outdir", str(rdir), "--mode", mode,
-                 "--json", str(rdir / "index.json")],
-                cwd=ROOT, capture_output=True, text=True, timeout=300,
-            )
-            sheet = rdir / ("castle.contact.png" if mode == "castle" else "beauty.contact.png")
-            if rproc.returncode == 0 and sheet.exists():
-                shots = sorted((rdir / "shots").glob("*.png"))
-                beauty_imgs = [sheet] + shots
-                report["beauty_renders"] = {
-                    "sheet": str(sheet.relative_to(outdir)),
-                    "views": [s.stem for s in shots],
-                }
+        rdir = outdir / "renders"
+        import workbench_render
+        hres = workbench_render.render_hybrid_parallel(base_glb, rdir, mode=mode, repo_root=ROOT, timeout=300)
+        if hres.get("ok"):
+            beauty_imgs = [Path(p) for p in (hres.get("images") or []) if Path(p).is_file()]
+            sheet_str = hres.get("beauty_sheet") or hres.get("composite_sheet")
+            sheet = Path(sheet_str) if sheet_str else None
+            shots = sorted((rdir / "shots").glob("*.png")) if (rdir / "shots").is_dir() else []
+            report["beauty_renders"] = {
+                "sheet": str(sheet.relative_to(outdir)) if (sheet and sheet.is_file()) else None,
+                "composite_sheet": str(Path(hres["composite_sheet"]).relative_to(outdir)) if hres.get("composite_sheet") else None,
+                "parallel": bool(hres.get("parallel")),
+                "workbench_ok": bool((hres.get("workbench") or {}).get("ok")),
+                "elapsed_s": hres.get("elapsed_s"),
+                "views": [s.stem for s in shots],
+            }
+            if sheet and sheet.is_file():
                 baseline_ref = args.baseline_render or manifest.get("baseline_render")
                 if baseline_ref:
                     bpath = Path(str(baseline_ref))
@@ -669,8 +671,8 @@ def main(argv: list[str]) -> int:
                             report["pixel_regression"] = preg
                         except Exception as e:  # noqa: BLE001
                             report["pixel_regression_note"] = f"skipped: {type(e).__name__}: {e}"[:160]
-            elif rproc.returncode == 3:
-                report["beauty_renders_note"] = "skipped (Chromium unavailable in this environment)"
+        elif (hres.get("threejs") or {}).get("rc") == 3:
+            report["beauty_renders_note"] = "skipped (Chromium and Blender unavailable in this environment)"
 
     # ---- vision judge (optional but loud if it runs) --------------------
     if args.no_judge:

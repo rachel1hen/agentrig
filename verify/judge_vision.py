@@ -479,6 +479,36 @@ def _is_capacity(message: str) -> bool:
     ))
 
 
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
+_SINGLE_PASS_CRITIQUE_CACHE: dict[tuple[str, str], dict] = {}
+_SINGLE_PASS_CRITIQUE_LOCK = threading.Lock()
+
+
+def _strip_think_tags(text: str) -> str:
+    """Remove `<think>...</think>` blocks so downstream matchers read the final verdict."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    cleaned = _THINK_BLOCK_RE.sub("", raw).strip()
+    return cleaned or raw
+
+
+def _is_thinking_enabled(endpoint: str, model: str, extra_body: dict | None) -> bool:
+    """Return True when the caller/model expects uncapped chain-of-thought reasoning."""
+    eb = extra_body if isinstance(extra_body, dict) else {}
+    ctk = eb.get("chat_template_kwargs") if isinstance(eb.get("chat_template_kwargs"), dict) else {}
+    if ctk.get("enable_thinking") is False or ctk.get("thinking") is False:
+        return False
+    if ctk.get("enable_thinking") is True or ctk.get("thinking") is True:
+        return True
+    if "thinking" in str(model or "").lower():
+        return True
+    if not is_remote_endpoint(endpoint) and os.environ.get("AGENTRIG_LLAMACPP_THINKING") == "1":
+        return True
+    return False
+
+
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,
               want=None, timeout: int = TIMEOUT_S, endpoint: str = ENDPOINT,
               extra_body: dict | None = None, retries: int = 3,
@@ -495,11 +525,15 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     # of reasoning before the verdict, which our polarity match then guesses at.
     prompt = f"{question}\n\n{_format_instruction(want)}"
     local_ep = not is_remote_endpoint(endpoint)
+    thinking_on = _is_thinking_enabled(endpoint, model, extra_body)
     eff_max_tokens = max_tokens
     is_short_local = False
     if local_ep:
         want_s = str("yes" if want is True else "no" if want is False else (want or "")).strip().lower()
-        if want_s in ("yes", "no", "left or right", "left/right") or re.fullmatch(r"-?\d+", want_s):
+        if thinking_on:
+            # Uncapped thinking inside 4096 context: allocate room for <think> + JSON/answer
+            eff_max_tokens = max(eff_max_tokens, 2048)
+        elif want_s in ("yes", "no", "left or right", "left/right") or re.fullmatch(r"-?\d+", want_s):
             eff_max_tokens = min(max_tokens, 32)
             is_short_local = True
     img_bytes = _image_bytes_for_endpoint(
@@ -521,8 +555,9 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
         ]
     )
+    base_extra = {} if (extra_body is None and thinking_on) else (THINKING_OFF if extra_body is None else extra_body)
     payload = dict(
-        THINKING_OFF if extra_body is None else extra_body,
+        base_extra,
         model=model,
         messages=[{"role": "user", "content": content_parts}],
         temperature=0.1,
@@ -533,8 +568,11 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     resp: dict = {}
     for attempt in range(retries + 1):
         try:
-            eff_req_timeout = max(timeout, 180) if local_ep else timeout
-            resp = _curl_json(payload, api_key, eff_req_timeout, endpoint)
+            eff_req_timeout = max(timeout, 240 if thinking_on else 180) if local_ep else timeout
+            if local_ep and thinking_on and _curl_json is _REAL_CURL_JSON:
+                resp = _curl_stream_chat(payload, api_key, idle_timeout=120, max_time=eff_req_timeout, endpoint=endpoint)
+            else:
+                resp = _curl_json(payload, api_key, eff_req_timeout, endpoint)
         except JudgeError as e:
             if _is_capacity(str(e)) and attempt < retries:
                 time.sleep(min(20, 5 * (attempt + 1)))
@@ -559,7 +597,9 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
         msg = resp["choices"][0]["message"]
     except (KeyError, IndexError) as e:
         raise JudgeError(f"unexpected response shape: {resp!r:.300}") from e
-    content = (msg.get("content") or "").strip() or (msg.get("reasoning_content") or "").strip()
+    raw_c = _strip_think_tags(msg.get("content") or "")
+    raw_r = (msg.get("reasoning_content") or "").strip()
+    content = raw_c or raw_r
     if not content:
         # A reasoner model that ignored thinking:false. Report it loudly rather
         # than silently passing the check.
@@ -826,6 +866,143 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         return {"id": qid, "ok": False, "want": q.get("want"), "got": None,
                 "note": f"judge unreachable: {last_err}"}, False
 
+    comp_img = next((p for p in image_paths if p.name.lower() == "composite_inspection.png" and p.is_file()), None)
+    batch_flag = os.environ.get("AGENTRIG_BATCH_VLM_JUDGE")
+    use_single_pass = (batch_flag == "1") or (batch_flag != "0" and comp_img is not None)
+    if use_single_pass:
+        hero_img = comp_img or next(
+            (p for p in image_paths if "beauty.contact" in p.name.lower() and p.is_file()),
+            next((p for p in image_paths if p.is_file()), image_paths[0]),
+        )
+        # Pre-resolve non-spatial checkpoints via ~200ms SigLIP-2 ONNX first
+        prefiltered_map: dict[str, dict] = {}
+        remaining_qs: list[dict] = []
+        for idx, q in enumerate(questions):
+            qid = str(q.get("id") or f"q_{idx}")
+            targets = _ordered_images_for_view(image_paths, str(q.get("view") or "").strip().lower())
+            pre_hit = _try_siglip2_prefilter(q, targets) if targets else None
+            if pre_hit is not None:
+                siglip2_prefiltered += 1
+                prefiltered_map[qid] = pre_hit
+            else:
+                remaining_qs.append(q)
+
+        rid = manifest.get("id", "3d asset")
+        desc = str(manifest.get("description") or "").strip()
+        part_names = manifest.get("_part_names") if isinstance(manifest.get("_part_names"), list) else None
+        q_lines: list[str] = []
+        if canary:
+            q_lines.append(f'- "canary": "{canary["q"]}" (format: {_format_instruction(canary.get("want"))})')
+        for idx, q in enumerate(remaining_qs):
+            qid = str(q.get("id") or f"q_{idx}")
+            vhint = f" [view: {q.get('view')}]" if q.get("view") else ""
+            q_lines.append(f'- "{qid}"{vhint}: "{q["q"]}" (format: {_format_instruction(q.get("want"))})')
+        part_clause = (
+            f'Also populate "part_scores" (0-100 int + "missing" note) for: {", ".join(str(p) for p in part_names[:18])}. '
+            if part_names else ""
+        )
+        batched_prompt = (
+            f"Inspect this 2x2 composite sheet of `{rid}`" + (f" ({desc})" if desc else "") + ":\n"
+            "Tiles show Three.js PBR Color, Workbench Clay Matcap, Wireframe, and Face Orientation (blue=outward, red=flipped normals).\n"
+            "Answer ALL checkpoints below AND rate visual craftsmanship in ONE strict JSON object:\n"
+            + "\n".join(q_lines) + "\n"
+            + part_clause +
+            'Respond ONLY with JSON: {"canary": "yes|no", "answers": {"<id>": "yes|no|number"}, '
+            '"perceived_subject": "...", "silhouette_match": <0-100>, "craftsmanship_score": <0-100>, '
+            '"aesthetic_score": <1-10>, "defects": [{"part": "...", "severity": "major|minor", "issue": "...", "fix_hint": "..."}], '
+            '"guidance": ["..."], ' + ('"part_scores": {"<name>": {"score": <0-100>, "missing": "..."}}, ' if part_names else "") +
+            '"summary": "one sentence"}'
+        )
+        parsed_batch: dict = {}
+        batch_reached = False
+        batch_err: str | None = None
+        local_ep = not is_remote_endpoint(endpoint)
+        try:
+            raw_b = ask_image(
+                hero_img, batched_prompt, api_key, model=model, want="json",
+                timeout=max(timeout, 300) if local_ep else timeout,
+                endpoint=endpoint, extra_body=extra_body,
+                retries=0 if local_ep else 1,
+                max_tokens=2048 if _is_thinking_enabled(endpoint, model, extra_body) else (768 if part_names else 512),
+            )
+            batch_reached = True
+            parsed_batch = _extract_json_obj(raw_b)
+        except JudgeError as exc:
+            batch_err = str(exc)
+
+        canary_result = None
+        if canary:
+            can_ans = parsed_batch.get("canary") if isinstance(parsed_batch, dict) else None
+            if can_ans is not None and str(can_ans).strip():
+                ok_c, note_c = answer_matches(str(can_ans), canary.get("want", ""))
+                canary_result = {
+                    "id": canary.get("id", canary["q"][:40]),
+                    "ok": ok_c,
+                    "want": canary.get("want"),
+                    "got": str(can_ans)[:200],
+                    "note": note_c,
+                    "image": hero_img.name,
+                }
+                reached = True
+            else:
+                canary_result, reached = run_one(canary)
+            checks.append(dict(canary_result, canary=True))
+            if not reached or not canary_result["ok"]:
+                return {
+                    "status": "INCONCLUSIVE",
+                    "reason": ("judge failed its canary question — verdicts untrustworthy"
+                               if reached else f"judge unreachable on canary ({batch_err or canary_result.get('note')})"),
+                    "canary": canary_result,
+                    "checks": checks,
+                    "model": model,
+                }
+
+        answers_map = parsed_batch.get("answers") if isinstance(parsed_batch.get("answers"), dict) else {}
+        failures = 0
+        for idx, q in enumerate(questions):
+            qid = str(q.get("id") or f"q_{idx}")
+            if qid in prefiltered_map:
+                check = prefiltered_map[qid]
+            elif qid in answers_map and str(answers_map[qid]).strip():
+                got_v = str(answers_map[qid])
+                ok_q, note_q = answer_matches(got_v, q.get("want", ""))
+                check = {
+                    "id": qid,
+                    "ok": ok_q,
+                    "want": q.get("want"),
+                    "got": got_v[:200],
+                    "note": note_q,
+                    "image": hero_img.name,
+                    "batched": True,
+                }
+            else:
+                check, _ = run_one(q, allow_prefilter=False)
+            checks.append(check)
+            if not check["ok"]:
+                failures += 1
+
+        single_crit = None
+        if parsed_batch and (
+            parsed_batch.get("craftsmanship_score") is not None
+            or parsed_batch.get("silhouette_match") is not None
+            or parsed_batch.get("defects") is not None
+        ):
+            single_crit = _normalize_critique_payload(parsed_batch, hero_img.name)
+            with _SINGLE_PASS_CRITIQUE_LOCK:
+                if len(_SINGLE_PASS_CRITIQUE_CACHE) > 64:
+                    _SINGLE_PASS_CRITIQUE_CACHE.clear()
+                _SINGLE_PASS_CRITIQUE_CACHE[(str(rid), str(hero_img.resolve()))] = single_crit
+
+        status = "PASS" if failures == 0 else "FAIL"
+        out_rep = {
+            "status": status, "checks": checks, "failures": failures,
+            "questions": len(questions), "canary": canary_result, "model": model,
+            "siglip2_prefiltered": siglip2_prefiltered, "single_pass_batched": batch_reached,
+        }
+        if single_crit is not None:
+            out_rep["single_pass_critique"] = single_crit
+        return out_rep
+
     canary_result = None
     if canary:
         canary_result, reached = run_one(canary)
@@ -839,7 +1016,6 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                 "checks": checks,
                 "model": model,
             }
-
     failures = 0
     for q in questions:
         check, _ = run_one(q, allow_prefilter=True)
@@ -851,9 +1027,8 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
             "questions": len(questions), "canary": canary_result, "model": model,
             "siglip2_prefiltered": siglip2_prefiltered}
 
-
 def _extract_json_obj(text: str) -> dict:
-    raw = (text or "").strip()
+    raw = _strip_think_tags(text)
     start = raw.find("{")
     end = raw.rfind("}")
     if start >= 0 and end > start:
@@ -863,6 +1038,74 @@ def _extract_json_obj(text: str) -> dict:
         except json.JSONDecodeError:
             return {}
     return {}
+
+
+
+def _normalize_critique_payload(data: dict, image_name: str) -> dict:
+    defects: list[dict] = []
+    for d in data.get("defects") or []:
+        if not isinstance(d, dict):
+            continue
+        issue = str(d.get("issue") or "").strip()
+        if not issue:
+            continue
+        sev = str(d.get("severity") or "minor").strip().lower()
+        defects.append({
+            "part": str(d.get("part") or "asset").strip(),
+            "severity": sev if sev in ("major", "minor") else "minor",
+            "issue": issue[:200],
+            "fix_hint": str(d.get("fix_hint") or "").strip()[:200],
+        })
+    aes = data.get("aesthetic_score")
+    try:
+        aes_val = max(1, min(10, int(round(float(aes))))) if aes is not None else None
+    except (TypeError, ValueError):
+        aes_val = None
+    craft = data.get("craftsmanship_score")
+    try:
+        craft_val = max(0, min(100, int(round(float(craft))))) if craft is not None else None
+    except (TypeError, ValueError):
+        craft_val = None
+    if craft_val is None and aes_val is not None:
+        craft_val = min(98, aes_val * 10)
+    part_scores: dict[str, dict] = {}
+    raw_ps = data.get("part_scores")
+    if isinstance(raw_ps, dict):
+        for pname, pval in raw_ps.items():
+            key = str(pname or "").strip()
+            if not key:
+                continue
+            if isinstance(pval, dict):
+                try:
+                    sc = max(0, min(100, int(round(float(pval.get("score")))))) if pval.get("score") is not None else None
+                except (TypeError, ValueError):
+                    sc = None
+                if sc is not None:
+                    part_scores[key] = {"score": sc, "missing": str(pval.get("missing") or "").strip()[:200]}
+            else:
+                try:
+                    part_scores[key] = {"score": max(0, min(100, int(round(float(pval))))), "missing": ""}
+                except (TypeError, ValueError):
+                    pass
+    sil = data.get("silhouette_match")
+    try:
+        sil_val = max(0, min(100, int(round(float(sil))))) if sil is not None else None
+    except (TypeError, ValueError):
+        sil_val = None
+    perceived = str(data.get("perceived_subject") or "").strip()[:200]
+    raw_guidance = data.get("guidance")
+    guidance = [str(g).strip()[:220] for g in (raw_guidance if isinstance(raw_guidance, list) else []) if str(g).strip()][:5]
+    return {
+        "defects": defects,
+        "aesthetic_score": aes_val,
+        "craftsmanship_score": craft_val,
+        "silhouette_match": sil_val,
+        "perceived_subject": perceived,
+        "guidance": guidance,
+        "part_scores": part_scores,
+        "summary": str(data.get("summary") or "").strip()[:280],
+        "image": image_name,
+    }
 
 
 def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: str,
@@ -876,11 +1119,19 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
              "part_scores": {}, "summary": "", "image": None}
     if not image_paths:
         return empty
-    # Prefer full 8-view beauty contact sheet or three_quarter hero view so attachments/facing show clearly.
+    # Prefer 1024x1024 hybrid composite sheet, then beauty contact sheet or three_quarter hero.
     target = next(
-        (p for p in image_paths if "beauty.contact" in p.name.lower()),
-        next((p for p in image_paths if "three_quarter" in p.name.lower()), image_paths[0]),
+        (p for p in image_paths if p.name.lower() == "composite_inspection.png"),
+        next(
+            (p for p in image_paths if "beauty.contact" in p.name.lower()),
+            next((p for p in image_paths if "three_quarter" in p.name.lower()), image_paths[0]),
+        ),
     )
+    rid_key = str(manifest.get("id", "3d asset"))
+    with _SINGLE_PASS_CRITIQUE_LOCK:
+        cached_crit = _SINGLE_PASS_CRITIQUE_CACHE.get((rid_key, str(target.resolve())))
+    if cached_crit is not None and (not part_names or cached_crit.get("part_scores")):
+        return dict(cached_crit)
     rid = manifest.get("id", "3d asset")
     desc = str(manifest.get("description") or "").strip()
     rig_hint = str(manifest.get("rig") or "").strip()

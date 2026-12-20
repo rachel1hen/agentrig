@@ -308,12 +308,19 @@ def variant_exports(outdir: Path) -> list[Path]:
 def renders_of(outdir: Path) -> list[Path]:
     if not outdir.is_dir():
         return []
+    comp = outdir / "renders" / "composite_inspection.png"
     beauty = outdir / "renders" / "beauty.contact.png"
     shots = sorted((outdir / "renders" / "shots").glob("*.png")) if (outdir / "renders" / "shots").is_dir() else []
+    wb = sorted((outdir / "renders" / "workbench").glob("*.png")) if (outdir / "renders" / "workbench").is_dir() else []
     pngs = [p for p in outdir.iterdir() if p.suffix == ".png"]
     raw = sorted(pngs, key=lambda p: ("contact" not in p.name, p.name))
+    ordered: list[Path] = []
+    if comp.exists():
+        ordered.append(comp)
     if beauty.exists():
-        return [beauty] + shots + raw
+        ordered.append(beauty)
+    if ordered or shots or wb:
+        return ordered + shots + wb + raw
     return raw
 
 
@@ -1629,7 +1636,8 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
             result["variants"].append(rec)
         return
     imgs = renders_of(out)
-    jrep = (prov.judge_with(provider, manifest, imgs, timeout=judge_timeout) if imgs
+    _m_judge = (dict(manifest, _part_names=part_names) if part_names else manifest)
+    jrep = (prov.judge_with(provider, _m_judge, imgs, timeout=judge_timeout) if imgs
             else {"status": "FAIL", "checks": [], "error": "no render to judge"})
     spend_delta = len(manifest.get("judge_questions") or [])
     if jrep.get("status") == "INCONCLUSIVE":
@@ -1654,17 +1662,21 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
         rec["score_suggestions"] = cand_suggestions
         cand_sil = None
         if (base_has_craft or part_names) and imgs and (variant.origin == "llm" or (passed is not None and passed >= base_sc)):
-            crit_to = (
-                max(judge_timeout, 300)
-                if not judge_vision.is_remote_endpoint(provider.base_url)
-                else min(judge_timeout, 60)
-            )
-            crit = prov.critique_with(
-                provider, manifest, imgs, timeout=crit_to,
-                part_names=part_names,
-            )
-            if crit.get("image"):
-                spend_delta += 1
+            cached_sp = jrep.get("single_pass_critique") if isinstance(jrep, dict) else None
+            if isinstance(cached_sp, dict) and cached_sp.get("craftsmanship_score") is not None and (not part_names or cached_sp.get("part_scores")):
+                crit = cached_sp
+            else:
+                crit_to = (
+                    max(judge_timeout, 300)
+                    if not judge_vision.is_remote_endpoint(provider.base_url)
+                    else min(judge_timeout, 60)
+                )
+                crit = prov.critique_with(
+                    provider, manifest, imgs, timeout=crit_to,
+                    part_names=part_names,
+                )
+                if crit.get("image"):
+                    spend_delta += 1
             cand_craft = crit.get("craftsmanship_score")
             cand_sil = crit.get("silhouette_match")
             cand_defects = list(crit.get("defects") or [])

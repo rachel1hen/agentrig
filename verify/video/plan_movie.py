@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -537,6 +538,51 @@ def plan_storyboard_with_llm(
     return fallback, "deterministic_fallback"
 
 
+
+def score_movie_pickscore(
+    sheet_paths: list[Path],
+    prompt: str,
+    *,
+    enabled: bool = True,
+) -> dict[str, Any]:
+    """Run PickScore v1 (2D aesthetic preference scorer) in an isolated subprocess on movie sheets."""
+    valid = [Path(p) for p in sheet_paths if p is not None and Path(p).is_file()]
+    if not enabled or os.environ.get("AGENTRIG_MOVIE_PICKSCORE") == "0":
+        return {"status": "SKIPPED", "reason": "disabled", "score_0_100": None, "scores": {}}
+    if not valid:
+        return {"status": "SKIPPED", "reason": "no 2D contact sheet available", "score_0_100": None, "scores": {}}
+    try:
+        imp_dir = str(ROOT / "verify" / "improve")
+        if imp_dir not in sys.path:
+            sys.path.insert(0, imp_dir)
+        import reward_models
+        items = [(p.stem, p) for p in valid]
+        res = reward_models.score_candidates_with_pickscore(
+            items,
+            f"cinematic film frames of {prompt}",
+            isolated_subprocess=True,
+        )
+        scores = res.get("scores") if isinstance(res.get("scores"), dict) else {}
+        vals = [
+            float(v["score_0_100"]) for v in scores.values()
+            if isinstance(v, dict) and isinstance(v.get("score_0_100"), (int, float))
+        ]
+        best_val = round(max(vals), 2) if vals else None
+        return {
+            "status": str(res.get("status") or ("OK" if best_val is not None else "SKIPPED")),
+            "score_0_100": best_val,
+            "scores": scores,
+            "reason": res.get("reason") or "",
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "status": "SKIPPED",
+            "reason": f"{type(exc).__name__}: {str(exc)[:140]}",
+            "score_0_100": None,
+            "scores": {},
+        }
+
+
 def review_contact_sheet_vlm(
     contact_sheet: Path | None,
     prompt: str,
@@ -702,6 +748,9 @@ def render_summary_markdown(movie_rep: dict[str, Any]) -> str:
             f"· true peak=`{ld.get('true_peak_dbtp')} dBTP` · decoded sheets=`{len(dc.get('delivered_sheets') or [])}`"
         )
         lines.append(f"- **Audio Feel:** {dc.get('audio_feel')}")
+    ps = movie_rep.get("pickscore") or {}
+    if ps.get("status") == "OK" and ps.get("score_0_100") is not None:
+        lines.append(f"- **2D PickScore v1:** `{ps['score_0_100']}/100` across `{len(ps.get('scores') or {})}` sheet(s)")
     if vlm.get("status") == "OK" and vlm.get("notes"):
         score_s = f" — score `{vlm.get('score')}/10`" if vlm.get("score") is not None else ""
         lines += ["", f"### Step 4 VLM 'Look, Name, Change' Review (`{vlm.get('provider')}`{score_s})", "", f"> {vlm['notes']}"]
@@ -728,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--prompt", required=True, help="Natural-language movie concept or script prompt")
     ap.add_argument("--mode", default="3d_storyboard", choices=("3d_storyboard", "2d_explainer", "2d_scene", "2d_tutorial", "custom_code"))
     ap.add_argument("--workprint", action="store_true", help="Step 3 make-the-film loop: render low-res workprint, critique & refine before master")
+    ap.add_argument("--no-pickscore", action="store_true", help="Disable 2D PickScore v1 contact-sheet scoring")
     ap.add_argument("--cast", default="auto", help="3D hero cast (`auto`, `biped`, `dragon`, `cat`, `dog`, `orc`, `quadruped`, or `.glb` path)")
     ap.add_argument("--extra-cast", default="auto", help="Enemy/co-star cast (`auto`, `none`, `orc`, `dragon`, `dog`, `cat`, `quadruped`)")
     ap.add_argument("--environment", default="auto", choices=scene_builder.VALID_ENVIRONMENTS, help="Procedural 3D biome (`auto`, `forest`, `grassland`, `citadel`, `volcanic`, `desert`, `snow`, `studio`)")
@@ -922,11 +972,21 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     # Prefer reviewing decoded delivered contact sheet (Step 5: "By eye: frames decoded from the delivered file")
+    # Run VLM cinematography critique and 2D PickScore v1 preference ranking IN PARALLEL.
     t_vlm0 = time.monotonic()
     delivered_sheets = delivery_check.get("delivered_sheets") or []
     sheet_raw = delivered_sheets[0] if delivered_sheets else (video_rep.get("render") or {}).get("contact_sheet")
     sheet_path = Path(sheet_raw) if sheet_raw else None
-    vlm_review = review_contact_sheet_vlm(sheet_path, args.prompt, args.provider_mode, stage="delivered_master")
+    ps_candidates = [Path(s) for s in delivered_sheets if Path(s).is_file()]
+    if not ps_candidates and sheet_path and sheet_path.is_file():
+        ps_candidates = [sheet_path]
+    if (out / "workprint_contact_sheet.png").is_file():
+        ps_candidates.append(out / "workprint_contact_sheet.png")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_vlm = pool.submit(review_contact_sheet_vlm, sheet_path, args.prompt, args.provider_mode, stage="delivered_master")
+        f_ps = pool.submit(score_movie_pickscore, ps_candidates, args.prompt, enabled=not bool(args.no_pickscore))
+        vlm_review = f_vlm.result()
+        pickscore_res = f_ps.result()
     vlm_review_s = round(time.monotonic() - t_vlm0, 2)
     mp4_probe = probe_mp4(out / "output.mp4")
 
@@ -960,6 +1020,7 @@ def main(argv: list[str] | None = None) -> int:
         "delivery_check": delivery_check,
         "mp4_probe": mp4_probe,
         "vlm_review": vlm_review,
+        "pickscore": pickscore_res,
         "workers_used": (video_rep.get("render") or {}).get("workers_used"),
         "timings_s": timings_s,
     }
@@ -980,6 +1041,7 @@ def main(argv: list[str] | None = None) -> int:
         "timings_s": timings_s,
         "mp4": mp4_probe,
         "vlm_review_status": vlm_review.get("status"),
+        "pickscore_0_100": pickscore_res.get("score_0_100"),
     }, indent=2))
     if movie_rep["status"] != "PASS":
         return 1

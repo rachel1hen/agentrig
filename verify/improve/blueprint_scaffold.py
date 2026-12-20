@@ -37,6 +37,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
 
 import providers  # noqa: E402
 import rewrite  # noqa: E402
@@ -3960,10 +3962,8 @@ def render_glb_turnaround(
     archetype: str = "prop_creature",
     repo_root: Path = ROOT,
 ) -> list[Path]:
-    """Render turnaround views of any GLB using `verify/web/render_shots.mjs` (three.js + Chromium)."""
-    node = shutil.which("node")
-    render_js = repo_root / "verify" / "web" / "render_shots.mjs"
-    if not node or not render_js.is_file() or not glb_path.is_file():
+    """Render parallel Three.js PBR + Blender Workbench views and 1024x1024 composite sheet."""
+    if not glb_path.is_file():
         return []
     web_nm = repo_root / "verify" / "web" / "node_modules"
     if not web_nm.exists():
@@ -3974,50 +3974,26 @@ def render_glb_turnaround(
             except OSError:
                 pass
     render_dir.mkdir(parents=True, exist_ok=True)
-    # Each review must judge the current GLB, never a leftover image from an earlier
-    # candidate that happened to use the same output directory. Remove only files owned
-    # by this renderer; keep any unrelated diagnostics in the parent directory intact.
-    stale_shots = render_dir / "shots"
-    if stale_shots.is_symlink():
-        stale_shots.unlink()
-    elif stale_shots.is_dir():
-        shutil.rmtree(stale_shots, ignore_errors=True)
-    for stale_name in ("beauty.contact.png", "castle.contact.png", "index.json"):
+    for stale_dir in ("shots", "workbench"):
+        sd = render_dir / stale_dir
+        if sd.is_symlink():
+            sd.unlink()
+        elif sd.is_dir():
+            shutil.rmtree(sd, ignore_errors=True)
+    for stale_name in ("composite_inspection.png", "beauty.contact.png", "castle.contact.png", "index.json"):
         stale_file = render_dir / stale_name
         if stale_file.is_file():
             stale_file.unlink()
     mode = "castle" if archetype == "architecture" else "character"
-    idx_json = render_dir / "index.json"
     try:
-        proc = subprocess.run(
-            [
-                node, str(render_js),
-                "--file", str(glb_path),
-                "--outdir", str(render_dir),
-                "--json", str(idx_json),
-                "--mode", mode,
-            ],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
+        import workbench_render
+        hres = workbench_render.render_hybrid_parallel(glb_path, render_dir, mode=mode, repo_root=repo_root, timeout=180)
+        out = [Path(p) for p in (hres.get("images") or []) if Path(p).is_file()]
+        if out:
+            return out
     except Exception as e:  # noqa: BLE001
-        print(f"[scaffold:render] render_shots.mjs exception for {glb_path.name}: {e}")
-        return []
-    if proc.returncode != 0:
-        err_snip = ((proc.stderr or "") + " " + (proc.stdout or "")).strip()[:280]
-        print(f"[scaffold:render] render_shots.mjs exited {proc.returncode} for {glb_path.name}: {err_snip}")
-        return []
-    sheet = render_dir / ("castle.contact.png" if mode == "castle" else "beauty.contact.png")
-    shots = sorted((render_dir / "shots").glob("*.png")) if (render_dir / "shots").is_dir() else []
-    out: list[Path] = []
-    if sheet.is_file():
-        out.append(sheet)
-    out.extend(s for s in shots if s.is_file())
-    if not out:
-        print(f"[scaffold:render] WARNING: render_shots.mjs exited 0 but wrote no PNGs into {render_dir}")
-    return out
+        print(f"[scaffold:render] hybrid render error for {glb_path.name}: {e}")
+    return []
 
 
 def _pick_single_judge_image(imgs: list[Path]) -> Path | None:

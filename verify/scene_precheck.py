@@ -116,6 +116,120 @@ def inspect_glb_geometry(path: Path) -> dict[str, Any]:
     }
 
 
+
+def inspect_glb_trimesh(path: Path) -> dict[str, Any]:
+    """Run fast (~50-200 ms) trimesh topology checks: manifoldness, winding, watertightness, slivers."""
+    import time
+    t0 = time.monotonic()
+    try:
+        import numpy as np
+        import trimesh
+    except ImportError as exc:
+        return {"available": False, "reason": f"{type(exc).__name__}: {exc}"}
+
+    loaded = trimesh.load(str(path), process=False)
+    if isinstance(loaded, trimesh.Scene):
+        geoms = [
+            g for g in loaded.geometry.values()
+            if isinstance(g, trimesh.Trimesh) and len(g.faces) > 0
+        ]
+    elif isinstance(loaded, trimesh.Trimesh) and len(loaded.faces) > 0:
+        geoms = [loaded]
+    else:
+        geoms = []
+
+    if not geoms:
+        return {
+            "available": True,
+            "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
+            "mesh_count": 0,
+            "total_faces": 0,
+            "watertight_meshes": 0,
+            "watertight_mesh_ratio": 0.0,
+            "inverted_volume_meshes": 0,
+            "inconsistent_winding_meshes": 0,
+            "non_manifold_edges": 0,
+            "open_boundary_edges": 0,
+            "total_unique_edges": 0,
+            "degenerate_faces": 0,
+            "sliver_faces": 0,
+            "sliver_ratio": 0.0,
+            "euler_numbers": [],
+        }
+
+    wt_meshes = 0
+    inv_vol_meshes = 0
+    bad_wind_meshes = 0
+    non_manif_edges = 0
+    open_edges = 0
+    total_unique_edges = 0
+    degen_faces = 0
+    sliver_faces = 0
+    total_faces = 0
+    euler_numbers: list[int] = []
+
+    for g in geoms:
+        gm = g.copy()
+        gm.merge_vertices(merge_tex=True, merge_norm=True)
+        gm.remove_unreferenced_vertices()
+        faces_n = int(len(gm.faces))
+        if faces_n <= 0:
+            continue
+        total_faces += faces_n
+        if gm.is_watertight:
+            wt_meshes += 1
+            try:
+                if float(gm.volume) < -1e-9:
+                    inv_vol_meshes += 1
+            except Exception:
+                pass
+        if not gm.is_winding_consistent:
+            bad_wind_meshes += 1
+        try:
+            euler_numbers.append(int(gm.euler_number))
+        except Exception:
+            pass
+
+        edges = gm.edges_sorted
+        if len(edges) > 0:
+            _, counts = np.unique(edges, axis=0, return_counts=True)
+            total_unique_edges += int(len(counts))
+            non_manif_edges += int(np.sum(counts > 2))
+            open_edges += int(np.sum(counts == 1))
+
+        areas = gm.area_faces
+        degen_mask = areas <= 1e-10
+        degen_faces += int(np.sum(degen_mask))
+        verts = gm.vertices[gm.faces]
+        e0 = np.linalg.norm(verts[:, 1] - verts[:, 0], axis=1)
+        e1 = np.linalg.norm(verts[:, 2] - verts[:, 1], axis=1)
+        e2 = np.linalg.norm(verts[:, 0] - verts[:, 2], axis=1)
+        denom = (e0 ** 2 + e1 ** 2 + e2 ** 2) + 1e-12
+        tri_qual = (4.0 * np.sqrt(3.0) * areas) / denom
+        sliver_faces += int(np.sum((~degen_mask) & (tri_qual < 0.02)))
+
+    mesh_count = len(geoms)
+    wt_ratio = round(wt_meshes / max(1, mesh_count), 4)
+    sliver_ratio = round(sliver_faces / max(1, total_faces), 4)
+    return {
+        "available": True,
+        "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
+        "mesh_count": mesh_count,
+        "total_faces": total_faces,
+        "watertight_meshes": wt_meshes,
+        "watertight_mesh_ratio": wt_ratio,
+        "inverted_volume_meshes": inv_vol_meshes,
+        "inconsistent_winding_meshes": bad_wind_meshes,
+        "non_manifold_edges": non_manif_edges,
+        "open_boundary_edges": open_edges,
+        "total_unique_edges": total_unique_edges,
+        "degenerate_faces": degen_faces,
+        "sliver_faces": sliver_faces,
+        "sliver_ratio": sliver_ratio,
+        "euler_numbers": euler_numbers[:16],
+    }
+
+
 def programmatic_precheck(
     glb_path: Path,
     *,
@@ -124,6 +238,8 @@ def programmatic_precheck(
     max_height: float = 120.0,
     max_ground_gap: float = 0.35,
     require_uvs: bool = False,
+    allow_open_shell: bool = False,
+    strict_watertight: bool = False,
 ) -> dict[str, Any]:
     """Zero-LLM-cost geometric pre-check run before any vision judge call."""
     stats = inspect_glb_geometry(glb_path)
@@ -152,9 +268,49 @@ def programmatic_precheck(
         if (tri_budget and tri_budget > 0)
         else None
     )
+    tm = inspect_glb_trimesh(glb_path)
+    if tm.get("available"):
+        tf = max(1, int(tm.get("total_faces") or 0))
+        mc = max(1, int(tm.get("mesh_count") or 0))
+        ue = max(1, int(tm.get("total_unique_edges") or 0))
+        inv_vol = int(tm.get("inverted_volume_meshes") or 0)
+        bad_wind = int(tm.get("inconsistent_winding_meshes") or 0)
+        nm_edges = int(tm.get("non_manifold_edges") or 0)
+        degen_n = int(tm.get("degenerate_faces") or 0)
+        sliver_r = float(tm.get("sliver_ratio") or 0.0)
+        wt_r = float(tm.get("watertight_mesh_ratio") or 0.0)
+        open_r = float(tm.get("open_boundary_edges") or 0) / float(ue)
+
+        if int(tm.get("total_faces") or 0) == 0:
+            errors.append("trimesh: zero valid mesh faces")
+        if inv_vol > 0:
+            errors.append(f"trimesh: {inv_vol} closed sub-mesh(es) have inverted negative volume (inside-out faces)")
+        if (mc == 1 and bad_wind > 0) or bad_wind > max(1, int(mc * 0.25)):
+            errors.append(f"trimesh: inconsistent face winding on {bad_wind}/{mc} sub-mesh(es)")
+        if nm_edges > max(12, int(ue * 0.02)):
+            errors.append(f"trimesh: {nm_edges} non-manifold edges ({round(100.0 * nm_edges / ue, 2)}% of edges)")
+        elif nm_edges > 0:
+            warnings.append(f"trimesh: {nm_edges} minor non-manifold edge(s)")
+        if degen_n > max(10, int(tf * 0.25)):
+            errors.append(f"trimesh: {degen_n}/{tf} degenerate zero-area triangles")
+        if sliver_r > 0.20:
+            errors.append(f"trimesh: extreme sliver ratio {round(sliver_r * 100.0, 1)}% (>20% thin slivers)")
+        elif sliver_r > 0.08:
+            warnings.append(f"trimesh: elevated sliver triangle ratio {round(sliver_r * 100.0, 1)}%")
+        if not allow_open_shell:
+            if strict_watertight and wt_r < 0.95:
+                errors.append(f"trimesh: strict watertight check failed ({round(wt_r * 100.0, 1)}% closed sub-meshes)")
+            elif wt_r == 0.0 and open_r > 0.45:
+                errors.append(
+                    f"trimesh: non-watertight open triangle soup (0% closed meshes, {round(open_r * 100.0, 1)}% open boundary edges)"
+                )
+            elif wt_r < 0.35:
+                warnings.append(f"trimesh: low closed-mesh ratio ({round(wt_r * 100.0, 1)}% watertight)")
+
     return {
         "status": "FAIL" if errors else "PASS",
         "stats": stats,
+        "trimesh_metrics": tm,
         "tri_budget": tri_budget,
         "budget_ratio": budget_ratio,
         "errors": errors,

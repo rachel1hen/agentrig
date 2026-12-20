@@ -79,7 +79,7 @@ on:
         default: false
         type: boolean
       provider_mode:
-        description: "LLM/VLM backend: hybrid (Nemotron vision + Step 5 reasoning + local Qwen3-VL-8B GGUF fallback), local_gguf (100% local Qwen3-VL-8B GGUF), or cloud (NVIDIA NIM only)"
+        description: "LLM/VLM backend: hybrid (Nemotron vision + Step 5 reasoning + local Qwen3-VL-8B-Thinking GGUF fallback), local_gguf (100% local Qwen3-VL-8B-Thinking GGUF), or cloud (NVIDIA NIM only)"
         required: false
         default: "hybrid"
         type: choice
@@ -107,8 +107,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   PYTHONUNBUFFERED: "1"
-  AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
-  AGENTRIG_LLAMACPP_CTX: "8192"
+  AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Thinking-GGUF
+  AGENTRIG_LLAMACPP_CTX: "4096"
 
 jobs:
   # -------------------------------------------------- path gating for push CI
@@ -341,7 +341,7 @@ jobs:
       - name: Install verifier dependencies
         # The CI container has no PyPI access but ships numpy/pyyaml already;
         # on a bare runner pip provides them.
-        run: python3 -c 'import numpy, yaml' 2>/dev/null || python3 -m pip install --quiet numpy pyyaml
+        run: python3 -c 'import numpy, yaml, PIL, trimesh' 2>/dev/null || python3 -m pip install --quiet numpy pyyaml pillow trimesh
       - name: Structural gate, skill evals, and improve-loop tests
         run: |
           python verify/test_glb_validate.py
@@ -836,7 +836,7 @@ jobs:
 
   # ------------------------------------------------------- auto-scaffold new asset (Flow A)
   warm-qwen-cache:
-    name: warm shared Qwen3-VL-8B GGUF cache
+    name: warm shared Qwen3-VL-8B-Thinking GGUF cache
     needs: [changes, docker-publish]
     if: >-
       always() &&
@@ -857,33 +857,32 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
-      - name: Restore or save shared Qwen3-VL-8B GGUF cache
+      - name: Restore or save shared Qwen3-VL-8B-Thinking GGUF cache
         id: qwen-cache
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
+          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF
           restore-keys: |
-            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
-            llamacpp-improve-Qwen/Qwen3-VL-8B-Instruct-GGUF-
-            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Instruct-GGUF-
-            llamacpp-skill-Qwen/Qwen3-VL-8B-Instruct-GGUF-
-      - name: Ensure Qwen3-VL-8B GGUF weights are cached once (0 network on hit)
+            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF
+            llamacpp-improve-Qwen/Qwen3-VL-8B-Thinking-GGUF-
+            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Thinking-GGUF-
+            llamacpp-skill-Qwen/Qwen3-VL-8B-Thinking-GGUF-
+      - name: Ensure Qwen3-VL-8B-Thinking GGUF weights are cached once (0 network on hit)
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
+          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Thinking-GGUF
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -euo pipefail
           bash os/scripts/debloat_runner.sh || true
-          export JOBS="$(nproc)"
           if ! bash verify/improve/setup_llamacpp.sh .llamacpp; then
             if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
-              echo "::error::Failed to warm Qwen3-VL-8B GGUF cache in local_gguf mode"
+              echo "::error::Failed to warm Qwen3-VL-8B-Thinking GGUF cache in local_gguf mode"
               exit 1
             fi
-            echo "::warning::Qwen3-VL-8B GGUF cache warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — downstream jobs will use cloud NVIDIA NIM models"
+            echo "::warning::Qwen3-VL-8B-Thinking GGUF cache warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — downstream jobs will use cloud NVIDIA NIM models"
           fi
       - name: Restore or save shared SigLIP-2 ONNX cache
         uses: actions/cache@v5
@@ -897,7 +896,7 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
-          python3 -m pip install --break-system-packages --quiet onnxruntime tokenizers pillow || true
+          python3 -m pip install --break-system-packages --quiet onnxruntime tokenizers pillow trimesh || true
           python3 verify/improve/reward_models.py --warm-siglip2 || true
 
   scaffold-recipe:
@@ -941,17 +940,17 @@ jobs:
           mkdir -p target/release
           cp artifacts/agentrig-native-x86_64-unknown-linux-gnu/bonedry target/release/bonedry
           chmod +x target/release/bonedry kit/target/release/agentrig-kit
-      - name: Cache llama.cpp & local Qwen3-VL-8B GGUF weights
+      - name: Cache llama.cpp & local Qwen3-VL-8B-Thinking GGUF weights
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
+          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF
           restore-keys: |
-            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
-            llamacpp-improve-Qwen/Qwen3-VL-8B-Instruct-GGUF-
-            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Instruct-GGUF-
-            llamacpp-skill-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF
+            llamacpp-improve-Qwen/Qwen3-VL-8B-Thinking-GGUF-
+            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Thinking-GGUF-
+            llamacpp-skill-Qwen/Qwen3-VL-8B-Thinking-GGUF-
       - name: Restore SigLIP-2 ONNX cache & runtime
         uses: actions/cache/restore@v5
         with:
@@ -961,24 +960,23 @@ jobs:
             siglip2-onnx-int8-v1
       - name: Install lightweight SigLIP-2 CPU runtime
         shell: bash
-        run: python3 -m pip install --break-system-packages --quiet onnxruntime tokenizers pillow || true
-      - name: Start local Qwen3-VL-8B llama.cpp server
+        run: python3 -m pip install --break-system-packages --quiet onnxruntime tokenizers pillow trimesh || true
+      - name: Start local Qwen3-VL-8B-Thinking llama.cpp server
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
+          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Thinking-GGUF
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -euo pipefail
           bash os/scripts/debloat_runner.sh || true
-          export JOBS="$(nproc)"
           if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
             if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
-              echo "::error::Local Qwen3-VL-8B setup failed in local_gguf mode"
+              echo "::error::Local Qwen3-VL-8B-Thinking setup failed in local_gguf mode"
               exit 1
             fi
-            echo "::warning::Local Qwen3-VL-8B warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+            echo "::warning::Local Qwen3-VL-8B-Thinking warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
           fi
       - name: Cache optional TripoSR CPU runtime
         if: inputs.use_triposr_front != false
@@ -1052,7 +1050,7 @@ jobs:
               base_url: http://127.0.0.1:8080/v1
               model: qwen3-vl-local
               extra_body:
-                chat_template_kwargs: {enable_thinking: false, thinking: false}
+                chat_template_kwargs: {enable_thinking: true, thinking: true}
           text:
             prefer: [qwen3-vl-local]
             discover: false
@@ -1283,12 +1281,12 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
+          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF
           restore-keys: |
-            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
-            llamacpp-improve-Qwen/Qwen3-VL-8B-Instruct-GGUF-
-            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Instruct-GGUF-
-            llamacpp-skill-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF
+            llamacpp-improve-Qwen/Qwen3-VL-8B-Thinking-GGUF-
+            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Thinking-GGUF-
+            llamacpp-skill-Qwen/Qwen3-VL-8B-Thinking-GGUF-
 
       - name: Restore SigLIP-2 ONNX cache & runtime
         if: steps.check_manifest.outputs.exists == 'true'
@@ -1301,23 +1299,22 @@ jobs:
       - name: Install lightweight SigLIP-2 CPU runtime
         if: steps.check_manifest.outputs.exists == 'true'
         shell: bash
-        run: python3 -m pip install --break-system-packages --quiet onnxruntime tokenizers pillow || true
+        run: python3 -m pip install --break-system-packages --quiet onnxruntime tokenizers pillow trimesh || true
       - name: Build and start local llama.cpp GGUF server (dedicated VM)
         if: steps.check_manifest.outputs.exists == 'true' && (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
+          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Thinking-GGUF
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -euo pipefail
-          export JOBS="$(nproc)"
           if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
             if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
-              echo "::error::Local Qwen3-VL-8B setup failed in local_gguf mode"
+              echo "::error::Local Qwen3-VL-8B-Thinking setup failed in local_gguf mode"
               exit 1
             fi
-            echo "::warning::Local Qwen3-VL-8B warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+            echo "::warning::Local Qwen3-VL-8B-Thinking warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
           fi
 
       - name: Configure providers.ci.yml for ${{ inputs.provider_mode || 'hybrid' }} mode
@@ -1336,7 +1333,7 @@ jobs:
               base_url: http://127.0.0.1:8080/v1
               model: qwen3-vl-local
               extra_body:
-                chat_template_kwargs: {enable_thinking: false, thinking: false}
+                chat_template_kwargs: {enable_thinking: true, thinking: true}
           text:
             base_url: http://127.0.0.1:8080/v1
             prefer: [qwen3-vl-local]
@@ -1451,7 +1448,7 @@ jobs:
               base_url: http://127.0.0.1:8080/v1
               model: qwen3-vl-local
               extra_body:
-                chat_template_kwargs: {enable_thinking: false, thinking: false}
+                chat_template_kwargs: {enable_thinking: true, thinking: true}
           text:
             prefer:
               - stepfun-ai/step-5-preview
@@ -1567,11 +1564,10 @@ jobs:
           if [ "$rc" -eq 2 ] && [ "${PROVIDER_MODE}" = "cloud" ]; then
             echo "::warning::All NVIDIA cloud vision judges failed (exit 2) — starting on-demand local Qwen3-VL fallback while keeping cloud text models"
             bash os/scripts/debloat_runner.sh || true
-            export JOBS="$(nproc)"
-            export AGENTRIG_VLM_REPO="Qwen/Qwen3-VL-8B-Instruct-GGUF"
+              export AGENTRIG_VLM_REPO="Qwen/Qwen3-VL-8B-Thinking-GGUF"
             bash verify/improve/setup_llamacpp.sh .llamacpp
             bash verify/improve/start_llamacpp.sh .llamacpp
-            python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_qwen3vl", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "qwen3-vl-local", "extra_body": {"chat_template_kwargs": {"enable_thinking": False, "thinking": False}}}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "qwen3-vl-local"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
+            python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_qwen3vl", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "qwen3-vl-local", "extra_body": {"chat_template_kwargs": {"enable_thinking": True, "thinking": True}}}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "qwen3-vl-local"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
             rc=0
             rm -rf improve-run improve-out
             python3 -u verify/improve/run_improve.py \
@@ -1621,67 +1617,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  pickscore-scorecard:
-    name: PickScore v1 scorecard ranker (16 GB runner)
-    needs: [improve-loop]
-    if: always() && (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure')
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-      - name: Download per-recipe improve outputs
-        uses: actions/download-artifact@v7
-        with:
-          pattern: agentrig-improve-part-*
-          merge-multiple: true
-          path: improve-out
-      - name: Check whether any recipe has 2+ judged variants for tie-breaking
-        id: check_multi
-        run: |
-          set -euo pipefail
-          STATS="$(python3 verify/improve/reward_models.py --check-multivariant improve-out)"
-          echo "Multi-variant check: ${STATS}"
-          RUN_PS="$(python3 -c "import json,sys; print('true' if json.loads(sys.argv[1]).get('multivariant_reports',0) > 0 else 'false')" "${STATS}")"
-          echo "run=${RUN_PS}" >> "$GITHUB_OUTPUT"
-      - name: Restore or save PickScore v1 weights cache
-        if: steps.check_multi.outputs.run == 'true'
-        uses: actions/cache@v5
-        with:
-          path: .hf-cache/pickscore
-          key: pickscore-v1-hf-v1
-          restore-keys: |
-            pickscore-v1-hf-v1
-      - name: Install CPU PickScore runtime
-        if: steps.check_multi.outputs.run == 'true'
-        run: |
-          mkdir -p .hf-cache/pickscore
-          python3 -m pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch
-          python3 -m pip install --quiet transformers safetensors pillow pyyaml numpy
-      - name: Score candidate renders with PickScore v1
-        if: steps.check_multi.outputs.run == 'true'
-        env:
-          HF_HOME: ${{ github.workspace }}/.hf-cache/pickscore
-          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
-          ASSET_BRIEF: ${{ inputs.asset_brief || '' }}
-        run: |
-          python3 verify/improve/reward_models.py --score-improve-out improve-out --brief "${ASSET_BRIEF}" || true
-      - name: Upload PickScore-enriched improve reports
-        if: steps.check_multi.outputs.run == 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          name: agentrig-improve-pickscore
-          path: improve-out/
-          if-no-files-found: ignore
-          retention-days: 7
-
   improve-promote:
     name: improve loop (promote & showcase)
-    needs: [native, agentrig-kit, discover-recipes, scaffold-recipe, improve-loop, pickscore-scorecard]
+    needs: [native, agentrig-kit, discover-recipes, scaffold-recipe, improve-loop]
     if: always() && (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -1697,7 +1635,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install PyYAML & numpy for re-gate
-        run: python3 -c "import yaml, numpy" 2>/dev/null || python3 -m pip install --quiet pyyaml numpy
+        run: python3 -c "import yaml, numpy, PIL, trimesh" 2>/dev/null || python3 -m pip install --quiet pyyaml numpy pillow trimesh
 
       - name: Fetch native binaries for promoted recipe re-gate
         uses: actions/download-artifact@v7
@@ -1716,12 +1654,6 @@ jobs:
         with:
           pattern: agentrig-improve-part-*
           merge-multiple: true
-          path: improve-out
-      - name: Overlay PickScore-enriched scorecards (if produced)
-        uses: actions/download-artifact@v7
-        continue-on-error: true
-        with:
-          name: agentrig-improve-pickscore
           path: improve-out
 
       - name: Download newly scaffolded recipe into staging dir (if scaffold succeeded)
@@ -1997,29 +1929,28 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
+          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF
           restore-keys: |
-            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
-            llamacpp-improve-Qwen/Qwen3-VL-8B-Instruct-GGUF-
-            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Instruct-GGUF-
-            llamacpp-skill-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF
+            llamacpp-improve-Qwen/Qwen3-VL-8B-Thinking-GGUF-
+            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Thinking-GGUF-
+            llamacpp-skill-Qwen/Qwen3-VL-8B-Thinking-GGUF-
 
       - name: Build and start the local llama.cpp judge rung
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
+          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Thinking-GGUF
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
           set -euo pipefail
-          export JOBS="$(nproc)"
           if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
             if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
-              echo "::error::Local Qwen3-VL-8B setup failed in local_gguf mode"
+              echo "::error::Local Qwen3-VL-8B-Thinking setup failed in local_gguf mode"
               exit 1
             fi
-            echo "::warning::Local Qwen3-VL-8B warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+            echo "::warning::Local Qwen3-VL-8B-Thinking warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
           fi
 
       - name: Overlay newly scaffolded recipe (if created this run)
