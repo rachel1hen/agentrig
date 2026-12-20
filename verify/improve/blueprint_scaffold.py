@@ -2926,6 +2926,7 @@ def _sanitize_saved_points(
             cat = "skeleton"
         else:
             q = re.sub(r"\s*(?:with|and|\()\s*(?:max\s+)?rgb\s*[><=~][^?.)]*\)?", "", q, flags=re.I)
+            q = re.sub(r"\b(?:grounded\s+)?(?:on|at)\s+z\s*=\s*0(?:\.0+)?\b", lambda m: ("grounded " if "grounded" in m.group(0).lower() else "") + "on the ground plane", q, flags=re.I)
             q = re.sub(r"\bhorizontally\s+along\s+(?:the\s+)?[+-]?x\s+axis\b", "horizontally across the figure rather than standing vertical", q, flags=re.I)
             q = re.sub(r"\bextending\s+(?:backward|rearward)\s+along\s+(?:the\s+)?-x\s+axis\b", "extending behind the body", q, flags=re.I)
             q = re.sub(r"\bfacing\s+(?:forward\s+)?along\s+(?:the\s+)?\+?x\s+axis\b", "facing forward", q, flags=re.I)
