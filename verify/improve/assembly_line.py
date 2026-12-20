@@ -45,11 +45,22 @@ def _has_props(name: str, brief: str, design_spec: dict[str, Any]) -> bool:
     return any(tok in blob for tok in prop_tokens)
 
 
+_LAND_VEHICLE_RE = re.compile(
+    r"\b(?:car|bus|truck|van|tank|jeep|tractor|train|motorcycle|ambulance|firetruck|buggy|rover|wagon|cart|scooter)(?:es|s)?\b",
+    re.IGNORECASE,
+)
+_NONWHEELED_CRAFT_RE = re.compile(
+    r"\b(?:ship|boat|yacht|submarine|plane|airplane|jet|fighter|spaceship|starship|rocket|shuttle|helicopter|drone|airship|hovercraft)(?:es|s)?\b",
+    re.IGNORECASE,
+)
+
+
 def _is_nonwheeled_craft(name: str, brief: str) -> bool:
-    blob = f"{name} {brief}".lower()
-    land = ("car", "bus", "truck", "van", "tank", "jeep", "tractor", "train", "motorcycle", "ambulance", "firetruck", "buggy", "rover", "wagon", "cart", "scooter")
-    craft = ("ship", "boat", "yacht", "submarine", "plane", "airplane", "jet", "fighter", "spaceship", "starship", "rocket", "shuttle", "helicopter", "drone", "airship", "hovercraft")
-    return any(c in blob for c in craft) and not any(l in blob for l in land)
+    clean_name = str(name or "").replace("_", " ").strip()
+    clean_brief = bs._strip_injected_brief_annotations(brief).replace("_", " ").strip()
+    filtered_brief = bs._GEOM_PLANE_RE.sub(" ", clean_brief)
+    blob = f"{clean_name} {filtered_brief}".strip()
+    return bool(_NONWHEELED_CRAFT_RE.search(blob)) and not bool(_LAND_VEHICLE_RE.search(blob))
 
 
 def plan_assembly_stations(
@@ -60,9 +71,14 @@ def plan_assembly_stations(
 ) -> list[dict[str, Any]]:
     """Decompose an asset into focused, parallelizable component stations."""
     spec = design_spec or {}
-    low_blob = f"{name} {brief}".lower()
+    clean_brief = bs._strip_injected_brief_annotations(brief)
+    low_blob = f"{name} {clean_brief}".lower()
+    allow_vehicle_stations = (
+        archetype not in ("biped", "quadruped", "architecture")
+        or bs._is_vehicle_subject(name, "")
+    )
 
-    if bs._is_vehicle_subject(name, brief) and _is_nonwheeled_craft(name, brief):
+    if allow_vehicle_stations and bs._is_vehicle_subject(name, clean_brief) and _is_nonwheeled_craft(name, clean_brief):
         return [
             {
                 "id": "hull_and_keel",
@@ -96,7 +112,7 @@ def plan_assembly_stations(
             },
         ]
 
-    if bs._is_vehicle_subject(name, brief):
+    if allow_vehicle_stations and bs._is_vehicle_subject(name, clean_brief):
         return [
             {
                 "id": "wheels_and_axles",
@@ -184,7 +200,8 @@ def plan_assembly_stations(
                 "guidance": (
                     "Build ONLY `neck` (`capsule` or `loft` at `[0.0, 0.0, 1.43..1.54]` — NEVER `extrude_poly`), "
                     "sculpted `head` (`loft` or `sphere` centered around `[0.0, 0.0, 1.62]`), and forward-facing `eye_L` "
-                    "(`sphere`, `mirror_y: true`, `at: [0.075, 0.04, 1.63]`, `r: 0.015` — strictly `+X > 0` front of head!)."
+                    "(`sphere`, `mirror_y: true`, `at: [0.078, 0.042, 1.62]`, `r: 0.022` — strictly `+X > 0` front of head!). "
+                    "Mount any hat brim above eye height (`at[2] >= 1.69`) so the face and eyes stay completely visible."
                     + hat_hint
                 ),
                 "required_keywords": ("head",),
@@ -416,6 +433,76 @@ def _shift_part_by(p: dict[str, Any], *, dx: float = 0.0, dy: float = 0.0, dz: f
     ]
 
 
+_STATION_FOREIGN_PART_TOKENS: dict[str, set[str]] = {
+    "legs_and_feet": {
+        "hat", "hatband", "brim", "crown", "helmet", "visor", "head", "face", "neck",
+        "eye", "eyes", "eyeball", "nose", "mouth", "ear", "ears", "hair",
+        "upper_arm", "forearm", "wrist", "hand", "hands", "glove", "shoulder",
+        "torso", "chest", "bodice", "broom", "staff", "wand", "sword", "shield",
+    },
+    "torso_and_skirt": {
+        "hat", "hatband", "brim", "crown", "helmet", "visor", "head", "face", "neck",
+        "eye", "eyes", "eyeball", "nose", "mouth", "ear", "ears", "hair",
+        "upper_arm", "forearm", "wrist", "hand", "hands", "glove",
+        "thigh", "shin", "calf", "foot", "feet", "boot", "boots",
+        "broom", "staff", "wand", "sword", "shield",
+    },
+    "head_and_headwear": {
+        "foot", "feet", "boot", "boots", "shin", "calf", "thigh", "femur", "pelvis", "hips",
+        "torso", "chest", "bodice", "skirt", "robe", "cloak",
+        "upper_arm", "forearm", "wrist", "hand", "hands", "glove",
+        "broom", "staff", "wand", "sword", "shield",
+    },
+    "arms_and_hands": {
+        "hat", "hat_band", "hatband", "brim", "hat_brim", "hat_cone", "crown", "helmet", "visor",
+        "head", "face", "neck", "eye", "eyes", "eyeball", "nose", "mouth", "ear", "ears", "hair",
+        "torso", "chest", "pelvis", "bodice", "skirt", "robe", "cloak", "cape", "waist", "belt", "buckle",
+        "thigh", "shin", "calf", "foot", "feet", "boot", "boots",
+        "broom", "staff", "wand", "sword", "shield",
+    },
+    "props_and_accessories": {
+        "head", "face", "neck", "eye", "eyes", "eyeball", "nose", "mouth", "ear", "ears",
+        "torso", "pelvis", "chest", "bodice", "thigh", "shin", "calf", "foot", "feet", "boot", "boots",
+        "upper_arm", "forearm", "wrist", "hand", "hands", "hat", "brim", "hat_brim", "hat_cone",
+    },
+    "front_legs": {"head", "neck", "muzzle", "snout", "jaw", "ear", "ears", "eye", "eyes", "tail", "torso", "belly", "wing", "wings", "rear_leg", "hind"},
+    "rear_legs": {"head", "neck", "muzzle", "snout", "jaw", "ear", "ears", "eye", "eyes", "torso", "chest", "wing", "wings", "front_leg", "foreleg"},
+    "torso_and_tail": {"head", "neck", "muzzle", "snout", "jaw", "ear", "ears", "eye", "eyes", "paw", "paws", "hoof", "shin", "thigh", "forearm"},
+    "head_and_neck": {"paw", "paws", "hoof", "shin", "thigh", "tail", "torso", "belly", "wing", "wings"},
+}
+
+
+def _filter_station_foreign_parts(
+    station: dict[str, Any],
+    bp: dict[str, Any],
+    *,
+    archetype: str,
+) -> list[str]:
+    """Drop stray sibling-station parts hallucinated into an assembly station before validation/repair."""
+    sid = str(station.get("id") or "")
+    foreign_set = _STATION_FOREIGN_PART_TOKENS.get(sid)
+    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
+    if not foreign_set or not parts:
+        return []
+    req_kw = tuple(str(k).lower() for k in (station.get("required_keywords") or ()))
+    kept: list[dict[str, Any]] = []
+    dropped: list[str] = []
+    for p in parts:
+        nm = str(p.get("name") or "")
+        nml = nm.lower()
+        is_req = bool(req_kw) and any(k in nml for k in req_kw)
+        toks = set(re.findall(r"[a-z]+", re.sub(r"[^a-z0-9]+", " ", nml)))
+        base_nm = re.sub(r"_(?:[lr]|fl|fr|rl|rr|left|right|\d+)$", "", nml)
+        if not is_req and (bool(toks & foreign_set) or base_nm in foreign_set):
+            dropped.append(nm)
+            continue
+        kept.append(p)
+    if dropped and kept:
+        bp["parts"] = kept
+    elif dropped and not kept:
+        return []
+    return dropped
+
 def _repair_station_ant_mistakes(
     station: dict[str, Any],
     bp: dict[str, Any],
@@ -424,6 +511,7 @@ def _repair_station_ant_mistakes(
     archetype: str,
 ) -> None:
     """Deterministically fix common small-model mistakes inside a single station before critic check."""
+    _filter_station_foreign_parts(station, bp, archetype=archetype)
     sid = str(station.get("id") or "")
     scale_g = bs._as_float((bp.get("asset") or {}).get("scale"), 1.0) or 1.0
     parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
@@ -914,6 +1002,7 @@ def _validate_station_blueprint(
 ) -> tuple[bool, str, dict[str, Any], dict[str, Any]]:
     """Normalize + run isolated structural checks + run isolated `agentrig-kit critic` on one station."""
     norm = bs.normalize_blueprint_dict(raw_bp, name=name, archetype=archetype)
+    _filter_station_foreign_parts(station, norm, archetype=archetype)
     _repair_station_ant_mistakes(station, norm, name=name, archetype=archetype)
     norm = bs.normalize_blueprint_dict(norm, name=name, archetype=archetype)
     parts = [p for p in (norm.get("parts") or []) if isinstance(p, dict)]
@@ -1489,6 +1578,7 @@ def assemble_stations(
     }
     norm = bs.normalize_blueprint_dict(joined, name=name, archetype=archetype)
     repaired, repair_log, _status = sr.repair_blueprint(norm, max_rounds=6)
+    bs.enforce_character_readability_and_contrast(repaired, name=name, archetype=archetype)
     return repaired, repair_log
 
 

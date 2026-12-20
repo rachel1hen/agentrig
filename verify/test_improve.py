@@ -5832,6 +5832,105 @@ def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
                 os.environ[k] = v
 
 
+def test_run293_archetype_lock_station_filter_view_contrast_and_ci_gating(tmp: Path) -> None:
+    """Verify Run #293 regressions:
+    1) Gen-2 retry lessons mentioning 'ground plane' must NEVER hijack biped Witch into aircraft stations;
+    2) X-aligned elongated props (broom handle) route checkpoints from front -> side_profile, and robed bipeds adapt leg checkpoints;
+    3) enforce_character_readability_and_contrast enlarges tiny eyes, lifts occluding hat brim above eyes, and separates skin/cloth luma;
+    4) assembly_line strips foreign sibling-station parts (e.g. hat_band in arms_and_hands) before bilateral arm checks;
+    5) agentrig.yml scopes push CI to fast tests while gating heavy container/VLM/kernel/engine jobs by paths or dispatch.
+    """
+    import yaml
+    import blueprint_scaffold as bs
+    import assembly_line as al
+
+    # 1. Archetype / craft hijack prevention
+    poisoned_brief = (
+        "A stylized cartoon witch with green skin — CRITICAL FIXES LEARNED FROM PREVIOUS FAILED GENERATION: "
+        "Keep boots flat on the ground plane [Hybrid TripoSR front_focal tint RGB=[0.497, 0.479, 0.44]]"
+    )
+    assert bs.classify_archetype("Witch", poisoned_brief) == "biped"
+    assert bs._is_vehicle_subject("Witch", poisoned_brief) is False, "ground plane in retry lesson must never trigger vehicle"
+    assert al._is_nonwheeled_craft("Witch", poisoned_brief) is False, "ground plane in retry lesson must never trigger nonwheeled craft"
+    witch_stations = al.plan_assembly_stations("Witch", "biped", poisoned_brief)
+    witch_sids = [s["id"] for s in witch_stations]
+    assert "hull_and_keel" not in witch_sids and "arms_and_hands" in witch_sids, witch_sids
+
+    # Genuine craft subjects still work
+    craft_stations = al.plan_assembly_stations("Starfighter", "prop_creature", "sleek jet spaceship")
+    assert [s["id"] for s in craft_stations][0] == "hull_and_keel"
+
+    # 2. View-aware checkpoint routing & robed biped leg posture
+    pts = bs._sanitize_saved_points(
+        [
+            {"id": "cp_5", "category": "mesh", "view": "front", "q": "Does the front view show the broom handle extending horizontally from the right hand?", "want": "yes"},
+            {"id": "cp_2", "category": "skeleton", "view": "front", "q": "Do the vertical cylindrical legs stand straight and flat on z = 0?", "want": "yes"},
+            {"id": "cp_3", "category": "mesh", "view": "front", "q": "Does the face have sculpted green skin and forward eyes?", "want": "yes"},
+            {"id": "cp_4", "category": "skin_tone", "view": "three_quarter", "q": "Are dark purple cloth robes distinct from green skin?", "want": "yes"},
+        ],
+        name="Witch",
+        archetype="biped",
+        brief="stylized green-skinned witch riding a wooden broom",
+    )
+    by_id = {c["id"]: c for c in pts}
+    assert by_id["cp_5"]["view"] in ("side_profile", "three_quarter"), by_id["cp_5"]
+    assert by_id["cp_2"]["view"] == "three_quarter" and "robe" in by_id["cp_2"]["q"].lower(), by_id["cp_2"]
+
+    # 3. Eye readability, hat brim clearance & skin/cloth contrast
+    witch_bp = {
+        "asset": {"name": "witch", "category": "biped", "scale": 1.0},
+        "materials": {
+            "skin": {"preset": "organic_skin", "tint": [0.18, 0.20, 0.18], "roughness": 0.6},
+            "robe": {"preset": "cloth_wool", "tint": [0.12, 0.11, 0.13], "roughness": 0.85},
+            "eye": {"preset": "eye_gloss", "tint": [0.05, 0.05, 0.05], "roughness": 0.45},
+        },
+        "parts": [
+            {"name": "head", "primitive": "sphere", "r": 0.12, "at": [0.0, 0.0, 1.62], "material": "skin"},
+            {"name": "eye_L", "primitive": "sphere", "r": 0.015, "at": [0.09, 0.04, 1.62], "mirror_y": True, "material": "eye"},
+            {"name": "hat_brim", "primitive": "lathe", "at": [0.0, 0.0, 1.60], "profile": [[0.01, 0.0], [0.25, 0.0], [0.25, 0.03], [0.01, 0.03]], "material": "robe"},
+            {"name": "hat_cone", "primitive": "cone", "r_bottom": 0.13, "r_top": 0.01, "h": 0.36, "at": [0.0, 0.0, 1.81], "material": "robe"},
+            {"name": "torso", "primitive": "box", "size": [0.24, 0.32, 0.48], "at": [0.0, 0.0, 1.20], "material": "robe"},
+        ],
+    }
+    bs.enforce_character_readability_and_contrast(witch_bp, name="Witch", archetype="biped")
+    assert witch_bp["parts"][1]["r"] >= 0.020, witch_bp["parts"][1]
+    assert witch_bp["parts"][2]["at"][2] > 1.62, f"expected hat_brim lifted above eye height: {witch_bp['parts'][2]}"
+    assert witch_bp["materials"]["eye"]["roughness"] <= 0.25
+    assert max(witch_bp["materials"]["robe"]["tint"]) >= 0.22
+    assert sum(witch_bp["materials"]["skin"]["tint"]) > sum(witch_bp["materials"]["robe"]["tint"]) + 0.15
+
+    # 4. Station foreign part ownership filter (hat_band in arms_and_hands)
+    arms_station = next(s for s in witch_stations if s["id"] == "arms_and_hands")
+    arms_bp = {
+        "asset": {"name": "witch_arms", "category": "biped", "scale": 1.0},
+        "materials": {"cloth": {"preset": "cloth_wool", "tint": [0.3, 0.2, 0.45]}},
+        "parts": [
+            {"name": "hat_band", "primitive": "box", "size": [0.22, 0.22, 0.04], "at": [0.0, 0.0, 1.72], "material": "cloth"},
+            {"name": "upper_arm_L", "primitive": "capsule", "r": 0.04, "len": 0.26, "at": [0.02, 0.20, 1.26], "mirror_y": True, "material": "cloth"},
+            {"name": "forearm_L", "primitive": "capsule", "r": 0.035, "len": 0.24, "at": [0.18, 0.18, 1.04], "rot": [0.0, 65.0, 0.0], "mirror_y": True, "material": "cloth"},
+            {"name": "hand_L", "primitive": "sphere", "r": 0.04, "at": [0.32, 0.16, 0.94], "mirror_y": True, "material": "cloth"},
+        ],
+    }
+    ok_arms, msg_arms, norm_arms, _ = al._validate_station_blueprint(
+        arms_station, arms_bp, name="Witch", archetype="biped", kit_bin=None,
+    )
+    assert ok_arms, f"arms_and_hands should drop stray hat_band cleanly: {msg_arms}"
+    assert all("hat_band" not in str(pt.get("name")) for pt in (norm_arms.get("parts") or []))
+
+    # 5. CI push scoping & concurrency decoupling
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
+    jobs = wf["jobs"]
+    assert "changes" in jobs, "expected fast path-filter job"
+    assert "github.event_name" in wf["concurrency"]["group"] and "workflow_dispatch" in wf["concurrency"]["group"]
+    for fast_j in ("native", "wasm", "agentrig-kit", "verifier-tests"):
+        assert "needs.changes.outputs" not in str(jobs[fast_j].get("if") or ""), f"{fast_j} must always run on push"
+    for heavy_j in ("docker-publish", "warm-gemma-cache", "agentos-kernel", "external-oracle", "recipe-gate", "blender-import", "godot-import", "three-js-import"):
+        cond = str(jobs[heavy_j].get("if") or "")
+        assert "needs.changes.outputs." in cond, f"{heavy_j} must be path-gated on push: {cond}"
+
+    print("OK  Run #293 archetype lock, view/contrast guard, station filter, and push CI scoping")
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -5945,6 +6044,8 @@ def main() -> int:
              test_reconcile_locked_parts_and_promotion_quality_floor, (tmp,)),
             ("Auto NIM/web reference image fetcher & TripoSR front focal hybrid body composer",
              test_auto_ref_image_and_hybrid_triposr_front, (tmp,)),
+            ("Run #293 archetype lock, view/contrast guard, station filter, and push CI scoping",
+             test_run293_archetype_lock_station_filter_view_contrast_and_ci_gating, (tmp,)),
         ]:
             try:
                 fn(*args)

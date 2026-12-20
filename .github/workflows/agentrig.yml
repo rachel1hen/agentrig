@@ -101,8 +101,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: agentrig-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: agentrig-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -111,6 +111,40 @@ env:
   AGENTRIG_LLAMACPP_CTX: "8192"
 
 jobs:
+  # -------------------------------------------------- path gating for push CI
+  changes:
+    name: detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      docker: ${{ steps.filter.outputs.docker }}
+      kernel: ${{ steps.filter.outputs.kernel }}
+      oracle: ${{ steps.filter.outputs.oracle }}
+      engines: ${{ steps.filter.outputs.engines }}
+      vlm_cache: ${{ steps.filter.outputs.vlm_cache }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "push" ]; then
+            for k in docker kernel oracle engines vlm_cache; do
+              echo "${k}=true" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
+          CHANGED="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || git ls-files)"
+          match_any() {
+            echo "${CHANGED}" | grep -qE "$1" && echo "true" || echo "false"
+          }
+          echo "docker=$(match_any '^(\.github/Dockerfile|verify/web/package(-lock)?\.json)$')" >> "$GITHUB_OUTPUT"
+          echo "kernel=$(match_any '^os/')" >> "$GITHUB_OUTPUT"
+          echo "oracle=$(match_any '^(crates/|bench/|docs/assets/models/|verify/scene_precheck\.py)')" >> "$GITHUB_OUTPUT"
+          echo "engines=$(match_any '^(recipes/|crates/|kit/|verify/(blender_import|godot_import|run_gates|check_recipe|render_check|scene_precheck)|verify/threejs/)')" >> "$GITHUB_OUTPUT"
+          echo "vlm_cache=$(match_any '^(verify/improve/(setup_llamacpp\.sh|start_llamacpp\.sh|reward_models\.py)|\.github/Dockerfile)$')" >> "$GITHUB_OUTPUT"
+
   # -------------------------------------------------------------- build
   native:
     name: native / ${{ matrix.target }}
@@ -230,6 +264,8 @@ jobs:
   # ------------------------------------------------------- AgentOS (bare-metal Rust unikernel)
   agentos-kernel:
     name: AgentOS (bare-metal Rust kernel + QEMU/KVM)
+    needs: [changes]
+    if: github.event_name != 'push' || needs.changes.outputs.kernel == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -330,8 +366,8 @@ jobs:
     name: recipe gate (${{ matrix.recipe }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    needs: [wasm, native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
-    if: always() && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && needs.discover-recipes.result == 'success' && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || (needs.scaffold-recipe.result == 'failure' && needs.discover-recipes.outputs.scaffold_recipe != '' && needs.discover-recipes.outputs.gate_recipes != format('["{0}"]', needs.discover-recipes.outputs.scaffold_recipe))) && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
+    needs: [changes, wasm, native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
+    if: always() && (github.event_name != 'push' || needs.changes.outputs.engines == 'true') && needs.wasm.result == 'success' && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && needs.discover-recipes.result == 'success' && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || (needs.scaffold-recipe.result == 'failure' && needs.discover-recipes.outputs.scaffold_recipe != '' && needs.discover-recipes.outputs.gate_recipes != format('["{0}"]', needs.discover-recipes.outputs.scaffold_recipe))) && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
@@ -468,7 +504,8 @@ jobs:
   external-oracle:
     name: third-party format oracle
     runs-on: ubuntu-latest
-    needs: [native, agentrig-kit]
+    needs: [changes, native, agentrig-kit]
+    if: (github.event_name != 'push' || needs.changes.outputs.oracle == 'true') && needs.native.result == 'success' && needs.agentrig-kit.result == 'success'
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -505,8 +542,8 @@ jobs:
   blender-import:
     name: Blender 4/5 import
     runs-on: ubuntu-latest
-    needs: [native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
-    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure')
+    needs: [changes, native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
+    if: always() && (github.event_name != 'push' || needs.changes.outputs.engines == 'true') && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure')
     permissions:
       contents: read
       packages: read
@@ -560,8 +597,8 @@ jobs:
   godot-import:
     name: Godot 4 import
     runs-on: ubuntu-latest
-    needs: [native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
-    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure')
+    needs: [changes, native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
+    if: always() && (github.event_name != 'push' || needs.changes.outputs.engines == 'true') && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure')
     permissions:
       contents: read
       packages: read
@@ -656,8 +693,8 @@ jobs:
   three-js-import:
     name: three.js import
     runs-on: ubuntu-latest
-    needs: [native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
-    if: always() && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure')
+    needs: [changes, native, agentrig-kit, docker-publish, discover-recipes, scaffold-recipe]
+    if: always() && (github.event_name != 'push' || needs.changes.outputs.engines == 'true') && needs.native.result == 'success' && needs.agentrig-kit.result == 'success' && (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') && (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure')
     permissions:
       contents: read
       packages: read
@@ -731,7 +768,8 @@ jobs:
   docker-publish:
     name: publish verification image
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: [changes]
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'push' || needs.changes.outputs.docker == 'true')
     outputs:
       image: ${{ steps.meta.outputs.image }}
     permissions:
@@ -799,12 +837,12 @@ jobs:
   # ------------------------------------------------------- auto-scaffold new asset (Flow A)
   warm-gemma-cache:
     name: warm shared Gemma GGUF cache
-    needs: [docker-publish]
+    needs: [changes, docker-publish]
     if: >-
       always() &&
       (inputs.provider_mode || 'hybrid') != 'cloud' &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
-      (github.event_name == 'push' ||
+      ((github.event_name == 'push' && needs.changes.outputs.vlm_cache == 'true') ||
        github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest

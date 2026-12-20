@@ -119,8 +119,30 @@ _VEHICLE_WORDS = (
 _VEHICLE_RE = re.compile(r"\b(?:" + "|".join(_VEHICLE_WORDS) + r")(?:es|s)?\b", re.IGNORECASE)
 
 
+_GEOM_PLANE_RE = re.compile(
+    r"\b(?:ground|base|floor|reference|xy|xz|yz|shadow|clip|image|focal|mid|midline|support|build)\s+planes?\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_injected_brief_annotations(brief: str) -> str:
+    """Remove retry failure lessons and internal Hybrid TripoSR tags before subject classification."""
+    s = str(brief or "")
+    s = re.split(r"(?:—\s*|\b)CRITICAL FIXES LEARNED FROM PREVIOUS FAILED GENERATION:", s, maxsplit=1, flags=re.IGNORECASE)[0]
+    s = re.sub(r"\[Hybrid TripoSR[^\]]*\]", " ", s, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def _is_vehicle_subject(name: str, brief: str = "") -> bool:
-    blob = f"{name} {brief}".replace("_", " ").strip()
+    clean_name = str(name or "").replace("_", " ").strip()
+    if _VEHICLE_RE.search(clean_name):
+        return True
+    # Never override explicit character/creature/building subjects from stray brief words (e.g. "ground plane")
+    clean_brief = _strip_injected_brief_annotations(brief).replace("_", " ").strip()
+    if _ARCH_RE.search(clean_name) or _QUAD_RE.search(clean_name) or _BIPED_RE.search(clean_name):
+        return False
+    filtered_brief = _GEOM_PLANE_RE.sub(" ", clean_brief)
+    blob = f"{clean_name} {filtered_brief}".strip()
     return bool(_VEHICLE_RE.search(blob))
 
 
@@ -143,7 +165,8 @@ def slugify_asset(raw: str) -> str:
 def classify_archetype(name: str, brief: str = "") -> str:
     """Classify an asset request into one of: architecture, quadruped, biped, prop_creature."""
     primary = f"{name}".strip()
-    combined = f"{name} {brief}".strip()
+    clean_brief = _strip_injected_brief_annotations(brief)
+    combined = f"{name} {clean_brief}".strip()
     # Check title first so e.g. 'Dragon Castle' -> architecture, 'Cat' -> quadruped,
     # 'Knight on Horse' -> biped unless clearly quadruped.
     if _ARCH_RE.search(primary):
@@ -152,7 +175,7 @@ def classify_archetype(name: str, brief: str = "") -> str:
         return "quadruped"
     if _BIPED_RE.search(primary):
         return "biped"
-    # Fall back to full brief text.
+    # Fall back to full clean brief text.
     if _ARCH_RE.search(combined):
         return "architecture"
     if _QUAD_RE.search(combined):
@@ -2939,6 +2962,25 @@ def _sanitize_saved_points(
 
         if len(q) < 14 or _UNOBSERVABLE_CP_RE.search(q) or _EXACT_METRIC_CP_RE.search(q):
             continue
+        qlow2 = q.lower()
+        # Forward/backward X-aligned props (broom handles, staves, swords, tails) foreshorten to a dot in front (+X) view
+        if view == "front" and re.search(
+            r"\b(?:broom(?:stick|\s+handle)?|staff|wand|spear|lance|sword|rifle|barrel|tail|extending\s+(?:horizontally|rearward|behind|forward|outward))\b",
+            qlow2,
+        ):
+            view = "three_quarter" if ("three-quarter" in qlow2 or "three quarter" in qlow2 or "angled" in qlow2) else "side_profile"
+        # Cloaked/robed or mounted bipeds conceal bare upper leg cylinders inside robe/cloak hems
+        clean_subj = f"{name} {_strip_injected_brief_annotations(brief)}".lower()
+        if archetype == "biped" and re.search(
+            r"\b(?:witch|wizard|mage|cloak|robe|gown|dress|skirt|mounted|riding|broom|seated)\b",
+            clean_subj,
+        ):
+            if re.search(r"\b(?:vertical|cylindrical|straight)\s+legs?\b", qlow2) or (
+                "legs" in qlow2 and ("flat on" in qlow2 or "ground" in qlow2) and "cloak" not in qlow2 and "robe" not in qlow2
+            ):
+                q = "Are boots or feet grounded cleanly beneath the hem of the robe or mount?"
+                view = "three_quarter"
+                cat = "skeleton"
         if q.lower() in seen_q:
             continue
         seen_q.add(q.lower())
@@ -4135,6 +4177,128 @@ def check_skeleton_anchor_lock(skel_bp: dict[str, Any], mesh_bp: dict[str, Any])
     return issues
 
 
+def enforce_character_readability_and_contrast(
+    bp: dict[str, Any],
+    *,
+    name: str = "",
+    archetype: str = "",
+    brief: str = "",
+) -> dict[str, Any]:
+    """Ensure character eye readability, hat-brim clearance over eyes, and skin vs dark-cloth luminance contrast."""
+    if not isinstance(bp, dict):
+        return bp
+    arch = str(archetype or (bp.get("asset") or {}).get("archetype") or "").strip().lower()
+    if arch not in ("biped", "quadruped"):
+        return bp
+    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
+    if not parts:
+        return bp
+    scale_g = _as_float((bp.get("asset") or {}).get("scale"), 1.0) or 1.0
+    mats = bp.get("materials") if isinstance(bp.get("materials"), dict) else {}
+
+    # 3a. Minimum readable eye size so eyes remain legible at 1.7m turnaround camera distance
+    eye_max_z: float | None = None
+    for p in parts:
+        nm = str(p.get("name") or "")
+        if re.search(r"(?:^|_)(?:eye|eyes|eyeball|pupil|iris)(?:_|$)", nm, re.I):
+            if str(p.get("primitive") or "") == "sphere":
+                cur_r = _as_float(p.get("r"), 0.015)
+                if cur_r < 0.020:
+                    p["r"] = 0.021
+            pboxes = part_world_boxes(p, scale_g)
+            if pboxes:
+                ez = max(pb[1][2] for pb in pboxes)
+                eye_max_z = ez if eye_max_z is None else max(eye_max_z, ez)
+            mname = str(p.get("material") or "")
+            if mname and isinstance(mats.get(mname), dict):
+                mats[mname]["roughness"] = min(_as_float(mats[mname].get("roughness"), 0.25), 0.22)
+
+    # 3b. Ensure low wide hat_brim / visor clears eye line instead of occluding eyes in front/3-4 views
+    if arch == "biped" and eye_max_z is not None:
+        head_top_z: float | None = None
+        for p in parts:
+            nm = str(p.get("name") or "")
+            if re.search(r"(?:^|_)head(?:_|$)", nm, re.I):
+                pbs = part_world_boxes(p, scale_g)
+                if pbs:
+                    head_top_z = max(pb[1][2] for pb in pbs)
+                    break
+        brims = [p for p in parts if re.search(r"(?:hat_?brim|visor|^brim$)", str(p.get("name") or ""), re.I)]
+        if brims:
+            brim_boxes = [pb for p in brims for pb in part_world_boxes(p, scale_g)]
+            if brim_boxes:
+                brim_min_z = min(pb[0][2] for pb in brim_boxes)
+                if brim_min_z < eye_max_z + 0.016:
+                    dz_lift = (eye_max_z + 0.022) - brim_min_z
+                    # Cap lift so hat remains welded onto top of head
+                    if head_top_z is not None:
+                        dz_lift = min(dz_lift, max(0.0, (head_top_z - 0.025) - brim_min_z))
+                    if dz_lift > 0.005:
+                        for p in parts:
+                            nm = str(p.get("name") or "")
+                            if re.search(r"(?:hat|brim|crown|visor)", nm, re.I):
+                                at_v = list(p.get("at") or [0.0, 0.0, 0.0])
+                                if len(at_v) >= 3:
+                                    at_v[2] = round(_as_float(at_v[2], 0.0) + dz_lift / scale_g, 5)
+                                    p["at"] = at_v
+
+    # 3c. Guarantee skin/face vs cloth/robe luminance contrast (avoid washed-out grey vs pitch-black silhouette)
+    def _mat_rgb(mat_obj: dict[str, Any]) -> list[float] | None:
+        raw = mat_obj.get("tint") if isinstance(mat_obj.get("tint"), list) else mat_obj.get("color")
+        if isinstance(raw, list) and len(raw) >= 3:
+            return [max(0.0, min(1.0, _as_float(raw[i], 0.5))) for i in range(3)]
+        return None
+
+    def _luma(rgb: list[float]) -> float:
+        return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+
+    skin_mats: list[tuple[str, dict[str, Any], list[float]]] = []
+    cloth_mats: list[tuple[str, dict[str, Any], list[float]]] = []
+    for p in parts:
+        nm = str(p.get("name") or "").lower()
+        mref = str(p.get("material") or "")
+        mobj = mats.get(mref)
+        if not isinstance(mobj, dict):
+            continue
+        rgb = _mat_rgb(mobj)
+        if rgb is None:
+            continue
+        if any(k in nm for k in ("head", "face", "nose", "ear", "hand", "neck")) and not any(
+            k in nm for k in ("hat", "helmet", "visor", "glove", "headband")
+        ):
+            if not any(m[0] == mref for m in skin_mats):
+                skin_mats.append((mref, mobj, rgb))
+        elif any(k in nm for k in ("torso", "bodice", "robe", "cloak", "skirt", "tunic", "cape", "coat", "hat")):
+            if not any(m[0] == mref for m in cloth_mats):
+                cloth_mats.append((mref, mobj, rgb))
+
+    for _cnm, cm, crgb in cloth_mats:
+        if max(crgb) < 0.22:
+            # Lift dead-black robes slightly so surface folds and edges stay readable
+            scale_up = 0.24 / max(0.06, max(crgb)) if max(crgb) > 0.05 else 1.0
+            new_c = [round(min(0.42, max(0.14, c * scale_up)), 4) for c in crgb] if max(crgb) > 0.05 else [0.16, 0.14, 0.24]
+            cm["tint"] = new_c
+            cm.pop("color", None)
+            crgb[:] = new_c
+
+    if skin_mats and cloth_mats:
+        c_avg_l = sum(_luma(rgb) for _, _, rgb in cloth_mats) / len(cloth_mats)
+        for _snm, sm, srgb in skin_mats:
+            s_l = _luma(srgb)
+            # If skin is neutral-dark or too close in luminance/hue to cloth, separate cleanly
+            c_dist = min(
+                math.sqrt(sum((srgb[k] - crgb[k]) ** 2 for k in range(3)))
+                for _, _, crgb in cloth_mats
+            )
+            if abs(s_l - c_avg_l) < 0.18 and c_dist < 0.28:
+                # Brighten & add crisp warmth/tint contrast while preserving character color family
+                gain = min(1.8, (max(c_avg_l + 0.24, 0.52)) / max(0.12, s_l))
+                new_s = [round(min(0.92, max(0.20, v * gain)), 4) for v in srgb]
+                sm["tint"] = new_s
+                sm.pop("color", None)
+    return bp
+
+
 def apply_skin_tone_with_geometry_guard(
     stage3_bp: dict[str, Any],
     stage4_bp: dict[str, Any],
@@ -4163,6 +4327,7 @@ def apply_skin_tone_with_geometry_guard(
                 break
 
     if not preserve_geometry and geo_ok and len(stage4_bp.get("materials") or {}) >= 2:
+        enforce_character_readability_and_contrast(stage4_bp, name=name, archetype=archetype)
         return stage4_bp, False, "stage-4 full geometry+materials accepted"
 
     merged = json.loads(json.dumps(stage3_bp))
@@ -4185,7 +4350,9 @@ def apply_skin_tone_with_geometry_guard(
             p["smooth_passes"] = int(max(0, min(6, round(_as_float(p4["smooth_passes"], 0)))))
         if p4.get("crease_deg") is not None:
             p["crease_deg"] = round(max(10.0, min(175.0, _as_float(p4["crease_deg"], 45.0))), 1)
-    return normalize_blueprint_dict(merged, name=name, archetype=archetype), True, "grafted stage-4 skin/tone onto locked stage-3 geometry"
+    out_bp = normalize_blueprint_dict(merged, name=name, archetype=archetype)
+    enforce_character_readability_and_contrast(out_bp, name=name, archetype=archetype)
+    return out_bp, True, "grafted stage-4 skin/tone onto locked stage-3 geometry"
 
 
 def _invoke_model_json(
@@ -5271,7 +5438,7 @@ def _run_five_stage_once(
         stage_log["stage3_mesh_cover"] = {"status": "passed", "parts": len(stage3_bp.get("parts") or []), "attempts": mesh_attempts}
 
     # STAGE 4: Dedicated Skin & Tone / PBR Material Pass (Geometry Preservation Guard)
-    stage4_bp = stage3_bp
+    stage4_bp = enforce_character_readability_and_contrast(json.loads(json.dumps(stage3_bp)), name=name, archetype=archetype, brief=brief)
     stage4_note = "kept stage-3 materials (stage-4 model unavailable)"
     s4_pool = _healthy_pool(ordered_attempts)[:2]
     for s4_model in s4_pool:
@@ -5820,7 +5987,15 @@ def scaffold_new_recipe(
                     hybrid_meta["device"] = gen_res.device
                     ft = hybrid_meta.get("front_tint")
                     if isinstance(ft, list) and len(ft) >= 3:
-                        effective_brief = f"{effective_brief} [Hybrid TripoSR front_focal tint RGB={ft}]".strip()
+                        try:
+                            ft_f = [float(ft[0]), float(ft[1]), float(ft[2])]
+                            ft_chroma = max(ft_f) - min(ft_f)
+                        except (TypeError, ValueError):
+                            ft_chroma = 0.0
+                        if ft_chroma >= 0.12:
+                            effective_brief = f"{effective_brief} [Hybrid TripoSR front_focal tint RGB={ft}]".strip()
+                        else:
+                            print(f"[scaffold:{slug}] ignoring neutral desaturated TripoSR front tint RGB={ft} (chroma={ft_chroma:.3f})")
                     if is_vehicle_asset:
                         hybrid_meta["mode"] = "tint_guidance_only"
                         print(
