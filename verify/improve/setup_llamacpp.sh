@@ -18,7 +18,7 @@
 set -euo pipefail
 
 PREFIX="${1:-.llamacpp}"
-VLM_REPO="${AGENTRIG_VLM_REPO:-google/gemma-4-E4B-it-qat-q4_0-gguf}"
+VLM_REPO="${AGENTRIG_VLM_REPO:-Qwen/Qwen3-VL-8B-Instruct-GGUF}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 PREBAKED="${AGENTRIG_LLAMA_SERVER:-/opt/llamacpp/llama-server}"
 HF_AUTH_TOKEN="${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}"
@@ -127,6 +127,20 @@ add_mirror() {
 }
 
 case "$(printf '%s' "$VLM_REPO" | tr '[:upper:]' '[:lower:]')" in
+  *qwen3-vl-8b*|*qwen3vl-8b*)
+    add_mirror "Qwen/Qwen3-VL-8B-Instruct-GGUF"
+    add_mirror "unsloth/Qwen3-VL-8B-Instruct-GGUF"
+    add_mirror "bartowski/Qwen_Qwen3-VL-8B-Instruct-GGUF"
+    ;;
+  *qwen3-vl-4b*|*qwen3vl-4b*)
+    add_mirror "Qwen/Qwen3-VL-4B-Instruct-GGUF"
+    add_mirror "unsloth/Qwen3-VL-4B-Instruct-GGUF"
+    add_mirror "bartowski/Qwen_Qwen3-VL-4B-Instruct-GGUF"
+    ;;
+  *qwen3-vl-2b*|*qwen3vl-2b*)
+    add_mirror "Qwen/Qwen3-VL-2B-Instruct-GGUF"
+    add_mirror "unsloth/Qwen3-VL-2B-Instruct-GGUF"
+    ;;
   *gemma-4-e4b*)
     add_mirror "google/gemma-4-E4B-it-qat-q4_0-gguf"
     add_mirror "ggml-org/gemma-4-E4B-it-GGUF"

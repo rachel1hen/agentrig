@@ -107,7 +107,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   PYTHONUNBUFFERED: "1"
-  AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+  AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
+  AGENTRIG_LLAMACPP_CTX: "8192"
 
 jobs:
   # -------------------------------------------------------------- build
@@ -823,16 +824,16 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
           restore-keys: |
-            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
-            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
-            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
-            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
+            llamacpp-improve-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-skill-Qwen/Qwen3-VL-8B-Instruct-GGUF-
       - name: Ensure Gemma GGUF weights are cached once (0 network on hit)
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
@@ -846,6 +847,20 @@ jobs:
             fi
             echo "::warning::Gemma GGUF cache warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — downstream jobs will use cloud NVIDIA NIM models"
           fi
+      - name: Restore or save shared SigLIP-2 ONNX cache
+        uses: actions/cache@v5
+        with:
+          path: .hf-cache/siglip2
+          key: siglip2-onnx-int8-v1
+          restore-keys: |
+            siglip2-onnx-int8-v1
+      - name: Ensure SigLIP-2 ONNX weights are cached once (0 network on hit)
+        shell: bash
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
+        run: |
+          python3 -m pip install --break-system-packages --quiet onnxruntime tokenizers pillow || true
+          python3 verify/improve/reward_models.py --warm-siglip2 || true
 
   scaffold-recipe:
     name: auto-scaffold (${{ needs.discover-recipes.outputs.scaffold_recipe }})
@@ -893,17 +908,27 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
           restore-keys: |
-            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
-            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
-            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
-            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
+            llamacpp-improve-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-skill-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+      - name: Restore SigLIP-2 ONNX cache & runtime
+        uses: actions/cache/restore@v5
+        with:
+          path: .hf-cache/siglip2
+          key: siglip2-onnx-int8-v1
+          restore-keys: |
+            siglip2-onnx-int8-v1
+      - name: Install lightweight SigLIP-2 CPU runtime
+        shell: bash
+        run: python3 -m pip install --break-system-packages --quiet onnxruntime tokenizers pillow || true
       - name: Start local Gemma llama.cpp server
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
@@ -1220,18 +1245,30 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
           restore-keys: |
-            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
-            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
-            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
-            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
+            llamacpp-improve-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-skill-Qwen/Qwen3-VL-8B-Instruct-GGUF-
 
+      - name: Restore SigLIP-2 ONNX cache & runtime
+        if: steps.check_manifest.outputs.exists == 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: .hf-cache/siglip2
+          key: siglip2-onnx-int8-v1
+          restore-keys: |
+            siglip2-onnx-int8-v1
+      - name: Install lightweight SigLIP-2 CPU runtime
+        if: steps.check_manifest.outputs.exists == 'true'
+        shell: bash
+        run: python3 -m pip install --break-system-packages --quiet onnxruntime tokenizers pillow || true
       - name: Build and start local llama.cpp GGUF server (dedicated VM)
         if: steps.check_manifest.outputs.exists == 'true' && (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |
@@ -1493,7 +1530,7 @@ jobs:
             echo "::warning::All NVIDIA cloud vision judges failed (exit 2) — starting on-demand local Qwen3-VL fallback while keeping cloud text models"
             bash os/scripts/debloat_runner.sh || true
             export JOBS="$(nproc)"
-            export AGENTRIG_VLM_REPO="google/gemma-4-E4B-it-qat-q4_0-gguf"
+            export AGENTRIG_VLM_REPO="Qwen/Qwen3-VL-8B-Instruct-GGUF"
             bash verify/improve/setup_llamacpp.sh .llamacpp
             bash verify/improve/start_llamacpp.sh .llamacpp
             python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_gemma", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "gemma-local", "extra_body": {"chat_template_kwargs": {"enable_thinking": False, "thinking": False}}}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
@@ -1539,9 +1576,55 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  pickscore-scorecard:
+    name: PickScore v1 scorecard ranker (16 GB runner)
+    needs: [improve-loop]
+    if: always() && (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Restore or save PickScore v1 weights cache
+        uses: actions/cache@v5
+        with:
+          path: .hf-cache/pickscore
+          key: pickscore-v1-hf-v1
+          restore-keys: |
+            pickscore-v1-hf-v1
+      - name: Install CPU PickScore runtime
+        run: |
+          python3 -m pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch
+          python3 -m pip install --quiet transformers safetensors pillow pyyaml numpy
+      - name: Download per-recipe improve outputs
+        uses: actions/download-artifact@v7
+        with:
+          pattern: agentrig-improve-part-*
+          merge-multiple: true
+          path: improve-out
+      - name: Score candidate renders with PickScore v1
+        env:
+          HF_HOME: ${{ github.workspace }}/.hf-cache/pickscore
+          HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
+          ASSET_BRIEF: ${{ inputs.asset_brief || '' }}
+        run: |
+          python3 verify/improve/reward_models.py --score-improve-out improve-out --brief "${ASSET_BRIEF}" || true
+      - name: Upload PickScore-enriched improve reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: agentrig-improve-pickscore
+          path: improve-out/
+          if-no-files-found: ignore
+          retention-days: 7
+
   improve-promote:
     name: improve loop (promote & showcase)
-    needs: [native, agentrig-kit, discover-recipes, scaffold-recipe, improve-loop]
+    needs: [native, agentrig-kit, discover-recipes, scaffold-recipe, improve-loop, pickscore-scorecard]
     if: always() && (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -1576,6 +1659,12 @@ jobs:
         with:
           pattern: agentrig-improve-part-*
           merge-multiple: true
+          path: improve-out
+      - name: Overlay PickScore-enriched scorecards (if produced)
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: agentrig-improve-pickscore
           path: improve-out
 
       - name: Download newly scaffolded recipe into staging dir (if scaffold succeeded)
@@ -1851,18 +1940,18 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: .llamacpp
-          key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
+          key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
           restore-keys: |
-            llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf
-            llamacpp-improve-google/gemma-4-E4B-it-qat-q4_0-gguf-
-            llamacpp-scaffold-google/gemma-4-E4B-it-qat-q4_0-gguf-
-            llamacpp-skill-google/gemma-4-E4B-it-qat-q4_0-gguf-
+            llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF
+            llamacpp-improve-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-scaffold-Qwen/Qwen3-VL-8B-Instruct-GGUF-
+            llamacpp-skill-Qwen/Qwen3-VL-8B-Instruct-GGUF-
 
       - name: Build and start the local llama.cpp judge rung
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
-          AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf
+          AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
           PROVIDER_MODE: ${{ inputs.provider_mode || 'hybrid' }}
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
         run: |

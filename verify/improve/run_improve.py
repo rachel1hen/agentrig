@@ -19,6 +19,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -885,6 +886,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     result["discovered_parts"] = discovered_parts
     result["part_lock_threshold"] = part_lock_threshold
     result["part_ledger"] = base_ledger
+    base_reward_score, base_reward_signals, base_siglip2 = _local_reward_eval(imgs, manifest)
     base = {"name": "base", "origin": "shipped", "changes": [], "status": "judged",
             "score": passed, "total": total, "failures": base_failures,
             "second_opinion": base_sec_opinion,
@@ -897,11 +899,16 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             "vision_guidance": list(base_critique.get("guidance") or []),
             "part_scores": base_critique.get("part_scores") or {},
             "part_ledger": base_ledger,
+            "reward_score": base_reward_score,
+            "reward_signals": base_reward_signals,
+            "siglip2": base_siglip2,
+            "quality_verdict_ctx": _compact_verdict_ctx(verdict),
             "ab_wins": 0,
             "quality_score": quality_score(
                 verdict, passed, total,
                 craftsmanship_score=base_craft, defects=base_defects,
                 silhouette_match=base_sil,
+                reward_score=base_reward_score,
             ),
             "judge_status": base_judge.get("status"), "exports": [p.name for p in variant_exports(base_out)],
             "structural": _structural(verdict)}
@@ -1538,6 +1545,44 @@ def _compare_candidate_visual_diff(workdir: Path, cand_name: str) -> dict | None
         return None
 
 
+def _local_reward_eval(imgs: list[Path], manifest: dict) -> tuple[float | None, dict[str, float], dict[str, Any] | None]:
+    """Compute fast local CPU reward signals (SigLIP-2 ONNX, plus PickScore if enabled in-process)."""
+    if not imgs:
+        return None, {}, None
+    try:
+        import reward_models  # type: ignore[import-not-found]
+    except Exception:  # noqa: BLE001
+        return None, {}, None
+    subj = str(manifest.get("kind") or manifest.get("id") or "3D game asset").strip()
+    sig_res = reward_models.score_with_siglip2(imgs, subj)
+    ps_res = None
+    if os.environ.get("AGENTRIG_PICKSCORE_LOCAL", "0") == "1":
+        ps_res = reward_models.score_with_pickscore(imgs[0], f"a 3D game asset render of {subj}")
+    fused = reward_models.combine_reward_signals(
+        siglip2_result=sig_res if sig_res.get("status") == "OK" else None,
+        pickscore_result=ps_res if isinstance(ps_res, dict) and ps_res.get("status") == "OK" else None,
+    )
+    if fused.get("status") != "OK":
+        return None, {}, sig_res if sig_res.get("status") == "OK" else None
+    return fused.get("score_0_100"), dict(fused.get("signals") or {}), sig_res if sig_res.get("status") == "OK" else None
+
+
+def _compact_verdict_ctx(verdict: dict) -> dict:
+    glb = verdict.get("glb") if isinstance(verdict.get("glb"), dict) else {}
+    return {
+        "status": verdict.get("status"),
+        "glb": {
+            "meshes": glb.get("meshes"),
+            "anim_channel_count": glb.get("anim_channel_count"),
+            "prim_vertex_counts": list(glb.get("prim_vertex_counts") or [])[:64],
+        },
+        "scene_metrics": verdict.get("scene_metrics") if isinstance(verdict.get("scene_metrics"), dict) else {},
+        "precheck": verdict.get("precheck") if isinstance(verdict.get("precheck"), dict) else {},
+        "kit_critic": verdict.get("kit_critic") if isinstance(verdict.get("kit_critic"), dict) else None,
+        "khronos": verdict.get("khronos") if isinstance(verdict.get("khronos"), dict) else None,
+    }
+
+
 def _structural(verdict: dict) -> dict:
     out: dict = {}
     for key in ("clips_count", "rig_mode", "meshes", "skins", "armatures", "animations"):
@@ -1653,11 +1698,18 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
                 q_defects = _merge_defects(cand_suggestions, list((base_rec or {}).get("visual_defects") or []))
                 q_sil = (base_rec or {}).get("silhouette_match")
                 rec["craft_imputed"] = True
+        cand_reward_score, cand_reward_signals, cand_siglip2 = _local_reward_eval(imgs, manifest)
+        rec["reward_score"] = cand_reward_score
+        rec["reward_signals"] = cand_reward_signals
+        if cand_siglip2 is not None:
+            rec["siglip2"] = cand_siglip2
+        rec["quality_verdict_ctx"] = _compact_verdict_ctx(verdict)
         rec["quality_score"] = quality_score(
             verdict, passed, total,
             craftsmanship_score=q_craft,
             defects=q_defects,
             silhouette_match=q_sil,
+            reward_score=cand_reward_score,
         )
         rec["judge_id"] = getattr(provider, "id", None)
         rec["judge_model"] = getattr(provider, "model", None) or "auto"
@@ -2023,6 +2075,16 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "report.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     (dest / "report.md").write_text(render_markdown(result), encoding="utf-8")
+    sc_dir = dest / "scorecard_renders"
+    for vrec in result.get("variants") or []:
+        vname = str(vrec.get("name") or "")
+        if not vname or str(vrec.get("status") or "") != "judged":
+            continue
+        vdir = workdir / ("base" if vname == "base" else f"variants/{vname}")
+        v_imgs = renders_of(vdir / "out") or renders_of(vdir)
+        if v_imgs and Path(v_imgs[0]).is_file():
+            sc_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(v_imgs[0], sc_dir / f"{vname}.png")
     winner = result.get("winner") or "base"
     src = workdir / "variants" / winner
     if src.exists():

@@ -3026,7 +3026,7 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
     wf_inputs = wf[True]["workflow_dispatch"]["inputs"]
     assert "local_vlm_repo" not in wf_inputs, "local_vlm_repo input should be removed in favor of fixed Google QAT Gemma 4 E4B"
-    assert wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "google/gemma-4-E4B-it-qat-q4_0-gguf", wf.get("env")
+    assert wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "Qwen/Qwen3-VL-8B-Instruct-GGUF", wf.get("env")
     assert "agentos_ram" not in wf_inputs, "agentos_ram should be auto-sized, not a manual input"
 
     # Run #102/#103 regression: local_fallback_url works even when judge is omitted and prefer is empty
@@ -4946,6 +4946,104 @@ def test_local_gpu_cpu_and_critic_upgrades(tmp: Path) -> None:
     assert "test_improve.py" in vt_sec and "skill_eval.py --self-test" in vt_sec, "verifier-tests must run test_improve.py & skill_eval"
 
 
+def test_qwen3_vl_siglip2_prefilter_and_pickscore_scorecard(tmp: Path) -> None:
+    """Verify Qwen3-VL-8B mirror failover, SigLIP-2 binary checkpoint pre-filter, and PickScore scorecard ranking."""
+    import judge_vision as jv_mod
+    import reward_models as rm_mod
+
+    # 1. SigLIP-2 checkpoint classifier must never prefilter spatial, attachment, or counting questions
+    assert rm_mod.is_basic_visual_checkpoint("Does this render clearly read as a witch on a broom?", "yes") is True
+    assert rm_mod.is_basic_visual_checkpoint("Is there a pointed witch hat on the character?", "yes") is True
+    assert rm_mod.is_basic_visual_checkpoint("Are all four legs attached cleanly without floating gaps?", "yes") is False
+    assert rm_mod.is_basic_visual_checkpoint("How many wheels are visible on the wagon?", "4") is False
+    assert rm_mod.is_basic_visual_checkpoint("Is the brim wider than the shoulders?", "yes") is False
+
+    # 2. judge_manifest uses SigLIP-2 prefilter only for high-confidence basic checks while always running canary & spatial checks via VLM
+    img_p = tmp / "three_quarter.png"
+    img_p.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+    manifest = {
+        "id": "props/witch",
+        "kind": "witch on a broom",
+        "judge_canary": {"q": "Is this a flat metal plate with circular holes?", "want": "no"},
+        "judge_questions": [
+            {"id": "cp_basic_subject", "view": "three_quarter", "q": "Does this render clearly read as a witch on a broom?", "want": "yes"},
+            {"id": "cp_spatial_attach", "view": "three_quarter", "q": "Are the hands attached cleanly to the broom handle?", "want": "yes"},
+        ],
+    }
+    vlm_calls: list[str] = []
+    orig_ask = jv_mod.ask_image
+    orig_prefilter = rm_mod.prefilter_checkpoint_with_siglip2
+    try:
+        def fake_ask(img, prompt, api_key, **kw):
+            vlm_calls.append(prompt)
+            if "flat metal plate" in prompt:
+                return "no"
+            return "yes"
+
+        def fake_pre(question, want, imgs, **kw):
+            if "clearly read as a witch" in question:
+                return {"resolved": True, "ok": True, "want": "yes", "got": "yes", "note": "siglip2_onnx_confident (+2.40)", "image": "three_quarter.png"}
+            return {"resolved": False, "reason": "requires_spatial_vlm"}
+
+        jv_mod.ask_image = fake_ask
+        rm_mod.prefilter_checkpoint_with_siglip2 = fake_pre
+        rep = jv_mod.judge_manifest(manifest, [img_p], "fake-key", model="gemma-local", endpoint="http://127.0.0.1:8080/v1/chat/completions")
+        assert rep["status"] == "PASS", rep
+        assert rep.get("siglip2_prefiltered") == 1, rep
+        assert len(vlm_calls) == 2, f"expected canary + spatial VLM call only, got {vlm_calls}"
+    finally:
+        jv_mod.ask_image = orig_ask
+        rm_mod.prefilter_checkpoint_with_siglip2 = orig_prefilter
+
+    # 3. combine_reward_signals fuses SigLIP-2 + PickScore + Cosmos + image metrics cleanly
+    fused = rm_mod.combine_reward_signals(
+        cosmos_result={"score_0_100": 80.0},
+        siglip2_result={"score_0_100": 90.0},
+        pickscore_result={"score_0_100": 70.0},
+        image_metric_result={"similarity_score_0_100": 85.0},
+    )
+    assert fused["status"] == "OK" and 75.0 <= fused["score_0_100"] <= 85.0, fused
+
+    # 4. apply_pickscore_to_improve_out scores candidates and updates report.json/winner on a clean runner
+    imp_out = tmp / "improve-out" / "props_witch"
+    sc_dir = imp_out / "scorecard_renders"
+    sc_dir.mkdir(parents=True, exist_ok=True)
+    (sc_dir / "base.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    (sc_dir / "cand1.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    (imp_out / "report.json").write_text(json.dumps({
+        "recipe": "props/witch",
+        "recipe_kind": "witch on a broom",
+        "winner": "base",
+        "judge": {"provider": {"id": "llamacpp_gemma", "model": "gemma-local"}, "spend": 6},
+        "variants": [
+            {"name": "base", "origin": "shipped", "status": "judged", "score": 5, "total": 6, "judge_status": "FAIL",
+             "craftsmanship_score": 70.0, "reward_signals": {"siglip2": 60.0}, "quality_score": 68.0,
+             "quality_verdict_ctx": {"status": "PASS", "glb": {"meshes": 6, "anim_channel_count": 0, "prim_vertex_counts": [1500]}, "scene_metrics": {"uv_coverage_pct": 100.0}, "precheck": {"status": "PASS"}}},
+            {"name": "cand1", "origin": "llm", "status": "judged", "score": 5, "total": 6, "judge_status": "FAIL",
+             "craftsmanship_score": 70.0, "reward_signals": {"siglip2": 82.0}, "quality_score": 69.0,
+             "quality_verdict_ctx": {"status": "PASS", "glb": {"meshes": 6, "anim_channel_count": 0, "prim_vertex_counts": [1500]}, "scene_metrics": {"uv_coverage_pct": 100.0}, "precheck": {"status": "PASS"}}},
+        ],
+    }), encoding="utf-8")
+    orig_ps = rm_mod.score_candidates_with_pickscore
+    try:
+        rm_mod.score_candidates_with_pickscore = lambda cands, prompt, **kw: {
+            "status": "OK",
+            "model": rm_mod.PICKSCORE_DEFAULT_REPO,
+            "results": {
+                "base": {"raw_score": 18.0, "score_0_100": 30.0, "preference_prob": 0.2},
+                "cand1": {"raw_score": 23.5, "score_0_100": 85.0, "preference_prob": 0.8},
+            },
+        }
+        ps_sum = rm_mod.apply_pickscore_to_improve_out(tmp / "improve-out", brief_override="Witch on a broom")
+        assert ps_sum["scored_variants"] == 2, ps_sum
+        updated = json.loads((imp_out / "report.json").read_text(encoding="utf-8"))
+        assert updated["winner"] == "cand1", updated
+        c1 = next(v for v in updated["variants"] if v["name"] == "cand1")
+        assert c1["pickscore"]["raw_score"] == 23.5 and "pickscore" in c1["reward_signals"], c1
+    finally:
+        rm_mod.score_candidates_with_pickscore = orig_ps
+
+
 def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
     """Verify Run #182 fixes: unified cache key, 0-network cache hit, GGUF magic check, and HF 429 mirror fallback."""
     setup_sh = ROOT / "verify" / "improve" / "setup_llamacpp.sh"
@@ -4956,13 +5054,14 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
     assert "local_vlm_repo" not in wf_txt, (
         "local_vlm_repo workflow input must be removed so only Google QAT Gemma 4 E4B is cached"
     )
-    assert "AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf" in wf_txt
-    assert wf_txt.count("key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf") == 4, (
-        "expected unified Google QAT Gemma 4 E4B cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
+    assert "AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF" in wf_txt
+    assert wf_txt.count("key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF") == 4, (
+        "expected unified Qwen3-VL-8B cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
     )
-    assert "warm-gemma-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") == 3, (
+    assert "warm-gemma-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") >= 5, (
         "warm-gemma-cache must warm once and downstream jobs must use read-only actions/cache/restore@v5"
     )
+    assert "siglip2-onnx-int8-v1" in wf_txt and "pickscore-scorecard:" in wf_txt
     assert "--reuse-only" in wf_txt and "--recipes" in wf_txt, (
         "skill-loop must pass --reuse-only and --recipes so a failed scaffold never triggers a 60m full-repo pack re-run"
     )
@@ -5836,7 +5935,9 @@ def main() -> int:
              test_audit_50_point_hardening, (tmp,)),
             ("Local GPU/CPU 3D pipeline, Blender PBR/LOD/auto-rig, evals, and CI boundaries",
              test_local_gpu_cpu_and_critic_upgrades, (tmp,)),
-            ("Gemma unified cache fast-path, GGUF magic validation, and HF 429 mirror fallback",
+            ("Qwen3-VL-8B, SigLIP-2 pre-filter, and PickScore scorecard ranking",
+             test_qwen3_vl_siglip2_prefilter_and_pickscore_scorecard, (tmp,)),
+            ("Gemma/Qwen3-VL unified cache fast-path, GGUF magic validation, and HF 429 mirror fallback",
              test_gemma_cache_fastpath_and_hf_429_resilience, (tmp,)),
             ("Biped anti-oscillation, surgical mesh.py patch, and README hero refresh",
              test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero, (tmp,)),

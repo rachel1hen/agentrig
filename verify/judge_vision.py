@@ -771,12 +771,43 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         return {"status": "FAIL", "checks": [], "error": "no render image to judge"}
 
     checks: list[dict] = []
+    siglip2_prefiltered = 0
+    _subject_hint = str(manifest.get("kind") or manifest.get("id") or "").strip()
 
-    def run_one(q: dict) -> tuple[dict, bool]:
+    def _try_siglip2_prefilter(q: dict, targets: list[Path]) -> dict | None:
+        try:
+            imp_dir = str(Path(__file__).resolve().parent / "improve")
+            if imp_dir not in sys.path:
+                sys.path.insert(0, imp_dir)
+            import reward_models  # type: ignore[import-not-found]
+            pre = reward_models.prefilter_checkpoint_with_siglip2(
+                q["q"], q.get("want", ""), targets, subject_hint=_subject_hint,
+            )
+            if isinstance(pre, dict) and pre.get("resolved"):
+                return {
+                    "id": q.get("id", q["q"][:40]),
+                    "ok": bool(pre["ok"]),
+                    "want": q.get("want"),
+                    "got": str(pre.get("got") or ""),
+                    "note": str(pre.get("note") or "siglip2_onnx_confident"),
+                    "image": str(pre.get("image") or targets[0].name),
+                    "prefilter": "siglip2_onnx",
+                }
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def run_one(q: dict, *, allow_prefilter: bool = False) -> tuple[dict, bool]:
         """Ask one question against the best matching view (or first reachable image)."""
+        nonlocal siglip2_prefiltered
         qid = q.get("id", q["q"][:40])
         view_hint = str(q.get("view") or "").strip().lower()
         targets = _ordered_images_for_view(image_paths, view_hint)
+        if allow_prefilter and targets:
+            pre_hit = _try_siglip2_prefilter(q, targets)
+            if pre_hit is not None:
+                siglip2_prefiltered += 1
+                return pre_hit, True
         last_err = None
         for img in targets:
             try:
@@ -811,13 +842,14 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
 
     failures = 0
     for q in questions:
-        check, _ = run_one(q)
+        check, _ = run_one(q, allow_prefilter=True)
         checks.append(check)
         if not check["ok"]:
             failures += 1
     status = "PASS" if failures == 0 else "FAIL"
     return {"status": status, "checks": checks, "failures": failures,
-            "questions": len(questions), "canary": canary_result, "model": model}
+            "questions": len(questions), "canary": canary_result, "model": model,
+            "siglip2_prefiltered": siglip2_prefiltered}
 
 
 def _extract_json_obj(text: str) -> dict:

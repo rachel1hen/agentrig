@@ -30,7 +30,7 @@ MMPROJ="$(cat "$PREFIX/mmproj.path" 2>/dev/null || true)"
 
 THREADS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 ALIAS="${AGENTRIG_VLM_ALIAS:-gemma-local}"
-# Generous context window (24K text-only scaffolding, 16K multimodal vision; overridable via AGENTRIG_LLAMACPP_CTX).
+# Context window sized for 16 GB CPU runners (24K text-only, 8K multimodal vision for 4B-8B VLMs; overridable via AGENTRIG_LLAMACPP_CTX).
 if [ "${AGENTRIG_TEXT_ONLY:-0}" = "1" ]; then
   DEFAULT_CTX=24576
 else
