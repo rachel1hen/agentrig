@@ -1076,6 +1076,68 @@ def test_witch_run280_repairs() -> None:
     check(by282["broom_handle"].get("axis") == "z", "sideways broom_handle capsule switched from axis='y' to axis='z'", f"{by282['broom_handle']}")
 
 
+
+
+def test_witch_run286_lathe_and_limb_inversion() -> None:
+    print("Run #286 witch regressions (duplicate lathe ring + inverted limbs):")
+    import json, subprocess, tempfile
+
+    witch_286 = {
+        "version": 1,
+        "asset": {"name": "witch_286", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {
+            "cloak_dark": {"preset": "woven_cloth", "tint": [0.28, 0.22, 0.34], "roughness": 0.78},
+            "skin_warm": {"preset": "matte_rubber", "tint": [0.76, 0.60, 0.48], "roughness": 0.65},
+            "hat_felt": {"preset": "woven_cloth", "tint": [0.26, 0.22, 0.30], "roughness": 0.85},
+        },
+        "parts": [
+            {"name": "foot_L", "primitive": "beveled_box", "material": "cloak_dark", "at": [0.05, 0.12, 0.04], "size": [0.18, 0.09, 0.08], "mirror_y": True},
+            # Inverted leg chain: thigh placed BELOW shin
+            {"name": "thigh_L", "primitive": "capsule", "material": "cloak_dark", "at": [0.0, 0.12, 0.24], "r": 0.06, "len": 0.30, "axis": "z", "mirror_y": True},
+            {"name": "shin_L", "primitive": "capsule", "material": "cloak_dark", "at": [0.0, 0.12, 0.64], "r": 0.05, "len": 0.32, "axis": "z", "mirror_y": True},
+            {"name": "torso", "primitive": "loft", "material": "cloak_dark", "at": [0.0, 0.0, 0.86], "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.15}, {"z": 0.56, "rx": 0.13, "ry": 0.18}]},
+            {"name": "neck", "primitive": "capsule", "material": "skin_warm", "at": [0.0, 0.0, 1.46], "r": 0.04, "len": 0.10, "axis": "z"},
+            {"name": "head", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 1.52], "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.10}, {"z": 0.20, "rx": 0.06, "ry": 0.08}]},
+            {"name": "eye_L", "primitive": "sphere", "material": "skin_warm", "at": [0.075, 0.04, 1.62], "r": 0.015, "mirror_y": True},
+            # Exact Run #286 duplicate lathe ring + world-Z offset
+            {"name": "hat_brim", "primitive": "lathe", "material": "hat_felt", "at": [0.0, 0.0, 0.0], "profile": [[0.4, 1.65], [0.4, 1.65], [0.35, 1.7], [0.0, 1.72]]},
+            {"name": "hat_cone", "primitive": "cone", "material": "hat_felt", "at": [0.0, 0.0, 1.72], "r_bottom": 0.13, "r_top": 0.01, "h": 0.36},
+            {"name": "upper_arm_L", "primitive": "capsule", "material": "cloak_dark", "at": [0.0, 0.22, 1.24], "r": 0.04, "len": 0.26, "axis": "z", "mirror_y": True},
+            # Inverted/overhead forearm & hand above head
+            {"name": "forearm_L", "primitive": "capsule", "material": "skin_warm", "at": [0.08, 0.22, 1.82], "r": 0.03, "len": 0.24, "axis": "z", "mirror_y": True},
+            {"name": "hand_L", "primitive": "beveled_box", "material": "skin_warm", "at": [0.16, 0.18, 1.94], "size": [0.08, 0.05, 0.06], "mirror_y": True},
+        ],
+    }
+    norm = bs.normalize_blueprint_dict(witch_286, name="Witch", archetype="biped")
+    brim = next(p for p in norm["parts"] if p["name"] == "hat_brim")
+    check(len(brim["profile"]) == 3, "deduplicates adjacent identical [r, z] rings on Run #286 hat_brim lathe", f"prof={brim['profile']}")
+    check(all(pt[0] >= 0.004 for pt in brim["profile"]), "clamps axis vertex r >= 0.004 on hat_brim lathe", f"prof={brim['profile']}")
+    check(brim["at"][2] >= 1.60 and abs(min(pt[1] for pt in brim["profile"])) < 1e-4, "normalizes world-Z lathe profile into local z=0 + at[2]", f"at={brim['at']} prof={brim['profile']}")
+
+    codes = {f["code"] for f in bs.audit_blueprint_structure(norm)}
+    check("BIPED_LIMB_CHAIN_INVERTED" in codes, "flags thigh below shin and overhead forearm/hand", f"codes={sorted(codes)}")
+
+    fixed, _log, st = sr.repair_blueprint(norm, max_rounds=6)
+    check(st == "clean", "Run #286 inverted limb witch converges cleanly", f"status={st}, rem={bs.audit_blueprint_structure(fixed)}")
+    boxes = {p["name"]: bs.part_world_boxes(p)[0] for p in fixed["parts"] if bs.part_world_boxes(p)}
+    thigh_cz = 0.5 * (boxes["thigh_L"][0][2] + boxes["thigh_L"][1][2])
+    shin_cz = 0.5 * (boxes["shin_L"][0][2] + boxes["shin_L"][1][2])
+    check(thigh_cz > shin_cz + 0.05, "re-stacks thigh strictly ABOVE shin", f"thigh_cz={thigh_cz:.2f}, shin_cz={shin_cz:.2f}")
+    check(boxes["forearm_L"][1][2] <= boxes["torso"][1][2] + 0.05, "lowers overhead forearm below shoulder height", f"forearm_hi={boxes['forearm_L'][1][2]:.2f}")
+
+    kit_bin = bs.find_kit_binary(ROOT)
+    if kit_bin is not None:
+        with tempfile.TemporaryDirectory() as td:
+            yp = Path(td) / "witch286.yml"
+            gp = Path(td) / "witch286.glb"
+            yp.write_text(yaml.safe_dump(fixed, sort_keys=False), encoding="utf-8")
+            sc_run = subprocess.run([str(kit_bin), "sculpt", "--in", str(yp), "--out", str(gp), "--json"], capture_output=True, text=True, check=False)
+            cr_run = subprocess.run([str(kit_bin), "critic", "--in", str(gp), "--blueprint", str(yp), "--ground-z", "0.0", "--json"], capture_output=True, text=True, check=False)
+            critic = json.loads(cr_run.stdout or "{}") if cr_run.returncode in (0, 1) else {}
+            degen = [f for f in (critic.get("findings") or []) if "zero-area" in str(f.get("issue") or "").lower() or "degenerate" in str(f.get("code") or "").lower()]
+            check(sc_run.returncode == 0 and not degen, "Run #286 hat_brim deduplication eliminates all zero-area/degenerate triangles in agentrig-kit critic", f"findings={critic.get('findings')}")
+
+
 def main() -> int:
     print("surgical repair loop - Stage-2 blueprint convergence\n")
     test_quadruped_converges()
@@ -1090,6 +1152,7 @@ def main() -> int:
     test_stage2_uses_deterministic_repair()
     test_vehicle_repairs()
     test_witch_run280_repairs()
+    test_witch_run286_lathe_and_limb_inversion()
     print()
     if FAILURES:
         print(f"{len(FAILURES)} TEST(S) FAILED:")

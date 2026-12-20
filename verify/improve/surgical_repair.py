@@ -558,6 +558,84 @@ def _op_arm_collapsed(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> Repai
     )
 
 
+def _op_biped_limb_chain_inverted(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """BIPED_LIMB_CHAIN_INVERTED: re-stack thigh above shin or lower distal arm below shoulder."""
+    nm = f.get("part", "")
+    part = ctx.by_name.get(nm)
+    if part is None:
+        return None
+    torso_boxes = _flat_boxes(ctx, ctx.torso_idx)
+    if not torso_boxes:
+        return None
+    if re.search(r"(?:thigh|femur|upper_?leg)", nm, re.I):
+        shins = [
+            (p, ctx.boxes_of(p)[0])
+            for p in ctx.parts
+            if ctx.boxes_of(p) and re.search(r"(?:^|_)(?:shin|calf|tibia|lower_?leg)(?:_|$)", _name(p), re.I)
+        ]
+        t_boxes = ctx.boxes_of(part)
+        if not shins or not t_boxes:
+            return None
+        sp, sb = shins[0]
+        t_lo, t_hi = t_boxes[0]
+        s_lo, s_hi = sb
+        torso_min_z = min(b[0][2] for b in torso_boxes)
+        sh_h = max(0.20, s_hi[2] - s_lo[2])
+        th_h = max(0.20, t_hi[2] - t_lo[2])
+        # Stack thigh directly below torso hip, and shin overlapping right below thigh
+        new_t_lo = torso_min_z - th_h + 0.04
+        new_s_lo = max(0.05, new_t_lo - sh_h + 0.04)
+        ds_z = (new_s_lo - s_lo[2]) / ctx.scale
+        dt_z = (new_t_lo - t_lo[2]) / ctx.scale
+        moved = False
+        if abs(ds_z) > 1e-3 and _shift(sp, dz=ds_z):
+            moved = True
+        if abs(dt_z) > 1e-3 and _shift(part, dz=dt_z):
+            moved = True
+        if not moved:
+            return None
+        return RepairAction(
+            "BIPED_LIMB_CHAIN_INVERTED", nm,
+            "stacked shin cleanly below thigh between foot and hip",
+            f"shin dZ={ds_z:+.3f}m, thigh dZ={dt_z:+.3f}m",
+        )
+    if re.search(r"(?:forearm|lower_?arm|wrist|hand)", nm, re.I):
+        pboxes = ctx.boxes_of(part)
+        if not pboxes:
+            return None
+        lo, hi = pboxes[0]
+        torso_max_z = max(b[1][2] for b in torso_boxes)
+        upper_arms = [
+            ctx.boxes_of(p)[0]
+            for p in ctx.parts
+            if ctx.boxes_of(p) and re.search(r"(?:upper_?arm|bicep|shoulder)", _name(p), re.I)
+        ]
+        if re.search(r"(?:wrist|hand)", nm, re.I):
+            forearms = [
+                ctx.boxes_of(p)[0]
+                for p in ctx.parts
+                if ctx.boxes_of(p) and re.search(r"(?:forearm|lower_?arm)", _name(p), re.I)
+            ]
+            if forearms and forearms[0][1][2] <= torso_max_z + 0.05:
+                target_hi = forearms[0][0][2] + 0.04
+            elif upper_arms:
+                target_hi = upper_arms[0][0][2] - 0.14
+            else:
+                target_hi = torso_max_z - 0.28
+        elif upper_arms:
+            target_hi = min(torso_max_z - 0.06, upper_arms[0][0][2] + 0.04)
+        else:
+            target_hi = torso_max_z - 0.10
+        dz = (target_hi - hi[2]) / ctx.scale
+        if dz >= -0.02 or not _shift(part, dz=dz):
+            return None
+        return RepairAction(
+            "BIPED_LIMB_CHAIN_INVERTED", nm,
+            "lowered distal arm/hand below shoulder height",
+            f"dZ={dz:+.3f}m",
+        )
+    return None
+
 def _op_arm_above_shoulder(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
     """ARM_ABOVE_SHOULDER: lower an overhead-centered upper arm capsule down onto the shoulder socket."""
     part = ctx.by_name.get(f.get("part", ""))
@@ -1593,6 +1671,7 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
         "TORSO_SIDEWAYS_TILT": _op_torso_tilt,
         "ARM_COLLAPSED_INWARD": _op_arm_collapsed,
         "ARM_ABOVE_SHOULDER": _op_arm_above_shoulder,
+        "BIPED_LIMB_CHAIN_INVERTED": _op_biped_limb_chain_inverted,
         "LEG_COLLAPSED_INWARD": _op_leg_collapsed,
         "BIPED_UNMIRRORED_LIMB": _op_biped_unmirrored_limb,
         "HEAD_FEATURE_MISPLACED": _op_head_feature_misplaced,
@@ -1636,6 +1715,7 @@ _FINDING_PRIORITY: dict[str, int] = {
     "SIDEWAYS_SHAFT_ORIENTATION": 22,
     "BIPED_UNMIRRORED_LIMB": 24,
     "ARM_ABOVE_SHOULDER": 28,
+    "BIPED_LIMB_CHAIN_INVERTED": 25,
     "HEAD_FEATURE_BURIED": 35,
     "LOFT_STATION_DOUBLE_OFFSET": 30,
     "INVERTED_VERTICAL_LIMB_LOFT": 30,

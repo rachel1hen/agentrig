@@ -494,11 +494,21 @@ def normalize_blueprint_dict(
             prof: list[list[float]] = []
             for pt in raw_prof:
                 if isinstance(pt, (list, tuple)) and len(pt) >= 2:
-                    prof.append([
-                        round(max(0.0, abs(_as_float(pt[0], 0.05))), 5),
-                        round(_as_float(pt[1], 0.0), 5),
-                    ])
-            if len(prof) >= 2 and any(pt[0] > 0.002 for pt in prof):
+                    r_pt = round(max(0.004, abs(_as_float(pt[0], 0.05))), 5)
+                    z_pt = round(_as_float(pt[1], 0.0), 5)
+                    if prof and abs(r_pt - prof[-1][0]) < 1e-4 and abs(z_pt - prof[-1][1]) < 1e-4:
+                        continue
+                    prof.append([r_pt, z_pt])
+            # Also skip closing duplicate if identical to previous point, and normalize shifted world-Z lathe profiles
+            if len(prof) >= 2:
+                z_lo = min(pt[1] for pt in prof)
+                if abs(z_lo) > 0.25 and abs(_as_float(p.get("at", [0, 0, 0])[2] if isinstance(p.get("at"), list) and len(p.get("at")) >= 3 else 0.0, 0.0)) < 0.25:
+                    for pt in prof:
+                        pt[1] = round(pt[1] - z_lo, 5)
+                    at_cur = part_out.get("at")
+                    if isinstance(at_cur, list) and len(at_cur) >= 3:
+                        at_cur[2] = round(_as_float(at_cur[2], 0.0) + z_lo, 5)
+            if len(prof) >= 2 and any(pt[0] > 0.005 for pt in prof):
                 part_out["primitive"] = "lathe"
                 part_out["profile"] = prof
                 part_out["segments"] = int(max(8, min(48, round(_as_float(p.get("segments"), 20)))))
@@ -1332,7 +1342,42 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                                 f"Lower `{nm}` along Z by {torso_max_z - hi[2] + 0.02:+.2f}m so its top aligns at the shoulder socket and hangs downward."
                             ),
                         })
+                if re.search(r"(?:forearm|lower_?arm|wrist|hand)", nm, re.I):
+                    lo, hi = pboxes[0]
+                    if hi[2] > torso_max_z + 0.20:
+                        findings.append({
+                            "code": "BIPED_LIMB_CHAIN_INVERTED",
+                            "severity": "major",
+                            "part": nm,
+                            "issue": (
+                                f"Distal arm/hand part '{nm}' floats above the torso shoulder line (Z={lo[2]:.2f}..{hi[2]:.2f}m vs "
+                                f"torso top Z={torso_max_z:.2f}m)."
+                            ),
+                            "fix_hint": (
+                                f"Lower `{nm}` into natural elbow/wrist range below shoulder Z={torso_max_z:.2f}m."
+                            ),
+                        })
 
+        if is_upright_biped and torso_boxes:
+            thigh_boxes = [(p, b[0]) for p, b in boxes_by_part if re.search(r"(?:^|_)(?:thigh|femur|upper_?leg)(?:_|$)", str(p.get("name") or ""), re.I)]
+            shin_boxes = [(p, b[0]) for p, b in boxes_by_part if re.search(r"(?:^|_)(?:shin|calf|tibia|lower_?leg)(?:_|$)", str(p.get("name") or ""), re.I)]
+            if thigh_boxes and shin_boxes:
+                tp, tb = thigh_boxes[0]
+                sp_p, sb = shin_boxes[0]
+                t_cz = 0.5 * (tb[0][2] + tb[1][2])
+                s_cz = 0.5 * (sb[0][2] + sb[1][2])
+                if t_cz < s_cz - 0.04:
+                    findings.append({
+                        "code": "BIPED_LIMB_CHAIN_INVERTED",
+                        "severity": "major",
+                        "part": str(tp.get("name") or "thigh_L"),
+                        "issue": (
+                            f"Upper leg '{tp.get('name')}' (center Z={t_cz:.2f}m) sits BELOW lower leg '{sp_p.get('name')}' (center Z={s_cz:.2f}m)."
+                        ),
+                        "fix_hint": (
+                            f"Stack `{sp_p.get('name')}` at lower shin height above foot and raise `{tp.get('name')}` cleanly above `{sp_p.get('name')}` into hip."
+                        ),
+                    })
         if is_upright_biped and torso_boxes and not has_head_or_neck and len(parts) >= 5:
             findings.append({
                 "code": "MISSING_HEAD",
@@ -3890,6 +3935,7 @@ def apply_skin_tone_with_geometry_guard(
     *,
     name: str,
     archetype: str,
+    preserve_geometry: bool = False,
 ) -> tuple[dict[str, Any], bool, str]:
     """Apply Stage-4 skin/tone/material upgrades while guaranteeing Stage-3 geometry cannot regress."""
     s3_parts = [p for p in (stage3_bp.get("parts") or []) if isinstance(p, dict)]
@@ -3910,7 +3956,7 @@ def apply_skin_tone_with_geometry_guard(
                 geo_ok = False
                 break
 
-    if geo_ok and len(stage4_bp.get("materials") or {}) >= 2:
+    if not preserve_geometry and geo_ok and len(stage4_bp.get("materials") or {}) >= 2:
         return stage4_bp, False, "stage-4 full geometry+materials accepted"
 
     merged = json.loads(json.dumps(stage3_bp))
@@ -4595,6 +4641,7 @@ def _run_five_stage_once(
     judge_provider: Any | None = None,
     reference_image: Path | None = None,
     tri_budget: int | None = None,
+    assembly_line: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], Any | None]:
     """Run one complete pass of Stages 1 -> 2 -> 3 -> 4 -> 5 (+ targeted Stage-5 repair)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -4650,9 +4697,82 @@ def _run_five_stage_once(
     local_pool = [m for m in ordered_attempts if m not in cloud_pool]
     active_pool = cloud_pool if cloud_pool else ordered_attempts
 
+    custom_qs = [
+        {"id": sp["id"], "view": sp.get("view", "three_quarter"), "q": sp["q"], "want": sp.get("want", "yes")}
+        for sp in (design_spec.get("saved_points") or []) if isinstance(sp, dict) and sp.get("q")
+    ]
+    approved_skeleton: dict[str, Any] | None = None
+    stage3_bp: dict[str, Any] | None = None
+    stage3_critic_score = 100.0
+
+    if assembly_line:
+        try:
+            import assembly_line as asm_mod
+
+            asm_res = asm_mod.run_assembly_line(
+                name=name,
+                slug=slug,
+                archetype=archetype,
+                brief=brief,
+                design_spec=design_spec,
+                skill_lessons=skill_lessons,
+                ordered_attempts=ordered_attempts,
+                active_pool=active_pool,
+                local_pool=local_pool,
+                repo_root=repo_root,
+                max_station_tries=max(2, min(4, 1 + int(max_repairs))),
+            )
+            asm_bp = asm_res.get("blueprint")
+            if isinstance(asm_bp, dict) and (asm_res.get("ok") or asm_res.get("partial_usable")):
+                (out_dir / "skeleton_blueprint.yml").write_text(
+                    yaml.safe_dump(asm_bp, sort_keys=False, allow_unicode=True),
+                    encoding="utf-8",
+                )
+                write_scaffold_files(
+                    out_dir, name=name, slug=slug, archetype=archetype, blueprint=asm_bp,
+                    brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                )
+                ok_asm, vmsg_asm, det_asm = verify_scaffold_dir(
+                    out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True,
+                )
+                if ok_asm:
+                    approved_skeleton = asm_bp
+                    stage3_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or asm_bp
+                    try:
+                        stage3_critic_score = float(((det_asm or {}).get("critic") or {}).get("score_0_100", 100.0))
+                    except (TypeError, ValueError):
+                        stage3_critic_score = 100.0
+                    stage_log["assembly_line"] = {
+                        "passed_stations": asm_res.get("passed"),
+                        "total_stations": asm_res.get("total"),
+                        "failed_stations": asm_res.get("failed_stations") or [],
+                        "repair_log": asm_res.get("repair_log") or [],
+                    }
+                    stage_log["stage2_skeleton"] = {
+                        "status": "assembly_line_approved",
+                        "parts": len(approved_skeleton.get("parts") or []),
+                    }
+                    stage_log["stage3_mesh_cover"] = {
+                        "status": "assembly_line_passed",
+                        "parts": len(stage3_bp.get("parts") or []),
+                    }
+                    print(
+                        f"[scaffold:{slug}] ASSEMBLY LINE PASSED ({asm_res.get('passed')}/{asm_res.get('total')} stations, "
+                        f"{len(stage3_bp.get('parts') or [])} parts, critic={stage3_critic_score:.1f}) -> entering Stage 4/5"
+                    )
+                else:
+                    print(f"[scaffold:{slug}] assembly-line verify note ({vmsg_asm[:180]}); continuing to Stage 2/3")
+            else:
+                print(
+                    f"[scaffold:{slug}] assembly-line partial/incomplete "
+                    f"({asm_res.get('passed', 0)}/{asm_res.get('total', 0)}, failed={asm_res.get('failed_stations')}); "
+                    "continuing to classic Stage 2/3"
+                )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[scaffold:{slug}] assembly-line error ({type(exc).__name__}: {str(exc)[:180]}); continuing to Stage 2/3")
+
     # STAGE 2: Bare Skeleton Build & Full End-to-End Review Gate (with immediate Surgical LLM Repair)
     skel_tries = max(2, min(4, 1 + int(max_repairs)))
-    approved_skeleton: dict[str, Any] | None = None
     skel_last_err = ""
     skel_last_yaml = ""
     skel_attempts: list[dict[str, Any]] = []
@@ -4690,7 +4810,7 @@ def _run_five_stage_once(
         if best_structural_skeleton is None or score_key > best_structural_skeleton[:2]:
             best_structural_skeleton = (score_key[0], score_key[1], json.loads(json.dumps(cand_bp)), det)
 
-    for attempt in range(skel_tries):
+    for attempt in (range(skel_tries) if approved_skeleton is None else ()):
         healthy_cloud = _healthy_pool(active_pool)
         # Only stay on active_pool if at least one cloud model is still healthy
         cloud_alive = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
@@ -4827,30 +4947,25 @@ def _run_five_stage_once(
             f"stage-2 bare skeleton failed review for '{name}' after {skel_tries} attempt(s): "
             f"{skel_last_err}{repair_note}"
         )
-    (out_dir / "skeleton_blueprint.yml").write_text(
-        yaml.safe_dump(approved_skeleton, sort_keys=False, allow_unicode=True),
-        encoding="utf-8",
-    )
-    stage_log["stage2_skeleton"] = {
-        "status": "approved",
-        "parts": len(approved_skeleton.get("parts") or []),
-        "attempts": skel_attempts,
-        "surgical_repairs": repair_history,
-    }
+    if stage3_bp is None:
+        (out_dir / "skeleton_blueprint.yml").write_text(
+            yaml.safe_dump(approved_skeleton, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        stage_log["stage2_skeleton"] = {
+            "status": "approved",
+            "parts": len(approved_skeleton.get("parts") or []),
+            "attempts": skel_attempts,
+            "surgical_repairs": repair_history,
+        }
 
     # STAGE 3: Mesh Covering Pass Locked to Approved Skeleton
-    custom_qs = [
-        {"id": sp["id"], "view": sp.get("view", "three_quarter"), "q": sp["q"], "want": sp.get("want", "yes")}
-        for sp in (design_spec.get("saved_points") or []) if isinstance(sp, dict) and sp.get("q")
-    ]
     mesh_tries = max(2, min(4, 1 + int(max_repairs)))
-    stage3_bp: dict[str, Any] | None = None
     mesh_last_err = ""
     mesh_last_yaml = ""
     mesh_attempts: list[dict[str, Any]] = []
-    stage3_critic_score = 100.0
     consec_unreachable_s3 = 0
-    for attempt in range(mesh_tries):
+    for attempt in (range(mesh_tries) if stage3_bp is None else ()):
         cloud_alive3 = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
         use_pool = local_pool if ((consec_unreachable_s3 >= len(active_pool) or not cloud_alive3) and local_pool) else cloud_alive3
         model = use_pool[attempt % len(use_pool)]
@@ -4944,7 +5059,8 @@ def _run_five_stage_once(
 
     if stage3_bp is None:
         raise RuntimeError(f"stage-3 mesh cover failed for '{name}' after {mesh_tries} attempt(s): {mesh_last_err}")
-    stage_log["stage3_mesh_cover"] = {"status": "passed", "parts": len(stage3_bp.get("parts") or []), "attempts": mesh_attempts}
+    if "stage3_mesh_cover" not in stage_log:
+        stage_log["stage3_mesh_cover"] = {"status": "passed", "parts": len(stage3_bp.get("parts") or []), "attempts": mesh_attempts}
 
     # STAGE 4: Dedicated Skin & Tone / PBR Material Pass (Geometry Preservation Guard)
     stage4_bp = stage3_bp
@@ -4964,7 +5080,7 @@ def _run_five_stage_once(
                 is_local_cpu=is_local,
             )
             if cand_bp is not None:
-                stage4_bp, _s4_ok, stage4_note = apply_skin_tone_with_geometry_guard(stage3_bp, cand_bp, name=name, archetype=archetype)
+                stage4_bp, _s4_ok, stage4_note = apply_skin_tone_with_geometry_guard(stage3_bp, cand_bp, name=name, archetype=archetype, preserve_geometry=bool(stage_log.get('assembly_line')))
                 print(f"[scaffold:{slug}] stage-4 SKIN & TONE COMPLETE: {stage4_note}")
                 break
             stage4_note = f"stage-4 fallback ({mname}): {_cstatus[:120]}"
@@ -5178,6 +5294,7 @@ def _run_five_stage_scaffold(
     max_generation_retries: int = 1,
     reference_image: str | Path | None = None,
     tri_budget: int | None = None,
+    assembly_line: bool = False,
 ) -> dict[str, Any]:
     """Execute the full 5-Stage Studio Asset Creation Pipeline with < 50 fail -> retry -> stop + learn."""
     total_generations = max(1, 1 + int(max_generation_retries))
@@ -5219,6 +5336,7 @@ def _run_five_stage_scaffold(
             judge_provider=judge_provider,
             reference_image=Path(reference_image) if reference_image else None,
             tri_budget=tri_budget,
+            assembly_line=assembly_line,
         )
         last_design_spec, last_final_bp, last_comp, last_stage_log = design_spec, final_bp, comp_report, stage_log
         ov = comp_report.get("overall_score")
@@ -5372,6 +5490,7 @@ def scaffold_new_recipe(
     auto_reference: bool = True,
     hybrid_front: bool = True,
     front_sculpt_mode: str = "auto",
+    assembly_line: bool | None = None,
 ) -> dict[str, Any]:
     """End-to-end LLM Blueprint authoring + normalization + gate verification with self-repair retries."""
     slug = slugify_asset(name)
@@ -5527,6 +5646,7 @@ def scaffold_new_recipe(
 
     has_real_provider = any(getattr(m, "provider", None) is not None for m in models)
     use_staged = has_real_provider if staged_pipeline is None else bool(staged_pipeline)
+    use_asm = has_real_provider if assembly_line is None else bool(assembly_line)
     if use_staged and ordered_attempts:
         res_5 = _run_five_stage_scaffold(
             name, slug, archetype, out_dir,
@@ -5544,6 +5664,7 @@ def scaffold_new_recipe(
             max_generation_retries=max_generation_retries,
             reference_image=ref_img_path,
             tri_budget=tri_budget,
+            assembly_line=use_asm,
         )
         res_5["reference"] = {k: (str(v) if isinstance(v, Path) else v) for k, v in ref_meta.items()}
         if hybrid_meta is not None:
@@ -5758,6 +5879,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--front-sculpt-mode", default="auto", choices=["auto", "head_bust", "front_shell", "full_asset"], help="Front focal extraction mode (auto, head_bust, front_shell, full_asset)")
     ap.add_argument("--tri-budget", "--poly-budget", dest="tri_budget", default=None, help="Optional target triangle budget (e.g. 8000, 8k, lowpoly, hero)")
     ap.add_argument("--target-platform", default="", help="Optional target engine/platform (e.g. mobile, unity, ue5, godot, web)")
+    ap.add_argument("--assembly-line", dest="assembly_line", action="store_true", default=None, help="Build & critic-test individual component stations in parallel before socket assembly")
+    ap.add_argument("--no-assembly-line", dest="assembly_line", action="store_false", help="Disable parallel component assembly line and generate monolithically")
     args = ap.parse_args(argv)
 
     def _parse_tri_budget(raw: str | int | None) -> int | None:
@@ -5800,6 +5923,7 @@ def main(argv: list[str]) -> int:
             auto_reference=args.auto_reference,
             hybrid_front=args.hybrid_front,
             front_sculpt_mode=args.front_sculpt_mode,
+            assembly_line=args.assembly_line,
         )
     except ScaffoldQualityError as qe:
         if args.report:

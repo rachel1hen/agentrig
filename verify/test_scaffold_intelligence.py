@@ -1006,6 +1006,461 @@ def test_dry_run_filter_and_permanent_404_skip() -> None:
             prov.nvidia_models = orig_nv
             prov.probe = orig_probe
 
+
+
+def test_parallel_assembly_line_isolates_station_retry_and_welds() -> None:
+    import yaml
+    import assembly_line as asm
+    import providers as prov
+
+    station_calls: dict[str, int] = {}
+
+    class _AsmStubModel:
+        id = "nvidia_text_auto"
+        model = "nvidia/nemotron-asm-test"
+
+        def __init__(self) -> None:
+            self.provider = prov.Provider(
+                id="nvidia_text",
+                kind="openai",
+                base_url="https://integrate.api.nvidia.com/v1",
+                model="nvidia/nemotron-asm-test",
+            )
+
+        def complete(self, msgs, **_kwargs):
+            txt = "\n".join(str(m.get("content") or "") for m in msgs)
+            if "Stage-1 Visual Understanding" in txt or "STAGE 1" in txt:
+                return json.dumps({
+                    "subject": "Witch on a broom",
+                    "archetype": "biped",
+                    "visual_understanding": {"summary": "Witch with pointed hat, flared skirt, and broomstick."},
+                    "bounds_target": {"width_x": 1.35, "depth_y": 0.50, "height_z": 2.05},
+                    "skeleton_landmarks": [
+                        {"part": "legs", "purpose": "boots and legs"},
+                        {"part": "torso", "purpose": "bodice and flared skirt"},
+                        {"part": "head", "purpose": "head and witch hat"},
+                        {"part": "arms", "purpose": "arms reaching broom"},
+                        {"part": "broom", "purpose": "horizontal witch broom"},
+                    ],
+                    "mesh_covering": [],
+                    "skin_and_tone": {"palette": {"hat_felt": [0.28, 0.24, 0.34], "cloak": [0.30, 0.22, 0.36], "skin": [0.76, 0.62, 0.50], "wood": [0.46, 0.30, 0.18]}},
+                    "saved_points": [
+                        {"id": "cp_hat", "view": "three_quarter", "category": "feature", "q": "Does she wear a tall pointed hat?", "want": "yes"},
+                        {"id": "cp_broom", "view": "side_left", "category": "feature", "q": "Does she hold a horizontal broom?", "want": "yes"},
+                    ],
+                })
+            if "Build sub-assembly station" in txt:
+                if "(`legs_and_feet`)" in txt:
+                    station_calls["legs_and_feet"] = station_calls.get("legs_and_feet", 0) + 1
+                    return json.dumps({
+                        "materials": {"boot_leather": {"preset": "stitched_leather", "tint": [0.26, 0.22, 0.24], "roughness": 0.55}},
+                        "parts": [
+                            {"name": "foot_L", "primitive": "beveled_box", "material": "boot_leather", "at": [0.05, 0.12, 0.04], "size": [0.18, 0.09, 0.08], "mirror_y": True},
+                            {"name": "shin_L", "primitive": "capsule", "material": "boot_leather", "at": [0.0, 0.12, 0.26], "r": 0.045, "len": 0.34, "axis": "z", "mirror_y": True},
+                            {"name": "thigh_L", "primitive": "capsule", "material": "boot_leather", "at": [0.0, 0.12, 0.64], "r": 0.058, "len": 0.34, "axis": "z", "mirror_y": True},
+                        ],
+                    })
+                if "(`torso_and_skirt`)" in txt:
+                    station_calls["torso_and_skirt"] = station_calls.get("torso_and_skirt", 0) + 1
+                    return json.dumps({
+                        "materials": {"cloak": {"preset": "woven_cloth", "tint": [0.30, 0.22, 0.38], "roughness": 0.78}},
+                        "parts": [
+                            {"name": "skirt", "primitive": "loft", "material": "cloak", "at": [0.0, 0.0, 0.48], "stations": [{"z": 0.0, "rx": 0.28, "ry": 0.32}, {"z": 0.42, "rx": 0.14, "ry": 0.16}]},
+                            {"name": "pelvis", "primitive": "beveled_box", "material": "cloak", "at": [0.0, 0.0, 0.88], "size": [0.22, 0.26, 0.14]},
+                            {"name": "torso", "primitive": "loft", "material": "cloak", "at": [0.0, 0.0, 0.94], "stations": [{"z": 0.0, "rx": 0.11, "ry": 0.13}, {"z": 0.48, "rx": 0.13, "ry": 0.18}]},
+                        ],
+                    })
+                if "(`head_and_headwear`)" in txt:
+                    n = station_calls.get("head_and_headwear", 0) + 1
+                    station_calls["head_and_headwear"] = n
+                    if n == 1:
+                        # Attempt 1 fails isolated station gate (missing required `head` part)
+                        return json.dumps({
+                            "materials": {"skin": {"preset": "matte_rubber", "tint": [0.76, 0.62, 0.50], "roughness": 0.65}},
+                            "parts": [
+                                {"name": "neck", "primitive": "capsule", "material": "skin", "at": [0.0, 0.0, 1.48], "r": 0.04, "len": 0.10, "axis": "z"},
+                                {"name": "hat_brim", "primitive": "lathe", "material": "skin", "at": [0.0, 0.0, 1.70], "profile": [[0.25, 0.0], [0.25, 0.03], [0.01, 0.03]]},
+                            ],
+                        })
+                    # Attempt 2 succeeds cleanly with Run #286 hat_brim normalized cleanly
+                    return json.dumps({
+                        "materials": {
+                            "skin": {"preset": "matte_rubber", "tint": [0.76, 0.62, 0.50], "roughness": 0.65},
+                            "hat_felt": {"preset": "woven_cloth", "tint": [0.28, 0.24, 0.34], "roughness": 0.85},
+                        },
+                        "parts": [
+                            {"name": "neck", "primitive": "capsule", "material": "skin", "at": [0.0, 0.0, 1.48], "r": 0.04, "len": 0.10, "axis": "z"},
+                            {"name": "head", "primitive": "loft", "material": "skin", "at": [0.0, 0.0, 1.52], "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.09}, {"z": 0.20, "rx": 0.07, "ry": 0.08}]},
+                            {"name": "eye_L", "primitive": "sphere", "material": "skin", "at": [0.08, 0.04, 1.62], "r": 0.015, "mirror_y": True},
+                            {"name": "hat_brim", "primitive": "lathe", "material": "hat_felt", "at": [0.0, 0.0, 0.0], "profile": [[0.32, 1.70], [0.32, 1.70], [0.26, 1.73], [0.0, 1.74]]},
+                            {"name": "hat_cone", "primitive": "cone", "material": "hat_felt", "at": [0.0, 0.0, 1.73], "r_bottom": 0.12, "r_top": 0.01, "h": 0.36},
+                        ],
+                    })
+                if "(`arms_and_hands`)" in txt:
+                    station_calls["arms_and_hands"] = station_calls.get("arms_and_hands", 0) + 1
+                    return json.dumps({
+                        "materials": {"cloak": {"preset": "woven_cloth", "tint": [0.30, 0.22, 0.38], "roughness": 0.78}},
+                        "parts": [
+                            {"name": "upper_arm_L", "primitive": "capsule", "material": "cloak", "at": [0.04, 0.20, 1.24], "r": 0.04, "len": 0.24, "axis": "z", "mirror_y": True},
+                            {"name": "forearm_L", "primitive": "capsule", "material": "cloak", "at": [0.14, 0.18, 1.04], "rot": [0.0, 35.0, 0.0], "r": 0.032, "len": 0.22, "axis": "z", "mirror_y": True},
+                            {"name": "hand_L", "primitive": "beveled_box", "material": "cloak", "at": [0.22, 0.14, 0.94], "size": [0.08, 0.05, 0.06], "mirror_y": True},
+                        ],
+                    })
+                if "(`props_and_accessories`)" in txt:
+                    station_calls["props_and_accessories"] = station_calls.get("props_and_accessories", 0) + 1
+                    return json.dumps({
+                        "materials": {
+                            "wood": {"preset": "carved_wood", "tint": [0.46, 0.30, 0.18], "roughness": 0.65},
+                            "straw": {"preset": "woven_cloth", "tint": [0.68, 0.56, 0.30], "roughness": 0.90},
+                        },
+                        "parts": [
+                            {"name": "broom_handle", "primitive": "capsule", "material": "wood", "at": [0.05, 0.0, 0.92], "rot": [0.0, 90.0, 0.0], "r": 0.022, "len": 1.30, "axis": "z"},
+                            {"name": "broom_bristles", "primitive": "cone", "material": "straw", "at": [-0.72, 0.0, 0.92], "rot": [0.0, -90.0, 0.0], "r_bottom": 0.11, "r_top": 0.03, "h": 0.30},
+                        ],
+                    })
+            if "STAGE 4" in txt or "SKIN" in txt:
+                return json.dumps({"materials": {}, "parts": []})
+            return "{}"
+
+    # Verify partial_usable guard: core station failure must NOT mark partial_usable=True
+    res_core_fail = asm.assemble_stations("Witch", "biped", [
+        {"station": {"id": "legs_and_feet"}, "ok": True, "blueprint": {"materials": {}, "parts": [{"name": "foot_L", "primitive": "beveled_box", "at": [0.0, 0.12, 0.04], "size": [0.16, 0.08, 0.08], "mirror_y": True}]}},
+        {"station": {"id": "head_and_headwear"}, "ok": False, "blueprint": {"materials": {}, "parts": [{"name": "bad_part", "primitive": "sphere", "at": [0, 0, 1.6], "r": 0.1}]}},
+    ])[0]
+    assert all(p["name"] != "bad_part" for p in res_core_fail["parts"]), "assemble_stations must drop failed station parts"
+
+    orig_cmp = bs.compare_final_against_spec
+    orig_ren = bs.render_glb_turnaround
+    orig_pro = bs._promote_scaffold_output
+    try:
+        bs.render_glb_turnaround = lambda *_a, **_kw: []
+        bs._promote_scaffold_output = lambda *_a, **_kw: False
+        bs.compare_final_against_spec = lambda *_a, **_kw: ({
+            "status": "pass",
+            "passed": 2,
+            "total": 2,
+            "overall_score": 88.0,
+            "threshold_passed": True,
+            "missed_points": [],
+            "guidance": [],
+        }, None)
+
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "witch_asm"
+            res = bs.scaffold_new_recipe(
+                "Witch",
+                out_dir=out_dir,
+                brief="Witch on a broom",
+                models=[_AsmStubModel()],
+                repo_root=ROOT,
+                verify_gate=False,
+                staged_pipeline=True,
+                assembly_line=True,
+                auto_reference=False,
+                hybrid_front=False,
+            )
+            st_log = res.get("stages") or {}
+            assert st_log.get("assembly_line", {}).get("passed_stations") == 5, st_log
+            assert st_log.get("stage2_skeleton", {}).get("status") == "assembly_line_approved", st_log
+            assert station_calls["head_and_headwear"] == 2, f"expected isolated retry on head only: {station_calls}"
+            assert station_calls["legs_and_feet"] == 1, f"expected zero wasted retries on passing legs: {station_calls}"
+            assert station_calls["torso_and_skirt"] == 1, station_calls
+            assert station_calls["arms_and_hands"] == 1, station_calls
+            assert station_calls["props_and_accessories"] == 1, station_calls
+
+            bp_doc = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8"))
+            boxes = {p["name"]: bs.part_world_boxes(p)[0] for p in bp_doc["parts"] if bs.part_world_boxes(p)}
+            assert "torso" in boxes and "hat_brim" in boxes and "broom_handle" in boxes, sorted(boxes)
+            # Socket weld check: pelvis stays anchored right onto thigh top (~0.80), NOT lifted by skirt hem!
+            assert abs(boxes["pelvis"][0][2] - (boxes["thigh_L"][1][2] - 0.04)) < 0.12, (
+                f"pelvis min_z={boxes['pelvis'][0][2]:.2f} vs thigh top={boxes['thigh_L'][1][2]:.2f}"
+            )
+            # Head welded onto neck/torso top cleanly
+            assert boxes["head"][0][2] < boxes["torso"][1][2] + 0.15, (boxes["head"], boxes["torso"])
+            # Arm stays below torso top (not skewed by wide skirt)
+            assert boxes["upper_arm_L"][1][2] <= boxes["torso"][1][2] + 0.08, (boxes["upper_arm_L"], boxes["torso"])
+    finally:
+        bs.compare_final_against_spec = orig_cmp
+        bs.render_glb_turnaround = orig_ren
+        bs._promote_scaffold_output = orig_pro
+
+
+
+
+def test_ant_model_mistakes_fixed_across_stations_and_stage4_locked() -> None:
+    """Stress-test real 30B 'ant model' failures: Run 280/282/286 bugs + toothpick torso + upside-down hat + Stage-4 sabotage."""
+    import yaml
+    import providers as prov
+
+    calls: dict[str, int] = {}
+
+    class _AntModel:
+        id = "nim_30b_ant"
+        model = "nvidia/nemotron-3.5-lightning-30b-a3b"
+
+        def __init__(self) -> None:
+            self.provider = prov.Provider(
+                id="nim",
+                kind="openai",
+                base_url="https://integrate.api.nvidia.com/v1",
+                model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            )
+
+        def complete(self, msgs, **_kwargs):
+            txt = "\n".join(str(m.get("content") or "") for m in msgs)
+            if "Stage-1 Visual Understanding" in txt or "STAGE 1" in txt:
+                return json.dumps({
+                    "subject": "Witch on a broom",
+                    "archetype": "biped",
+                    "visual_understanding": {"summary": "Witch with pointed hat and broom."},
+                    "bounds_target": {"width_x": 1.35, "depth_y": 0.50, "height_z": 2.05},
+                    "skeleton_landmarks": [],
+                    "mesh_covering": [],
+                    "skin_and_tone": {"palette": {"cloak": [0.28, 0.22, 0.34], "skin": [0.75, 0.60, 0.48]}},
+                    "saved_points": [{"id": "cp_witch", "view": "three_quarter", "category": "feature", "q": "Witch?", "want": "yes"}],
+                })
+            if "Build sub-assembly station" in txt:
+                if "(`legs_and_feet`)" in txt:
+                    calls["legs"] = calls.get("legs", 0) + 1
+                    # Ant mistakes: foot forgot mirror_y + floats; shin & thigh inverted AND collapsed at Y=0 + double-offset loft
+                    return json.dumps({
+                        "materials": {"boot": {"preset": "stitched_leather", "tint": [0.05, 0.05, 0.05], "roughness": 0.5}},
+                        "parts": [
+                            {"name": "foot_L", "primitive": "beveled_box", "material": "boot", "at": [0.05, 0.12, 0.14], "size": [0.18, 0.09, 0.08], "mirror_y": False},
+                            {"name": "thigh_L", "primitive": "capsule", "material": "boot", "at": [0.0, 0.0, 0.24], "r": 0.06, "len": 0.32, "axis": "z", "mirror_y": True},
+                            {"name": "shin_L", "primitive": "loft", "material": "boot", "at": [0.0, 0.0, 0.62], "mirror_y": True, "stations": [{"z": 0.62, "rx": 0.045, "ry": 0.045}, {"z": 0.96, "rx": 0.055, "ry": 0.055}]},
+                        ],
+                    })
+                if "(`torso_and_skirt`)" in txt:
+                    n = calls.get("torso", 0) + 1
+                    calls["torso"] = n
+                    if n == 1:
+                        # Attempt 1: Run #286 toothpick stick torso (rx=0.06, ry=0.06) -> MUST reject & retry!
+                        return json.dumps({
+                            "materials": {"cloak": {"preset": "woven_cloth", "tint": [0.28, 0.22, 0.34], "roughness": 0.8}},
+                            "parts": [
+                                {"name": "pelvis", "primitive": "beveled_box", "material": "cloak", "at": [0.0, 0.0, 0.88], "size": [0.22, 0.24, 0.12]},
+                                {"name": "torso", "primitive": "loft", "material": "cloak", "at": [0.0, 0.0, 0.94], "stations": [{"z": 0.0, "rx": 0.06, "ry": 0.06}, {"z": 0.50, "rx": 0.06, "ry": 0.06}]},
+                            ],
+                        })
+                    # Attempt 2: full chest + skirt + off-center Y pelvis + slight Z gap
+                    return json.dumps({
+                        "materials": {"cloak": {"preset": "woven_cloth", "tint": [0.06, 0.05, 0.08], "roughness": 0.8}},
+                        "parts": [
+                            {"name": "skirt", "primitive": "loft", "material": "cloak", "at": [0.0, 0.0, 0.48], "stations": [{"z": 0.0, "rx": 0.26, "ry": 0.30}, {"z": 0.42, "rx": 0.14, "ry": 0.16}]},
+                            {"name": "pelvis", "primitive": "beveled_box", "material": "cloak", "at": [0.0, 0.06, 0.80], "size": [0.22, 0.26, 0.14]},
+                            {"name": "torso", "primitive": "loft", "material": "cloak", "at": [0.0, 0.0, 0.94], "stations": [{"z": 0.0, "rx": 0.11, "ry": 0.14}, {"z": 0.48, "rx": 0.13, "ry": 0.18}]},
+                        ],
+                    })
+                if "(`head_and_headwear`)" in txt:
+                    calls["head"] = calls.get("head", 0) + 1
+                    # Ant mistakes ALL at once: cardboard extrude_poly neck, eye at -X hand height, dup lathe hat_brim, upside-down hat_cone
+                    return json.dumps({
+                        "materials": {
+                            "skin": {"preset": "matte_rubber", "tint": [0.76, 0.62, 0.50], "roughness": 0.65},
+                            "hat_felt": {"preset": "woven_cloth", "tint": [0.04, 0.04, 0.04], "roughness": 0.85},
+                        },
+                        "parts": [
+                            {"name": "neck", "primitive": "extrude_poly", "material": "skin", "at": [0.0, 0.0, 1.48], "points": [[0.0, -0.05], [0.0, 0.05], [0.10, 0.05], [0.10, -0.05]], "depth": 0.04},
+                            {"name": "head", "primitive": "loft", "material": "skin", "at": [0.0, 0.0, 1.58], "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.09}, {"z": 0.20, "rx": 0.07, "ry": 0.08}]},
+                            {"name": "eye_L", "primitive": "sphere", "material": "skin", "at": [-0.08, 0.04, 1.25], "r": 0.015, "mirror_y": True},
+                            {"name": "hat_brim", "primitive": "lathe", "material": "hat_felt", "at": [0.0, 0.0, 0.0], "profile": [[0.38, 1.80], [0.38, 1.80], [0.30, 1.83], [0.0, 1.84]]},
+                            {"name": "hat_cone", "primitive": "cone", "material": "hat_felt", "at": [0.0, 0.0, 1.95], "r_bottom": 0.01, "r_top": 0.13, "h": 0.36},
+                        ],
+                    })
+                if "(`arms_and_hands`)" in txt:
+                    calls["arms"] = calls.get("arms", 0) + 1
+                    # Ant mistakes: shoulder-centered upper arm, Y=0 collapsed, overhead forearm, hand_left/hand_right clones
+                    return json.dumps({
+                        "materials": {"cloak": {"preset": "woven_cloth", "tint": [0.30, 0.22, 0.38], "roughness": 0.78}},
+                        "parts": [
+                            {"name": "upper_arm_L", "primitive": "capsule", "material": "cloak", "at": [0.04, 0.0, 1.38], "r": 0.04, "len": 0.24, "axis": "z", "mirror_y": False},
+                            {"name": "forearm_L", "primitive": "capsule", "material": "cloak", "at": [0.14, 0.0, 1.82], "rot": [0.0, 35.0, 0.0], "r": 0.032, "len": 0.22, "axis": "z", "mirror_y": True},
+                            {"name": "hand", "primitive": "beveled_box", "material": "cloak", "at": [0.22, 0.14, 1.92], "size": [0.08, 0.05, 0.06], "mirror_y": True},
+                            {"name": "hand_left", "primitive": "beveled_box", "material": "cloak", "at": [0.22, 0.14, 1.92], "size": [0.08, 0.05, 0.06], "mirror_y": False},
+                            {"name": "hand_right", "primitive": "beveled_box", "material": "cloak", "at": [0.22, -0.14, 1.92], "size": [0.08, 0.05, 0.06], "mirror_y": False},
+                        ],
+                    })
+                if "(`props_and_accessories`)" in txt:
+                    calls["props"] = calls.get("props", 0) + 1
+                    # Ant mistakes: capsule(axis='y') sideways broom handle + off-center Y + floating bristles
+                    return json.dumps({
+                        "materials": {"wood": {"preset": "carved_wood", "tint": [0.46, 0.30, 0.18], "roughness": 0.65}},
+                        "parts": [
+                            {"name": "broom_handle", "primitive": "capsule", "material": "wood", "at": [0.05, 0.18, 0.92], "rot": [0.0, 90.0, 0.0], "r": 0.022, "len": 1.30, "axis": "y"},
+                            {"name": "broom_bristles", "primitive": "cone", "material": "wood", "at": [-0.90, 0.0, 0.92], "rot": [0.0, -90.0, 0.0], "r_bottom": 0.11, "r_top": 0.03, "h": 0.30},
+                        ],
+                    })
+            if "STAGE 4" in txt or "SKIN" in txt or "material" in txt.lower():
+                # Stage-4 ant tries to overwrite torso into a 4cm toothpick cylinder AND change hat_felt!
+                # preserve_geometry=True MUST update hat_felt material while preserving assembled geometry!
+                return json.dumps({
+                    "materials": {"hat_felt": {"preset": "woven_cloth", "tint": [0.34, 0.24, 0.44], "roughness": 0.80}},
+                    "parts": [
+                        {"name": "foot_L", "primitive": "beveled_box", "material": "boot", "at": [0.05, 0.12, 0.04], "size": [0.18, 0.09, 0.08], "mirror_y": True},
+                        {"name": "thigh_L", "primitive": "capsule", "material": "boot", "at": [0.0, 0.12, 0.64], "r": 0.06, "len": 0.32, "axis": "z", "mirror_y": True},
+                        {"name": "shin_L", "primitive": "capsule", "material": "boot", "at": [0.0, 0.12, 0.26], "r": 0.045, "len": 0.34, "axis": "z", "mirror_y": True},
+                        {"name": "skirt", "primitive": "beveled_box", "material": "cloak", "at": [0.0, 0.0, 0.68], "size": [0.2, 0.2, 0.2]},
+                        {"name": "pelvis", "primitive": "beveled_box", "material": "cloak", "at": [0.0, 0.0, 0.88], "size": [0.22, 0.26, 0.14]},
+                        {"name": "torso", "primitive": "loft", "material": "cloak", "at": [0.0, 0.0, 0.94], "stations": [{"z": 0.0, "rx": 0.02, "ry": 0.02}, {"z": 0.48, "rx": 0.02, "ry": 0.02}]},
+                        {"name": "neck", "primitive": "capsule", "material": "skin", "at": [0.0, 0.0, 1.48], "r": 0.04, "len": 0.10, "axis": "z"},
+                        {"name": "head", "primitive": "sphere", "material": "skin", "at": [0.0, 0.0, 1.62], "r": 0.10},
+                        {"name": "eye_L", "primitive": "sphere", "material": "skin", "at": [0.08, 0.04, 1.63], "r": 0.015, "mirror_y": True},
+                        {"name": "hat_brim", "primitive": "lathe", "material": "hat_felt", "at": [0.0, 0.0, 1.72], "profile": [[0.3, 0.0], [0.2, 0.03]]},
+                        {"name": "hat_cone", "primitive": "cone", "material": "hat_felt", "at": [0.0, 0.0, 1.75], "r_bottom": 0.13, "r_top": 0.01, "h": 0.36},
+                        {"name": "upper_arm_L", "primitive": "capsule", "material": "cloak", "at": [0.04, 0.20, 1.24], "r": 0.04, "len": 0.24, "axis": "z", "mirror_y": True},
+                        {"name": "forearm_L", "primitive": "capsule", "material": "cloak", "at": [0.14, 0.18, 1.04], "r": 0.03, "len": 0.22, "axis": "z", "mirror_y": True},
+                        {"name": "hand", "primitive": "beveled_box", "material": "cloak", "at": [0.22, 0.14, 0.94], "size": [0.08, 0.05, 0.06], "mirror_y": True},
+                        {"name": "broom_handle", "primitive": "capsule", "material": "wood", "at": [0.05, 0.0, 0.92], "rot": [0.0, 90.0, 0.0], "r": 0.022, "len": 1.30, "axis": "z"},
+                        {"name": "broom_bristles", "primitive": "cone", "material": "wood", "at": [-0.72, 0.0, 0.92], "rot": [0.0, -90.0, 0.0], "r_bottom": 0.11, "r_top": 0.03, "h": 0.30},
+                    ],
+                })
+            return "{}"
+
+    orig_cmp = bs.compare_final_against_spec
+    orig_ren = bs.render_glb_turnaround
+    orig_pro = bs._promote_scaffold_output
+    try:
+        bs.render_glb_turnaround = lambda *_a, **_kw: []
+        bs._promote_scaffold_output = lambda *_a, **_kw: False
+        bs.compare_final_against_spec = lambda *_a, **_kw: ({
+            "status": "pass",
+            "passed": 1,
+            "total": 1,
+            "overall_score": 90.0,
+            "threshold_passed": True,
+            "missed_points": [],
+            "guidance": [],
+        }, None)
+
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "ant_witch"
+            res = bs.scaffold_new_recipe(
+                "Witch",
+                out_dir=out_dir,
+                brief="Witch on a broom",
+                models=[_AntModel()],
+                repo_root=ROOT,
+                verify_gate=False,
+                staged_pipeline=True,
+                assembly_line=True,
+                auto_reference=False,
+                hybrid_front=False,
+            )
+            st_log = res.get("stages") or {}
+            assert st_log.get("assembly_line", {}).get("passed_stations") == 5, st_log
+            assert calls["torso"] == 2, f"expected toothpick torso rejection + retry: {calls}"
+
+            bp_doc = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8"))
+            by_name = {p["name"]: p for p in bp_doc["parts"]}
+            boxes = {p["name"]: bs.part_world_boxes(p)[0] for p in bp_doc["parts"] if bs.part_world_boxes(p)}
+
+            # Verify ant fixes + Stage-4 geometry lock:
+            assert by_name["foot_L"]["mirror_y"] is True, by_name["foot_L"]
+            assert 0.5 * (boxes["thigh_L"][0][2] + boxes["thigh_L"][1][2]) > 0.5 * (boxes["shin_L"][0][2] + boxes["shin_L"][1][2]) + 0.05
+            assert (boxes["torso"][1][1] - boxes["torso"][0][1]) >= 0.24, f"Stage-4 sabotage flattened torso! {boxes['torso']}"
+            assert by_name["neck"]["primitive"] == "capsule", by_name["neck"]
+            assert 0.5 * (boxes["eye_L"][0][0] + boxes["eye_L"][1][0]) > 0.02, boxes["eye_L"]
+            assert by_name["hat_cone"]["r_bottom"] > by_name["hat_cone"]["r_top"], by_name["hat_cone"]
+            assert boxes["forearm_L"][1][2] <= boxes["torso"][1][2] + 0.06, boxes["forearm_L"]
+            assert by_name["broom_handle"]["axis"] == "z", by_name["broom_handle"]
+            assert max(bp_doc["materials"]["hat_felt"]["tint"]) >= 0.24, bp_doc["materials"]["hat_felt"]
+            assert bp_doc["materials"]["hat_felt"]["tint"] == [0.34, 0.24, 0.44], "Stage-4 material update should apply while locking geometry"
+            assert not bs.audit_blueprint_structure(bp_doc), bs.audit_blueprint_structure(bp_doc)
+    finally:
+        bs.compare_final_against_spec = orig_cmp
+        bs.render_glb_turnaround = orig_ren
+        bs._promote_scaffold_output = orig_pro
+
+
+
+
+def test_all_archetypes_assembly_line_and_ant_repairs() -> None:
+    """Verify assembly line generalizes beyond bipeds: quadrupeds (with wings), wheeled vehicles, craft, architecture, and props."""
+    import assembly_line as asm
+
+    kit_bin = bs.find_kit_binary(ROOT)
+
+    # 1. Quadruped ("Fire Dragon"): vertical torso rot=[0,0,0], inverted rear leg, front leg at X=0, missing mirror_y, plus wings
+    q_stations = asm.plan_assembly_stations("Fire Dragon", "quadruped", "Winged dragon")
+    assert [s["id"] for s in q_stations] == ["front_legs", "rear_legs", "torso_and_tail", "head_and_neck", "wings_and_crest"], q_stations
+    q_res = []
+    q_payloads = {
+        "front_legs": {"materials": {"scale": {"preset": "scales_chitin", "tint": [0.45, 0.20, 0.18], "roughness": 0.5}}, "parts": [
+            {"name": "paw_FL", "primitive": "beveled_box", "material": "scale", "at": [0.0, 0.0, 0.10], "size": [0.10, 0.08, 0.06], "mirror_y": False},
+            {"name": "shin_FL", "primitive": "capsule", "material": "scale", "at": [0.0, 0.11, 0.22], "r": 0.04, "len": 0.22, "axis": "z", "mirror_y": True},
+        ]},
+        "rear_legs": {"materials": {"scale": {"preset": "scales_chitin", "tint": [0.45, 0.20, 0.18], "roughness": 0.5}}, "parts": [
+            {"name": "paw_RL", "primitive": "beveled_box", "material": "scale", "at": [-0.30, 0.11, 0.03], "size": [0.10, 0.08, 0.06], "mirror_y": True},
+            {"name": "thigh_RL", "primitive": "capsule", "material": "scale", "at": [-0.30, 0.11, 0.18], "r": 0.055, "len": 0.22, "axis": "z", "mirror_y": True},
+            {"name": "shin_RL", "primitive": "capsule", "material": "scale", "at": [-0.30, 0.11, 0.42], "r": 0.04, "len": 0.22, "axis": "z", "mirror_y": True},
+        ]},
+        "torso_and_tail": {"materials": {"scale": {"preset": "scales_chitin", "tint": [0.45, 0.20, 0.18], "roughness": 0.5}}, "parts": [
+            # Ant forgot rot=[0,90,0], so loft stands upright vertically instead of horizontal along X
+            {"name": "torso", "primitive": "loft", "material": "scale", "at": [0.0, 0.0, 0.45], "stations": [{"z": 0.0, "rx": 0.14, "ry": 0.14}, {"z": 0.72, "rx": 0.16, "ry": 0.16}]},
+            {"name": "tail", "primitive": "capsule", "material": "scale", "at": [-0.52, 0.0, 0.50], "rot": [0.0, -90.0, 0.0], "r": 0.04, "len": 0.35, "axis": "z"},
+        ]},
+        "head_and_neck": {"materials": {"scale": {"preset": "scales_chitin", "tint": [0.45, 0.20, 0.18], "roughness": 0.5}}, "parts": [
+            {"name": "neck", "primitive": "capsule", "material": "scale", "at": [0.45, 0.0, 0.68], "rot": [0.0, 50.0, 0.0], "r": 0.06, "len": 0.24, "axis": "z"},
+            {"name": "head", "primitive": "beveled_box", "material": "scale", "at": [0.64, 0.0, 0.80], "size": [0.20, 0.14, 0.14]},
+        ]},
+        "wings_and_crest": {"materials": {"wing": {"preset": "stitched_leather", "tint": [0.55, 0.24, 0.20], "roughness": 0.6}}, "parts": [
+            {"name": "wing_L", "primitive": "beveled_box", "material": "wing", "at": [0.0, 0.26, 0.72], "size": [0.35, 0.40, 0.04], "mirror_y": True},
+        ]},
+    }
+    for st in q_stations:
+        ok, msg, nbp, _c = asm._validate_station_blueprint(st, q_payloads[st["id"]], name="Fire Dragon", archetype="quadruped", kit_bin=kit_bin)
+        assert ok, f"{st['id']} failed: {msg}"
+        q_res.append({"station": st, "ok": True, "blueprint": nbp})
+    q_asm, _qlog = asm.assemble_stations("Fire Dragon", "quadruped", q_res)
+    q_by = {p["name"]: p for p in q_asm["parts"]}
+    assert q_by["paw_FL"]["mirror_y"] is True and q_by["paw_FL"]["at"][0] > 0.08, q_by["paw_FL"]
+    assert q_by["torso"]["rot"] == [0.0, 90.0, 0.0], f"quadruped vertical torso must rotate fore-aft: {q_by['torso']}"
+    assert bs.part_world_boxes(q_by["thigh_RL"])[0][0][2] > bs.part_world_boxes(q_by["paw_RL"])[0][0][2], "thigh stacked above paw"
+
+    # 2. Wheeled Vehicle ("Rescue Firetruck"): ant uses beveled_box wheels without mirror_y
+    v_stations = asm.plan_assembly_stations("Rescue Firetruck", "vehicle", "Red firetruck with ladder")
+    assert v_stations[0]["id"] == "wheels_and_axles", v_stations
+    w_ok, w_msg, w_bp, _ = asm._validate_station_blueprint(
+        v_stations[0],
+        {"materials": {"rubber": {"preset": "matte_rubber", "tint": [0.22, 0.22, 0.24], "roughness": 0.7}}, "parts": [
+            {"name": "wheel_FL", "primitive": "beveled_box", "material": "rubber", "at": [1.5, 0.0, 0.4], "size": [0.80, 0.28, 0.80], "mirror_y": False},
+            {"name": "wheel_RL", "primitive": "beveled_box", "material": "rubber", "at": [-1.5, 0.85, 0.4], "size": [0.80, 0.28, 0.80], "mirror_y": True},
+        ]},
+        name="Rescue Firetruck",
+        archetype="vehicle",
+        kit_bin=kit_bin,
+    )
+    assert w_ok, f"wheels failed: {w_msg}"
+    for wp in w_bp["parts"]:
+        assert wp["primitive"] == "lathe" and wp["mirror_y"] is True and wp["at"][1] >= 0.45, wp
+
+    # 3. Non-wheeled Craft ("Starlight Spaceship"): must route to hull_and_keel, NOT wheels_and_axles
+    s_stations = asm.plan_assembly_stations("Starlight Spaceship", "vehicle", "Sleek sci-fi starship")
+    assert [s["id"] for s in s_stations] == ["hull_and_keel", "cockpit_and_superstructure", "wings_and_thrusters"], s_stations
+
+    # 4. Architecture ("Stone Keep") & 5. Generic Prop ("Golden Trophy") station welding
+    arch_stations = asm.plan_assembly_stations("Stone Keep", "architecture", "Medieval castle keep")
+    assert [s["id"] for s in arch_stations] == ["foundation_and_plinth", "walls_and_gate", "corner_towers", "central_keep"], arch_stations
+    arch_bp, _ = asm.assemble_stations("Stone Keep", "architecture", [
+        {"station": {"id": "foundation_and_plinth"}, "ok": True, "blueprint": {"materials": {}, "parts": [{"name": "plinth", "primitive": "beveled_box", "at": [0, 0, 0.2], "size": [2.0, 2.0, 0.4]}]}},
+        {"station": {"id": "walls_and_gate"}, "ok": True, "blueprint": {"materials": {}, "parts": [{"name": "wall", "primitive": "beveled_box", "at": [0, 0, 2.5], "size": [1.8, 1.8, 1.4]}]}},
+    ])
+    wall_box = bs.part_world_boxes(next(p for p in arch_bp["parts"] if p["name"] == "wall"))[0]
+    assert wall_box[0][2] < 0.42, f"architecture wall remained floating above plinth: {wall_box}"
+
+    prop_stations = asm.plan_assembly_stations("Golden Trophy", "prop_creature", "Ornate victory cup")
+    assert [s["id"] for s in prop_stations] == ["base_support", "main_body", "upper_details"], prop_stations
+    prop_bp, _ = asm.assemble_stations("Golden Trophy", "prop_creature", [
+        {"station": {"id": "base_support"}, "ok": True, "blueprint": {"materials": {}, "parts": [{"name": "plinth_base", "primitive": "beveled_box", "at": [0, 0, 0.15], "size": [0.4, 0.4, 0.3]}]}},
+        {"station": {"id": "main_body"}, "ok": True, "blueprint": {"materials": {}, "parts": [{"name": "cup_stem", "primitive": "capsule", "at": [0, 0, 1.5], "r": 0.08, "len": 0.4}]}},
+        {"station": {"id": "upper_details"}, "ok": True, "blueprint": {"materials": {}, "parts": [{"name": "crown_rim", "primitive": "torus", "at": [0, 0, 3.0], "major_r": 0.18, "minor_r": 0.03}]}},
+    ])
+    stem_box = bs.part_world_boxes(next(p for p in prop_bp["parts"] if p["name"] == "cup_stem"))[0]
+    rim_box = bs.part_world_boxes(next(p for p in prop_bp["parts"] if p["name"] == "crown_rim"))[0]
+    assert stem_box[0][2] < 0.32 and rim_box[0][2] < stem_box[1][2] + 0.05, (stem_box, rim_box)
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -1028,6 +1483,9 @@ if __name__ == "__main__":
         test_stage2_structural_fallback_proceeds_to_stage3_when_critic_clean,
         test_ref_image_vlm_screen_rejects_off_topic_candidates,
         test_dry_run_filter_and_permanent_404_skip,
+        test_parallel_assembly_line_isolates_station_retry_and_welds,
+        test_ant_model_mistakes_fixed_across_stations_and_stage4_locked,
+        test_all_archetypes_assembly_line_and_ant_repairs,
     ]
     for test in tests:
         test()

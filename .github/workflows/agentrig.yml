@@ -313,6 +313,7 @@ jobs:
           python3 verify/improve/local_gen3d.py --probe
           python3 verify/test_local_gen3d_t4.py
           python3 verify/test_improve.py
+          python3 verify/test_scaffold_intelligence.py
       - name: Surgical Stage-2 blueprint repair loop converges
         run: python verify/test_surgical_repair.py
       - name: Improve-loop ratchet (best never drops, WIP checkpoints, resume)
