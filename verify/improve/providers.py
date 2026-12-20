@@ -774,7 +774,7 @@ def text_models(role: str = "text", providers_path: Path | None = None,
             id=f"{role}_local_fallback",
             kind="openai",
             base_url=expand_env(str(local_fb)),
-            model=str(cfg.get("local_fallback_model") or "gemma-local"),
+            model=str(cfg.get("local_fallback_model") or "qwen3-vl-local"),
             api_key_env=None,
             extra_body={},
         )
@@ -877,7 +877,7 @@ def _healthy_first(models: list[TextModel], *, max_probe: int = 8,
 def smoke_test_quick_model(models: list[TextModel], *, timeout: int = 20,
                            exclude_models: set[str] | None = None) -> TextModel | None:
     """Smoke-test fast free cloud endpoints (e.g. Nemotron Lightning/Bolt, Gemma 3, MiniMax Flash)
-    and return the quickest verified responder to use as the last cloud try before local CPU Gemma."""
+    and return the quickest verified responder to use as the last cloud try before local CPU Qwen3-VL-8B."""
     excl = set(exclude_models or ())
     remotes = [
         m for m in models

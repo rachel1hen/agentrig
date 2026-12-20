@@ -800,15 +800,45 @@ def combine_reward_signals(
 def _pick_hero_render(variant_dir: Path) -> Path | None:
     if not variant_dir.is_dir():
         return None
-    for name in ("three_quarter.png", "beauty.png", "front.png", "side_profile.png"):
-        p = variant_dir / name
-        if p.is_file():
-            return p
+    search_roots = [
+        variant_dir,
+        variant_dir / "renders" / "shots",
+        variant_dir / "out" / "renders" / "shots",
+    ]
+    for root_d in search_roots:
+        if not root_d.is_dir():
+            continue
+        for name in ("three_quarter.png", "beauty.png", "front.png", "side_profile.png"):
+            p = root_d / name
+            if p.is_file():
+                return p
     pngs = sorted(
-        p for p in variant_dir.glob("*.png")
+        p for p in variant_dir.rglob("*.png")
         if not p.name.startswith("opposite_") and not p.name.endswith(".contact.png")
     )
     return pngs[0] if pngs else None
+
+
+def count_multivariant_candidates(improve_out: Path) -> dict[str, int]:
+    """Count reports and how many have >=2 judged variants eligible for PickScore tie-breaking."""
+    out_dir = Path(improve_out)
+    reports = sorted(out_dir.rglob("report.json"))
+    n_rep = 0
+    n_multi = 0
+    max_judged = 0
+    for rep_path in reports:
+        try:
+            rep = json.loads(rep_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(rep, dict) or rep.get("error"):
+            continue
+        n_rep += 1
+        judged = [v for v in (rep.get("variants") or []) if str(v.get("status") or "") == "judged"]
+        max_judged = max(max_judged, len(judged))
+        if len(judged) >= 2:
+            n_multi += 1
+    return {"reports": n_rep, "multivariant_reports": n_multi, "max_judged": max_judged}
 
 
 def apply_pickscore_to_improve_out(improve_out: Path, brief_override: str = "") -> dict[str, Any]:
@@ -816,7 +846,7 @@ def apply_pickscore_to_improve_out(improve_out: Path, brief_override: str = "") 
     import run_improve  # type: ignore[import-not-found]
 
     out_dir = Path(improve_out)
-    reports = sorted(out_dir.glob("*/report.json"))
+    reports = sorted(out_dir.rglob("report.json"))
     summary: dict[str, Any] = {"reports": 0, "scored_variants": 0, "winner_updates": []}
     for rep_path in reports:
         try:
@@ -838,6 +868,8 @@ def apply_pickscore_to_improve_out(improve_out: Path, brief_override: str = "") 
                 continue
             vdir = rdir / ("base" if vname == "base" else vname)
             hero = _pick_hero_render(vdir)
+            if hero is None and vname == str(rep.get("winner") or "base"):
+                hero = _pick_hero_render(rdir / "best")
             if hero is None and vname == "base":
                 hero = _pick_hero_render(rdir)
             if hero is not None:
@@ -914,6 +946,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pickscore-worker", help="Internal JSON request path for isolated PickScore execution")
     ap.add_argument("--warm-siglip2", action="store_true", help="Download/cache SigLIP-2 Base ONNX weights")
     ap.add_argument("--warm-pickscore", action="store_true", help="Download/cache PickScore_v1 weights")
+    ap.add_argument("--check-multivariant", help="Check whether any report in improve-out has >=2 judged variants")
     ap.add_argument("--score-improve-out", help="Score candidate variants in improve-out directory with PickScore v1")
     ap.add_argument("--brief", default="", help="Optional subject prompt override")
     args = ap.parse_args(argv)
@@ -933,6 +966,10 @@ def main(argv: list[str] | None = None) -> int:
         AutoProcessor.from_pretrained(PICKSCORE_DEFAULT_REPO)
         AutoModel.from_pretrained(PICKSCORE_DEFAULT_REPO)
         print(json.dumps({"status": "OK", "pickscore_repo": PICKSCORE_DEFAULT_REPO}))
+        return 0
+    if args.check_multivariant:
+        stats = count_multivariant_candidates(Path(args.check_multivariant))
+        print(json.dumps(stats))
         return 0
     if args.score_improve_out:
         res = apply_pickscore_to_improve_out(Path(args.score_improve_out), brief_override=args.brief)

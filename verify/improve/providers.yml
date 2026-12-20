@@ -43,10 +43,10 @@ judge:
       Dynamic NIM vision fallback discovered from /v1/models and canary-probed
       when the primary NIM vision model is unprovisioned or degraded.
 
-  - id: llamacpp_gemma
+  - id: llamacpp_qwen3vl
     kind: openai
     base_url: http://127.0.0.1:8080/v1
-    model: gemma-local
+    model: qwen3-vl-local
     setup: llamacpp
     extra_body:
       chat_template_kwargs: {enable_thinking: false, thinking: false}

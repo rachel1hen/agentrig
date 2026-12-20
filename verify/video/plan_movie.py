@@ -396,7 +396,7 @@ def _llm_candidates(provider_mode: str) -> list[tuple[str, str, str, str]]:
         out.append(("nvidia_nim_text", "https://integrate.api.nvidia.com/v1", "nvidia/nemotron-3.5-lightning-30b-a3b", nv_key))
         out.append(("nvidia_nim_gemma", "https://integrate.api.nvidia.com/v1", "google/gemma-3-12b-it", nv_key))
     if mode in ("hybrid", "local_gguf"):
-        out.append(("local_gemma_qat", local_url, "gemma-local", ""))
+        out.append(("local_qwen3vl", local_url, "qwen3-vl-local", ""))
     return out
 
 
@@ -409,7 +409,7 @@ def _vlm_candidates(provider_mode: str) -> list[tuple[str, str, str, str]]:
     if mode in ("hybrid", "cloud") and nv_key:
         out.append(("nvidia_nemotron_vl", "https://integrate.api.nvidia.com/v1", "nvidia/nemotron-3.5-super-vl-120b-a12b", nv_key))
     if mode in ("hybrid", "local_gguf"):
-        out.append(("local_gemma_qat", local_url, "gemma-local", ""))
+        out.append(("local_qwen3vl", local_url, "qwen3-vl-local", ""))
     return out
 
 

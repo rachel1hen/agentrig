@@ -4062,7 +4062,7 @@ def pick_scaffold_vision_judge(
     timeout: int = 45,
     exclude_models: set[str] | None = None,
 ) -> Any | None:
-    """Resolve the best available vision judge (cloud NIM VL -> auto_nvidia -> local Gemma VLM)."""
+    """Resolve the best available vision judge (cloud NIM VL -> auto_nvidia -> local Qwen3-VL-8B)."""
     if sample_image is None or not sample_image.is_file():
         return None
     slug = slugify_asset(name)
@@ -5063,7 +5063,7 @@ def _run_five_stage_once(
         "saved_points": len(design_spec.get("saved_points") or []),
     }
 
-    # Build active cloud-first pool so we never downgrade to 7-minute 4B CPU gemma while cloud LLMs are alive!
+    # Build active cloud-first pool so we never downgrade to slow local CPU VLM while cloud LLMs are alive!
     cloud_pool = [
         m for m in ordered_attempts
         if getattr(m, "provider", None) and providers.judge_vision.is_remote_endpoint(m.provider.base_url)
@@ -6033,7 +6033,7 @@ def scaffold_new_recipe(
     local_ms = [m for m in models if m not in remote_ms]
     ordered_attempts: list[Any]
     if remote_ms and local_ms and models[0] in remote_ms:
-        # Try primary (Step 5) + secondary cloud -> smoke-tested fastest free NIM model -> local CPU Gemma.
+        # Try primary (Step 5) + secondary cloud -> smoke-tested fastest free NIM model -> local CPU Qwen3-VL-8B.
         cloud_pair = remote_ms[:2]
         quick_m = providers.smoke_test_quick_model(models, exclude_models={m.model for m in cloud_pair})
         if quick_m is not None:

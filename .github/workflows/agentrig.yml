@@ -79,7 +79,7 @@ on:
         default: false
         type: boolean
       provider_mode:
-        description: "LLM/VLM backend: hybrid (Nemotron vision + Step 5 reasoning + local Gemma GGUF fallback), local_gguf (100% local Gemma GGUF), or cloud (NVIDIA NIM only)"
+        description: "LLM/VLM backend: hybrid (Nemotron vision + Step 5 reasoning + local Qwen3-VL-8B GGUF fallback), local_gguf (100% local Qwen3-VL-8B GGUF), or cloud (NVIDIA NIM only)"
         required: false
         default: "hybrid"
         type: choice
@@ -835,8 +835,8 @@ jobs:
           echo "scaffold_name=${SCAFFOLD_NAME}" >> "$GITHUB_OUTPUT"
 
   # ------------------------------------------------------- auto-scaffold new asset (Flow A)
-  warm-gemma-cache:
-    name: warm shared Gemma GGUF cache
+  warm-qwen-cache:
+    name: warm shared Qwen3-VL-8B GGUF cache
     needs: [changes, docker-publish]
     if: >-
       always() &&
@@ -857,8 +857,8 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
-      - name: Restore or save shared Gemma GGUF cache
-        id: gemma-cache
+      - name: Restore or save shared Qwen3-VL-8B GGUF cache
+        id: qwen-cache
         uses: actions/cache@v5
         with:
           path: .llamacpp
@@ -868,7 +868,7 @@ jobs:
             llamacpp-improve-Qwen/Qwen3-VL-8B-Instruct-GGUF-
             llamacpp-scaffold-Qwen/Qwen3-VL-8B-Instruct-GGUF-
             llamacpp-skill-Qwen/Qwen3-VL-8B-Instruct-GGUF-
-      - name: Ensure Gemma GGUF weights are cached once (0 network on hit)
+      - name: Ensure Qwen3-VL-8B GGUF weights are cached once (0 network on hit)
         shell: bash
         env:
           AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF
@@ -880,10 +880,10 @@ jobs:
           export JOBS="$(nproc)"
           if ! bash verify/improve/setup_llamacpp.sh .llamacpp; then
             if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
-              echo "::error::Failed to warm Gemma GGUF cache in local_gguf mode"
+              echo "::error::Failed to warm Qwen3-VL-8B GGUF cache in local_gguf mode"
               exit 1
             fi
-            echo "::warning::Gemma GGUF cache warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — downstream jobs will use cloud NVIDIA NIM models"
+            echo "::warning::Qwen3-VL-8B GGUF cache warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — downstream jobs will use cloud NVIDIA NIM models"
           fi
       - name: Restore or save shared SigLIP-2 ONNX cache
         uses: actions/cache@v5
@@ -910,7 +910,7 @@ jobs:
       needs.native.result == 'success' &&
       needs.agentrig-kit.result == 'success' &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
-      (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure')
+      (needs.warm-qwen-cache.result == 'success' || needs.warm-qwen-cache.result == 'skipped' || needs.warm-qwen-cache.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
@@ -941,7 +941,7 @@ jobs:
           mkdir -p target/release
           cp artifacts/agentrig-native-x86_64-unknown-linux-gnu/bonedry target/release/bonedry
           chmod +x target/release/bonedry kit/target/release/agentrig-kit
-      - name: Cache llama.cpp & local Gemma GGUF weights
+      - name: Cache llama.cpp & local Qwen3-VL-8B GGUF weights
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         uses: actions/cache/restore@v5
         with:
@@ -962,7 +962,7 @@ jobs:
       - name: Install lightweight SigLIP-2 CPU runtime
         shell: bash
         run: python3 -m pip install --break-system-packages --quiet onnxruntime tokenizers pillow || true
-      - name: Start local Gemma llama.cpp server
+      - name: Start local Qwen3-VL-8B llama.cpp server
         if: (inputs.provider_mode || 'hybrid') != 'cloud'
         shell: bash
         env:
@@ -975,10 +975,10 @@ jobs:
           export JOBS="$(nproc)"
           if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
             if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
-              echo "::error::Local Gemma setup failed in local_gguf mode"
+              echo "::error::Local Qwen3-VL-8B setup failed in local_gguf mode"
               exit 1
             fi
-            echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+            echo "::warning::Local Qwen3-VL-8B warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
           fi
       - name: Cache optional TripoSR CPU runtime
         if: inputs.use_triposr_front != false
@@ -1047,23 +1047,23 @@ jobs:
             cat > providers.scaffold.yml <<'YAML'
           version: 1
           judge:
-            - id: llamacpp_gemma
+            - id: llamacpp_qwen3vl
               kind: openai
               base_url: http://127.0.0.1:8080/v1
-              model: gemma-local
+              model: qwen3-vl-local
               extra_body:
                 chat_template_kwargs: {enable_thinking: false, thinking: false}
           text:
-            prefer: [gemma-local]
+            prefer: [qwen3-vl-local]
             discover: false
             rotate: false
             local_fallback_url: http://127.0.0.1:8080/v1
-            local_fallback_model: gemma-local
+            local_fallback_model: qwen3-vl-local
           YAML
           elif [ "${PROVIDER_MODE}" = "cloud" ]; then
             cp verify/improve/providers.yml providers.scaffold.yml
           else
-            python3 -c 'import yaml; cfg=yaml.safe_load(open("verify/improve/providers.yml", encoding="utf-8")); cfg["text"].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}); [j.update({"max_probe": 8}) for j in (cfg.get("judge") or []) if j.get("id") == "nvidia_vision_auto"]; open("providers.scaffold.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
+            python3 -c 'import yaml; cfg=yaml.safe_load(open("verify/improve/providers.yml", encoding="utf-8")); cfg["text"].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "qwen3-vl-local"}); [j.update({"max_probe": 8}) for j in (cfg.get("judge") or []) if j.get("id") == "nvidia_vision_auto"]; open("providers.scaffold.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
           fi
           if [ "${PROVIDER_MODE}" != "local_gguf" ] && [ -n "${NVIDIA_API_KEY:-}" ]; then
             python3 -u verify/improve/which_models.py --providers providers.scaffold.yml --filter-out providers.scaffold.yml --probe 24 || true
@@ -1174,7 +1174,7 @@ jobs:
 
   improve-loop:
     name: improve loop (${{ matrix.recipe }})
-    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate, discover-recipes, warm-gemma-cache, scaffold-recipe]
+    needs: [wasm, native, agentrig-kit, docker-publish, recipe-gate, discover-recipes, warm-qwen-cache, scaffold-recipe]
     if: >-
       always() &&
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
@@ -1185,7 +1185,7 @@ jobs:
       needs.discover-recipes.result == 'success' &&
       (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || (needs.scaffold-recipe.result == 'failure' && needs.discover-recipes.outputs.scaffold_recipe != '' && needs.discover-recipes.outputs.recipes != format('["{0}"]', needs.discover-recipes.outputs.scaffold_recipe))) &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
-      (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure') &&
+      (needs.warm-qwen-cache.result == 'success' || needs.warm-qwen-cache.result == 'skipped' || needs.warm-qwen-cache.result == 'failure') &&
       (needs.recipe-gate.result == 'success' || needs.recipe-gate.result == 'skipped' || (github.event_name == 'workflow_dispatch' && needs.recipe-gate.result == 'failure'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -1314,10 +1314,10 @@ jobs:
           export JOBS="$(nproc)"
           if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
             if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
-              echo "::error::Local Gemma setup failed in local_gguf mode"
+              echo "::error::Local Qwen3-VL-8B setup failed in local_gguf mode"
               exit 1
             fi
-            echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+            echo "::warning::Local Qwen3-VL-8B warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
           fi
 
       - name: Configure providers.ci.yml for ${{ inputs.provider_mode || 'hybrid' }} mode
@@ -1331,20 +1331,20 @@ jobs:
             cat > providers.ci.yml <<'YAML'
           version: 1
           judge:
-            - id: llamacpp_gemma
+            - id: llamacpp_qwen3vl
               kind: openai
               base_url: http://127.0.0.1:8080/v1
-              model: gemma-local
+              model: qwen3-vl-local
               extra_body:
                 chat_template_kwargs: {enable_thinking: false, thinking: false}
           text:
             base_url: http://127.0.0.1:8080/v1
-            prefer: [gemma-local]
+            prefer: [qwen3-vl-local]
             discover: true
             rotate: false
           decider:
             base_url: http://127.0.0.1:8080/v1
-            prefer: [gemma-local]
+            prefer: [qwen3-vl-local]
             discover: true
             rotate: false
           YAML
@@ -1446,10 +1446,10 @@ jobs:
               max_probe: 8
               extra_body:
                 chat_template_kwargs: {thinking: false}
-            - id: llamacpp_gemma
+            - id: llamacpp_qwen3vl
               kind: openai
               base_url: http://127.0.0.1:8080/v1
-              model: gemma-local
+              model: qwen3-vl-local
               extra_body:
                 chat_template_kwargs: {enable_thinking: false, thinking: false}
           text:
@@ -1473,7 +1473,7 @@ jobs:
             discover: true
             rotate: true
             local_fallback_url: http://127.0.0.1:8080/v1
-            local_fallback_model: gemma-local
+            local_fallback_model: qwen3-vl-local
           decider:
             prefer:
               - stepfun-ai/step-5-preview
@@ -1492,7 +1492,7 @@ jobs:
             discover: true
             rotate: false
             local_fallback_url: http://127.0.0.1:8080/v1
-            local_fallback_model: gemma-local
+            local_fallback_model: qwen3-vl-local
           YAML
           fi
 
@@ -1571,7 +1571,7 @@ jobs:
             export AGENTRIG_VLM_REPO="Qwen/Qwen3-VL-8B-Instruct-GGUF"
             bash verify/improve/setup_llamacpp.sh .llamacpp
             bash verify/improve/start_llamacpp.sh .llamacpp
-            python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_gemma", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "gemma-local", "extra_body": {"chat_template_kwargs": {"enable_thinking": False, "thinking": False}}}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "gemma-local"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
+            python3 -c 'import yaml; cfg = yaml.safe_load(open("providers.ci.yml", encoding="utf-8")) or {}; cfg["judge"] = [{"id": "llamacpp_qwen3vl", "kind": "openai", "base_url": "http://127.0.0.1:8080/v1", "model": "qwen3-vl-local", "extra_body": {"chat_template_kwargs": {"enable_thinking": False, "thinking": False}}}]; [cfg[r].update({"local_fallback_url": "http://127.0.0.1:8080/v1", "local_fallback_model": "qwen3-vl-local"}) for r in ("text", "decider") if isinstance(cfg.get(r), dict)]; open("providers.fallback.yml", "w", encoding="utf-8").write(yaml.safe_dump(cfg, sort_keys=False))'
             rc=0
             rm -rf improve-run improve-out
             python3 -u verify/improve/run_improve.py \
@@ -1608,11 +1608,18 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: agentrig-improve-part-${{ strategy.job-index }}
-          path: |
-            improve-out/
-            .llamacpp/server.log
+          path: improve-out/
           if-no-files-found: ignore
           retention-days: 30
+
+      - name: Upload local VLM server log (isolated from improve-out)
+        if: always() && steps.check_manifest.outputs.exists == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: agentrig-improve-logs-${{ strategy.job-index }}
+          path: .llamacpp/server.log
+          if-no-files-found: ignore
+          retention-days: 14
 
   pickscore-scorecard:
     name: PickScore v1 scorecard ranker (16 GB runner)
@@ -1627,7 +1634,22 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
+      - name: Download per-recipe improve outputs
+        uses: actions/download-artifact@v7
+        with:
+          pattern: agentrig-improve-part-*
+          merge-multiple: true
+          path: improve-out
+      - name: Check whether any recipe has 2+ judged variants for tie-breaking
+        id: check_multi
+        run: |
+          set -euo pipefail
+          STATS="$(python3 verify/improve/reward_models.py --check-multivariant improve-out)"
+          echo "Multi-variant check: ${STATS}"
+          RUN_PS="$(python3 -c "import json,sys; print('true' if json.loads(sys.argv[1]).get('multivariant_reports',0) > 0 else 'false')" "${STATS}")"
+          echo "run=${RUN_PS}" >> "$GITHUB_OUTPUT"
       - name: Restore or save PickScore v1 weights cache
+        if: steps.check_multi.outputs.run == 'true'
         uses: actions/cache@v5
         with:
           path: .hf-cache/pickscore
@@ -1635,16 +1657,13 @@ jobs:
           restore-keys: |
             pickscore-v1-hf-v1
       - name: Install CPU PickScore runtime
+        if: steps.check_multi.outputs.run == 'true'
         run: |
+          mkdir -p .hf-cache/pickscore
           python3 -m pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch
           python3 -m pip install --quiet transformers safetensors pillow pyyaml numpy
-      - name: Download per-recipe improve outputs
-        uses: actions/download-artifact@v7
-        with:
-          pattern: agentrig-improve-part-*
-          merge-multiple: true
-          path: improve-out
       - name: Score candidate renders with PickScore v1
+        if: steps.check_multi.outputs.run == 'true'
         env:
           HF_HOME: ${{ github.workspace }}/.hf-cache/pickscore
           HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}
@@ -1652,7 +1671,7 @@ jobs:
         run: |
           python3 verify/improve/reward_models.py --score-improve-out improve-out --brief "${ASSET_BRIEF}" || true
       - name: Upload PickScore-enriched improve reports
-        if: always()
+        if: steps.check_multi.outputs.run == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: agentrig-improve-pickscore
@@ -1888,7 +1907,7 @@ jobs:
   # Runs local llama.cpp only when provider_mode != cloud.
   skill-loop:
     name: skill evolution loop
-    needs: [native, wasm, agentrig-kit, docker-publish, discover-recipes, warm-gemma-cache, scaffold-recipe, improve-promote]
+    needs: [native, wasm, agentrig-kit, docker-publish, discover-recipes, warm-qwen-cache, scaffold-recipe, improve-promote]
     if: >-
       always() &&
       github.event_name == 'workflow_dispatch' &&
@@ -1898,7 +1917,7 @@ jobs:
       needs.discover-recipes.result == 'success' &&
       (needs.scaffold-recipe.result == 'success' || needs.scaffold-recipe.result == 'skipped' || needs.scaffold-recipe.result == 'failure') &&
       (needs.docker-publish.result == 'success' || needs.docker-publish.result == 'skipped') &&
-      (needs.warm-gemma-cache.result == 'success' || needs.warm-gemma-cache.result == 'skipped' || needs.warm-gemma-cache.result == 'failure') &&
+      (needs.warm-qwen-cache.result == 'success' || needs.warm-qwen-cache.result == 'skipped' || needs.warm-qwen-cache.result == 'failure') &&
       (needs.improve-promote.result == 'success' || needs.improve-promote.result == 'failure' || needs.improve-promote.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -1997,10 +2016,10 @@ jobs:
           export JOBS="$(nproc)"
           if ! (bash verify/improve/setup_llamacpp.sh .llamacpp && bash verify/improve/start_llamacpp.sh .llamacpp); then
             if [ "${PROVIDER_MODE}" = "local_gguf" ]; then
-              echo "::error::Local Gemma setup failed in local_gguf mode"
+              echo "::error::Local Qwen3-VL-8B setup failed in local_gguf mode"
               exit 1
             fi
-            echo "::warning::Local Gemma warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
+            echo "::warning::Local Qwen3-VL-8B warm-up failed in ${PROVIDER_MODE} mode (e.g. Hugging Face rate limit) — continuing with cloud NVIDIA NIM models"
           fi
 
       - name: Overlay newly scaffolded recipe (if created this run)

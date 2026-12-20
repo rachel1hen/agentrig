@@ -29,7 +29,7 @@ MODEL="$(cat "$PREFIX/model.path" 2>/dev/null || ls "$PREFIX"/models/*.gguf | he
 MMPROJ="$(cat "$PREFIX/mmproj.path" 2>/dev/null || true)"
 
 THREADS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
-ALIAS="${AGENTRIG_VLM_ALIAS:-gemma-local}"
+ALIAS="${AGENTRIG_VLM_ALIAS:-qwen3-vl-local}"
 # Context window sized for 16 GB CPU runners (24K text-only, 8K multimodal vision for 4B-8B VLMs; overridable via AGENTRIG_LLAMACPP_CTX).
 if [ "${AGENTRIG_TEXT_ONLY:-0}" = "1" ]; then
   DEFAULT_CTX=24576

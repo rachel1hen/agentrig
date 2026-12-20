@@ -1847,7 +1847,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
             # Already in local-only mode or cloud-timeout circuit breaker promoted local first
             slot_models = local_ms[:1] + remote_ms[:1]
         elif remote_ms and local_ms:
-            # Try up to 2 primary cloud models -> smoke-tested fastest free cloud model -> local CPU Gemma (short & detailed)
+            # Try up to 2 primary cloud models -> smoke-tested fastest free cloud model -> local CPU Qwen3-VL-8B (short & detailed)
             r_start = i % len(remote_ms)
             r_pair = [remote_ms[(r_start + off) % len(remote_ms)] for off in range(min(len(remote_ms), 2))]
             quick_m = prov.smoke_test_quick_model(models, exclude_models={m.model for m in r_pair})
@@ -2080,11 +2080,17 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
         vname = str(vrec.get("name") or "")
         if not vname or str(vrec.get("status") or "") != "judged":
             continue
-        vdir = workdir / ("base" if vname == "base" else f"variants/{vname}")
+        vdir = workdir / "variants" / vname
+        if not vdir.is_dir() and vname == "base":
+            vdir = workdir / "base"
         v_imgs = renders_of(vdir / "out") or renders_of(vdir)
-        if v_imgs and Path(v_imgs[0]).is_file():
+        hero = next(
+            (img for img in v_imgs if img.name == "three_quarter.png"),
+            next((img for img in v_imgs if "contact" not in img.name and not img.name.startswith("opposite_")), v_imgs[0] if v_imgs else None),
+        )
+        if hero is not None and Path(hero).is_file():
             sc_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(v_imgs[0], sc_dir / f"{vname}.png")
+            shutil.copy2(hero, sc_dir / f"{vname}.png")
     winner = result.get("winner") or "base"
     src = workdir / "variants" / winner
     if src.exists():

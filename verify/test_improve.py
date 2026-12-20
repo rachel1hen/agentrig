@@ -3016,7 +3016,7 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     # 1. providers.yml + workflow routing: Step 5 first for text/decider, Nemotron VL first for judge, Gemma local fallback
     cfg = yaml.safe_load((ROOT / "verify" / "improve" / "providers.yml").read_text(encoding="utf-8"))
     assert cfg["judge"][0]["model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b", cfg["judge"][0]
-    assert any(j["id"] == "llamacpp_gemma" and j["model"] == "gemma-local" for j in cfg["judge"]), cfg["judge"]
+    assert any(j["id"] == "llamacpp_qwen3vl" and j["model"] == "qwen3-vl-local" for j in cfg["judge"]), cfg["judge"]
     assert cfg["text"]["prefer"][0] in ("deepseek-ai/deepseek-v3.2", "qwen/qwen3-235b-a22b") and "nvidia/nemotron-3.5-lightning-30b-a3b" in cfg["text"]["prefer"], cfg["text"]["prefer"]
     assert cfg["text"]["prefer"].index("qwen/qwen3-235b-a22b") < cfg["text"]["prefer"].index("nvidia/nemotron-3.5-lightning-30b-a3b")
     assert cfg["text"]["patterns"][0] == "step" and cfg["text"]["patterns"][-1] == "nemotron", cfg["text"]["patterns"]
@@ -5056,9 +5056,9 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
     )
     assert "AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Instruct-GGUF" in wf_txt
     assert wf_txt.count("key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Instruct-GGUF") == 4, (
-        "expected unified Qwen3-VL-8B cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
+        "expected unified Qwen3-VL-8B cache key across warm-qwen-cache, auto-scaffold, improve-loop, and skill-cycle"
     )
-    assert "warm-gemma-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") >= 5, (
+    assert "warm-qwen-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") >= 5, (
         "warm-gemma-cache must warm once and downstream jobs must use read-only actions/cache/restore@v5"
     )
     assert "siglip2-onnx-int8-v1" in wf_txt and "pickscore-scorecard:" in wf_txt
@@ -5071,7 +5071,7 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
     assert wf_txt.count("HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}") >= 4, (
         "all local Gemma warm-up and fallback steps must forward optional HF_TOKEN"
     )
-    assert wf_txt.count("Local Gemma warm-up failed in ${PROVIDER_MODE} mode") == 3, (
+    assert wf_txt.count("Local Qwen3-VL-8B warm-up failed in ${PROVIDER_MODE} mode") == 3, (
         "hybrid mode must degrade gracefully to cloud NVIDIA NIM when local Gemma warm-up fails"
     )
 
@@ -5924,11 +5924,73 @@ def test_run293_archetype_lock_station_filter_view_contrast_and_ci_gating(tmp: P
     assert "github.event_name" in wf["concurrency"]["group"] and "workflow_dispatch" in wf["concurrency"]["group"]
     for fast_j in ("native", "wasm", "agentrig-kit", "verifier-tests"):
         assert "needs.changes.outputs" not in str(jobs[fast_j].get("if") or ""), f"{fast_j} must always run on push"
-    for heavy_j in ("docker-publish", "warm-gemma-cache", "agentos-kernel", "external-oracle", "recipe-gate", "blender-import", "godot-import", "three-js-import"):
+    for heavy_j in ("docker-publish", "warm-qwen-cache", "agentos-kernel", "external-oracle", "recipe-gate", "blender-import", "godot-import", "three-js-import"):
         cond = str(jobs[heavy_j].get("if") or "")
         assert "needs.changes.outputs." in cond, f"{heavy_j} must be path-gated on push: {cond}"
 
     print("OK  Run #293 archetype lock, view/contrast guard, station filter, and push CI scoping")
+
+
+def test_artifact_flat_layout_base_scorecard_and_pickscore_multivariant_gate(tmp: Path) -> None:
+    """Verify artifact flat layout, base scorecard renders, recursive PickScore discovery, multi-variant gate, & Qwen3-VL labels."""
+    import yaml
+    import run_improve
+    import reward_models as rm
+
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
+    wf_raw = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+    # 1. improve-loop uploads improve-out/ separately from .llamacpp/server.log so downloads never double-nest
+    assert "agentrig-improve-logs-${{ strategy.job-index }}" in wf_raw
+    imp_steps = wf["jobs"]["improve-loop"]["steps"]
+    up_part = next(s for s in imp_steps if s.get("name") == "Upload per-recipe ranked report and winning exports")
+    assert up_part["with"]["path"].strip() == "improve-out/", up_part["with"]
+    # 2. pickscore-scorecard gates torch install/cache on check_multi output
+    ps_steps = wf["jobs"]["pickscore-scorecard"]["steps"]
+    assert any(s.get("id") == "check_multi" for s in ps_steps)
+    cache_step = next(s for s in ps_steps if "Restore or save PickScore v1" in str(s.get("name") or ""))
+    assert "steps.check_multi.outputs.run == 'true'" in str(cache_step.get("if") or "")
+    # 3. Leftover Gemma job/alias labels are cleanly renamed to Qwen3-VL
+    assert "warm-qwen-cache" in wf["jobs"] and "warm-gemma-cache" not in wf["jobs"]
+    assert "llamacpp_gemma" not in wf_raw and "gemma-local" not in wf_raw
+    assert "AGENTRIG_VLM_ALIAS:-qwen3-vl-local" in (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
+
+    # 4. publish() populates scorecard_renders/base.png even when winner == 'base' and workdir has variants/base
+    wd = tmp / "wd_pub"
+    shots = wd / "variants" / "base" / "out" / "renders" / "shots"
+    shots.mkdir(parents=True)
+    (shots / "three_quarter.png").write_bytes(b"PNG34")
+    (wd / "variants" / "base" / "out" / "renders" / "beauty.contact.png").write_bytes(b"PNGC")
+    dest = tmp / "pub_out"
+    res_obj = {
+        "recipe": "witch/v1",
+        "winner": "base",
+        "variants": [{"name": "base", "origin": "base", "status": "judged", "score": 6, "total": 12, "quality_score": 63.24, "judge_status": "FAIL"}],
+    }
+    run_improve.publish(res_obj, dest, wd)
+    assert (dest / "scorecard_renders" / "base.png").read_bytes() == b"PNG34"
+
+    # 5. count_multivariant_candidates detects single-candidate vs multi-variant cleanly (including nested dirs)
+    nested_single = tmp / "imp_single" / "witch_v1"
+    nested_single.mkdir(parents=True)
+    (nested_single / "report.json").write_text(json.dumps(res_obj), encoding="utf-8")
+    st1 = rm.count_multivariant_candidates(tmp / "imp_single")
+    assert st1 == {"reports": 1, "multivariant_reports": 0, "max_judged": 1}, st1
+
+    nested_multi = tmp / "imp_multi" / "improve-out" / "bus_v1"
+    nested_multi.mkdir(parents=True)
+    multi_obj = {
+        "recipe": "school_bus/v1",
+        "winner": "base",
+        "variants": [
+            {"name": "base", "status": "judged", "score": 9, "total": 14},
+            {"name": "v1", "status": "judged", "score": 9, "total": 14},
+        ],
+    }
+    (nested_multi / "report.json").write_text(json.dumps(multi_obj), encoding="utf-8")
+    st2 = rm.count_multivariant_candidates(tmp / "imp_multi")
+    assert st2 == {"reports": 1, "multivariant_reports": 1, "max_judged": 2}, st2
+
+    print("OK  Flat artifact upload, base scorecard render, PickScore multi-variant gate, & Qwen3-VL labels")
 
 
 def main() -> int:
@@ -6046,6 +6108,8 @@ def main() -> int:
              test_auto_ref_image_and_hybrid_triposr_front, (tmp,)),
             ("Run #293 archetype lock, view/contrast guard, station filter, and push CI scoping",
              test_run293_archetype_lock_station_filter_view_contrast_and_ci_gating, (tmp,)),
+            ("Flat artifact upload, base scorecard render, PickScore multi-variant gate, & Qwen3-VL labels",
+             test_artifact_flat_layout_base_scorecard_and_pickscore_multivariant_gate, (tmp,)),
         ]:
             try:
                 fn(*args)
