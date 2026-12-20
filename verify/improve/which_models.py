@@ -13,10 +13,12 @@ are stripped once and downstream stages only ping responding cloud models.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import os
 import struct
 import sys
 import tempfile
+import threading
 import zlib
 from pathlib import Path
 from typing import Any
@@ -53,55 +55,77 @@ def _write_tiny_png(path: Path) -> Path:
     return path
 
 
+_CACHE_LOCK = threading.Lock()
+
+
+def _capability_rank(slug: str, idx: int) -> tuple[int, float, int]:
+    """Rank responding models so flagship 65B+ models always lead 30B/4B fallbacks."""
+    pb = getattr(prov, "_model_param_billions", lambda _s: 0.0)(slug)
+    tier = 0 if pb >= 65.0 else (1 if pb == 0.0 else (2 if pb >= 24.0 else 3))
+    return (tier, -pb, idx)
+
+
 def _probe_text_section(
     hub: prov.Provider | None,
     sec: dict[str, Any],
     max_probe: int,
     cache: dict[str, tuple[str, str]],
 ) -> tuple[list[str], list[str], list[str]]:
-    """Probe candidates in `sec`; return (ok_models, bad_404_models, transient_models)."""
+    """Probe candidates in `sec` in parallel; return (ok_models, bad_404_models, transient_models)."""
     if hub is None or not judge_vision.is_remote_endpoint(hub.base_url):
         return [], [], []
     if sec.get("discover") is False and not [
         m for m in (sec.get("prefer") or []) if m != sec.get("local_fallback_model")
     ]:
         return [], [], []
-
     selected = prov._candidates(hub, sec)[:max_probe]
-    ok_m: list[str] = []
-    bad_m: list[str] = []
-    unk_m: list[str] = []
-    for slug in selected:
-        if slug in cache:
-            st, _msg = cache[slug]
-        else:
-            model = prov.TextModel(hub, slug)
-            try:
-                model.complete(
-                    [{"role": "user", "content": "reply with the word: ok"}],
-                    max_tokens=16,
-                    timeout=15,
-                    retries=0,
-                    stream=False,
-                )
-                st, _msg = "ok", ""
-            except prov.ProviderError as e:
-                emsg = str(e)
-                if prov._is_capacity(emsg) or ("timed out" in emsg.lower() and "404" not in emsg):
-                    st = "unknown"
-                else:
-                    st = "bad"
-                _msg = emsg
-            except Exception as e:  # noqa: BLE001
-                _msg = str(e)
-                st = "unknown" if prov._is_capacity(_msg) else "bad"
-            cache[slug] = (st, _msg)
-        if st == "ok":
-            ok_m.append(slug)
-        elif st == "bad":
-            bad_m.append(slug)
-        else:
-            unk_m.append(slug)
+    if not selected:
+        return [], [], []
+
+    def _probe_one(slug: str) -> tuple[str, str]:
+        with _CACHE_LOCK:
+            cached = cache.get(slug)
+        if cached is not None:
+            return cached[0], slug
+        model = prov.TextModel(hub, slug)
+        try:
+            model.complete(
+                [{"role": "user", "content": "reply with the word: ok"}],
+                max_tokens=16,
+                timeout=20,
+                retries=0,
+                stream=False,
+            )
+            st, msg = "ok", ""
+        except prov.ProviderError as e:
+            emsg = str(e)
+            if prov._is_capacity(emsg) or ("timed out" in emsg.lower() and "404" not in emsg):
+                st = "unknown"
+            else:
+                st = "bad"
+            msg = emsg
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)
+            st = "unknown" if prov._is_capacity(msg) else "bad"
+        with _CACHE_LOCK:
+            cache[slug] = (st, msg)
+        return st, slug
+
+    statuses: dict[str, str] = {}
+    workers = min(6, len(selected))
+    if workers <= 1:
+        for slug in selected:
+            st, s = _probe_one(slug)
+            statuses[s] = st
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for st, s in pool.map(_probe_one, selected):
+                statuses[s] = st
+
+    ok_m = [s for s in selected if statuses.get(s) == "ok"]
+    bad_m = [s for s in selected if statuses.get(s) == "bad"]
+    unk_m = [s for s in selected if statuses.get(s) not in ("ok", "bad")]
+    ok_m = [s for _idx, s in sorted(enumerate(ok_m), key=lambda pair: _capability_rank(pair[1], pair[0]))]
     return ok_m, bad_m, unk_m
 
 
@@ -122,8 +146,9 @@ def _apply_text_filter(
         sec["exclude"] = excl
     if ok_m:
         # Pin only responding cloud models (plus up to 1 transient unknown if only 1 ok),
-        # and disable `/v1/models` rediscovery so 404 slugs cannot leak back in later stages.
-        pinned = list(ok_m) + (unk_m[:1] if len(ok_m) < 2 else [])
+        # ranked with larger capable models first so tiny 30B/4B fallbacks never lead.
+        ordered_ok = [s for _idx, s in sorted(enumerate(ok_m), key=lambda pair: _capability_rank(pair[1], pair[0]))]
+        pinned = ordered_ok + (unk_m[:1] if len(ordered_ok) < 2 else [])
         sec["prefer"] = pinned
         sec["discover"] = False
     elif bad_set:
@@ -191,15 +216,27 @@ def _probe_and_filter_judges(
 
     with tempfile.TemporaryDirectory() as td:
         sample = _write_tiny_png(Path(td) / "dry_run_probe.png")
-        for cand_p, _cfg in expanded[: max(1, max_probe)]:
+        targets = expanded[: max(1, max_probe)]
+
+        def _probe_v(item: tuple[prov.Provider, dict[str, Any]]) -> tuple[prov.Provider, dict[str, Any]]:
+            cand_p, _cfg = item
             rec = prov.probe(
                 cand_p,
                 sample,
                 "Is this a flat rectangular mechanical plate with circular holes?",
                 "no",
-                timeout=15,
+                timeout=25,
                 retries=0,
             )
+            return cand_p, rec
+
+        if len(targets) <= 1:
+            v_results = [_probe_v(it) for it in targets]
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+                v_results = list(pool.map(_probe_v, targets))
+
+        for cand_p, rec in v_results:
             slug = str(rec.get("model") or cand_p.model)
             if rec.get("ok"):
                 ok_v.append(slug)
@@ -220,7 +257,6 @@ def _probe_and_filter_judges(
                     bad_404_v.append(slug)
                 else:
                     trans_v.append(slug)
-
     local_entries = [
         entry
         for entry in (raw_doc.get("judge") or [])

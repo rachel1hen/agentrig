@@ -3017,10 +3017,11 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     cfg = yaml.safe_load((ROOT / "verify" / "improve" / "providers.yml").read_text(encoding="utf-8"))
     assert cfg["judge"][0]["model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b", cfg["judge"][0]
     assert any(j["id"] == "llamacpp_gemma" and j["model"] == "gemma-local" for j in cfg["judge"]), cfg["judge"]
-    assert cfg["text"]["prefer"][0] == "nvidia/nemotron-3-ultra-550b-a55b" and "stepfun-ai/step-5-preview" in cfg["text"]["prefer"], cfg["text"]["prefer"]
-    assert cfg["text"]["patterns"][0] == "step", cfg["text"]["patterns"]
-    assert cfg["decider"]["prefer"][0] == "nvidia/nemotron-3-ultra-550b-a55b" and "stepfun-ai/step-5-preview" in cfg["decider"]["prefer"], cfg["decider"]["prefer"]
-    assert cfg["decider"]["patterns"][0] == "step", cfg["decider"]["patterns"]
+    assert cfg["text"]["prefer"][0] in ("deepseek-ai/deepseek-v3.2", "qwen/qwen3-235b-a22b") and "nvidia/nemotron-3.5-lightning-30b-a3b" in cfg["text"]["prefer"], cfg["text"]["prefer"]
+    assert cfg["text"]["prefer"].index("qwen/qwen3-235b-a22b") < cfg["text"]["prefer"].index("nvidia/nemotron-3.5-lightning-30b-a3b")
+    assert cfg["text"]["patterns"][0] == "step" and cfg["text"]["patterns"][-1] == "nemotron", cfg["text"]["patterns"]
+    assert cfg["decider"]["prefer"][0] in ("deepseek-ai/deepseek-v3.2", "qwen/qwen3-235b-a22b") and "nvidia/nemotron-3.5-lightning-30b-a3b" in cfg["decider"]["prefer"], cfg["decider"]["prefer"]
+    assert cfg["decider"]["patterns"][0] == "step" and cfg["decider"]["patterns"][-1] == "nemotron", cfg["decider"]["patterns"]
 
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
     wf_inputs = wf[True]["workflow_dispatch"]["inputs"]

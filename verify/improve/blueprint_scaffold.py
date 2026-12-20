@@ -4646,6 +4646,7 @@ def _run_five_stage_once(
     """Run one complete pass of Stages 1 -> 2 -> 3 -> 4 -> 5 (+ targeted Stage-5 repair)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     stage_log: dict[str, Any] = {}
+    assembly_station_results: list[dict[str, Any]] = []
 
     # STAGE 1: Visual Understanding & Saved Design Spec
     def _is_plan_complete(p: dict[str, Any] | None) -> bool:
@@ -4742,6 +4743,7 @@ def _run_five_stage_once(
                         stage3_critic_score = float(((det_asm or {}).get("critic") or {}).get("score_0_100", 100.0))
                     except (TypeError, ValueError):
                         stage3_critic_score = 100.0
+                    assembly_station_results = list(asm_res.get("station_results") or [])
                     stage_log["assembly_line"] = {
                         "passed_stations": asm_res.get("passed"),
                         "total_stations": asm_res.get("total"),
@@ -5131,6 +5133,8 @@ def _run_five_stage_once(
         mname = getattr(rep_model, "model", None) or getattr(rep_model, "id", "model")
         is_local = bool(getattr(rep_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(rep_model.provider.base_url))
         try:
+            rep_mode = "skin_tone" if only_skin else "mesh_cover"
+            rbp = None
             if only_skin:
                 rprompt = build_skin_tone_prompt(name, archetype, design_spec, final_bp, repair_error=miss_txt, compact=is_local)
                 rbp, _rstatus, _ = _invoke_blueprint_with_rescue(
@@ -5140,7 +5144,23 @@ def _run_five_stage_once(
                     context_label=f"stage5_skin:{slug}",
                     is_local_cpu=is_local,
                 )
-            else:
+            elif assembly_station_results:
+                import assembly_line as _asm_line
+                asm_rbp, next_sr, rep_sids = _asm_line.repair_stations_for_feedback(
+                    name=name, slug=slug, archetype=archetype, brief=brief,
+                    design_spec=design_spec, station_results=assembly_station_results,
+                    missed_points=missed_pts, guidance=comp_report.get("guidance") or [],
+                    miss_summary=miss_txt, skill_lessons=skill_lessons,
+                    ordered_attempts=ordered_attempts, active_pool=active_pool,
+                    local_pool=local_pool, repo_root=repo_root,
+                )
+                if asm_rbp is not None:
+                    rbp = apply_skin_tone_with_geometry_guard(
+                        asm_rbp, final_bp, name=name, archetype=archetype, preserve_geometry=True,
+                    )[0]
+                    assembly_station_results = next_sr
+                    rep_mode = f"assembly_station:{','.join(rep_sids)}"
+            if rbp is None and not only_skin:
                 rprompt = build_mesh_cover_prompt(
                     name, archetype, design_spec, approved_skeleton,
                     skill_lessons=skill_lessons,
@@ -5154,6 +5174,9 @@ def _run_five_stage_once(
                     context_label=f"stage5_mesh:{slug}",
                     is_local_cpu=is_local,
                 )
+                if rbp is not None:
+                    import surgical_repair as _sr
+                    rbp = _sr.repair_blueprint(normalize_blueprint_dict(rbp, name=name, archetype=archetype), max_rounds=4)[0]
             if rbp is not None:
                 cand_bp = apply_skin_tone_with_geometry_guard(final_bp, rbp, name=name, archetype=archetype)[0] if only_skin else rbp
                 write_scaffold_files(
@@ -5177,7 +5200,7 @@ def _run_five_stage_once(
                         final_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or cand_bp
                         comp_report = comp2
                         repairs_run.append({
-                            "mode": "skin_tone" if only_skin else "mesh_cover",
+                            "mode": rep_mode,
                             "model": mname,
                             "accepted": True,
                             "score": f"{comp2['passed']}/{comp2['total']}",
@@ -5190,7 +5213,7 @@ def _run_five_stage_once(
                         )
                         verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
                         repairs_run.append({
-                            "mode": "skin_tone" if only_skin else "mesh_cover",
+                            "mode": rep_mode,
                             "model": mname,
                             "accepted": False,
                             "score": f"{comp2['passed']}/{comp2['total']}",

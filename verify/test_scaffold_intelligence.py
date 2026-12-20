@@ -539,10 +539,9 @@ def test_build_mesh_cover_prompt_includes_soft_tri_budget_and_reasoner_order() -
     cfg = yaml.safe_load((ROOT / "verify" / "improve" / "providers.yml").read_text(encoding="utf-8"))
     tpref = cfg["text"]["prefer"]
     dpref = cfg["decider"]["prefer"]
-    assert tpref[0] == "nvidia/nemotron-3-ultra-550b-a55b"
-    assert dpref[0] == "nvidia/nemotron-3-ultra-550b-a55b"
-    for big in ("stepfun-ai/step-5-preview", "mistralai/mistral-large-4-1t-a52b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"):
+    for big in ("deepseek-ai/deepseek-v3.2", "qwen/qwen3-235b-a22b", "meta/llama-3.3-70b-instruct", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"):
         assert tpref.index(big) < tpref.index("nvidia/nemotron-3.5-lightning-30b-a3b"), tpref
+    assert dpref.index("deepseek-ai/deepseek-v3.2") < dpref.index("nvidia/nemotron-3.5-lightning-30b-a3b"), dpref
 
 
 def test_compose_hybrid_glb_clamps_wide_front_sculpt_to_head_anchor() -> None:
@@ -1461,6 +1460,147 @@ def test_all_archetypes_assembly_line_and_ant_repairs() -> None:
     assert stem_box[0][2] < 0.32 and rim_box[0][2] < stem_box[1][2] + 0.05, (stem_box, rim_box)
 
 
+
+
+def test_model_selection_prefers_stronger_models_over_small_ants() -> None:
+    """Dry-run & candidate ranking must probe past initial 404s and rank large models ahead of 30B/4B ants."""
+    import os
+    import tempfile
+    import yaml
+    import providers as prov
+    import which_models as wm
+
+    orig_nv = prov.nvidia_models
+    orig_complete = prov.TextModel.complete
+    orig_probe = prov.probe
+    try:
+        # Simulate NIM catalog returning 404 dead models, small 4B/30B models, AND large capable models
+        prov.nvidia_models = lambda _p: [
+            "nvidia/nemotron-3-ultra-550b-a55b",
+            "nvidia/nemotron-3.5-bolt-e4b",
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "meta/llama-3.3-70b-instruct",
+            "qwen/qwen3-235b-a22b",
+            "deepseek-ai/deepseek-v3.2",
+            "qwen/qwen3.5-122b-a10b",
+            "google/gemma-3-4b-it",
+        ]
+
+        def _fake_complete(self, _msgs, **_kwargs):
+            if self.model in ("nvidia/nemotron-3-ultra-550b-a55b", "google/gemma-3-4b-it", "nvidia/nemotron-3.5-bolt-e4b"):
+                raise prov.ProviderError("HTTP 404: model not found")
+            return "ok"
+
+        def _fake_probe(p, _img, _q, _w, **_kw):
+            if "4b" in p.model or "cosmos" in p.model:
+                return {"id": p.id, "ok": False, "model": p.model, "error": "404 not found"}
+            if p.model == "qwen/qwen3.5-122b-a10b":
+                return {"id": p.id, "ok": True, "model": p.model, "got": "no"}
+            return {"id": p.id, "ok": False, "model": p.model, "error": "HTTP 503 overloaded"}
+
+        prov.TextModel.complete = _fake_complete
+        prov.probe = _fake_probe
+        with tempfile.TemporaryDirectory() as td:
+            in_yml = Path(td) / "in.yml"
+            out_yml = Path(td) / "out.yml"
+            base_cfg = yaml.safe_load((Path(__file__).resolve().parent / "improve" / "providers.yml").read_text(encoding="utf-8"))
+            in_yml.write_text(yaml.safe_dump(base_cfg, sort_keys=False), encoding="utf-8")
+            os.environ.setdefault("NVIDIA_API_KEY", "test-key")
+            rep = wm.filter_providers_file(in_yml, out_yml, max_probe=24)
+            assert rep["text_ok"], rep
+            # Strong large models MUST lead 30B/4B fallbacks in text_ok and pinned prefer
+            assert rep["text_ok"][0] in ("deepseek-ai/deepseek-v3.2", "qwen/qwen3-235b-a22b", "meta/llama-3.3-70b-instruct"), rep["text_ok"]
+            assert rep["text_ok"][-1] in ("nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"), rep["text_ok"]
+            assert rep["vision_ok"] == ["qwen/qwen3.5-122b-a10b"], rep
+
+
+    finally:
+        prov.nvidia_models = orig_nv
+        prov.TextModel.complete = orig_complete
+        prov.probe = orig_probe
+
+
+def test_stage5_below_threshold_repairs_only_missed_station() -> None:
+    """When Stage 5 scores <50 on assembly-line output, repair only the missed station without monolithic fallback."""
+    import tempfile
+    import assembly_line as asm
+    import providers as prov
+
+    # 1. Verify duplicate part name dedup & narrow witch brim widening inside station repair
+    st_head = {"id": "head_and_headwear"}
+    dup_bp = {
+        "materials": {"felt": {"preset": "felt_cloth", "tint": [0.16, 0.14, 0.20], "roughness": 0.9}},
+        "parts": [
+            {"name": "head", "primitive": "ellipsoid", "material": "felt", "at": [0.0, 0.0, 1.63], "r": [0.10, 0.09, 0.11]},
+            {"name": "hat_brim", "primitive": "lathe", "material": "felt", "at": [0.0, 0.0, 1.72], "profile": [[0.08, 0.0], [0.15, 0.01], [0.08, 0.02]], "segments": 16},
+            {"name": "hat_cone", "primitive": "cone", "material": "felt", "at": [0.0, 0.0, 1.90], "r_bottom": 0.13, "r_top": 0.01, "len": 0.36},
+            {"name": "hat_cone", "primitive": "cone", "material": "felt", "at": [0.0, 0.0, 1.95], "r_bottom": 0.05, "r_top": 0.01, "len": 0.10},
+        ],
+    }
+    norm_dup = bs.normalize_blueprint_dict(dup_bp, name="Witch", archetype="biped")
+    asm._repair_station_ant_mistakes(st_head, norm_dup, name="Witch", archetype="biped")
+    pnames = [p["name"] for p in norm_dup["parts"]]
+    assert len(pnames) == len(set(pnames)), f"duplicate names not deduplicated: {pnames}"
+    brim = next(p for p in norm_dup["parts"] if p["name"] == "hat_brim")
+    assert max(pt[0] for pt in brim["profile"]) >= 0.24, f"undersized witch brim not widened: {brim['profile']}"
+
+    # 2. Verify Stage-5 targeted station repair re-runs ONLY head_and_headwear and keeps legs untouched
+    station_calls: list[str] = []
+
+    class _HeadRepairModel:
+        id = "test_ant_repair"
+        model = "qwen/qwen3-235b-a22b"
+        def __init__(self) -> None:
+            self.provider = prov.Provider(id="nim", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model=self.model)
+        def complete(self, msgs, **_kwargs):
+            txt = "\n".join(str(m.get("content") or "") for m in msgs)
+            if "head_and_headwear" in txt:
+                station_calls.append("head_and_headwear")
+                return json.dumps({
+                    "materials": {"felt": {"preset": "felt_cloth", "tint": [0.16, 0.14, 0.20], "roughness": 0.9}},
+                    "parts": [
+                        {"name": "neck", "primitive": "capsule", "material": "felt", "at": [0.0, 0.0, 1.47], "r": 0.045, "len": 0.10, "axis": "z"},
+                        {"name": "head", "primitive": "ellipsoid", "material": "felt", "at": [0.0, 0.0, 1.63], "r": [0.10, 0.09, 0.11]},
+                        {"name": "hat_brim", "primitive": "lathe", "material": "felt", "at": [0.0, 0.0, 1.72], "profile": [[0.09, 0.0], [0.27, 0.01], [0.09, 0.02]], "segments": 18},
+                        {"name": "hat_cone", "primitive": "cone", "material": "felt", "at": [0.0, 0.0, 1.92], "r_bottom": 0.14, "r_top": 0.01, "len": 0.40},
+                    ],
+                })
+            raise AssertionError(f"Unexpected station or monolithic call: {txt[:120]}")
+
+    m = _HeadRepairModel()
+    station_results = [
+        {"station": {"id": "legs_and_feet"}, "ok": True, "blueprint": {"materials": {"leather": {"preset": "stitched_leather", "tint": [0.15, 0.10, 0.08], "roughness": 0.6}}, "parts": [
+            {"name": "boot_L", "primitive": "beveled_box", "material": "leather", "at": [0.03, 0.12, 0.06], "size": [0.18, 0.09, 0.12], "mirror_y": True},
+            {"name": "thigh_L", "primitive": "capsule", "material": "leather", "at": [0.0, 0.12, 0.42], "r": 0.065, "len": 0.66, "axis": "z", "mirror_y": True},
+        ]}},
+        {"station": {"id": "torso_and_skirt"}, "ok": True, "blueprint": {"materials": {"cloth": {"preset": "felt_cloth", "tint": [0.18, 0.14, 0.24], "roughness": 0.9}}, "parts": [
+            {"name": "skirt", "primitive": "cone", "material": "cloth", "at": [0.0, 0.0, 0.85], "r_bottom": 0.34, "r_top": 0.15, "len": 0.56},
+            {"name": "torso", "primitive": "loft", "material": "cloth", "at": [0.0, 0.0, 1.05], "stations": [{"z": 0.0, "rx": 0.14, "ry": 0.11}, {"z": 0.38, "rx": 0.16, "ry": 0.12}]},
+        ]}},
+        {"station": {"id": "head_and_headwear"}, "ok": True, "blueprint": {"materials": {"felt": {"preset": "felt_cloth", "tint": [0.16, 0.14, 0.20], "roughness": 0.9}}, "parts": [
+            {"name": "neck", "primitive": "capsule", "material": "felt", "at": [0.0, 0.0, 1.47], "r": 0.045, "len": 0.10, "axis": "z"},
+            {"name": "head", "primitive": "ellipsoid", "material": "felt", "at": [0.0, 0.0, 1.63], "r": [0.10, 0.09, 0.11]},
+        ]}},
+    ]
+    with tempfile.TemporaryDirectory() as td:
+        repaired_bp, _next_sr, rep_sids = asm.repair_stations_for_feedback(
+            name="Witch", slug="witch", archetype="biped", brief="Witch on a broom",
+            design_spec={"skin_and_tone": {"skin": {"tint": [0.78, 0.62, 0.54]}}},
+            station_results=station_results,
+            missed_points=[{"category": "feature", "question": "Does she wear a tall pointed hat?", "got": "no"}],
+            guidance=["Make the pointed hat cone and wide brim larger"],
+            miss_summary="missing pointed witch hat",
+            skill_lessons="",
+            ordered_attempts=[m], active_pool=[m], local_pool=[],
+            repo_root=Path(td),
+        )
+    assert rep_sids == ["head_and_headwear"], rep_sids
+    assert station_calls == ["head_and_headwear"], station_calls
+    assert repaired_bp is not None and any(p["name"] == "hat_cone" for p in repaired_bp["parts"])
+    assert any(p["name"] == "boot_L" for p in repaired_bp["parts"])
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -1486,6 +1626,8 @@ if __name__ == "__main__":
         test_parallel_assembly_line_isolates_station_retry_and_welds,
         test_ant_model_mistakes_fixed_across_stations_and_stage4_locked,
         test_all_archetypes_assembly_line_and_ant_repairs,
+        test_model_selection_prefers_stronger_models_over_small_ants,
+        test_stage5_below_threshold_repairs_only_missed_station,
     ]
     for test in tests:
         test()

@@ -26,18 +26,17 @@ judge:
     model: auto_nvidia
     api_key_env: NVIDIA_API_KEY
     prefer:
+      - qwen/qwen3.5-122b-a10b
+      - meta/llama-4-maverick-17b-128e-instruct
       - nvidia/nemotron-3.5-super-vl-120b-a12b
+      - google/gemma-3-27b-it
+      - mistralai/mistral-small-3.1-24b-instruct-2503
       - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
       - moonshotai/kimi-k3.1-pro
       - nvidia/cosmos-reason2-8b
-      - qwen/qwen3.5-122b-a10b
-      - meta/llama-4-maverick-17b-128e-instruct
-      - mistralai/mistral-small-3.1-24b-instruct-2503
-      - google/gemma-3-27b-it
-      - nvidia/nemotron-3.5-bolt-e4b
-    patterns: [vl, vision, omni, kimi, cosmos-reason, bolt, gemma-4, gemma-3, qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, mistral-small-3, pixtral, internvl, neva]
+    patterns: [qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, vl, vision, kimi, mistral-small-3, gemma-4, gemma-3, omni, cosmos-reason, pixtral, internvl, neva]
     exclude: [embed, nvclip, guard, safety, parakeet, canary, riva, reward, parse, ocr, deplot, kosmos, paddleocr, diffusion, flux, tts, asr]
-    max_probe: 8
+    max_probe: 14
     extra_body:
       chat_template_kwargs: {thinking: false}
     note: >-
@@ -83,17 +82,19 @@ judge:
 # generative (calibration probes, embedders, rerankers, safety classifiers).
 text:
   prefer:
-    - nvidia/nemotron-3-ultra-550b-a55b
-    - stepfun-ai/step-5-preview
-    - mistralai/mistral-large-4-1t-a52b
+    - deepseek-ai/deepseek-v3.2
+    - deepseek-ai/deepseek-v3.1
+    - qwen/qwen3-235b-a22b
+    - qwen/qwen3.5-122b-a10b
+    - nvidia/llama-3.1-nemotron-ultra-253b-v1
+    - meta/llama-3.3-70b-instruct
+    - mistralai/mistral-large-2-instruct
+    - stepfun-ai/step-3.5-flash
     - z-ai/glm-5.3-flash
     - minimaxai/minimax-m3.1-flash
     - nvidia/nemotron-3.5-lightning-30b-a3b
-    - nvidia/nemotron-3.5-bolt-e4b
-    - google/gemma-3-12b-it
     - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-    - google/gemma-3-4b-it
-  patterns: [step, nemotron, mistral, gemma-3, minimax, glm, qwen, llama]
+  patterns: [step, deepseek, qwen, glm, minimax, kimi, llama, mistral, nemotron]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -106,14 +107,16 @@ text:
 # advisory — the report's ordering always comes from the numeric score.
 decider:
   prefer:
-    - nvidia/nemotron-3-ultra-550b-a55b
-    - stepfun-ai/step-5-preview
+    - deepseek-ai/deepseek-v3.2
+    - qwen/qwen3-235b-a22b
+    - qwen/qwen3.5-122b-a10b
+    - nvidia/llama-3.1-nemotron-ultra-253b-v1
+    - stepfun-ai/step-3.5-flash
     - z-ai/glm-5.3-flash
     - minimaxai/minimax-m3.1-flash
-    - stepfun-ai/step-3.5-flash
     - nvidia/nemotron-3.5-lightning-30b-a3b
     - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-  patterns: [step, nemotron, glm, minimax, qwen, llama, mistral]
+  patterns: [step, deepseek, qwen, glm, minimax, kimi, llama, mistral, nemotron]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,

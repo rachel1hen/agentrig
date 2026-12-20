@@ -352,9 +352,12 @@ def _build_station_prompt(
     previous_yaml: str = "",
     compact: bool = False,
 ) -> str:
+    sid = str(station.get("id") or "part")
+    label = str(station.get("label") or sid.replace("_", " ").title())
+    guidance_txt = str(station.get("guidance") or f"Build clean geometry for {sid}.")
     tz = station.get("target_z") or [0.0, 1.0]
     parts = [
-        f"Build sub-assembly station **{station['label']}** (`{station['id']}`) for: **{name}** ({archetype}).",
+        f"Build sub-assembly station **{label}** (`{sid}`) for: **{name}** ({archetype}).",
     ]
     if brief.strip():
         parts.append(f"Design brief: {brief.strip()[:300]}")
@@ -362,7 +365,7 @@ def _build_station_prompt(
         f"Target world height band: Z = {tz[0]:.2f}m .. {tz[1]:.2f}m (+X forward, +Y left, +Z up).",
         "",
         "Station requirements:",
-        f"- {station['guidance']}",
+        f"- {guidance_txt}",
         "- Follow realistic proportions (biped torso ~0.26x0.36m wide, limbs connected with >=0.03m joint overlap).",
         "- Output ONLY 2 to 5 rich, well-joined parts belonging strictly to THIS station.",
         "- Keep all `loft` `stations[].z` and `lathe` `profile[].z` in LOCAL coordinates starting at `0.0`.",
@@ -426,6 +429,16 @@ def _repair_station_ant_mistakes(
     parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
     if not parts:
         return
+
+    # 0. Deduplicate colliding part names emitted inside one station by small models
+    seen_names: dict[str, int] = {}
+    for p in parts:
+        nm = str(p.get("name") or "part")
+        low = nm.lower()
+        cnt = seen_names.get(low, 0)
+        if cnt > 0:
+            p["name"] = f"{nm}_{cnt + 1}"
+        seen_names[low] = cnt + 1
 
     # 1. Upside-down hat/spire cones (`r_top > r_bottom`) -> flip radii upright
     for p in parts:
@@ -598,6 +611,19 @@ def _repair_station_ant_mistakes(
         brim_top = head_box[1][2] if head_box else 1.72
         if brims:
             br = brims[0]
+            # Ensure witch/wizard/sunhat brim visibly protrudes beyond head radius
+            if re.search(r"(?:witch|wizard|mage|sorcer)", f"{name} {br.get('name', '')}", re.I):
+                if br.get("primitive") == "lathe" and isinstance(br.get("profile"), list):
+                    prof = br["profile"]
+                    max_r = max((bs._as_float(pt[0], 0.0) for pt in prof if isinstance(pt, (list, tuple)) and len(pt) >= 2), default=0.0)
+                    if 0.01 < max_r < 0.22:
+                        sc_r = 0.26 / max_r
+                        br["profile"] = [[round(bs._as_float(pt[0], 0.0) * sc_r, 5), pt[1]] for pt in prof if isinstance(pt, (list, tuple)) and len(pt) >= 2]
+                elif isinstance(br.get("size"), list) and len(br["size"]) >= 2:
+                    sx_b = bs._as_float(br["size"][0], 0.0)
+                    sy_b = bs._as_float(br["size"][1], 0.0)
+                    if 0.05 < max(sx_b, sy_b) < 0.42:
+                        br["size"] = [round(max(0.48, sx_b), 5), round(max(0.48, sy_b), 5), br["size"][2]]
             bb = bs.part_world_boxes(br, scale_g)
             if bb and head_box:
                 if bb[0][0][2] > head_box[1][2] - 0.01 or bb[0][1][2] < head_box[0][2]:
@@ -1495,3 +1521,128 @@ def run_assembly_line(
         "station_results": ordered_results,
         "repair_log": repair_log,
     }
+
+
+_STATION_FEEDBACK_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
+    ("head_and_headwear", ("head", "face", "eye", "nose", "mouth", "hat", "brim", "cone", "crown", "helmet", "visor", "horn", "ear", "neck")),
+    ("props_and_accessories", ("broom", "staff", "wand", "sword", "shield", "lantern", "torch", "cloak", "cape", "quiver", "backpack", "prop", "held")),
+    ("arms_and_hands", ("arm", "shoulder", "elbow", "forearm", "hand", "wrist", "grip")),
+    ("legs_and_feet", ("leg", "thigh", "shin", "knee", "foot", "feet", "boot", "shoe")),
+    ("torso_and_skirt", ("torso", "chest", "bodice", "waist", "belt", "skirt", "dress", "robe", "pelvis", "coat", "jacket")),
+    ("front_legs", ("front leg", "front paw", "foreleg", "front hoof")),
+    ("rear_legs", ("rear leg", "hind", "back leg", "rear paw", "rear hoof")),
+    ("torso_and_tail", ("torso", "body", "belly", "back", "tail", "saddle")),
+    ("head_and_neck", ("head", "snout", "muzzle", "jaw", "ear", "neck", "mane", "antler", "horn")),
+    ("wings_and_crest", ("wing", "crest", "fin", "feather")),
+    ("wheels_and_axles", ("wheel", "tire", "axle", "rim")),
+    ("chassis_and_bumpers", ("chassis", "frame", "bumper", "body", "bed")),
+    ("cabin_and_roof", ("cabin", "roof", "windshield", "window", "door")),
+    ("front_hood_and_lights", ("hood", "grille", "headlight", "nose")),
+    ("hull_and_keel", ("hull", "fuselage", "keel", "bow", "stern")),
+    ("cockpit_and_superstructure", ("cockpit", "canopy", "bridge", "turret", "cabin")),
+    ("wings_and_thrusters", ("wing", "thruster", "engine", "fin", "nacelle")),
+    ("foundation_and_plinth", ("foundation", "plinth", "base", "step")),
+    ("walls_and_gate", ("wall", "gate", "arch", "door")),
+    ("corner_towers", ("tower", "turret", "battlement")),
+    ("central_keep", ("keep", "spire", "roof", "dome")),
+    ("base_support", ("base", "pedestal", "plinth", "foot")),
+    ("main_body", ("body", "stem", "trunk", "shaft", "hull")),
+    ("upper_details", ("top", "crown", "rim", "cap", "lid", "finial")),
+]
+
+
+def _pick_stations_from_feedback(
+    station_results: list[dict[str, Any]],
+    missed_points: list[dict[str, Any]],
+    guidance: list[str] | None,
+    archetype: str,
+) -> list[int]:
+    """Identify which station indices need re-generation for Stage-5 visual misses."""
+    blob = " ".join(
+        [str(m.get("question") or "") + " " + str(m.get("category") or "") for m in (missed_points or [])]
+        + [str(g or "") for g in (guidance or [])]
+    ).lower()
+    sid_to_idx = {
+        str((res.get("station") or {}).get("id") or ""): i
+        for i, res in enumerate(station_results)
+    }
+    picked: list[int] = []
+    for sid, kws in _STATION_FEEDBACK_KEYWORDS:
+        if sid in sid_to_idx and any(kw in blob for kw in kws):
+            idx = sid_to_idx[sid]
+            if idx not in picked:
+                picked.append(idx)
+    if not picked:
+        # Broad silhouette miss: focus on the highest-impact visible stations for the archetype
+        defaults = {
+            "biped": ("head_and_headwear", "torso_and_skirt", "props_and_accessories"),
+            "quadruped": ("head_and_neck", "torso_and_tail", "wings_and_crest"),
+            "vehicle": ("cabin_and_roof", "chassis_and_bumpers", "hull_and_keel", "wings_and_thrusters"),
+            "architecture": ("central_keep", "corner_towers", "walls_and_gate"),
+        }.get(archetype, ("upper_details", "main_body"))
+        for sid in defaults:
+            if sid in sid_to_idx and sid_to_idx[sid] not in picked:
+                picked.append(sid_to_idx[sid])
+        if not picked and station_results:
+            picked = [0]
+    return picked[:3]
+
+
+def repair_stations_for_feedback(
+    *,
+    name: str,
+    slug: str,
+    archetype: str,
+    brief: str,
+    design_spec: dict[str, Any],
+    station_results: list[dict[str, Any]],
+    missed_points: list[dict[str, Any]],
+    guidance: list[str] | None,
+    miss_summary: str,
+    skill_lessons: str,
+    ordered_attempts: list[Any],
+    active_pool: list[Any],
+    local_pool: list[Any],
+    repo_root: Path,
+    max_station_tries: int = 2,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[str]]:
+    """Surgically re-run only Stage-5 missed stations and re-weld with passing stations."""
+    if not station_results:
+        return None, station_results, []
+    target_indices = _pick_stations_from_feedback(station_results, missed_points, guidance, archetype)
+    if not target_indices:
+        return None, station_results, []
+    kit_bin = bs.find_kit_binary(repo_root)
+    skin_palette = design_spec.get("skin_and_tone") or {}
+    planned_map = {s["id"]: s for s in plan_assembly_stations(name, archetype, brief, design_spec)}
+    updated = list(station_results)
+    repaired_ids: list[str] = []
+    for idx in target_indices:
+        cur = updated[idx]
+        raw_st = dict(cur.get("station") or {})
+        sid0 = str(raw_st.get("id") or f"station_{idx}")
+        st = {**planned_map.get(sid0, {}), **raw_st}
+        sid = str(st.get("id") or f"station_{idx}")
+        repaired_ids.append(sid)
+        res = _run_station_worker(
+            st,
+            idx,
+            name=name,
+            slug=slug,
+            archetype=archetype,
+            brief=brief,
+            design_spec=design_spec,
+            skin_palette=skin_palette,
+            skill_lessons=skill_lessons + (f"\nVisual feedback to fix in {sid}: {miss_summary}" if miss_summary else ""),
+            ordered_attempts=ordered_attempts,
+            active_pool=active_pool,
+            local_pool=local_pool,
+            kit_bin=kit_bin,
+            max_station_tries=max_station_tries,
+        )
+        if res.get("ok") and isinstance(res.get("blueprint"), dict) and res["blueprint"].get("parts"):
+            updated[idx] = res
+    if not any(updated[i] is not station_results[i] for i in target_indices):
+        return None, station_results, repaired_ids
+    assembled_bp, _rlog = assemble_stations(name, archetype, updated)
+    return assembled_bp, updated, repaired_ids

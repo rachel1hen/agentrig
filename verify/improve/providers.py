@@ -42,7 +42,26 @@ VISION_PATTERNS = (
 # slugs. The tier's list is not the list of what it provisions, and a wrong
 # exact id is a wasted round, so preference is expressed as ordered patterns
 # that match whatever this account can actually reach.
-TEXT_PATTERNS = ("step", "minimax", "glm", "kimi", "nemotron", "qwen", "llama", "mistral")
+TEXT_PATTERNS = ("deepseek", "qwen", "step", "glm", "minimax", "kimi", "llama", "mistral", "nemotron")
+_PARAM_SIZE_RE = re.compile(r"(?:^|[-_/:])(\d+(?:\.\d+)?)([tb])(?:$|[-_/:a-z])", re.I)
+
+def _model_param_billions(slug: str) -> float:
+    """Estimate total parameter count in billions from a model slug (0.0 if unknown)."""
+    best = 0.0
+    for m in _PARAM_SIZE_RE.finditer(str(slug or "")):
+        val = float(m.group(1))
+        if m.group(2).lower() == "t":
+            val *= 1000.0
+        # Ignore active-expert MoE suffix when total count was already larger (e.g. a3b in 30b-a3b)
+        start = m.start()
+        if start > 0 and str(slug)[start - 1 : start + 2].lower().startswith("-a"):
+            continue
+        best = max(best, val)
+    if best == 0.0:
+        low = str(slug or "").lower()
+        if any(tok in low for tok in ("deepseek-v3", "deepseek-r1", "mistral-large", "kimi-k", "step-5", "glm-5")):
+            return 200.0
+    return best
 
 # Names that are provably not generative text: calibration probes, embedders,
 # rerankers, reward models, OCR/parsers, safety/guard classifiers, audio/diffusion/3d.
@@ -184,6 +203,7 @@ def _vision_candidates(provider: Provider) -> list[str]:
     ]
     exact = [m for m in prefer if m in available]
     rest = [m for m in matches if m not in exact]
+    rest.sort(key=lambda m: (0 if _model_param_billions(m) >= 65 else (1 if _model_param_billions(m) >= 20 else 2), -_model_param_billions(m), m))
     return exact + rest
 
 
@@ -695,8 +715,13 @@ def _candidates(hub: Provider, cfg: dict) -> list[str]:
     by_pattern = [m for m in available if wanted(m)
                   and any(p in m.lower() for p in patterns)
                   and m not in exact]
-    by_pattern.sort(key=lambda m: min(
-        (i for i, p in enumerate(patterns) if p in m.lower()), default=len(patterns)))
+    def _pat_rank(m: str) -> tuple[int, int, float, str]:
+        pidx = min((i for i, p in enumerate(patterns) if p in m.lower()), default=len(patterns))
+        pb = _model_param_billions(m)
+        # Keep declared pattern priority first, then rank larger capable models ahead of tiny 4B/8B/30B ones
+        tier = 0 if (pb == 0.0 or pb >= 65.0) else (1 if pb >= 24.0 else 2)
+        return (pidx, tier, -pb, m)
+    by_pattern.sort(key=_pat_rank)
     rest = [m for m in available if wanted(m) and m not in exact and m not in by_pattern]
     out = exact + by_pattern + rest
     if not out and is_local:
