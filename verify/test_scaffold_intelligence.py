@@ -1601,6 +1601,162 @@ def test_stage5_below_threshold_repairs_only_missed_station() -> None:
     assert any(p["name"] == "boot_L" for p in repaired_bp["parts"])
 
 
+
+def test_run290_primitive_collapse_preset_checkpoint_and_xs_ranking() -> None:
+    import assembly_line as asm
+    import providers as prov
+    import which_models as wm
+
+    assert prov._model_param_billions("poolside/laguna-xs-2.1") < 10.0
+    assert prov._model_param_billions("thinkingmachines/inkling-2-mini") < 12.0
+    assert prov._model_param_billions("thinkingmachines/inkling-2-small") < 16.0
+    assert prov._model_param_billions("qwen/qwen4-35b-a3b") == 35.0
+    cands = [
+        "poolside/laguna-xs-2.1",
+        "thinkingmachines/inkling-2-mini",
+        "thinkingmachines/inkling-2-small",
+        "qwen/qwen4-35b-a3b",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+    ]
+    ranked = [s for _i, s in sorted(enumerate(cands), key=lambda p: wm._capability_rank(p[1], p[0]))]
+    assert ranked[0] == "qwen/qwen4-35b-a3b", ranked
+    assert ranked[1] == "nvidia/nemotron-3.5-lightning-30b-a3b", ranked
+
+    old_models = prov.nvidia_models
+    try:
+        prov.nvidia_models = lambda _hub: [
+            "nvidia/ai-synthetic-video-detector",
+            "perplexity-ai/pplx-decider-v1.3",
+            "poolside/laguna-xs-2.1",
+            "qwen/qwen4-35b-a3b",
+        ]
+        hub = prov.Provider(id="nim", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="auto")
+        got = prov._candidates(hub, {"discover": True})
+        assert "nvidia/ai-synthetic-video-detector" not in got, got
+        assert "perplexity-ai/pplx-decider-v1.3" not in got, got
+        assert got.index("qwen/qwen4-35b-a3b") < got.index("poolside/laguna-xs-2.1"), got
+    finally:
+        prov.nvidia_models = old_models
+
+    assert bs.resolve_preset_name("secondary_surfaces_head_and_headwear", archetype="biped") == "woven_cloth"
+    assert bs.resolve_preset_name("broom_handle", archetype="biped") != "skin_warm"
+
+    raw_bp = {
+        "materials": {"cloth": {"preset": "woven_cloth"}},
+        "parts": [
+            {
+                "name": "hat_brim",
+                "primitive": "lathe",
+                "material": "cloth",
+                "at": [0.0, 0.0, 1.72],
+                "profile": [{"r": 0.08, "z": 0.0}, {"r": 0.30, "z": 0.015}, {"r": 0.08, "z": 0.03}],
+            },
+            {
+                "name": "shin_L",
+                "primitive": "loft",
+                "material": "cloth",
+                "at": [0.0, 0.12, 0.04],
+                "mirror_y": True,
+                "stations": [
+                    {"z": 0.0, "r_x": 0.055, "r_y": 0.055},
+                    {"z": 0.40, "r_x": 0.085, "r_y": 0.080},
+                ],
+            },
+            {
+                "name": "head",
+                "primitive": "ellipsoid",
+                "material": "cloth",
+                "at": [0.0, 0.0, 1.63],
+                "r": [0.10, 0.09, 0.12],
+            },
+            {
+                "name": "coin_base",
+                "primitive": "disc",
+                "material": "cloth",
+                "at": [0.0, 0.0, 0.02],
+                "r": 0.25,
+                "h": 0.03,
+            },
+        ],
+    }
+    norm = bs.normalize_blueprint_dict(raw_bp, name="Witch", archetype="biped")
+    by_n = {p["name"]: p for p in norm["parts"]}
+    assert by_n["hat_brim"]["primitive"] == "lathe" and max(pt[0] for pt in by_n["hat_brim"]["profile"]) >= 0.29
+    assert by_n["shin_L"]["stations"][1]["rx"] >= 0.08
+    assert by_n["head"]["primitive"] == "sphere" and by_n["head"]["r"] == 0.12 and by_n["head"]["scale"][1] < 0.8
+    assert by_n["coin_base"]["primitive"] == "cone" and by_n["coin_base"]["r_bottom"] == 0.25 and by_n["coin_base"]["r_top"] == 0.25
+
+    spec = bs.build_design_spec(
+        "Witch",
+        "witch",
+        "biped",
+        {
+            "skeleton_summary": "Witch riding broom",
+            "saved_points": [
+                {"id": "cp_1", "category": "silhouette", "view": "three_quarter", "q": "Does the hat brim extend laterally beyond the shoulder line on both sides?", "want": "yes"},
+                {"id": "cp_2", "category": "skeleton", "view": "side_profile", "q": "Is the broom handle oriented horizontally along the X axis?", "want": "yes"},
+                {"id": "cp_4", "category": "skin_tone", "view": "three_quarter", "q": "Is the robe material darker than the skin tone with max rgb >= 0.24?", "want": "yes"},
+                {"id": "cp_6", "category": "skeleton", "view": "side_profile", "q": "Are paired limbs mirrored correctly with mirror_y on left (+Y) side only?", "want": "yes"},
+            ],
+        },
+        brief="Witch on a broom",
+    )
+    qs_blob = " ".join(sp["q"] for sp in spec["saved_points"]).lower()
+    assert "mirror_y" not in qs_blob and "max rgb" not in qs_blob and "+y" not in qs_blob and "x axis" not in qs_blob, spec["saved_points"]
+    assert len(spec["saved_points"]) >= 4, spec["saved_points"]
+
+    head_bp = bs.normalize_blueprint_dict(
+        {
+            "materials": {"secondary_surfaces_head_and_headwear": {"preset": "skin_warm"}},
+            "parts": [
+                {"name": "neck", "primitive": "capsule", "material": "secondary_surfaces_head_and_headwear", "at": [0.0, 0.0, 1.48], "r": 0.06, "len": 0.18},
+                {"name": "head", "primitive": "capsule", "material": "secondary_surfaces_head_and_headwear", "at": [0.0, 0.0, 1.63], "r": 0.06, "len": 0.18},
+                {"name": "eye_L", "primitive": "sphere", "material": "eyes", "at": [0.075, 0.04, 1.45], "r": 0.015, "mirror_y": True},
+                {"name": "hat_brim", "primitive": "capsule", "material": "secondary_surfaces_head_and_headwear", "at": [0.0, 0.0, 1.75], "r": 0.06, "len": 0.18},
+                {"name": "hat_cone", "primitive": "cone", "material": "secondary_surfaces_head_and_headwear", "at": [0.0, 0.0, 1.92], "r_bottom": 0.08, "r_top": 0.01, "h": 0.16},
+            ],
+        },
+        name="Witch",
+        archetype="biped",
+    )
+    asm._repair_station_ant_mistakes({"id": "head_and_headwear"}, head_bp, name="Witch", archetype="biped")
+    hparts = {p["name"]: p for p in head_bp["parts"]}
+    assert hparts["hat_brim"]["primitive"] == "lathe" and max(pt[0] for pt in hparts["hat_brim"]["profile"]) >= 0.25
+    assert hparts["hat_cone"]["h"] >= 0.35 and hparts["hat_cone"]["r_bottom"] >= 0.12
+    assert hparts["head"]["r"] >= 0.09
+    assert head_bp["materials"][hparts["hat_brim"]["material"]]["preset"] != "skin_warm"
+
+    prop_bp = bs.normalize_blueprint_dict(
+        {
+            "materials": {"wood": {"preset": "polished_wood"}, "straw": {"preset": "cream_tabard"}},
+            "parts": [
+                {"name": "broom_handle", "primitive": "capsule", "material": "wood", "at": [0.05, 0.0, 0.75], "rot": [0.0, 90.0, 0.0], "r": 0.06, "len": 0.18},
+                {"name": "broom_binding", "primitive": "capsule", "material": "wood", "at": [-0.22, 0.0, 0.75], "rot": [0.0, 90.0, 0.0], "r": 0.06, "len": 0.18},
+                {"name": "broom_bristles", "primitive": "loft", "material": "straw", "at": [-0.07, 0.0, 0.75], "rot": [0.0, -90.0, 0.0], "stations": [{"z": 0.0, "rx": 0.06, "ry": 0.06}, {"z": 0.45, "rx": 0.06, "ry": 0.06}]},
+            ],
+        },
+        name="Witch",
+        archetype="biped",
+    )
+    asm._repair_station_ant_mistakes({"id": "props_and_accessories"}, prop_bp, name="Witch", archetype="biped")
+    pparts = {p["name"]: p for p in prop_bp["parts"]}
+    assert pparts["broom_handle"]["len"] >= 1.25 and pparts["broom_handle"]["r"] <= 0.03
+    assert max(st["rx"] for st in pparts["broom_bristles"]["stations"]) >= 0.12
+
+    wheel_bp = bs.normalize_blueprint_dict(
+        {
+            "materials": {"rubber": {"preset": "matte_rubber"}},
+            "parts": [
+                {"name": "wheel_FL", "primitive": "capsule", "material": "rubber", "at": [1.2, 0.2, 0.3], "r": 0.06, "len": 0.18, "mirror_y": True},
+            ],
+        },
+        name="School Bus",
+        archetype="prop_creature",
+    )
+    asm._repair_station_ant_mistakes({"id": "wheels_and_axles"}, wheel_bp, name="School Bus", archetype="prop_creature")
+    assert wheel_bp["parts"][0]["primitive"] == "lathe" and max(pt[0] for pt in wheel_bp["parts"][0]["profile"]) >= 0.24
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -1628,6 +1784,7 @@ if __name__ == "__main__":
         test_all_archetypes_assembly_line_and_ant_repairs,
         test_model_selection_prefers_stronger_models_over_small_ants,
         test_stage5_below_threshold_repairs_only_missed_station,
+        test_run290_primitive_collapse_preset_checkpoint_and_xs_ranking,
     ]
     for test in tests:
         test()

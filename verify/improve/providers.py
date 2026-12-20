@@ -59,8 +59,14 @@ def _model_param_billions(slug: str) -> float:
         best = max(best, val)
     if best == 0.0:
         low = str(slug or "").lower()
-        if any(tok in low for tok in ("deepseek-v3", "deepseek-r1", "mistral-large", "kimi-k", "step-5", "glm-5")):
+        if any(tok in low for tok in ("deepseek-v3", "deepseek-r1", "mistral-large", "kimi-k", "step-5", "glm-5", "nemotron-ultra")):
             return 200.0
+        if re.search(r"(?:^|[-_/:])(?:xs|nano|tiny|micro)(?:$|[-_/:0-9.])", low):
+            return 4.0
+        if re.search(r"(?:^|[-_/:])mini(?:$|[-_/:0-9.])", low):
+            return 8.0
+        if re.search(r"(?:^|[-_/:])(?:small|lite)(?:$|[-_/:0-9.])", low):
+            return 12.0
     return best
 
 # Names that are provably not generative text: calibration probes, embedders,
@@ -69,7 +75,7 @@ NOT_TEXT = ("calibration", "ising", "embed", "rerank", "nvclip", "vila", "guard"
             "safety", "cosmos", "parakeet", "canary", "riva", "reward", "parse",
             "ocr", "retriever", "shield", "neva", "pixtral", "paligemma",
             "diffusion", "flux", "image", "tts", "asr", "3d", "trellis",
-            "translate", "starcoder", "nv-", "NV-")
+            "translate", "starcoder", "detector", "synthetic-video", "pplx-decider", "-decider", "nv-", "NV-")
 
 
 class ProviderError(Exception):
@@ -718,8 +724,8 @@ def _candidates(hub: Provider, cfg: dict) -> list[str]:
     def _pat_rank(m: str) -> tuple[int, int, float, str]:
         pidx = min((i for i, p in enumerate(patterns) if p in m.lower()), default=len(patterns))
         pb = _model_param_billions(m)
-        # Keep declared pattern priority first, then rank larger capable models ahead of tiny 4B/8B/30B ones
-        tier = 0 if (pb == 0.0 or pb >= 65.0) else (1 if pb >= 24.0 else 2)
+        # Keep declared pattern priority first, then 65B+ > 24B-64B > unknown(0.0) > tiny(xs/mini/small/4B-12B)
+        tier = 0 if pb >= 65.0 else (1 if pb >= 24.0 else (2 if pb == 0.0 else 3))
         return (pidx, tier, -pb, m)
     by_pattern.sort(key=_pat_rank)
     rest = [m for m in available if wanted(m) and m not in exact and m not in by_pattern]

@@ -92,13 +92,14 @@ text:
     - stepfun-ai/step-3.5-flash
     - z-ai/glm-5.3-flash
     - minimaxai/minimax-m3.1-flash
+    - qwen/qwen4-35b-a3b
     - nvidia/nemotron-3.5-lightning-30b-a3b
     - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
   patterns: [step, deepseek, qwen, glm, minimax, kimi, llama, mistral, nemotron]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
-            asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr]
+            asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr, detector, synthetic-video, decider]
   discover: true
   rotate: true
   repair_retries: 1
@@ -114,13 +115,14 @@ decider:
     - stepfun-ai/step-3.5-flash
     - z-ai/glm-5.3-flash
     - minimaxai/minimax-m3.1-flash
+    - qwen/qwen4-35b-a3b
     - nvidia/nemotron-3.5-lightning-30b-a3b
     - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
   patterns: [step, deepseek, qwen, glm, minimax, kimi, llama, mistral, nemotron]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
-            asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr]
+            asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr, detector, synthetic-video, decider]
   discover: true
   rotate: false
 

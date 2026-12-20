@@ -185,13 +185,19 @@ def resolve_preset_name(raw: str, *, archetype: str = "prop_creature") -> str:
         (("leather", "hide", "suede", "saddle", "strap", "belt", "boot", "harness", "bridle", "collar"), "stitched_leather"),
         (("rubber", "tire", "tread", "grip", "vinyl", "matte_dark", "paw_pad", "nose", "pad"), "matte_rubber"),
         (("tabard", "parchment", "cream", "canvas", "linen", "sail", "white_fur"), "cream_tabard"),
-        (("cloth", "fabric", "silk", "velvet", "cape", "cloak", "banner", "robe", "tunic", "ribbon", "flag"), "woven_cloth"),
+        (("straw", "bristle", "broom", "reed", "hay"), "cream_tabard"),
+        (("cloth", "fabric", "silk", "velvet", "cape", "cloak", "banner", "robe", "tunic", "ribbon", "flag", "hat", "brim", "skirt", "felt", "dress", "sleeve", "headwear"), "woven_cloth"),
         (("ceramic", "porcelain", "glass", "enamel", "gloss", "eye", "gem", "crystal", "lacquer", "paint", "window"), "ceramic_gloss"),
         (("skin", "flesh", "face", "hand", "pink_ear", "inner_ear"), "skin_warm"),
     )
+    boundary_tokens = ("face", "hand", "pad", "bell", "eye", "gem", "flag", "hat", "brim", "coat", "hull", "mail", "log")
     for tokens, target in rules:
-        if any(tok in key for tok in tokens):
-            return target
+        for tok in tokens:
+            if tok in boundary_tokens:
+                if re.search(rf"(?:^|_){re.escape(tok)}s?(?:_|$)", key):
+                    return target
+            elif tok in key:
+                return target
     return _ARCHETYPE_DEFAULT_PRESET.get(archetype, "carved_stone")
 
 
@@ -241,6 +247,8 @@ _PRIMITIVE_ALIASES = {
     "prism": "cone",
     "pyramid": "cone",
     "ring": "torus",
+    "disc": "cone",
+    "disk": "cone",
     "poly": "extrude_poly",
     "extrude": "extrude_poly",
     "polygon": "extrude_poly",
@@ -452,26 +460,67 @@ def normalize_blueprint_dict(
             raw_st = p.get("stations") if isinstance(p.get("stations"), list) else []
             stations: list[dict[str, float]] = []
             for st in raw_st:
-                if not isinstance(st, dict):
+                if isinstance(st, (list, tuple)) and len(st) >= 2:
+                    z_v = _as_float(st[0], 0.0)
+                    rx_v = abs(_as_float(st[1], 0.0))
+                    ry_v = abs(_as_float(st[2], rx_v)) if len(st) >= 3 else rx_v
+                    ox_v = _as_float(st[3], 0.0) if len(st) >= 4 else 0.0
+                    oy_v = _as_float(st[4], 0.0) if len(st) >= 5 else 0.0
+                    sq_v = _as_float(st[5], 2.0) if len(st) >= 6 else 2.0
+                elif isinstance(st, dict):
+                    z_v = _as_float(st.get("z", st.get("h", st.get("height", st.get("pos_z", st.get("offset_z"))))), 0.0)
+                    vec_r = None
+                    vec_half = False
+                    for vk in ("radii", "r", "radius"):
+                        if isinstance(st.get(vk), (list, tuple)) and len(st.get(vk)) >= 2:
+                            vec_r = st.get(vk)
+                            break
+                    if vec_r is None:
+                        for vk in ("size", "dimensions", "dims"):
+                            if isinstance(st.get(vk), (list, tuple)) and len(st.get(vk)) >= 2:
+                                vec_r = st.get(vk)
+                                vec_half = True
+                                break
+                    if vec_r is not None:
+                        rx_v = abs(_as_float(vec_r[0], 0.0)) * (0.5 if vec_half else 1.0)
+                        ry_v = abs(_as_float(vec_r[1], rx_v)) * (0.5 if vec_half else 1.0)
+                    else:
+                        rx_v = abs(_as_float(
+                            st.get("rx", st.get("r_x", st.get("radius_x", st.get("rad_x", st.get("x_radius", st.get("x_r", st.get("sx", st.get("r", st.get("radius", st.get("rad")))))))))),
+                            0.0,
+                        ))
+                        if rx_v <= 0.006:
+                            w_v = abs(_as_float(st.get("width", st.get("w", st.get("dx", st.get("diameter", st.get("diam_x"))))), 0.0))
+                            if w_v > 0.012:
+                                rx_v = 0.5 * w_v
+                        ry_v = abs(_as_float(
+                            st.get("ry", st.get("r_y", st.get("radius_y", st.get("rad_y", st.get("y_radius", st.get("y_r", st.get("sy", st.get("rz", st.get("r", st.get("radius", st.get("rad"))))))))))),
+                            0.0,
+                        ))
+                        if ry_v <= 0.006:
+                            d_v = abs(_as_float(st.get("depth", st.get("d", st.get("dy", st.get("diameter_y", st.get("diameter"))))), 0.0))
+                            if d_v > 0.012:
+                                ry_v = 0.5 * d_v
+                    ox_v = _as_float(st.get("ox", st.get("offset_x")), 0.0)
+                    oy_v = _as_float(st.get("oy", st.get("offset_y")), 0.0)
+                    sq_v = _as_float(st.get("squareness", st.get("sq")), 2.0)
+                else:
                     continue
-                rx_val = abs(_as_float(st.get("rx", st.get("r", st.get("radius"))), 0.0))
-                ry_val = abs(_as_float(st.get("ry", st.get("rz", st.get("r", st.get("radius")))), 0.0))
-                if rx_val <= 0.006 and ry_val <= 0.006:
-                    rx_val = ry_val = 0.06
-                elif rx_val <= 0.006:
-                    rx_val = ry_val
-                elif ry_val <= 0.006:
-                    ry_val = rx_val
+                if rx_v <= 0.006 and ry_v <= 0.006:
+                    rx_v = ry_v = 0.06
+                elif rx_v <= 0.006:
+                    rx_v = ry_v
+                elif ry_v <= 0.006:
+                    ry_v = rx_v
                 stations.append({
-                    "z": round(_as_float(st.get("z"), 0.0), 5),
-                    "rx": round(max(0.008, rx_val), 5),
-                    "ry": round(max(0.008, ry_val), 5),
-                    "ox": round(_as_float(st.get("ox"), 0.0), 5),
-                    "oy": round(_as_float(st.get("oy"), 0.0), 5),
-                    "squareness": round(max(1.2, min(8.0, _as_float(st.get("squareness"), 2.0))), 3),
+                    "z": round(z_v, 5),
+                    "rx": round(max(0.008, rx_v), 5),
+                    "ry": round(max(0.008, ry_v), 5),
+                    "ox": round(ox_v, 5),
+                    "oy": round(oy_v, 5),
+                    "squareness": round(max(1.2, min(8.0, sq_v)), 3),
                 })
             if len(stations) >= 2:
-                # Guarantee strictly increasing z (>= 3mm step) so agentrig-kit never emits zero-area loft bands
                 stations.sort(key=lambda s: s["z"])
                 for si in range(1, len(stations)):
                     if stations[si]["z"] <= stations[si - 1]["z"] + 0.0025:
@@ -494,12 +543,28 @@ def normalize_blueprint_dict(
             prof: list[list[float]] = []
             for pt in raw_prof:
                 if isinstance(pt, (list, tuple)) and len(pt) >= 2:
-                    r_pt = round(max(0.004, abs(_as_float(pt[0], 0.05))), 5)
-                    z_pt = round(_as_float(pt[1], 0.0), 5)
-                    if prof and abs(r_pt - prof[-1][0]) < 1e-4 and abs(z_pt - prof[-1][1]) < 1e-4:
+                    r_raw = _as_float(pt[0], 0.05)
+                    z_raw = _as_float(pt[1], 0.0)
+                elif isinstance(pt, dict):
+                    r_raw = _as_float(pt.get("r", pt.get("radius", pt.get("rx", pt.get("r_x", pt.get("x"))))), -1.0)
+                    z_raw = _as_float(pt.get("z", pt.get("y", pt.get("h", pt.get("height")))), 0.0)
+                    if r_raw < 0.0:
                         continue
-                    prof.append([r_pt, z_pt])
-            # Also skip closing duplicate if identical to previous point, and normalize shifted world-Z lathe profiles
+                else:
+                    continue
+                r_pt = round(max(0.004, abs(r_raw)), 5)
+                z_pt = round(z_raw, 5)
+                if prof and abs(r_pt - prof[-1][0]) < 1e-4 and abs(z_pt - prof[-1][1]) < 1e-4:
+                    continue
+                prof.append([r_pt, z_pt])
+            if len(prof) < 2:
+                r_out = abs(_as_float(p.get("r_outer", p.get("r_bottom", p.get("r", p.get("radius")))), 0.0))
+                if r_out <= 0.005 and _as_float(p.get("diameter"), 0.0) > 0.01:
+                    r_out = 0.5 * abs(_as_float(p.get("diameter"), 0.0))
+                if r_out > 0.008:
+                    r_in = max(0.004, min(r_out * 0.65, abs(_as_float(p.get("r_inner", p.get("r_top", r_out * 0.35)), r_out * 0.35))))
+                    h_lathe = max(0.012, abs(_as_float(p.get("h", p.get("height", p.get("len", p.get("thickness", 0.03)))), 0.03)))
+                    prof = [[round(r_in, 5), 0.0], [round(r_out, 5), round(h_lathe * 0.45, 5)], [round(r_in, 5), round(h_lathe, 5)]]
             if len(prof) >= 2:
                 z_lo = min(pt[1] for pt in prof)
                 if abs(z_lo) > 0.25 and abs(_as_float(p.get("at", [0, 0, 0])[2] if isinstance(p.get("at"), list) and len(p.get("at")) >= 3 else 0.0, 0.0)) < 0.25:
@@ -516,7 +581,10 @@ def normalize_blueprint_dict(
                     part_out["flute_count"] = int(max(0, min(32, round(_as_float(p["flute_count"], 0)))))
                     part_out["flute_amp"] = round(max(0.0, min(0.35, _as_float(p.get("flute_amp"), 0.02))), 4)
             else:
-                prim = "capsule"
+                if re.search(r"(?:brim|hat_base|skirt|wheel|tire|shield|disc|disk|plate|plinth)", cand, re.I):
+                    prim = "cone"
+                else:
+                    prim = "capsule"
 
         if prim == "extrude_poly":
             raw_pts = p.get("points") if isinstance(p.get("points"), list) else []
@@ -554,15 +622,23 @@ def normalize_blueprint_dict(
                 prim = "beveled_box"
 
         if prim == "capsule":
-            r = max(0.004, abs(_as_float(p.get("r", p.get("radius", 0.06)), 0.06)))
-            length = max(0.0, abs(_as_float(p.get("len", p.get("length", p.get("h", 0.18))), 0.18)))
+            sz_cap = p.get("size") if isinstance(p.get("size"), (list, tuple)) and len(p.get("size")) >= 3 else None
+            r_raw = p.get("r", p.get("radius", p.get("rad", p.get("rx", p.get("r_x")))))
+            if r_raw is None and p.get("diameter") is not None:
+                r_raw = 0.5 * abs(_as_float(p.get("diameter"), 0.12))
+            if r_raw is None and p.get("width") is not None:
+                r_raw = 0.5 * abs(_as_float(p.get("width"), 0.12))
+            if r_raw is None and sz_cap is not None:
+                dims = sorted(abs(_as_float(v, 0.12)) for v in sz_cap[:3])
+                r_raw = 0.5 * dims[1]
+            r = max(0.004, abs(_as_float(r_raw, 0.06)))
+            len_raw = p.get("len", p.get("length", p.get("h", p.get("height", p.get("l", p.get("span", p.get("depth")))))))
+            if len_raw is None and sz_cap is not None:
+                len_raw = max(abs(_as_float(v, 0.18)) for v in sz_cap[:3])
+            length = max(0.0, abs(_as_float(len_raw, 0.18)))
             axis = str(p.get("axis") or "z").strip().lower()
             if axis not in ("x", "y", "z"):
                 axis = "z"
-            # Guard against Stage-1/2 double-rotation: `capsule` aligns along `axis` BEFORE `rot`,
-            # so combining `axis: x` with `rot: [0, +-90, 0]` (or `axis: y` with `[+-90, 0, 0]`)
-            # flips a horizontal capsule vertical. Normalize `axis` back to `"z"` when `rot`
-            # already carries that 90-deg axis orientation.
             rx_d, ry_d, rz_d = part_out["rot"]
             if axis == "x" and abs(rx_d) <= 8.0 and abs(abs(ry_d) - 90.0) <= 8.0 and abs(rz_d) <= 8.0:
                 axis = "z"
@@ -575,17 +651,50 @@ def normalize_blueprint_dict(
             part_out["segments"] = int(max(8, min(36, round(_as_float(p.get("segments"), 20)))))
             part_out["rings"] = int(max(4, min(16, round(_as_float(p.get("rings"), 8)))))
         elif prim == "sphere":
-            r = max(0.004, abs(_as_float(p.get("r", p.get("radius", 0.10)), 0.10)))
+            r_vec = None
+            r_half = False
+            for rk in ("r", "radius", "radii"):
+                if isinstance(p.get(rk), (list, tuple)) and len(p.get(rk)) >= 3:
+                    r_vec = p.get(rk)
+                    break
+            if r_vec is None and isinstance(p.get("size"), (list, tuple)) and len(p.get("size")) >= 3:
+                r_vec = p.get("size")
+                r_half = True
+            if r_vec is not None:
+                rx_s = max(0.004, abs(_as_float(r_vec[0], 0.10)) * (0.5 if r_half else 1.0))
+                ry_s = max(0.004, abs(_as_float(r_vec[1], 0.10)) * (0.5 if r_half else 1.0))
+                rz_s = max(0.004, abs(_as_float(r_vec[2], 0.10)) * (0.5 if r_half else 1.0))
+                r = max(rx_s, ry_s, rz_s)
+                if part_out["scale"] == [1.0, 1.0, 1.0] and r > 0.004:
+                    part_out["scale"] = [round(rx_s / r, 4), round(ry_s / r, 4), round(rz_s / r, 4)]
+            else:
+                r_raw_s = p.get("r", p.get("radius", p.get("rad")))
+                if r_raw_s is None and p.get("diameter") is not None:
+                    r_raw_s = 0.5 * abs(_as_float(p.get("diameter"), 0.20))
+                r = max(0.004, abs(_as_float(r_raw_s, 0.10)))
             part_out["primitive"] = "sphere"
             part_out["r"] = round(r, 5)
             part_out["segments"] = int(max(10, min(36, round(_as_float(p.get("segments"), 20)))))
             part_out["rings"] = int(max(6, min(24, round(_as_float(p.get("rings"), 14)))))
         elif prim == "cone":
-            rb = max(0.0, abs(_as_float(p.get("r_bottom", p.get("radius_bottom", p.get("r", 0.08))), 0.08)))
-            rt = max(0.0, abs(_as_float(p.get("r_top", p.get("radius_top", 0.01)), 0.01)))
+            sz_c = p.get("size") if isinstance(p.get("size"), (list, tuple)) and len(p.get("size")) >= 3 else None
+            is_disc = raw_prim in ("disc", "disk") or (prim == "cone" and raw_prim == "lathe" and re.search(r"(?:brim|hat_base|skirt|wheel|tire|shield|disc|disk|plate|plinth)", cand, re.I))
+            rb_def = 0.26 if is_disc else 0.08
+            rb_raw = p.get("r_bottom", p.get("radius_bottom", p.get("rb", p.get("r1", p.get("r", p.get("radius"))))))
+            if rb_raw is None and p.get("diameter") is not None:
+                rb_raw = 0.5 * abs(_as_float(p.get("diameter"), rb_def * 2.0))
+            if rb_raw is None and sz_c is not None:
+                rb_raw = 0.5 * max(abs(_as_float(sz_c[0], rb_def * 2.0)), abs(_as_float(sz_c[1], rb_def * 2.0)))
+            rb = max(0.0, abs(_as_float(rb_raw, rb_def)))
+            rt_def = rb if raw_prim in ("disc", "disk") else (0.14 if is_disc else 0.01)
+            rt = max(0.0, abs(_as_float(p.get("r_top", p.get("radius_top", p.get("rt", p.get("r2", rt_def)))), rt_def)))
             if rb < 0.004 and rt < 0.004:
                 rb = 0.05
-            h = max(0.006, abs(_as_float(p.get("h", p.get("height", p.get("len", 0.16))), 0.16)))
+            h_def = 0.035 if is_disc else 0.16
+            h_raw = p.get("h", p.get("height", p.get("len", p.get("length", p.get("thickness", p.get("depth"))))))
+            if h_raw is None and sz_c is not None:
+                h_raw = abs(_as_float(sz_c[2], h_def))
+            h = max(0.006, abs(_as_float(h_raw, h_def)))
             part_out["primitive"] = "cone"
             part_out["r_bottom"] = round(rb, 5)
             part_out["r_top"] = round(rt, 5)
@@ -600,7 +709,14 @@ def normalize_blueprint_dict(
             part_out["segments"] = int(max(10, min(36, round(_as_float(p.get("segments"), 24)))))
             part_out["tube_segments"] = int(max(6, min(24, round(_as_float(p.get("tube_segments"), 12)))))
         elif "primitive" not in part_out:
-            sz = [max(0.006, abs(v)) for v in _as_vec3(p.get("size"), (0.20, 0.20, 0.20))]
+            raw_sz = p.get("size") or p.get("extents") or p.get("dimensions") or p.get("dims")
+            if not (isinstance(raw_sz, (list, tuple)) and len(raw_sz) >= 3):
+                wx = p.get("width", p.get("w", p.get("dx")))
+                dy = p.get("depth", p.get("d", p.get("dy")))
+                hz = p.get("height", p.get("h", p.get("dz")))
+                if wx is not None or dy is not None or hz is not None:
+                    raw_sz = [_as_float(wx, 0.20), _as_float(dy, 0.20), _as_float(hz, 0.20)]
+            sz = [max(0.006, abs(v)) for v in _as_vec3(raw_sz, (0.20, 0.20, 0.20))]
             bev = max(0.0, min(min(sz) * 0.42, _as_float(p.get("bevel"), min(sz) * 0.10)))
             part_out["primitive"] = "beveled_box"
             part_out["size"] = [round(v, 5) for v in sz]
@@ -2763,6 +2879,94 @@ def _skeleton_archetype_guidance(name: str, archetype: str, brief: str = "") -> 
     )
 
 
+
+_UNOBSERVABLE_CP_RE = re.compile(
+    r"(?:\bmirror_y\b|\bbeveled_box\b|\bextrude_poly\b|\bsdf_blend\b|\br_bottom\b|\br_top\b|"
+    r"\bsubdiv_levels\b|\bsmooth_passes\b|\bcrease_deg\b|\bground_z\b|\battach_to\b|"
+    r"\bstations\b|profile\[|points\[|\bat\[|\brot\[|\bmax\s+rgb\b|\brgb\s*[><=~]|"
+    r"\btint\s*[=:]|\broughness\s*[=:]|\bmetallic\s*[=:]|\bpreset\s*[=:]|\blathe\b|\bloft\b)",
+    re.I,
+)
+_EXACT_METRIC_CP_RE = re.compile(
+    r"(?:\b\d+(?:\.\d+)?\s*(?:m|cm|mm|deg|degrees)\b|\balong\s+(?:the\s+)?[+-]?[xyz]\s+axis\b|"
+    r"(?:(?<![a-z0-9_])[+-][xyz](?:\s+axis|\s+side|\s+face)?(?![a-z0-9_]))|"
+    r"\bleft\s*\(\+y\)|\bright\s*\(-y\)|\bz\s*=\s*0(?:\.0)?\b)",
+    re.I,
+)
+
+
+def _sanitize_saved_points(
+    saved_points: list[dict[str, Any]],
+    *,
+    name: str,
+    archetype: str,
+    brief: str = "",
+) -> list[dict[str, Any]]:
+    """Strip YAML/code/numeric telemetry out of Stage-1 VLM checkpoints so every question is answerable from a PNG."""
+    cleaned: list[dict[str, Any]] = []
+    seen_q: set[str] = set()
+    for idx, raw_sp in enumerate(saved_points or []):
+        if not isinstance(raw_sp, dict):
+            continue
+        sp = dict(raw_sp)
+        q = str(sp.get("q") or sp.get("question") or "").strip()
+        if not q:
+            continue
+        cat = str(sp.get("category") or "silhouette").strip().lower()
+        if cat not in ("silhouette", "skeleton", "mesh", "skin_tone"):
+            cat = "silhouette"
+        view = str(sp.get("view") or "three_quarter").strip().lower()
+        want = str(sp.get("want") or "yes").strip().lower()
+        sid = str(sp.get("id") or f"cp_{idx + 1}").strip()
+
+        qlow = q.lower()
+        if "mirror_y" in qlow:
+            q = "Are paired limbs symmetrical on both left and right sides of the body?"
+            view = "front"
+            cat = "skeleton"
+        else:
+            q = re.sub(r"\s*(?:with|and|\()\s*(?:max\s+)?rgb\s*[><=~][^?.)]*\)?", "", q, flags=re.I)
+            q = re.sub(r"\bhorizontally\s+along\s+(?:the\s+)?[+-]?x\s+axis\b", "horizontally across the figure rather than standing vertical", q, flags=re.I)
+            q = re.sub(r"\bextending\s+(?:backward|rearward)\s+along\s+(?:the\s+)?-x\s+axis\b", "extending behind the body", q, flags=re.I)
+            q = re.sub(r"\bfacing\s+(?:forward\s+)?along\s+(?:the\s+)?\+?x\s+axis\b", "facing forward", q, flags=re.I)
+            q = re.sub(r"\balong\s+(?:the\s+)?\+z\s+axis\b", "vertically upright", q, flags=re.I)
+            q = re.sub(r"\balong\s+(?:the\s+)?[+-]?[xyz]\s+axis\b", "", q, flags=re.I)
+            q = re.sub(r"\s*\([^)]*(?:\+x|-x|\+y|-y|\+z|-z|z\s*=\s*0|rgb)[^)]*\)", "", q, flags=re.I)
+            q = re.sub(r"\s{2,}", " ", q).strip()
+            if not q.endswith("?"):
+                q = q.rstrip(" .!") + "?"
+
+        if len(q) < 14 or _UNOBSERVABLE_CP_RE.search(q) or _EXACT_METRIC_CP_RE.search(q):
+            continue
+        if q.lower() in seen_q:
+            continue
+        seen_q.add(q.lower())
+        cleaned.append({"id": sid, "category": cat, "view": view, "q": q[:260], "want": want})
+
+    if not cleaned or (len(cleaned) < min(4, len(saved_points or []))):
+        man_fb = synthesize_manifest(name, slugify_asset(name), archetype, ["idle"], None, brief=brief)
+        for idx, mq in enumerate(man_fb.get("judge_questions") or []):
+            if len(cleaned) >= 5:
+                break
+            q = str(mq.get("q") or "").strip()
+            if not q or q.lower() in seen_q:
+                continue
+            qid = str(mq.get("id") or f"cp_vis_{idx + 1}")
+            qlow = q.lower()
+            if qid == "humanoid_posture" and re.search(r"\b(on a |riding|seated|mounted|flying|broom|horse|bike|chair)\b", brief or "", re.I):
+                continue
+            cat = "skin_tone" if ("material" in qid or "material" in qlow) else ("silhouette" if qid == "subject_identity" else "mesh")
+            seen_q.add(q.lower())
+            cleaned.append({
+                "id": qid,
+                "category": cat,
+                "view": str(mq.get("view") or "three_quarter"),
+                "q": q[:260],
+                "want": str(mq.get("want") or "yes"),
+            })
+    return cleaned[:8]
+
+
 def _sanitize_skeleton_plan(raw_obj: Any) -> dict[str, Any] | None:
     """Validate and enforce exact Euler orientation consistency on a Stage-1 skeleton plan."""
     if not isinstance(raw_obj, dict):
@@ -3626,7 +3830,8 @@ def build_design_spec(
 ) -> dict[str, Any]:
     """Assemble the canonical per-recipe `design_spec.yml` document from Stage-1 understanding."""
     plan = skeleton_plan if isinstance(skeleton_plan, dict) else {}
-    saved_points = [dict(sp) for sp in (plan.get("saved_points") or plan.get("judge_questions") or []) if isinstance(sp, dict)]
+    raw_saved_points = [dict(sp) for sp in (plan.get("saved_points") or plan.get("judge_questions") or []) if isinstance(sp, dict)]
+    saved_points = _sanitize_saved_points(raw_saved_points, name=name, archetype=archetype, brief=brief) if raw_saved_points else []
     if not saved_points:
         man_fb = synthesize_manifest(name, slug, archetype, ["idle"], None, brief=brief)
         for idx, mq in enumerate((man_fb.get("judge_questions") or [])[:5]):

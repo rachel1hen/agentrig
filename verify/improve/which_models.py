@@ -61,7 +61,7 @@ _CACHE_LOCK = threading.Lock()
 def _capability_rank(slug: str, idx: int) -> tuple[int, float, int]:
     """Rank responding models so flagship 65B+ models always lead 30B/4B fallbacks."""
     pb = getattr(prov, "_model_param_billions", lambda _s: 0.0)(slug)
-    tier = 0 if pb >= 65.0 else (1 if pb == 0.0 else (2 if pb >= 24.0 else 3))
+    tier = 0 if pb >= 65.0 else (1 if pb >= 24.0 else (2 if pb == 0.0 else 3))
     return (tier, -pb, idx)
 
 

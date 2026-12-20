@@ -368,7 +368,7 @@ def _build_station_prompt(
         f"- {guidance_txt}",
         "- Follow realistic proportions (biped torso ~0.26x0.36m wide, limbs connected with >=0.03m joint overlap).",
         "- Output ONLY 2 to 5 rich, well-joined parts belonging strictly to THIS station.",
-        "- Keep all `loft` `stations[].z` and `lathe` `profile[].z` in LOCAL coordinates starting at `0.0`.",
+        "- Keep all `loft` `stations` ([{\"z\":0.0,\"rx\":...,\"ry\":...}]) and `lathe` `profile` ([[r, z], ...] 2-number pairs, e.g. [[0.08, 0.0], [0.28, 0.01]]) in LOCAL coordinates starting at `z=0.0`.",
         "- On `lathe` profiles, NEVER repeat identical consecutive `[r, z]` points, and keep `r >= 0.005`.",
         "- Keep paired left/right parts on `+Y` with `mirror_y: true`; keep central midline parts strictly at `at[1] = 0.0`.",
         "- Use rich PBR materials matching the brief (`max(rgb) >= 0.24` on dark cloth/hat so silhouettes stay crisp).",
@@ -580,8 +580,20 @@ def _repair_station_ant_mistakes(
         cones = [p for p in parts if re.search(r"(?:hat_cone|hat_point|hat_crown|hat_top)", str(p.get("name") or ""), re.I)]
         eyes = [p for p in parts if re.search(r"(?:^|_)(?:eye|eyes|eyeball|pupil|iris|nose)(?:_|$)", str(p.get("name") or ""), re.I)]
 
+        mats_dict = bp.setdefault("materials", {})
+        for hw in brims + cones + [p for p in parts if re.search(r"(?:hat|helmet|visor|crown|hair|cap|hood)", str(p.get("name") or ""), re.I)]:
+            m_id = str(hw.get("material") or "")
+            m_spec = mats_dict.get(m_id) if isinstance(mats_dict, dict) else None
+            if isinstance(m_spec, dict) and str(m_spec.get("preset") or "") == "skin_warm":
+                non_skin = next((k for k, v in mats_dict.items() if isinstance(v, dict) and v.get("preset") not in ("skin_warm", "ceramic_gloss")), None)
+                if non_skin:
+                    hw["material"] = non_skin
+                else:
+                    mats_dict["hat_cloth"] = {"preset": "woven_cloth", "tint": [0.24, 0.20, 0.30], "roughness": 0.88}
+                    hw["material"] = "hat_cloth"
+
         for nk in necks:
-            if nk.get("primitive") == "extrude_poly":
+            if nk.get("primitive") == "extrude_poly" or (nk.get("primitive") == "capsule" and bs._as_float(nk.get("r"), 0.04) > 0.052):
                 nb = bs.part_world_boxes(nk, scale_g)
                 cz = 0.5 * (nb[0][0][2] + nb[0][1][2]) if nb else 1.48
                 nk.pop("points", None)
@@ -602,6 +614,10 @@ def _repair_station_ant_mistakes(
         head_box = None
         if heads:
             hd = heads[0]
+            if hd.get("primitive") == "capsule" and bs._as_float(hd.get("r"), 0.06) < 0.075:
+                hd["r"] = 0.095
+                hd["len"] = min(0.14, max(0.06, bs._as_float(hd.get("len"), 0.12)))
+                hd["axis"] = "z"
             hb = bs.part_world_boxes(hd, scale_g)
             if hb:
                 if necks and abs(hb[0][0][2] - neck_top) > 0.025:
@@ -611,13 +627,23 @@ def _repair_station_ant_mistakes(
         brim_top = head_box[1][2] if head_box else 1.72
         if brims:
             br = brims[0]
-            # Ensure witch/wizard/sunhat brim visibly protrudes beyond head radius
-            if re.search(r"(?:witch|wizard|mage|sorcer)", f"{name} {br.get('name', '')}", re.I):
-                if br.get("primitive") == "lathe" and isinstance(br.get("profile"), list):
+            if re.search(r"(?:witch|wizard|mage|sorcer|cowboy|sunhat|brim)", f"{name} {br.get('name', '')}", re.I):
+                bb0 = bs.part_world_boxes(br, scale_g)
+                bx_span = (bb0[0][1][0] - bb0[0][0][0]) if bb0 else 0.0
+                by_span = (bb0[0][1][1] - bb0[0][0][1]) if bb0 else 0.0
+                bz_span = (bb0[0][1][2] - bb0[0][0][2]) if bb0 else 0.0
+                if br.get("primitive") == "capsule" or min(bx_span, by_span) < 0.42 or bz_span > max(bx_span, by_span, 0.08):
+                    for k_drop in ("r", "len", "axis", "rings", "size", "bevel", "r_bottom", "r_top", "h", "stations", "points", "depth"):
+                        br.pop(k_drop, None)
+                    br["primitive"] = "lathe"
+                    br["rot"] = [0.0, 0.0, 0.0]
+                    br["profile"] = [[0.085, 0.0], [0.28, 0.012], [0.085, 0.026]]
+                    br["segments"] = 24
+                elif br.get("primitive") == "lathe" and isinstance(br.get("profile"), list):
                     prof = br["profile"]
                     max_r = max((bs._as_float(pt[0], 0.0) for pt in prof if isinstance(pt, (list, tuple)) and len(pt) >= 2), default=0.0)
-                    if 0.01 < max_r < 0.22:
-                        sc_r = 0.26 / max_r
+                    if 0.01 < max_r < 0.24:
+                        sc_r = 0.28 / max_r
                         br["profile"] = [[round(bs._as_float(pt[0], 0.0) * sc_r, 5), pt[1]] for pt in prof if isinstance(pt, (list, tuple)) and len(pt) >= 2]
                 elif isinstance(br.get("size"), list) and len(br["size"]) >= 2:
                     sx_b = bs._as_float(br["size"][0], 0.0)
@@ -634,6 +660,10 @@ def _repair_station_ant_mistakes(
 
         if cones:
             cn = cones[0]
+            if re.search(r"(?:witch|wizard|mage|sorcer)", f"{name} {cn.get('name', '')}", re.I):
+                if cn.get("primitive") == "cone":
+                    cn["r_bottom"] = round(max(0.125, bs._as_float(cn.get("r_bottom"), 0.13)), 5)
+                    cn["h"] = round(max(0.36, bs._as_float(cn.get("h"), 0.38)), 5)
             cb = bs.part_world_boxes(cn, scale_g)
             if cb:
                 target_base = brim_top - 0.02
@@ -650,7 +680,7 @@ def _repair_station_ant_mistakes(
                     continue
                 ecx = 0.5 * (eb[0][0][0] + eb[0][1][0])
                 ecz = 0.5 * (eb[0][0][2] + eb[0][1][2])
-                if ecx <= 0.02 or ecz < hz_lo - 0.02 or ecz > hz_hi + 0.02:
+                if ecx < hx_hi - 0.025 or ecx <= 0.02 or ecz < hz_lo - 0.02 or ecz > hz_hi + 0.02:
                     is_nose = "nose" in str(ep.get("name") or "").lower()
                     cur_at = ep.get("at") or [0.0, 0.0, 0.0]
                     ey = 0.0 if is_nose else max(0.032, min(0.055, abs(bs._as_float(cur_at[1], 0.038))))
@@ -681,36 +711,79 @@ def _repair_station_ant_mistakes(
                         pad_z = 0.03 if vec[2] > 0 else (-0.03 if vec[2] < 0 else 0.0)
                         _shift_part_by(p, dx=vec[0], dy=vec[1], dz=vec[2] + pad_z, scale_g=scale_g)
 
-    # 6. Props: fix sideways capsule(axis='y', rot=[0,90,0]) and weld floating bristles/head onto handle
+    # 6. Props: fix sideways/collapsed shaft capsules, fat/stubby broom bindings, and collapsed bristles
     if sid == "props_and_accessories":
         shafts = []
         others = []
+        is_broom_asset = bool(re.search(r"broom", f"{name} " + " ".join(str(p.get("name") or "") for p in parts), re.I))
         for p in parts:
             nm = str(p.get("name") or "")
-            if re.search(r"(?:handle|broomstick|shaft|staff|wand|pole)", nm, re.I):
+            if re.search(r"(?:handle|broomstick|shaft|staff|wand|pole|spear|lance|halberd)", nm, re.I):
                 if p.get("primitive") == "capsule":
                     ax = str(p.get("axis") or "z").lower()
                     rot_v = [bs._as_float(v, 0.0) for v in (p.get("rot") or [0.0, 0.0, 0.0])[:3]]
                     if ax == "y" and abs(rot_v[1]) >= 45.0:
                         p["axis"] = "z"
+                    min_len = 0.50 if "wand" in nm.lower() else 1.25
+                    if bs._as_float(p.get("len"), 0.18) < min_len:
+                        p["len"] = 0.55 if "wand" in nm.lower() else 1.32
+                    cur_r = bs._as_float(p.get("r"), 0.025)
+                    if cur_r > 0.045 or cur_r < 0.012:
+                        p["r"] = 0.022
+                    if is_broom_asset and p.get("axis", "z") == "z" and abs(rot_v[0]) < 10.0 and abs(rot_v[1]) < 10.0:
+                        p["rot"] = [0.0, 90.0, 0.0]
                 if not p.get("mirror_y"):
                     at_v = p.get("at") or [0.0, 0.0, 0.0]
                     p["at"] = [bs._as_float(at_v[0], 0.0), 0.0, bs._as_float(at_v[2], 0.92)]
                 shafts.append(p)
             else:
+                if re.search(r"(?:binding|collar|ferrule|band)", nm, re.I) and p.get("primitive") == "capsule":
+                    if bs._as_float(p.get("len"), 0.18) > 0.10:
+                        p["len"] = 0.055
+                    if bs._as_float(p.get("r"), 0.06) > 0.052:
+                        p["r"] = 0.036
+                elif re.search(r"(?:bristle|straw|broom_head|brush)", nm, re.I):
+                    if p.get("primitive") == "loft" and isinstance(p.get("stations"), list):
+                        max_rx = max((max(bs._as_float(st.get("rx"), 0.0), bs._as_float(st.get("ry"), 0.0)) for st in p["stations"] if isinstance(st, dict)), default=0.0)
+                        if max_rx <= 0.075:
+                            p["stations"] = [
+                                {"z": 0.0, "rx": 0.038, "ry": 0.038, "ox": 0.0, "oy": 0.0, "squareness": 2.0},
+                                {"z": 0.10, "rx": 0.075, "ry": 0.075, "ox": 0.0, "oy": 0.0, "squareness": 2.0},
+                                {"z": 0.22, "rx": 0.115, "ry": 0.115, "ox": 0.0, "oy": 0.0, "squareness": 2.0},
+                                {"z": 0.34, "rx": 0.13, "ry": 0.13, "ox": 0.0, "oy": 0.0, "squareness": 2.0},
+                                {"z": 0.42, "rx": 0.105, "ry": 0.105, "ox": 0.0, "oy": 0.0, "squareness": 2.0},
+                            ]
+                            if is_broom_asset:
+                                p["rot"] = [0.0, -90.0, 0.0]
+                    elif p.get("primitive") == "capsule" and bs._as_float(p.get("r"), 0.06) <= 0.075:
+                        for k_drop in ("r", "len", "axis", "rings"):
+                            p.pop(k_drop, None)
+                        p["primitive"] = "cone"
+                        p["r_bottom"] = 0.04
+                        p["r_top"] = 0.125
+                        p["h"] = 0.40
+                        if is_broom_asset:
+                            p["rot"] = [0.0, -90.0, 0.0]
                 others.append(p)
         if shafts and others:
             sb = bs.part_world_boxes(shafts[0], scale_g)
             if sb:
                 s_lo, s_hi = sb[0]
+                s_cz = 0.5 * (s_lo[2] + s_hi[2])
                 for op in others:
+                    onm = str(op.get("name") or "").lower()
                     ob = bs.part_world_boxes(op, scale_g)
                     if not ob:
                         continue
-                    gap, vec = bs._aabb_gap(ob[0][0], ob[0][1], s_lo, s_hi)
-                    if gap > 0.01:
-                        pad_x = 0.03 if vec[0] > 0 else (-0.03 if vec[0] < 0 else 0.0)
-                        _shift_part_by(op, dx=vec[0] + pad_x, dy=vec[1], dz=vec[2], scale_g=scale_g)
+                    if is_broom_asset and re.search(r"(?:bristle|straw|broom_head|brush)", onm):
+                        _shift_part_by(op, dx=(s_lo[0] + 0.03) - ob[0][1][0], dy=-0.5 * (ob[0][0][1] + ob[0][1][1]), dz=s_cz - 0.5 * (ob[0][0][2] + ob[0][1][2]), scale_g=scale_g)
+                    elif is_broom_asset and re.search(r"(?:binding|collar|ferrule|band)", onm):
+                        _shift_part_by(op, dx=s_lo[0] - 0.5 * (ob[0][0][0] + ob[0][1][0]), dy=-0.5 * (ob[0][0][1] + ob[0][1][1]), dz=s_cz - 0.5 * (ob[0][0][2] + ob[0][1][2]), scale_g=scale_g)
+                    else:
+                        gap, vec = bs._aabb_gap(ob[0][0], ob[0][1], s_lo, s_hi)
+                        if gap > 0.01:
+                            pad_x = 0.03 if vec[0] > 0 else (-0.03 if vec[0] < 0 else 0.0)
+                            _shift_part_by(op, dx=vec[0] + pad_x, dy=vec[1], dz=vec[2], scale_g=scale_g)
 
     # 7. Quadruped stations: legs symmetry/stacking, horizontal fore-aft torso, head/tail alignment
     if sid in ("front_legs", "rear_legs") and archetype == "quadruped":
@@ -719,6 +792,12 @@ def _repair_station_ant_mistakes(
         for p in parts:
             nm = str(p.get("name") or "")
             nml = nm.lower()
+            if p.get("primitive") == "capsule" and re.search(r"(?:shin|forearm|calf|cannon|thigh|upper|leg)", nml):
+                rv = [bs._as_float(v, 0.0) for v in (p.get("rot") or [0.0, 0.0, 0.0])[:3]]
+                if abs(rv[0]) >= 45.0 or abs(rv[1]) >= 45.0:
+                    p["rot"] = [0.0, 0.0, 0.0]
+                if bs._as_float(p.get("len"), 0.20) < 0.14:
+                    p["len"] = 0.22
             has_r = (nml.endswith("_fl") and (nml[:-3] + "_fr") in names_low) or (nml.endswith("_rl") and (nml[:-3] + "_rr") in names_low) or (nml.endswith("_l") and (nml[:-2] + "_r") in names_low)
             if not p.get("mirror_y") and not has_r:
                 p["mirror_y"] = True
@@ -781,12 +860,12 @@ def _repair_station_ant_mistakes(
                 has_r = (nml.endswith("_fl") and (nml[:-3] + "_fr") in names_low) or (nml.endswith("_rl") and (nml[:-3] + "_rr") in names_low) or (nml.endswith("_l") and (nml[:-2] + "_r") in names_low)
                 if not p.get("mirror_y") and not has_r:
                     p["mirror_y"] = True
-                if p.get("primitive") == "beveled_box":
-                    sz = p.get("size") or [0.80, 0.30, 0.80]
-                    r_w = round(max(0.18, 0.5 * max(bs._as_float(sz[0], 0.8), bs._as_float(sz[2], 0.8))), 4)
-                    w_w = round(max(0.14, bs._as_float(sz[1], 0.28)), 4)
-                    p.pop("size", None)
-                    p.pop("bevel", None)
+                if p.get("primitive") == "beveled_box" or (p.get("primitive") in ("capsule", "sphere") and bs._as_float(p.get("r"), 0.0) <= 0.14):
+                    sz = p.get("size") or [0.76, 0.24, 0.76]
+                    r_w = round(max(0.24, 0.5 * max(bs._as_float(sz[0], 0.76), bs._as_float(sz[2], 0.76))), 4)
+                    w_w = round(max(0.16, bs._as_float(sz[1], 0.24)), 4)
+                    for k_drop in ("size", "bevel", "r", "len", "axis", "rings"):
+                        p.pop(k_drop, None)
                     p["primitive"] = "lathe"
                     p["rot"] = [-90.0, 0.0, 0.0]
                     p["profile"] = [[round(r_w * 0.45, 4), -round(0.5 * w_w, 4)], [r_w, -round(0.35 * w_w, 4)], [r_w, round(0.35 * w_w, 4)], [round(r_w * 0.45, 4), round(0.5 * w_w, 4)]]
