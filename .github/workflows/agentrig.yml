@@ -902,7 +902,7 @@ jobs:
 
   scaffold-recipe:
     name: auto-scaffold (${{ needs.discover-recipes.outputs.scaffold_recipe }})
-    needs: [native, agentrig-kit, docker-publish, discover-recipes, warm-gemma-cache]
+    needs: [native, agentrig-kit, docker-publish, discover-recipes, warm-qwen-cache]
     if: >-
       always() &&
       needs.discover-recipes.result == 'success' &&

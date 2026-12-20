@@ -5951,6 +5951,12 @@ def test_artifact_flat_layout_base_scorecard_and_pickscore_multivariant_gate(tmp
     assert "steps.check_multi.outputs.run == 'true'" in str(cache_step.get("if") or "")
     # 3. Leftover Gemma job/alias labels are cleanly renamed to Qwen3-VL
     assert "warm-qwen-cache" in wf["jobs"] and "warm-gemma-cache" not in wf["jobs"]
+    for jname, jdef in wf["jobs"].items():
+        needs_l = jdef.get("needs") or []
+        if isinstance(needs_l, str):
+            needs_l = [needs_l]
+        for dep in needs_l:
+            assert dep in wf["jobs"], f"job {jname} depends on unknown job {dep}" 
     assert "llamacpp_gemma" not in wf_raw and "gemma-local" not in wf_raw
     assert "AGENTRIG_VLM_ALIAS:-qwen3-vl-local" in (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
 
