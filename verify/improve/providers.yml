@@ -95,7 +95,7 @@ text:
     - qwen/qwen4-35b-a3b
     - nvidia/nemotron-3.5-lightning-30b-a3b
     - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-  patterns: [step, deepseek, qwen, glm, minimax, kimi, llama, mistral, nemotron]
+  patterns: [deepseek, qwen, step, glm, minimax, kimi, llama, mistral, nemotron]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -118,7 +118,7 @@ decider:
     - qwen/qwen4-35b-a3b
     - nvidia/nemotron-3.5-lightning-30b-a3b
     - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-  patterns: [step, deepseek, qwen, glm, minimax, kimi, llama, mistral, nemotron]
+  patterns: [deepseek, qwen, step, glm, minimax, kimi, llama, mistral, nemotron]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,

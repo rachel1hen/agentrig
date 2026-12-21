@@ -92,7 +92,7 @@ def _probe_text_section(
             model.complete(
                 [{"role": "user", "content": "reply with the word: ok"}],
                 max_tokens=16,
-                timeout=20,
+                timeout=45,
                 retries=0,
                 stream=False,
             )
@@ -112,7 +112,7 @@ def _probe_text_section(
         return st, slug
 
     statuses: dict[str, str] = {}
-    workers = min(6, len(selected))
+    workers = min(4, len(selected))
     if workers <= 1:
         for slug in selected:
             st, s = _probe_one(slug)
@@ -145,10 +145,16 @@ def _apply_text_filter(
     if bad_m:
         sec["exclude"] = excl
     if ok_m:
-        # Pin only responding cloud models (plus up to 1 transient unknown if only 1 ok),
-        # ranked with larger capable models first so tiny 30B/4B fallbacks never lead.
+        # Pin responding cloud models ranked largest-tier first, PLUS keep up to 3 transient 65B+
+        # flagship models (e.g. cold/busy DeepSeek/Qwen-235B during probe) so the Coordinate Architect
+        # and full-timeout rewrite passes can still reach billion-parameter frontier models.
         ordered_ok = [s for _idx, s in sorted(enumerate(ok_m), key=lambda pair: _capability_rank(pair[1], pair[0]))]
-        pinned = ordered_ok + (unk_m[:1] if len(ordered_ok) < 2 else [])
+        large_unk = [
+            s for _i, s in sorted(enumerate(unk_m), key=lambda pair: _capability_rank(pair[1], pair[0]))
+            if _capability_rank(s, 0)[0] == 0 and s not in ordered_ok
+        ]
+        extra_unk = [u for u in unk_m if u not in ordered_ok and u not in large_unk]
+        pinned = ordered_ok + large_unk[:3] + (extra_unk[:1] if len(ordered_ok) < 2 else [])
         sec["prefer"] = pinned
         sec["discover"] = False
     elif bad_set:
@@ -330,7 +336,7 @@ def filter_providers_file(in_path: Path, out_path: Path, *, max_probe: int = 8) 
     }
     print(
         f"[dry-run] filtered {out_path.name}: "
-        f"text ok={len(ok_t)} dropped_404={len(bad_t)}; "
+        f"text ok={len(ok_t)} dropped_404={len(bad_t)} transient={len(unk_t) if isinstance(text_sec, dict) else 0}; "
         f"vision ok={len(ok_v)} dropped_404={len(bad_v)} transient={len(trans_v)}"
     )
     if ok_t:

@@ -5537,6 +5537,84 @@ def _run_five_stage_once(
             pass
     stage_log["stage4_skin_tone"] = {"note": stage4_note, "materials": len(stage4_bp.get("materials") or {})}
 
+    # STAGE 4.5: Large-Model Coordinate Architect Audit (fixes coordinate/proportion disasters pre-render)
+    coord_audit_rep: dict[str, Any] = {}
+    try:
+        import coordinate_audit as _coord_audit
+        _arch_pool = _healthy_pool(active_pool + ordered_attempts, ordered_attempts)
+        coord_audit_rep = _coord_audit.audit_coordinates_with_architect(
+            stage4_bp,
+            name=name,
+            archetype=archetype,
+            brief=brief,
+            models=_arch_pool,
+            design_spec=design_spec,
+        )
+        _ca_score = int(coord_audit_rep.get("overall_coordinate_score") or 0)
+        _ca_defs = coord_audit_rep.get("spatial_defects") or []
+        _ca_miss = coord_audit_rep.get("missing_features") or []
+        print(
+            f"[scaffold:{slug}] coordinate architect ({coord_audit_rep.get('model')}): "
+            f"score={_ca_score}/100, defects={len(_ca_defs)}, missing={_ca_miss}"
+            + (f" ({coord_audit_rep.get('perceived_shape_from_coords')[:110]})" if coord_audit_rep.get("perceived_shape_from_coords") else "")
+        )
+        _needs_coord_fix = bool(
+            _ca_miss
+            or any(isinstance(d, dict) and str(d.get("severity") or "").lower() in ("critical", "major") for d in (coord_audit_rep.get("deterministic_flags") or []))
+            or (coord_audit_rep.get("model") != "deterministic" and _ca_score < 72 and _ca_defs)
+        )
+        if _needs_coord_fix:
+            _rep_m = _healthy_pool(active_pool + local_pool, ordered_attempts)[0]
+            _rep_is_local = bool(getattr(_rep_m, "provider", None) and not providers.judge_vision.is_remote_endpoint(_rep_m.provider.base_url))
+            _ca_block = _coord_audit.format_architect_prompt_block(coord_audit_rep, compact=_rep_is_local)
+            _ca_prompt = build_mesh_cover_prompt(
+                name, archetype, design_spec, approved_skeleton,
+                skill_lessons=skill_lessons,
+                previous_yaml=yaml.safe_dump(stage4_bp, sort_keys=False, allow_unicode=True),
+                repair_error=_ca_block,
+                compact=_rep_is_local,
+            )
+            _ca_bp, _ca_st, _ = _invoke_blueprint_with_rescue(
+                _rep_m, MESH_COVER_SYSTEM, _ca_prompt,
+                name=name, archetype=archetype,
+                formatter_models=ordered_attempts,
+                context_label=f"stage4_coord_fix:{slug}",
+                is_local_cpu=_rep_is_local,
+            )
+            if _ca_bp is not None:
+                import surgical_repair as _sr_ca
+                _ca_bp = _sr_ca.repair_blueprint(normalize_blueprint_dict(_ca_bp, name=name, archetype=archetype), max_rounds=4)[0]
+                _ca_bp = apply_skin_tone_with_geometry_guard(_ca_bp, stage4_bp, name=name, archetype=archetype, preserve_geometry=True)[0]
+                write_scaffold_files(
+                    out_dir, name=name, slug=slug, archetype=archetype, blueprint=_ca_bp,
+                    brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                )
+                _ok_ca, _vmsg_ca, _det_ca = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
+                if _ok_ca:
+                    _ca_critic = float(((_det_ca or {}).get("critic") or {}).get("score_0_100", stage3_critic_score))
+                    if _ca_critic >= stage3_critic_score - 5.0:
+                        stage4_bp = _ca_bp
+                        stage3_critic_score = max(stage3_critic_score, _ca_critic)
+                        print(f"[scaffold:{slug}] coordinate architect repair ACCEPTED (critic={_ca_critic:.1f})")
+                    else:
+                        write_scaffold_files(
+                            out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage4_bp,
+                            brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                        )
+                else:
+                    write_scaffold_files(
+                        out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage4_bp,
+                        brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                    )
+        stage_log["coordinate_architect"] = {
+            "model": coord_audit_rep.get("model"),
+            "score": coord_audit_rep.get("overall_coordinate_score"),
+            "missing_features": coord_audit_rep.get("missing_features"),
+            "spatial_defects": len(coord_audit_rep.get("spatial_defects") or []),
+        }
+    except Exception:  # noqa: BLE001
+        coord_audit_rep = {}
+
     # STAGE 5: Final Comparison vs. Stage-1 Saved Points + Targeted Auto-Repair
     final_bp = stage4_bp
     comp_report, judge_provider = compare_final_against_spec(
@@ -5558,6 +5636,8 @@ def _run_five_stage_once(
         miss_txt = "; ".join(f"[{m['category']}] {m['question']} (got {m['got']})" for m in missed_pts[:4])
         if comp_report.get("guidance"):
             miss_txt += " | Vision guidance: " + "; ".join(comp_report["guidance"][:3])
+        if coord_audit_rep.get("coaching_directives"):
+            miss_txt += " | Coordinate fixes: " + "; ".join(str(x) for x in coord_audit_rep["coaching_directives"][:3])
         rep_model = _healthy_pool(active_pool + local_pool, ordered_attempts)[0]
         mname = getattr(rep_model, "model", None) or getattr(rep_model, "id", "model")
         is_local = bool(getattr(rep_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(rep_model.provider.base_url))

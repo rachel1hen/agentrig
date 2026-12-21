@@ -1958,6 +1958,95 @@ def test_run303_cm_scale_explosion_and_cpu_thinking_timeout_fixes() -> None:
         finally:
             bs.render_glb_turnaround, prov.judge_with, prov.critique_with = orig_render, orig_jwith, orig_cwith
 
+
+
+def test_coordinate_architect_audit_and_flagship_ranking() -> None:
+    """Flagship 65B+ models lead pattern ranking/probes and Coordinate Architect catches geometry bugs from coords."""
+    import coordinate_audit as ca
+    import providers as prov
+    import rewrite as rw
+    import which_models as wm
+
+    # 1. Flagship 65B+ outranks earlier-pattern small models; which_models retains transient 65B+ models
+    old_nm = prov.nvidia_models
+    try:
+        prov.nvidia_models = lambda _h: [
+            "stepfun-ai/step-3-small",
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "qwen/qwen3-235b-a22b",
+            "deepseek-ai/deepseek-v3.2",
+        ]
+        hub = prov.Provider(id="nim", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="auto")
+        ranked = prov._candidates(hub, {"discover": True, "patterns": ["step", "nemotron", "qwen", "deepseek"]})
+        assert ranked.index("qwen/qwen3-235b-a22b") < ranked.index("stepfun-ai/step-3-small"), ranked
+        assert ranked.index("deepseek-ai/deepseek-v3.2") < ranked.index("nvidia/nemotron-3.5-lightning-30b-a3b"), ranked
+    finally:
+        prov.nvidia_models = old_nm
+
+    sec: dict = {"prefer": [], "exclude": []}
+    wm._apply_text_filter(
+        sec,
+        ok_m=["nvidia/nemotron-3.5-lightning-30b-a3b", "thinkingmachines/inkling-2-mini"],
+        bad_m=["nvidia/nemotron-3-ultra-550b-a55b"],
+        unk_m=["deepseek-ai/deepseek-v3.2", "qwen/qwen3-235b-a22b"],
+    )
+    assert "deepseek-ai/deepseek-v3.2" in sec["prefer"] and "qwen/qwen3-235b-a22b" in sec["prefer"], sec
+
+    # 2. Deterministic math catches oversized eye, inverted skirt, pipe loft, and missing brief feature
+    bad_goblin_bp = {
+        "asset": {"name": "goblin", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"skin": {"preset": "skin_warm"}},
+        "parts": [
+            {"name": "head", "primitive": "capsule", "material": "skin", "at": [0.0, 0.0, 1.74], "r": 0.095, "len": 0.14, "axis": "z"},
+            {"name": "eye_L_L", "primitive": "sphere", "material": "skin", "at": [0.078, 0.042, 1.70], "r": 0.10, "mirror_y": True},
+            {"name": "robe_skirt", "primitive": "loft", "material": "skin", "at": [0.0, 0.0, 0.82],
+             "stations": [{"z": 0.0, "rx": 0.14, "ry": 0.10}, {"z": 0.32, "rx": 0.36, "ry": 0.32}]},
+            {"name": "upper_arm_L", "primitive": "loft", "material": "skin", "at": [0.0, 0.2, 1.05], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.06, "ry": 0.06}, {"z": 0.16, "rx": 0.06, "ry": 0.06}, {"z": 0.32, "rx": 0.06, "ry": 0.06}]},
+        ],
+    }
+    table, flags = ca.summarize_blueprint_coordinates(bad_goblin_bp, name="Goblin", brief="Green Goblin with long ears")
+    codes = {f.get("code") for f in flags}
+    assert "EYE_OVERSIZED" in codes, flags
+    assert "INVERTED_SKIRT_TAPER" in codes, flags
+    assert "UNSCULPTED_PIPE_LOFT" in codes, flags
+    assert "MISSING_BRIEF_FEATURE" in codes, flags
+    assert "eye_L_L" in table and "robe_skirt" in table
+
+    # 3. select_architect_model picks 235B remote model over 30B/local and audit feeds rewrite prompt
+    local_p = prov.Provider(id="loc", kind="openai", base_url="http://127.0.0.1:8080/v1", model="qwen3-vl-local")
+    nim_p = prov.Provider(id="nim", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="auto")
+    m_small = prov.TextModel(nim_p, "nvidia/nemotron-3.5-lightning-30b-a3b")
+    m_local = prov.TextModel(local_p, "qwen3-vl-local")
+    m_big = prov.TextModel(nim_p, "qwen/qwen3-235b-a22b")
+    seen_models: list[str] = []
+    m_small.complete = lambda *_a, **_kw: seen_models.append("30b") or "{}"  # type: ignore[method-assign]
+    m_local.complete = lambda *_a, **_kw: seen_models.append("local") or "{}"  # type: ignore[method-assign]
+    m_big.complete = lambda *_a, **_kw: (seen_models.append("235b") or json.dumps({  # type: ignore[method-assign]
+        "overall_coordinate_score": 32,
+        "perceived_shape_from_coords": "lollipop head with giant bulging eyeballs and no ears",
+        "spatial_defects": [{
+            "part": "eye_L_L",
+            "severity": "critical",
+            "issue": "eye radius 0.10m exceeds head radius 0.095m",
+            "coordinate_fix": "shrink eye_L_L r to 0.018m",
+        }],
+        "missing_features": ["ear_L / ear_R swept pointed goblin ears"],
+        "coaching_directives": ["Add mirrored ear_L capsule/loft angled back-outward from head"],
+    }))
+    ordered = ca.select_architect_model([m_local, m_small, m_big])
+    assert ordered[0] is m_big, [getattr(x, "model", None) for x in ordered]
+    audit = ca.audit_coordinates_with_architect(
+        bad_goblin_bp, name="Goblin", archetype="biped",
+        brief="Green Goblin with long ears", models=[m_local, m_small, m_big],
+    )
+    assert seen_models == ["235b"], seen_models
+    assert audit["model"] == "qwen/qwen3-235b-a22b" and audit["overall_coordinate_score"] == 32, audit
+    block = ca.format_architect_prompt_block(audit, compact=False)
+    prompt = rw.build_blueprint_prompt("parts: []", "", {"id": "goblin/v1"}, [], coordinate_guidance=block)
+    assert "COORDINATE ARCHITECT AUDIT (qwen/qwen3-235b-a22b" in prompt and "shrink eye_L_L r to 0.018m" in prompt
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -1987,6 +2076,7 @@ if __name__ == "__main__":
         test_stage5_below_threshold_repairs_only_missed_station,
         test_run290_primitive_collapse_preset_checkpoint_and_xs_ranking,
         test_run303_cm_scale_explosion_and_cpu_thinking_timeout_fixes,
+        test_coordinate_architect_audit_and_flagship_ranking,
     ]
     for test in tests:
         test()

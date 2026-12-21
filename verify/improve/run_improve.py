@@ -1839,6 +1839,30 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         isinstance(d, dict) and str(d.get("source") or "").lower() == "socket"
         for d in (defects or [])
     )
+    coord_guidance_text = ""
+    if is_blueprint and mesh_text and not has_rig_or_socket_defect:
+        try:
+            import yaml as _yaml
+            import coordinate_audit as _coord_audit
+            _cur_bp = _yaml.safe_load(mesh_text)
+            if isinstance(_cur_bp, dict) and isinstance(_cur_bp.get("parts"), list):
+                _ca = _coord_audit.audit_coordinates_with_architect(
+                    _cur_bp,
+                    name=str(manifest.get("id") or "asset"),
+                    archetype=str(manifest.get("rig") or ""),
+                    brief=str(manifest.get("brief") or manifest.get("description") or ""),
+                    models=models,
+                    visual_defects=defects,
+                )
+                coord_guidance_text = _coord_audit.format_architect_prompt_block(_ca, compact=False)
+                _log(
+                    verbose,
+                    f"[{manifest.get('id')}] coordinate architect ({_ca.get('model')}): "
+                    f"score={_ca.get('overall_coordinate_score')}/100"
+                    + (f" ({_ca.get('perceived_shape_from_coords')[:110]})" if _ca.get("perceived_shape_from_coords") else ""),
+                )
+        except Exception:  # noqa: BLE001
+            coord_guidance_text = ""
 
     def _propose_one(i: int) -> tuple[int, str, str, str | None, str]:
         # Blueprint recipes put all geometry in blueprint.yml; focus all LLM slots there unless a socket/rig defect exists.
@@ -1876,7 +1900,9 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                     script, why = rw.propose_blueprint(
                         mesh_text, base_text, manifest, failures, model,
                         defects=defects, notes=notes, skill_lessons=skill_lessons,
-                        part_directive=part_directive, rescue_models=models,
+                        part_directive=part_directive,
+                        coordinate_guidance=coord_guidance_text,
+                        rescue_models=models,
                     )
                 else:
                     script, why = rw.propose_mesh(

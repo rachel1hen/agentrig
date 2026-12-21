@@ -1377,34 +1377,38 @@ jobs:
                 chat_template_kwargs: {thinking: false}
           text:
             prefer:
-              - stepfun-ai/step-5-preview
-              - mistralai/mistral-large-4-1t-a52b
-              - nvidia/nemotron-3-ultra-550b-a55b
-              - nvidia/nemotron-3.5-lightning-30b-a3b
-              - nvidia/nemotron-3.5-bolt-e4b
-              - google/gemma-3-12b-it
-              - minimaxai/minimax-m3.1-flash
+              - deepseek-ai/deepseek-v3.2
+              - deepseek-ai/deepseek-v3.1
+              - qwen/qwen3-235b-a22b
+              - qwen/qwen3.5-122b-a10b
+              - nvidia/llama-3.1-nemotron-ultra-253b-v1
+              - meta/llama-3.3-70b-instruct
+              - mistralai/mistral-large-2-instruct
+              - stepfun-ai/step-3.5-flash
               - z-ai/glm-5.3-flash
+              - minimaxai/minimax-m3.1-flash
+              - qwen/qwen4-35b-a3b
+              - nvidia/nemotron-3.5-lightning-30b-a3b
               - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-              - google/gemma-3-4b-it
-            patterns: [step, glm, nemotron, minimax, qwen, llama, mistral]
+            patterns: [deepseek, qwen, step, glm, nemotron, minimax, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
                       asr, 3d, trellis, translate, starcoder, gliner, pii, extract,
-                      ner, bge, e5, deplot, kosmos, paddleocr]
+                      ner, bge, e5, deplot, kosmos, paddleocr, detector, synthetic-video, decider]
             discover: true
             rotate: true
           decider:
             prefer:
-              - stepfun-ai/step-5-preview
+              - deepseek-ai/deepseek-v3.2
+              - qwen/qwen3-235b-a22b
+              - qwen/qwen3.5-122b-a10b
+              - nvidia/llama-3.1-nemotron-ultra-253b-v1
               - stepfun-ai/step-3.5-flash
-              - stepfun-ai/step-3-reasoning
-              - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
               - z-ai/glm-5.3-flash
               - minimaxai/minimax-m3.1-flash
-              - nvidia/nemotron-3-ultra-550b-a55b
-            patterns: [step, nemotron, glm, minimax, qwen, llama, mistral]
+              - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+            patterns: [deepseek, qwen, step, nemotron, glm, minimax, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -1451,36 +1455,40 @@ jobs:
                 chat_template_kwargs: {enable_thinking: false, thinking: false}
           text:
             prefer:
-              - stepfun-ai/step-5-preview
-              - mistralai/mistral-large-4-1t-a52b
-              - nvidia/nemotron-3-ultra-550b-a55b
-              - nvidia/nemotron-3.5-lightning-30b-a3b
-              - nvidia/nemotron-3.5-bolt-e4b
-              - google/gemma-3-12b-it
-              - minimaxai/minimax-m3.1-flash
+              - deepseek-ai/deepseek-v3.2
+              - deepseek-ai/deepseek-v3.1
+              - qwen/qwen3-235b-a22b
+              - qwen/qwen3.5-122b-a10b
+              - nvidia/llama-3.1-nemotron-ultra-253b-v1
+              - meta/llama-3.3-70b-instruct
+              - mistralai/mistral-large-2-instruct
+              - stepfun-ai/step-3.5-flash
               - z-ai/glm-5.3-flash
+              - minimaxai/minimax-m3.1-flash
+              - qwen/qwen4-35b-a3b
+              - nvidia/nemotron-3.5-lightning-30b-a3b
               - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-              - google/gemma-3-4b-it
-            patterns: [step, glm, nemotron, minimax, qwen, llama, mistral]
+            patterns: [deepseek, qwen, step, glm, nemotron, minimax, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
                       asr, 3d, trellis, translate, starcoder, gliner, pii, extract,
-                      ner, bge, e5, deplot, kosmos, paddleocr]
+                      ner, bge, e5, deplot, kosmos, paddleocr, detector, synthetic-video, decider]
             discover: true
             rotate: true
             local_fallback_url: http://127.0.0.1:8080/v1
             local_fallback_model: qwen3-vl-local
           decider:
             prefer:
-              - stepfun-ai/step-5-preview
+              - deepseek-ai/deepseek-v3.2
+              - qwen/qwen3-235b-a22b
+              - qwen/qwen3.5-122b-a10b
+              - nvidia/llama-3.1-nemotron-ultra-253b-v1
               - stepfun-ai/step-3.5-flash
-              - stepfun-ai/step-3-reasoning
-              - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
               - z-ai/glm-5.3-flash
               - minimaxai/minimax-m3.1-flash
-              - nvidia/nemotron-3-ultra-550b-a55b
-            patterns: [step, nemotron, glm, minimax, qwen, llama, mistral]
+              - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+            patterns: [deepseek, qwen, step, nemotron, glm, minimax, llama, mistral]
             exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
                       cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
                       shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
@@ -1498,9 +1506,9 @@ jobs:
         shell: bash
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          AGENTRIG_MAX_RPM: "12"
+          AGENTRIG_MAX_RPM: "24"
         run: |
-          python3 -u verify/improve/which_models.py --providers providers.ci.yml --filter-out providers.ci.yml --probe 6 || true
+          python3 -u verify/improve/which_models.py --providers providers.ci.yml --filter-out providers.ci.yml --probe 16 || true
 
       - name: Run improve loop for ${{ matrix.recipe }}
         if: steps.check_manifest.outputs.exists == 'true'

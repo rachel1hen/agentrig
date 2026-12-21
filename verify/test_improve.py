@@ -445,10 +445,12 @@ def test_model_selection_prefers_the_owners_models(tmp: Path) -> None:
     # An exact `prefer` id wins outright; within one pattern group the tier's own
     # (alphabetical) listing decides, so step-3 sorts ahead of step-5 on the
     # pattern alone — which is why prefer exists.
-    assert picked[0] == "stepfun-ai/step-5-preview", picked[:3]
-    assert picked[1] == "stepfun-ai/step-3-reasoning", picked[:3]
-    assert "minimaxai/minimax-text-01" in picked[:4], picked[:6]
-    assert "zai-org/glm-4.6" in picked[:5], picked[:6]
+    assert picked[0] == "stepfun-ai/step-5-preview", picked[:4]
+    assert picked[1] == "meta/llama-3.3-70b-instruct", picked[:4]
+    assert picked[2] == "stepfun-ai/step-3-reasoning", picked[:4]
+    assert "minimaxai/minimax-text-01" in picked[:5], picked[:6]
+    assert "zai-org/glm-4.6" in picked[:6], picked[:6]
+    assert picked.index("stepfun-ai/step-3-reasoning") < picked.index("minimaxai/minimax-text-01") < picked.index("nvidia/nvidia-nemotron-nano-9b-v2"), picked
     assert not any("ising" in m or "nv-embed" in m for m in picked), picked
     assert not any("-vl" in m.lower() or "vision" in m.lower() for m in picked), \
         "vision models leaked into text candidates"
@@ -3019,9 +3021,9 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     assert any(j["id"] == "llamacpp_qwen3vl" and j["model"] == "qwen3-vl-local" for j in cfg["judge"]), cfg["judge"]
     assert cfg["text"]["prefer"][0] in ("deepseek-ai/deepseek-v3.2", "qwen/qwen3-235b-a22b") and "nvidia/nemotron-3.5-lightning-30b-a3b" in cfg["text"]["prefer"], cfg["text"]["prefer"]
     assert cfg["text"]["prefer"].index("qwen/qwen3-235b-a22b") < cfg["text"]["prefer"].index("nvidia/nemotron-3.5-lightning-30b-a3b")
-    assert cfg["text"]["patterns"][0] == "step" and cfg["text"]["patterns"][-1] == "nemotron", cfg["text"]["patterns"]
+    assert cfg["text"]["patterns"][0] in ("deepseek", "qwen", "step") and cfg["text"]["patterns"][-1] == "nemotron", cfg["text"]["patterns"]
     assert cfg["decider"]["prefer"][0] in ("deepseek-ai/deepseek-v3.2", "qwen/qwen3-235b-a22b") and "nvidia/nemotron-3.5-lightning-30b-a3b" in cfg["decider"]["prefer"], cfg["decider"]["prefer"]
-    assert cfg["decider"]["patterns"][0] == "step" and cfg["decider"]["patterns"][-1] == "nemotron", cfg["decider"]["patterns"]
+    assert cfg["decider"]["patterns"][0] in ("deepseek", "qwen", "step") and cfg["decider"]["patterns"][-1] == "nemotron", cfg["decider"]["patterns"]
 
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
     wf_inputs = wf[True]["workflow_dispatch"]["inputs"]

@@ -1130,6 +1130,7 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
                            repair_error: str | None = None,
                            skill_lessons: str = "",
                            part_directive: str = "",
+                           coordinate_guidance: str = "",
                            compact: bool = False) -> str:
     import json as _json
     bp_display = blueprint_text
@@ -1161,6 +1162,8 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
         "Visual judge & geometric critic feedback:",
         judge_feedback(failures, defects=defects),
     ]
+    if coordinate_guidance:
+        parts += ["", coordinate_guidance]
     if part_directive:
         parts += ["", part_directive]
     if notes:
@@ -1192,6 +1195,7 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
                       repair_error: str | None = None,
                       skill_lessons: str = "",
                       part_directive: str = "",
+                      coordinate_guidance: str = "",
                       rescue_models: list[TextModel] | None = None) -> tuple[str | None, str]:
     """Propose one `agentrig-kit` YAML/JSON blueprint improvement; validates schema strictly."""
     import judge_vision as _jv
@@ -1203,6 +1207,7 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
         blueprint_text, pack_text, manifest, failures,
         defects=defects, notes=notes, repair_error=repair_error,
         skill_lessons=skill_lessons, part_directive=part_directive,
+        coordinate_guidance=(coordinate_guidance[:2200] if is_local_cpu else coordinate_guidance),
         compact=is_local_cpu,
     )
     if is_local_cpu:
