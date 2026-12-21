@@ -1757,6 +1757,170 @@ def test_run290_primitive_collapse_preset_checkpoint_and_xs_ranking() -> None:
     assert wheel_bp["parts"][0]["primitive"] == "lathe" and max(pt[0] for pt in wheel_bp["parts"][0]["profile"]) >= 0.24
 
 
+
+def test_run303_cm_scale_explosion_and_cpu_thinking_timeout_fixes() -> None:
+    import assembly_line as asm
+    import trimesh
+    import judge_vision as jv
+    import providers as prov
+    import scene_precheck as sp
+
+    # 1. assembly_line._validate_station_blueprint rejects Run #303-like cm-scale loft radii (e.g. rx=25.0)
+    bad_station = {
+        "materials": {"skin": {"preset": "wax_subsurface", "tint": [0.35, 0.58, 0.25]}},
+        "parts": [
+            {"name": "neck", "primitive": "capsule", "material": "skin", "at": [0.0, 0.0, 1.48], "r": 0.055, "len": 0.12, "axis": "z"},
+            {
+                "name": "head", "primitive": "loft", "material": "skin", "at": [0.0, 0.0, 1.54],
+                "stations": [{"z": 0.0, "rx": 0.09, "ry": 0.09}, {"z": 0.22, "rx": 0.08, "ry": 0.08}],
+            },
+            {
+                "name": "ear_L", "primitive": "loft", "material": "skin", "at": [0.0, 0.10, 1.62], "rot": [-90.0, 0.0, 0.0], "mirror_y": True,
+                "stations": [{"z": 0.0, "rx": 0.04, "ry": 0.03}, {"z": 0.28, "rx": 25.0, "ry": 25.0}],
+            },
+        ],
+    }
+    ok_bad, msg_bad, _norm_bad, _meta_bad = asm._validate_station_blueprint(
+        {"id": "head_and_headwear"}, bad_station, name="Goblin", archetype="biped", kit_bin=None,
+    )
+    assert not ok_bad and "METERS" in msg_bad, (ok_bad, msg_bad)
+
+    good_station = {
+        "materials": {"skin": {"preset": "wax_subsurface", "tint": [0.35, 0.58, 0.25]}},
+        "parts": [
+            {"name": "neck", "primitive": "capsule", "material": "skin", "at": [0.0, 0.0, 1.48], "r": 0.055, "len": 0.12, "axis": "z"},
+            {
+                "name": "head", "primitive": "loft", "material": "skin", "at": [0.0, 0.0, 1.54],
+                "stations": [{"z": 0.0, "rx": 0.09, "ry": 0.09}, {"z": 0.22, "rx": 0.08, "ry": 0.08}],
+            },
+            {
+                "name": "ear_L", "primitive": "loft", "material": "skin", "at": [0.0, 0.10, 1.62], "rot": [-90.0, 0.0, 0.0], "mirror_y": True,
+                "stations": [{"z": 0.0, "rx": 0.04, "ry": 0.03}, {"z": 0.28, "rx": 0.015, "ry": 0.015}],
+            },
+        ],
+    }
+    ok_good, msg_good, _norm_good, _meta_good = asm._validate_station_blueprint(
+        {"id": "head_and_headwear"}, good_station, name="Goblin", archetype="biped", kit_bin=None,
+    )
+    assert ok_good, msg_good
+
+    # 2. blueprint_scaffold.audit_blueprint_structure catches EXPLODED_PART_BOUNDS + FLOATING_FOOT_BASE
+    exploded_goblin = bs.normalize_blueprint_dict(
+        {
+            "asset": {"name": "Goblin", "category": "biped", "scale": 1.0},
+            "materials": {"skin": {"preset": "wax_subsurface", "tint": [0.35, 0.58, 0.25]}},
+            "parts": [
+                {"name": "foot_L", "primitive": "beveled_box", "material": "skin", "at": [0.04, 0.12, 4.42], "size": [0.18, 0.09, 0.08], "mirror_y": True},
+                {"name": "torso", "primitive": "box", "material": "skin", "at": [0.0, 0.0, 5.4], "size": [0.28, 0.34, 0.50]},
+                {"name": "head", "primitive": "sphere", "material": "skin", "at": [0.0, 0.0, 5.9], "r": 0.12},
+                {
+                    "name": "ear_L", "primitive": "loft", "material": "skin", "at": [0.0, 0.10, 5.9], "rot": [-90.0, 0.0, 0.0], "mirror_y": True,
+                    "stations": [{"z": 0.0, "rx": 0.05, "ry": 0.05}, {"z": 0.3, "rx": 25.0, "ry": 25.0}],
+                },
+            ],
+        },
+        name="Goblin",
+        archetype="biped",
+    )
+    exp_codes = {f["code"] for f in bs.audit_blueprint_structure(exploded_goblin)}
+    assert "EXPLODED_PART_BOUNDS" in exp_codes and "FLOATING_FOOT_BASE" in exp_codes, exp_codes
+
+    # 3. scene_precheck.programmatic_precheck rejects a 50.3m exploded mesh (max_height=40m)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        tall_glb = tmp / "exploded_50m.glb"
+        trimesh.creation.box(extents=(2.0, 2.0, 50.3)).export(tall_glb)
+        pre_tall = sp.programmatic_precheck(tall_glb)
+        assert pre_tall["status"] == "FAIL" and any("oversized asset scale" in e for e in pre_tall["errors"]), pre_tall
+
+        # 4. judge_vision: post-</think> JSON extraction, >=600s Thinking stream timeout, immediate INCONCLUSIVE on batch timeout
+        parsed = jv._extract_json_obj('<think>draft {"a": 1}</think>\n{"canary": "yes", "answers": {"q1": "yes"}}')
+        assert parsed.get("canary") == "yes" and parsed.get("answers", {}).get("q1") == "yes", parsed
+
+        shot = tmp / "three_quarter.png"
+        comp = tmp / "composite_inspection.png"
+        shot.write_bytes(b"png")
+        comp.write_bytes(b"png")
+        man = {
+            "id": "goblin/v1",
+            "judge_canary": {"id": "c", "view": "three_quarter", "q": "Visible?", "want": "yes"},
+            "judge_questions": [
+                {"id": "q1", "view": "three_quarter", "q": "Green skin?", "want": "yes"},
+                {"id": "q2", "view": "front", "q": "Long ears?", "want": "yes"},
+            ],
+        }
+        orig_curl = jv._curl_json
+        orig_img_bytes = jv._image_bytes_for_endpoint
+        seen_calls: list[tuple[int, int]] = []
+        try:
+            jv._image_bytes_for_endpoint = lambda _p, _ep, **_k: b"png"
+
+            def _timeout_curl(payload, api_key, timeout, endpoint):
+                seen_calls.append((int(timeout), int(payload.get("max_tokens") or 0)))
+                raise jv.JudgeError("curl exited 28: Operation timed out after 600000 milliseconds")
+
+            jv._curl_json = _timeout_curl
+            jrep = jv.judge_manifest(
+                man, [comp, shot], "k", model="Qwen3-VL-8B-Thinking-Q4_K_M",
+                endpoint="http://127.0.0.1:8080/v1/chat/completions",
+                extra_body={"chat_template_kwargs": {"enable_thinking": True, "thinking": True}},
+            )
+            assert jrep["status"] == "INCONCLUSIVE", jrep
+            assert len(seen_calls) == 1 and seen_calls[0][0] >= 600, seen_calls
+
+            seen_calls.clear()
+            crit = jv.critique_visual_defects(
+                man, [comp, shot], "k", model="Qwen3-VL-8B-Thinking-Q4_K_M",
+                endpoint="http://127.0.0.1:8080/v1/chat/completions",
+                extra_body={"chat_template_kwargs": {"enable_thinking": True, "thinking": True}},
+            )
+            assert crit["craftsmanship_score"] is None
+            assert len(seen_calls) == 1 and seen_calls[0] == (600, 2048), seen_calls
+        finally:
+            jv._curl_json = orig_curl
+            jv._image_bytes_for_endpoint = orig_img_bytes
+
+        # 5. compare_final_against_spec reuses single_pass_critique and filters canary out of total
+        out_dir = tmp / "goblin" / "v1"
+        rdir = out_dir / "stage5_renders"
+        rdir.mkdir(parents=True, exist_ok=True)
+        (rdir / "three_quarter.png").write_bytes(b"png")
+        local_j = prov.Provider(id="llamacpp_qwen3vl", kind="openai", base_url="http://127.0.0.1:8080/v1", model="Qwen3-VL-8B-Thinking")
+        spec = {
+            "subject": {"name": "Goblin", "archetype": "biped", "brief": "Green Goblin with long ears"},
+            "saved_points": [{"id": "ears", "category": "silhouette", "view": "three_quarter", "q": "Long ears?", "want": "yes"}],
+        }
+        orig_render, orig_jwith, orig_cwith = bs.render_glb_turnaround, prov.judge_with, prov.critique_with
+        crit_calls = 0
+        try:
+            bs.render_glb_turnaround = lambda *_a, **_kw: [rdir / "three_quarter.png"]
+            prov.judge_with = lambda *_a, **_kw: {
+                "status": "PASS",
+                "checks": [
+                    {"id": "canary_visible", "canary": True, "ok": True, "want": "yes", "got": "yes"},
+                    {"id": "ears", "ok": True, "want": "yes", "got": "yes"},
+                ],
+                "single_pass_critique": {
+                    "perceived_subject": "green goblin with long ears",
+                    "silhouette_match": 88,
+                    "aesthetic_score": 8,
+                    "craftsmanship_score": 85,
+                    "guidance": ["sharpen ear tips"],
+                },
+            }
+
+            def _should_not_run(*_a, **_kw):
+                nonlocal crit_calls
+                crit_calls += 1
+                return {}
+
+            prov.critique_with = _should_not_run
+            rep, _ = bs.compare_final_against_spec(out_dir, spec, name="Goblin", archetype="biped", judge_provider=local_j)
+            assert rep["status"] == "pass" and rep["passed"] == 1 and rep["total"] == 1, rep
+            assert crit_calls == 0 and rep["perceived_subject"] == "green goblin with long ears", (crit_calls, rep)
+        finally:
+            bs.render_glb_turnaround, prov.judge_with, prov.critique_with = orig_render, orig_jwith, orig_cwith
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -1785,6 +1949,7 @@ if __name__ == "__main__":
         test_model_selection_prefers_stronger_models_over_small_ants,
         test_stage5_below_threshold_repairs_only_missed_station,
         test_run290_primitive_collapse_preset_checkpoint_and_xs_ranking,
+        test_run303_cm_scale_explosion_and_cpu_thinking_timeout_fixes,
     ]
     for test in tests:
         test()

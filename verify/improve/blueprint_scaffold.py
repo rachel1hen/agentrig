@@ -2170,6 +2170,69 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                                 ),
                             })
 
+    # 6) Cross-asset meter-scale explosion & floating foot base guards
+    is_arch_asset = (asset_cat_top in ("architecture", "castle", "building")) or bool(_ARCH_RE.search(asset_name_str))
+    has_wing_or_giant = any(_WING_NAME_RE.search(str(p.get("name") or "")) for p in parts) or bool(
+        re.search(r"dragon|wyvern|griffin|pegasus|hydra|kaiju|titan|giant|colossus", asset_name_str, re.I)
+    )
+    if not is_vehicle_asset and not is_arch_asset:
+        max_part_span = 6.5 if has_wing_or_giant else 4.0
+        max_total_span = 8.5 if has_wing_or_giant else 5.5
+        exploded_parts: list[tuple[str, float, float, float]] = []
+        for p, pboxes in boxes_by_part:
+            nm = str(p.get("name") or "part")
+            lo_p, hi_p = pboxes[0]
+            sx_p, sy_p, sz_p = hi_p[0] - lo_p[0], hi_p[1] - lo_p[1], hi_p[2] - lo_p[2]
+            if max(sx_p, sy_p, sz_p) > max_part_span:
+                exploded_parts.append((nm, sx_p, sy_p, sz_p))
+        if exploded_parts:
+            for nm_e, sx_e, sy_e, sz_e in exploded_parts[:3]:
+                findings.append({
+                    "code": "EXPLODED_PART_BOUNDS",
+                    "severity": "major",
+                    "part": nm_e,
+                    "issue": (
+                        f"Part '{nm_e}' exploded to {sx_e:.2f}x{sy_e:.2f}x{sz_e:.2f}m (limit {max_part_span:.1f}m), "
+                        "crushing other features inside giant geometry (usually centimeters written instead of meters)."
+                    ),
+                    "fix_hint": (
+                        f"Rescale `{nm_e}` size and `loft` `stations` (`rx`/`ry`/`z`) into METERS (0.02..0.35m radii), NEVER centimeters."
+                    ),
+                })
+        elif max(total_x, total_y, total_z) > max_total_span:
+            findings.append({
+                "code": "EXPLODED_PART_BOUNDS",
+                "severity": "major",
+                "part": "asset",
+                "issue": (
+                    f"Overall asset bounds ({total_x:.2f}x{total_y:.2f}x{total_z:.2f}m) exceed {max_total_span:.1f}m "
+                    "meter-scale character/creature envelope."
+                ),
+                "fix_hint": "Keep parts positioned and sized in METERS (~1.4..2.4m upright biped or ~0.6..2.2m creature).",
+            })
+        foot_boxes = [
+            (str(p.get("name") or "foot"), pboxes[0])
+            for p, pboxes in boxes_by_part
+            if re.search(r"(?:^|_)(?:foot|feet|boot|boots|shoe|shoes)(?:_|$|\d)", str(p.get("name") or ""), re.I)
+        ]
+        has_mount_or_prop_below = any(
+            re.search(r"broom|pedestal|plinth|base|rock|mount", str(p.get("name") or ""), re.I)
+            for p in parts
+        )
+        if is_upright_biped and foot_boxes and not has_mount_or_prop_below:
+            low_fnm, low_fb = min(foot_boxes, key=lambda kv: kv[1][0][2])
+            if low_fb[0][2] > all_lo[2] + 0.35:
+                findings.append({
+                    "code": "FLOATING_FOOT_BASE",
+                    "severity": "major",
+                    "part": low_fnm,
+                    "issue": (
+                        f"Foot/boot '{low_fnm}' bottom Z={low_fb[0][2]:.2f}m sits >0.35m above the lowest "
+                        f"asset bound (Z={all_lo[2]:.2f}m), meaning an oversized/misplaced part protrudes below the feet."
+                    ),
+                    "fix_hint": f"Ensure `{low_fnm}` is the lowest part resting at Z=0.0 and shrink/raise any part hanging below feet.",
+                })
+
     return findings
 
 
@@ -4858,6 +4921,12 @@ def compare_final_against_spec(
         "id": f"{slugify_asset(name)}/v1",
         "kind": name,
         "brief": str((design_spec.get("subject") or {}).get("brief") or ""),
+        "judge_canary": {
+            "id": "canary_visible",
+            "view": "three_quarter",
+            "q": "Is a 3D model clearly visible on the render background (not an empty blank frame)?",
+            "want": "yes",
+        },
         "judge_questions": [
             {"id": sp["id"], "view": sp.get("view", "three_quarter"), "q": sp["q"], "want": sp.get("want", "yes")}
             for sp in saved_points
@@ -4880,7 +4949,7 @@ def compare_final_against_spec(
     missed: list[dict[str, Any]] = []
     cp_rows: list[dict[str, Any]] = []
     for c in checks:
-        if not isinstance(c, dict):
+        if not isinstance(c, dict) or c.get("canary"):
             continue
         cid = str(c.get("id") or "")
         cat = str((sp_by_id.get(cid) or {}).get("category") or "silhouette")
@@ -4900,14 +4969,25 @@ def compare_final_against_spec(
         else:
             missed.append(row)
 
-    try:
-        crit = providers.critique_with(judge_provider, comp_manifest, imgs, timeout=90)
-        report["perceived_subject"] = str(crit.get("perceived_subject") or "")
-        report["silhouette_match"] = crit.get("silhouette_match")
-        report["aesthetic_score"] = crit.get("aesthetic_score")
-        report["guidance"] = [str(g).strip() for g in (crit.get("guidance") or []) if str(g).strip()][:5]
-    except Exception:  # noqa: BLE001
-        pass
+    single_crit = jrep.get("single_pass_critique")
+    has_single_crit = isinstance(single_crit, dict) and any(
+        single_crit.get(k) is not None
+        for k in ("perceived_subject", "silhouette_match", "aesthetic_score", "craftsmanship_score")
+    )
+    if has_single_crit:
+        report["perceived_subject"] = str(single_crit.get("perceived_subject") or "")
+        report["silhouette_match"] = single_crit.get("silhouette_match")
+        report["aesthetic_score"] = single_crit.get("aesthetic_score")
+        report["guidance"] = [str(g).strip() for g in (single_crit.get("guidance") or []) if str(g).strip()][:5]
+    elif jrep.get("status") != "INCONCLUSIVE":
+        try:
+            crit = providers.critique_with(judge_provider, comp_manifest, imgs, timeout=600)
+            report["perceived_subject"] = str(crit.get("perceived_subject") or "")
+            report["silhouette_match"] = crit.get("silhouette_match")
+            report["aesthetic_score"] = crit.get("aesthetic_score")
+            report["guidance"] = [str(g).strip() for g in (crit.get("guidance") or []) if str(g).strip()][:5]
+        except Exception:  # noqa: BLE001
+            pass
 
     total = len(cp_rows) or len(saved_points)
     report["passed"] = passed

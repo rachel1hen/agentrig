@@ -384,6 +384,7 @@ def _build_station_prompt(
         "Station requirements:",
         f"- {guidance_txt}",
         "- Follow realistic proportions (biped torso ~0.26x0.36m wide, limbs connected with >=0.03m joint overlap).",
+        "- ALL coordinates, sizes, and `loft` `rx`/`ry` MUST be in METERS (0.02..0.35m for limbs/head/ears/hat), NEVER centimeters like 6.0 or 25.0.",
         "- Output ONLY 2 to 5 rich, well-joined parts belonging strictly to THIS station.",
         "- Keep all `loft` `stations` ([{\"z\":0.0,\"rx\":...,\"ry\":...}]) and `lathe` `profile` ([[r, z], ...] 2-number pairs, e.g. [[0.08, 0.0], [0.28, 0.01]]) in LOCAL coordinates starting at `z=0.0`.",
         "- On `lathe` profiles, NEVER repeat identical consecutive `[r, z]` points, and keep `r >= 0.005`.",
@@ -1012,6 +1013,40 @@ def _validate_station_blueprint(
     sid = station["id"]
     boxes = _bp_part_world_boxes(norm)
     by_name = {str(p.get("name") or ""): (p, pboxes[0]) for p, pboxes in boxes if pboxes}
+
+    # Meter-scale explosion guard: reject centimeter-scale or absurdly oversized parts/lofts early
+    is_arch_or_veh = archetype in ("architecture", "vehicle") or bs._is_vehicle_subject(name, "")
+    if not is_arch_or_veh:
+        for nm, (p, b) in by_name.items():
+            sx, sy, sz = b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]
+            is_wing = any(tok in nm.lower() for tok in ("wing", "dragon"))
+            max_part_m = 5.5 if is_wing else 2.8
+            if max(sx, sy, sz) > max_part_m:
+                return (
+                    False,
+                    f"part '{nm}' world bbox ({sx:.2f}x{sy:.2f}x{sz:.2f}m) exceeds {max_part_m:.1f}m — "
+                    "all coordinates/sizes/loft rx/ry MUST be in METERS (0.02..0.35m), NEVER centimeters",
+                    norm,
+                    {},
+                )
+            if (
+                str(p.get("primitive") or "").lower() == "loft"
+                and sid in ("legs_and_feet", "arms_and_hands", "head_and_headwear", "torso_and_skirt", "front_legs", "rear_legs", "head_and_neck")
+                and isinstance(p.get("stations"), list)
+            ):
+                max_r = max(
+                    (max(abs(bs._as_float(st.get("rx"), 0.0)), abs(bs._as_float(st.get("ry"), 0.0)))
+                     for st in p["stations"] if isinstance(st, dict)),
+                    default=0.0,
+                )
+                if max_r > 0.75:
+                    return (
+                        False,
+                        f"loft part '{nm}' has oversized station radius ({max_r:.2f}m > 0.75m) — "
+                        "loft rx/ry MUST be in METERS (0.02..0.35m), NEVER centimeters",
+                        norm,
+                        {},
+                    )
 
     # Station-specific geometric sanity checks
     req_kw = tuple(station.get("required_keywords") or ())

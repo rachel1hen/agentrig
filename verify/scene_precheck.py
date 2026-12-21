@@ -235,7 +235,7 @@ def programmatic_precheck(
     *,
     tri_budget: int | None = None,
     min_height: float = 0.05,
-    max_height: float = 120.0,
+    max_height: float = 40.0,
     max_ground_gap: float = 0.35,
     require_uvs: bool = False,
     allow_open_shell: bool = False,

@@ -568,7 +568,7 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     resp: dict = {}
     for attempt in range(retries + 1):
         try:
-            eff_req_timeout = max(timeout, 240 if thinking_on else 180) if local_ep else timeout
+            eff_req_timeout = max(timeout, 600 if thinking_on else 180) if local_ep else timeout
             if local_ep and thinking_on and _curl_json is _REAL_CURL_JSON:
                 resp = _curl_stream_chat(payload, api_key, idle_timeout=120, max_time=eff_req_timeout, endpoint=endpoint)
             else:
@@ -901,10 +901,11 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
             f'Also populate "part_scores" (0-100 int + "missing" note) for: {", ".join(str(p) for p in part_names[:18])}. '
             if part_names else ""
         )
+        thinking_batch = _is_thinking_enabled(endpoint, model, extra_body)
         batched_prompt = (
             f"Inspect this 2x2 composite sheet of `{rid}`" + (f" ({desc})" if desc else "") + ":\n"
             "Tiles show Three.js PBR Color, Workbench Clay Matcap, Wireframe, and Face Orientation (blue=outward, red=flipped normals).\n"
-            "Answer ALL checkpoints below AND rate visual craftsmanship in ONE strict JSON object:\n"
+            "Think briefly (<120 words of internal thought) and answer ALL checkpoints + craftsmanship in ONE strict JSON object:\n"
             + "\n".join(q_lines) + "\n"
             + part_clause +
             'Respond ONLY with JSON: {"canary": "yes|no", "answers": {"<id>": "yes|no|number"}, '
@@ -920,15 +921,25 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         try:
             raw_b = ask_image(
                 hero_img, batched_prompt, api_key, model=model, want="json",
-                timeout=max(timeout, 300) if local_ep else timeout,
+                timeout=max(timeout, 600 if thinking_batch else 300) if local_ep else timeout,
                 endpoint=endpoint, extra_body=extra_body,
                 retries=0 if local_ep else 1,
-                max_tokens=2048 if _is_thinking_enabled(endpoint, model, extra_body) else (768 if part_names else 512),
+                max_tokens=2048 if thinking_batch else (768 if part_names else 512),
             )
             batch_reached = True
             parsed_batch = _extract_json_obj(raw_b)
         except JudgeError as exc:
             batch_err = str(exc)
+
+        if not batch_reached and batch_err and _is_unreachable_judge_error(batch_err):
+            return {
+                "status": "INCONCLUSIVE",
+                "reason": f"judge unreachable/timed out on batch ({batch_err[:160]})",
+                "canary": None,
+                "checks": checks,
+                "model": model,
+                "single_pass_batched": False,
+            }
 
         canary_result = None
         if canary:
@@ -1027,8 +1038,19 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
             "questions": len(questions), "canary": canary_result, "model": model,
             "siglip2_prefiltered": siglip2_prefiltered}
 
+def _is_unreachable_judge_error(err: str | None) -> bool:
+    low = str(err or "").lower()
+    return any(tok in low for tok in ("timed out", "curl exited 28", "curl exited 7", "could not connect", "truncated sse stream", "empty streaming response"))
+
+
 def _extract_json_obj(text: str) -> dict:
     raw = _strip_think_tags(text)
+    # If an unclosed/stray </think> remains, search after the final </think> first.
+    end_think = raw.lower().rfind("</think>")
+    if end_think >= 0:
+        after = raw[end_think + len("</think>"):].strip()
+        if "{" in after and "}" in after:
+            raw = after
     start = raw.find("{")
     end = raw.rfind("}")
     if start >= 0 and end > start:
@@ -1152,6 +1174,7 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         "4. SURFACE CRAFT & PBR CONTRAST: Flag oversized bloated ovals, raw blocks, or noisy clashing textures; score overall `craftsmanship_score` 0-100 "
         "(0-55 broken/wrong silhouette, 56-75 basic blockout, 76-88 solid game-ready, 89-95 studio layered silhouette/PBR, 96-99 near-flawless).\n"
         "5. ACTIONABLE DIRECTOR GUIDANCE (`guidance`): Give 2-3 concise, concrete structural/rotation/proportion directives to fix the biggest defects first.\n"
+        "Think briefly (<120 words of internal thought) before outputting JSON.\n"
         + (
             "\nAlso score each discovered asset part individually (0-100) and state concisely what is missing "
             "for that part to reach 100 (leave missing empty if 98-100): "
@@ -1169,8 +1192,12 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         )
     )
     local_ep = not is_remote_endpoint(endpoint)
-    crit_timeout = max(timeout, 300) if local_ep else timeout
-    crit_tokens = (450 if part_names else 320) if local_ep else (900 if part_names else 550)
+    thinking_crit = _is_thinking_enabled(endpoint, model, extra_body)
+    crit_timeout = max(timeout, 600 if thinking_crit else 300) if local_ep else timeout
+    crit_tokens = (
+        2048 if (local_ep and thinking_crit)
+        else ((450 if part_names else 320) if local_ep else (900 if part_names else 550))
+    )
     try:
         raw = ask_image(
             target, q, api_key, model=model, want="json",

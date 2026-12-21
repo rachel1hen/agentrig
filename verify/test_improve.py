@@ -3259,9 +3259,9 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
         prov_mod.TextModel._post = orig_post2
         prov_mod._CLOUD_TIMEOUTS = orig_ct
 
-    # 9. start_llamacpp.sh explicitly sets CPU-only flags (--device none, --no-mmproj-offload, --threads-batch, --timeout 600)
+    # 9. start_llamacpp.sh explicitly sets CPU-only flags (--device none, --no-mmproj-offload, --threads-batch, --timeout 900)
     sl_txt2 = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
-    for flag in ("-ngl 0", "--device none", "--no-mmproj-offload", "--threads-batch", "--timeout 600"):
+    for flag in ("-ngl 0", "--device none", "--no-mmproj-offload", "--threads-batch", "--timeout 900"):
         assert flag in sl_txt2, f"missing CPU-only flag {flag} in start_llamacpp.sh"
 
     # 10. Real SSE streaming (`stream: true`) reassembles delta.content chunks cleanly without timing out

@@ -112,7 +112,7 @@ if printf '%s' "$HELP_TXT" | grep -q -- '--threads-batch'; then
   ARGS+=(--threads-batch "$THREADS")
 fi
 if printf '%s' "$HELP_TXT" | grep -q -- '--timeout'; then
-  ARGS+=(--timeout 600)
+  ARGS+=(--timeout 900)
 fi
 if printf '%s' "$HELP_TXT" | grep -q -- '--cache-type-k'; then
   ARGS+=(--cache-type-k q8_0 --cache-type-v q8_0)
