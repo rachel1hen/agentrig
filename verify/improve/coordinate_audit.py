@@ -21,9 +21,29 @@ _HEAD_RE = re.compile(r"(?:^|_)(?:head|skull|cranium)(?:_|$|\d)", re.I)
 _EYE_RE = re.compile(r"(?:^|_)(?:eye|eyeball)(?:_|$|\d)", re.I)
 _SKIRT_RE = re.compile(r"(?:^|_)(?:skirt|robe|dress|tunic|kilt)(?:_|$|\d)", re.I)
 _PIPE_CHECK_RE = re.compile(r"(?:^|_)(?:upper_arm|forearm|arm|thigh|shin|calf|leg|torso|tail|neck)(?:_|$|\d)", re.I)
+_HARD_SURFACE_SUBJECT_RE = re.compile(
+    r"\b(?:robot|mech|android|cyborg|golem|minecraft|voxel|crate|chest|cabinet|table|chair|desk|"
+    r"house|castle|fortress|tower|building|bridge|car|bus|truck|van|tank|train|ship|boat|plane|"
+    r"spaceship|tractor|jeep|wagon|cart|motorcycle)\b",
+    re.I,
+)
+_ALWAYS_ORGANIC_PART_RE = re.compile(
+    r"(?:^|_)(?:head|skull|face|cheek|ear|nose|tail|snout|muzzle|"
+    r"mud|puddle|mound|splash|clump|pile|soil|dirt|water)(?:_|$|\d)",
+    re.I,
+)
+_ORGANIC_PART_RE = re.compile(
+    r"(?:^|_)(?:head|skull|face|cheek|jaw|torso|belly|chest|pelvis|diaper|thigh|shin|calf|"
+    r"foot|feet|toe|upper_?arm|forearm|arm|hand|finger|ear|nose|tail|neck|snout|muzzle|"
+    r"mud|puddle|mound|splash|clump|pile|soil|dirt|water|hair)(?:_|$|\d)",
+    re.I,
+)
 
 # (brief keyword regex, part-name regex, human feature label)
 _BRIEF_FEATURE_CHECKS: tuple[tuple[re.Pattern[str], re.Pattern[str], str], ...] = (
+    (re.compile(r"\bmud\b|\bpuddle\b", re.I),
+     re.compile(r"mud|puddle|mound|splash|dirt|soil|clay", re.I),
+     "grounded sculpted mud puddle/mounds (loft/sdf_blend/sphere, NEVER boxes)"),
     (re.compile(r"\b(?:long|pointed|goblin|elf|floppy|cat|fox|bunny|rabbit)\s+ears?\b|\bears?\b", re.I),
      re.compile(r"ear", re.I),
      "ears (e.g. ear_L mirrored with mirror_y: true on sides/top of head)"),
@@ -80,6 +100,7 @@ def summarize_blueprint_coordinates(
     *,
     name: str = "",
     brief: str = "",
+    tri_budget: int | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Compute a compact world-coordinate table + deterministic math flags from `blueprint.yml`."""
     import blueprint_scaffold as bs
@@ -114,6 +135,9 @@ def summarize_blueprint_coordinates(
     head_heights: list[float] = []
     eye_items: list[tuple[str, float, list[float], float | None]] = []
     part_names_lower: list[str] = []
+    subj_blob = f"{name} {brief} {cat}".strip()
+    is_organic_subject = (cat != "architecture") and not bool(_HARD_SURFACE_SUBJECT_RE.search(subj_blob))
+    high_detail_organic_count = 0
 
     for p in parts:
         pnm = str(p.get("name") or "part").strip()
@@ -138,6 +162,28 @@ def summarize_blueprint_coordinates(
         if isinstance(p.get("size"), (list, tuple)) and len(p["size"]) >= 3:
             sv = p["size"]
             extra.append(f"size=[{_as_float(sv[0]):.3f},{_as_float(sv[1]):.3f},{_as_float(sv[2]):.3f}]")
+        if p.get("subdiv_levels") is not None:
+            extra.append(f"subdiv={int(_as_float(p.get('subdiv_levels')))}")
+        if p.get("segments") is not None:
+            extra.append(f"segs={int(_as_float(p.get('segments')))}")
+        if prim.lower() in ("beveled_box", "box", "cube") and is_organic_subject:
+            is_high_detail = bool(tri_budget and int(tri_budget) >= 4000)
+            if _ALWAYS_ORGANIC_PART_RE.search(pnm) or (
+                is_high_detail and (_ORGANIC_PART_RE.search(pnm) or not re.search(r"crate|bucket|plank|board|step|brick", pnm, re.I))
+            ):
+                flags.append({
+                    "part": pnm,
+                    "severity": "major",
+                    "code": "BLOCKY_BOX_ON_ORGANIC",
+                    "issue": f"Part '{pnm}' uses blocky '{prim}' cube/box on an organic subject/terrain.",
+                    "coordinate_fix": (
+                        f"Replace '{pnm}' from '{prim}' with contoured multi-station `loft` (5-7 stations, segments=24), "
+                        "`sdf_blend`, `capsule`, or `sphere` (`subdiv_levels: 1`, `smooth_passes: 2`)."
+                    ),
+                })
+        elif prim.lower() in ("loft", "sphere", "capsule", "lathe", "sdf_blend", "sdf"):
+            if int(_as_float(p.get("subdiv_levels"), 0)) >= 1 or (prim.lower() == "loft" and len(p.get("stations") or []) >= 5) or prim.lower() in ("sdf_blend", "sdf"):
+                high_detail_organic_count += 1
         loft_info = _loft_station_radii(p) if prim.lower() == "loft" else None
         if loft_info is not None:
             bot_r, top_r, min_r, max_r = loft_info
@@ -198,6 +244,14 @@ def summarize_blueprint_coordinates(
                 "coordinate_fix": f"Scale head radius/height up (~{max(0.12, tot_z * 0.14):.2f}m+) for stronger stylized silhouette.",
             })
 
+    if tri_budget and int(tri_budget) >= 4000 and is_organic_subject and high_detail_organic_count == 0 and len(parts) >= 3:
+        flags.append({
+            "part": "asset",
+            "severity": "minor",
+            "code": "LOW_SMOOTH_DETAIL_FOR_BUDGET",
+            "issue": f"Target budget is ~{int(tri_budget)} tris, yet no organic part uses subdiv_levels>=1, sdf_blend, or 5+ station sculpted lofts.",
+            "coordinate_fix": "Use 5-7 station contoured `loft` (segments=24), `sdf_blend`, and `subdiv_levels: 1, smooth_passes: 2` on hero organic volumes.",
+        })
     brief_txt = f"{name} {brief}".strip()
     if brief_txt:
         joined_names = " ".join(part_names_lower)
@@ -261,10 +315,11 @@ def audit_coordinates_with_architect(
     models: list[Any] | None = None,
     design_spec: dict[str, Any] | None = None,
     visual_defects: list[dict[str, Any]] | None = None,
+    tri_budget: int | None = None,
     timeout: int = 120,
 ) -> dict[str, Any]:
     """Ask the largest billion-parameter model to audit 3D shape & proportions purely from coordinates."""
-    table_text, det_flags = summarize_blueprint_coordinates(bp, name=name, brief=brief)
+    table_text, det_flags = summarize_blueprint_coordinates(bp, name=name, brief=brief, tri_budget=tri_budget)
     out: dict[str, Any] = {
         "model": "deterministic",
         "coordinate_table": table_text,
@@ -300,6 +355,10 @@ def audit_coordinates_with_architect(
         f"Target Asset: {name} (archetype={archetype or 'asset'})",
         f"User Brief: {brief or name}",
     ]
+    if tri_budget and int(tri_budget) > 0:
+        user_parts.append(
+            f"Target Poly Budget: ~{int(tri_budget)} tris (demand smooth sculpted multi-station loft/sdf_blend/sphere/capsule with subdiv_levels>=1 — NEVER cubes/beveled_box on organic shapes or mud)."
+        )
     if spec_summary:
         user_parts.append(f"Design Goal: {spec_summary}")
     if cues:

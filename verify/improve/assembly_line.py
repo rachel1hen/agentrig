@@ -63,6 +63,31 @@ def _is_nonwheeled_craft(name: str, brief: str) -> bool:
     return bool(_NONWHEELED_CRAFT_RE.search(blob)) and not bool(_LAND_VEHICLE_RE.search(blob))
 
 
+_GROUNDED_PLAY_RE = re.compile(
+    r"\b(?:baby|toddler|infant|crawling|sitting|seated|kneeling|crouching|squatting|"
+    r"playing\s+(?:with|in)\s+mud|sandbox|mud\s+puddle)\b",
+    re.I,
+)
+_HARD_SURFACE_SUBJ_RE = re.compile(
+    r"\b(?:robot|mech|android|cyborg|golem|minecraft|voxel|crate|chest|cabinet|table|chair|desk|"
+    r"house|castle|fortress|tower|building|bridge|car|bus|truck|van|tank|train|ship|boat|plane)\b",
+    re.I,
+)
+_ORGANIC_MESH_PART_RE = re.compile(
+    r"(?:^|_)(?:head|skull|face|cheek|jaw|torso|belly|chest|pelvis|diaper|thigh|shin|calf|"
+    r"foot|feet|toe|upper_?arm|forearm|arm|hand|finger|ear|nose|tail|neck|snout|muzzle|"
+    r"mud|puddle|mound|splash|clump|pile|soil|dirt|water|hair)(?:_|$|\d)",
+    re.I,
+)
+
+
+def _is_grounded_play_or_baby(name: str, brief: str) -> bool:
+    clean_name = str(name or "").replace("_", " ").strip()
+    clean_brief = bs._strip_injected_brief_annotations(brief).replace("_", " ").strip()
+    blob = f"{clean_name} {clean_brief}".strip()
+    return bool(_GROUNDED_PLAY_RE.search(blob)) and not _LAND_VEHICLE_RE.search(blob) and not _NONWHEELED_CRAFT_RE.search(blob)
+
+
 def plan_assembly_stations(
     name: str,
     archetype: str,
@@ -157,6 +182,62 @@ def plan_assembly_stations(
             },
         ]
 
+    if archetype not in ("quadruped", "architecture") and _is_grounded_play_or_baby(name, brief):
+        is_mud_scene = any(w in low_blob for w in ("mud", "puddle", "dirt", "sand", "clay", "splash"))
+        seated_stations: list[dict[str, Any]] = [
+            {
+                "id": "seated_legs_and_pelvis",
+                "label": "Seated Pelvis & Chubby Bent Legs",
+                "target_z": [0.0, 0.30],
+                "guidance": (
+                    "Build seated chubby `pelvis` / diaper (`loft` or rounded `sphere` resting cleanly at `Z=0.02..0.18`, `at: [0.0, 0.0, 0.09]`), "
+                    "`thigh_L` (chubby contoured `loft` or `capsule(axis='z', rot=[0, 78, 0])` extending FORWARD `+X` along the ground from hip `[0.04, 0.085, 0.09]` to knee `[0.18, 0.12, 0.07]`, `mirror_y: true`), "
+                    "`shin_L` (bent chubby `capsule`/`loft` from knee to ankle, `mirror_y: true`), and rounded `foot_L` (`sphere` or sculpted `loft`, `mirror_y: true`, resting on `Z=0.0`). "
+                    "NEVER use `beveled_box` or `box`; keep legs chubby and baby-proportioned (`~0.55-0.75m` total character height when seated)."
+                ),
+                "required_keywords": ("pelvis", "thigh", "leg", "foot", "diaper"),
+            },
+            {
+                "id": "baby_torso_and_arms",
+                "label": "Chubby Torso & Reaching Arms",
+                "target_z": [0.13, 0.46],
+                "guidance": (
+                    "Build plump rounded baby `torso` (`loft` at `[0.0, 0.0, 0.14]` with 5-6 smooth stations `z: 0.0..0.24`, chubby belly `rx~0.115, ry~0.125`, `subdiv_levels: 1`, `smooth_passes: 2`, `rot: [0, 12, 0]` leaning slightly forward `+X` toward play area), "
+                    "paired `upper_arm_L` + `forearm_L` (`capsule` or contoured `loft`, `mirror_y: true`, `at[1] >= 0.11`) reaching forward and downward toward `X=+0.22..+0.32, Z=0.08..0.22`, "
+                    "and rounded chubby `hand_L` (`sphere` or `sdf_blend`, `mirror_y: true` — NEVER `beveled_box`)."
+                ),
+                "required_keywords": ("torso", "arm", "hand"),
+            },
+            {
+                "id": "baby_head_and_face",
+                "label": "Rounded Baby Head, Face & Hair",
+                "target_z": [0.33, 0.72],
+                "guidance": (
+                    "Build short `neck` (`capsule` at `[0.03, 0.0, 0.35]`, `r: 0.042, len: 0.06`), "
+                    "large expressive rounded baby `head` (`sphere` or 6-station sculpted `loft` centered ~`[0.05, 0.0, 0.48]`, `r ~ 0.12`, `subdiv_levels: 1`, `smooth_passes: 2`), "
+                    "soft rounded `cheek_L` (`sphere`, `mirror_y: true`), rounded `ear_L` (`sphere`/`loft`, `mirror_y: true` on sides of head `at[1] ~ 0.115`), "
+                    "small button `nose` (`at[1] = 0.0, +X` front), expressive forward-facing `eye_L` (`sphere`, `mirror_y: true`, `r: 0.016` on `+X` front of face — NEVER bigger than 0.025m), "
+                    "and soft `hair_tuft` (`loft`/`sphere` crown curls — NEVER `beveled_box`)."
+                ),
+                "required_keywords": ("head",),
+            },
+        ]
+        if is_mud_scene:
+            seated_stations.insert(0, {
+                "id": "mud_and_ground",
+                "label": "Sculpted Mud Puddle, Mounds & Splashes",
+                "target_z": [0.0, 0.22],
+                "guidance": (
+                    "Build an organic grounded mud play scene on `Z=0.0` directly in front of the baby (`X ~ +0.16..+0.46`): "
+                    "`mud_puddle` (wide organic multi-station `loft` or `lathe` puddle with wavy rim `rx~0.26..0.34, ry~0.30..0.38`, `Z=0.0..0.035`, `subdiv_levels: 1`), "
+                    "`mud_mound` (sculpted `sdf_blend` or multi-station `loft` mound at `[0.28, 0.0, 0.01]`, `Z=0.01..0.12`, `subdiv_levels: 1`, `smooth_passes: 2`), "
+                    "and `mud_clump_L` (`sphere` / organic `loft`, `mirror_y: true` beside the mound). "
+                    "Use rich wet glossy dark-brown mud (`roughness: 0.18..0.28`) vs matte earthy clay (`roughness: 0.85`). "
+                    "STRICTLY FORBIDDEN: ZERO `beveled_box` or `box` cubes!"
+                ),
+                "required_keywords": ("mud", "puddle", "mound", "earth", "dirt"),
+            })
+        return seated_stations
     if archetype == "biped":
         hat_hint = ""
         if any(w in low_blob for w in ("witch", "wizard", "hat", "mage", "sorcer")):
@@ -174,7 +255,7 @@ def plan_assembly_stations(
                 "label": "Grounded Legs & Boots",
                 "target_z": [0.0, 0.88],
                 "guidance": (
-                    "Build ONLY `foot_L` (grounded `beveled_box` at `Z=0.0..0.08`, `at: [0.05, 0.12, 0.04]`), "
+                    "Build ONLY `foot_L` (contoured `loft` or rounded `capsule` boot/foot at `Z=0.0..0.08`, `at: [0.05, 0.12, 0.04]`, `subdiv_levels: 1`), "
                     "`shin_L` (contoured `loft` `at: [0.0, 0.12, 0.07]`, local `stations[].z: 0.0..0.42`), and "
                     "`thigh_L` (contoured `loft` `at: [0.0, 0.12, 0.46]`, local `stations[].z: 0.0..0.42`). "
                     "ALL three parts MUST set `mirror_y: true` and `at[1] >= 0.11` so left & right legs separate cleanly. "
@@ -214,7 +295,7 @@ def plan_assembly_stations(
                     "Build ONLY paired arm chain (`mirror_y: true` on `+Y` left side, NO separate `hand_left`/`hand_right` clones!): "
                     "`upper_arm_L` anchored at shoulder `[0.0, 0.20, 1.38]` hanging DOWNWARD/FORWARD to elbow `[0.12, 0.22, 1.12]`, "
                     "`forearm_L` from elbow `[0.12, 0.22, 1.12]` reaching forward to wrist `[0.32, 0.16, 0.94]`, and "
-                    "`hand_L` (`beveled_box` or `sphere`) at `[0.35, 0.14, 0.92]`. "
+                    "`hand_L` (sculpted `sphere` or contoured `loft` — NEVER `beveled_box`) at `[0.35, 0.14, 0.92]`. "
                     "Keep `at[1] >= 0.14` and NEVER put upper arm or forearm above shoulder Z=1.42m!"
                 ),
                 "required_keywords": ("arm", "hand"),
@@ -367,6 +448,7 @@ def _build_station_prompt(
     skill_lessons: str = "",
     repair_error: str = "",
     previous_yaml: str = "",
+    tri_budget: int | None = None,
     compact: bool = False,
 ) -> str:
     sid = str(station.get("id") or "part")
@@ -383,13 +465,20 @@ def _build_station_prompt(
         "",
         "Station requirements:",
         f"- {guidance_txt}",
-        "- Follow realistic proportions (biped torso ~0.26x0.36m wide, limbs connected with >=0.03m joint overlap).",
+        "- Follow realistic proportions matching the subject scale (standing adult torso ~0.26x0.36m; baby/child proportionally compact), limbs connected with >=0.03m joint overlap).",
         "- ALL coordinates, sizes, and `loft` `rx`/`ry` MUST be in METERS (0.02..0.35m for limbs/head/ears/hat), NEVER centimeters like 6.0 or 25.0.",
         "- Output ONLY 2 to 5 rich, well-joined parts belonging strictly to THIS station.",
         "- Keep all `loft` `stations` ([{\"z\":0.0,\"rx\":...,\"ry\":...}]) and `lathe` `profile` ([[r, z], ...] 2-number pairs, e.g. [[0.08, 0.0], [0.28, 0.01]]) in LOCAL coordinates starting at `z=0.0`.",
         "- On `lathe` profiles, NEVER repeat identical consecutive `[r, z]` points, and keep `r >= 0.005`.",
         "- Keep paired left/right parts on `+Y` with `mirror_y: true`; keep central midline parts strictly at `at[1] = 0.0`.",
         "- Use rich PBR materials matching the brief (`max(rgb) >= 0.24` on dark cloth/hat so silhouettes stay crisp).",
+    ]
+    if tri_budget and int(tri_budget) >= 4000 and archetype != "architecture" and not bs._is_vehicle_subject(name, brief) and not _HARD_SURFACE_SUBJ_RE.search(f"{name} {brief}"):
+        parts.append(
+            f"- HIGH-DETAIL ~{int(tri_budget)} TRIS TARGET (NO CUBES OR BOXES): NEVER use `beveled_box` or `box` on organic anatomy (head, torso, limbs, hands, feet) or mud/terrain! "
+            "Use contoured multi-station `loft` (5-7 stations, `segments: 24`), `sdf_blend` (`resolution: 28-36`), `sphere`/`capsule`/`lathe` (`segments: 20-28`), and `subdiv_levels: 1, smooth_passes: 2` on focal shapes."
+        )
+    parts += [
         "",
         "Suggested palette from visual plan:",
         json.dumps(skin_palette, separators=(",", ":") if compact else None)[: (500 if compact else 900)],
@@ -662,7 +751,7 @@ def _repair_station_ant_mistakes(
                                 _shift_part_by(hd, dx=vec[0] + pad_x, dy=vec[1], dz=vec[2] + pad_z, scale_g=scale_g)
 
     # 4. Biped head_and_headwear: cardboard extrude_poly neck, floating hat/head, buried/floating eyes
-    if sid == "head_and_headwear" and archetype == "biped":
+    if sid in ("head_and_headwear", "baby_head_and_face") and archetype == "biped":
         necks = [p for p in parts if re.search(r"(?:^|_)neck(?:_|$)", str(p.get("name") or ""), re.I)]
         heads = [p for p in parts if re.search(r"(?:^|_)head(?:_|$)", str(p.get("name") or ""), re.I)]
         brims = [p for p in parts if re.search(r"(?:brim|hat_base)", str(p.get("name") or ""), re.I)]
@@ -1000,6 +1089,8 @@ def _validate_station_blueprint(
     name: str,
     archetype: str,
     kit_bin: Path | None,
+    brief: str = "",
+    tri_budget: int | None = None,
 ) -> tuple[bool, str, dict[str, Any], dict[str, Any]]:
     """Normalize + run isolated structural checks + run isolated `agentrig-kit critic` on one station."""
     norm = bs.normalize_blueprint_dict(raw_bp, name=name, archetype=archetype)
@@ -1015,7 +1106,21 @@ def _validate_station_blueprint(
     by_name = {str(p.get("name") or ""): (p, pboxes[0]) for p, pboxes in boxes if pboxes}
 
     # Meter-scale explosion guard: reject centimeter-scale or absurdly oversized parts/lofts early
-    is_arch_or_veh = archetype in ("architecture", "vehicle") or bs._is_vehicle_subject(name, "")
+    is_arch_or_veh = archetype in ("architecture", "vehicle") or bs._is_vehicle_subject(name, brief)
+    is_organic_subj = (not is_arch_or_veh) and not _HARD_SURFACE_SUBJ_RE.search(f"{name} {brief}")
+    if is_organic_subj and tri_budget and int(tri_budget) >= 4000:
+        for nm, (p, _b) in by_name.items():
+            prim_l = str(p.get("primitive") or "").strip().lower()
+            if prim_l in ("beveled_box", "box", "cube") and (
+                _ORGANIC_MESH_PART_RE.search(nm) or not re.search(r"crate|bucket|plank|board|step|brick", nm, re.I)
+            ):
+                return (
+                    False,
+                    f"station '{sid}' part '{nm}' uses blocky '{prim_l}' box/cube on an organic scene under ~{int(tri_budget)} tri budget — "
+                    "rebuild with contoured `loft` (5-7 stations, segments=24), `sdf_blend`, `sphere`, or `capsule` (`subdiv_levels: 1`, `smooth_passes: 2`)",
+                    norm,
+                    {},
+                )
     if not is_arch_or_veh:
         for nm, (p, b) in by_name.items():
             sx, sy, sz = b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]
@@ -1084,7 +1189,7 @@ def _validate_station_blueprint(
                 if sy < 0.18 or sx < 0.14:
                     return False, f"torso '{nm}' is toothpick-thin ({sx:.2f}x{sy:.2f}m); build natural chest width >= 0.24m (ry >= 0.13)", norm, {}
 
-    if sid == "head_and_headwear" and archetype == "biped":
+    if sid in ("head_and_headwear", "baby_head_and_face") and archetype == "biped":
         for nm, (p, b) in by_name.items():
             if re.search(r"(?:^|_)neck(?:_|$)", nm, re.I) and p.get("primitive") == "extrude_poly":
                 return False, "neck must use `capsule` or `loft`, not `extrude_poly`", norm, {}
@@ -1187,6 +1292,7 @@ def _run_station_worker(
     active_pool: list[Any],
     local_pool: list[Any],
     kit_bin: Path | None,
+    tri_budget: int | None = None,
     max_station_tries: int = 3,
 ) -> dict[str, Any]:
     """Generate, normalize, and critic-test one assembly station independently."""
@@ -1218,6 +1324,7 @@ def _run_station_worker(
             skill_lessons=skill_lessons,
             repair_error=last_err,
             previous_yaml=last_yaml,
+            tri_budget=tri_budget,
             compact=is_local,
         )
         sbp, status, raw_fb = bs._invoke_blueprint_with_rescue(
@@ -1239,6 +1346,7 @@ def _run_station_worker(
             continue
         ok, vmsg, norm_bp, critic_meta = _validate_station_blueprint(
             station, sbp, name=name, archetype=archetype, kit_bin=kit_bin,
+            brief=brief, tri_budget=tri_budget,
         )
         if norm_bp.get("parts"):
             best_bp = norm_bp
@@ -1330,7 +1438,40 @@ def assemble_stations(
             by_id[sid] = json.loads(json.dumps(bp))
 
     # Deterministic socket alignment across stations
-    if archetype == "biped" and not bs._is_vehicle_subject(name, archetype):
+    if any(k in by_id for k in ("seated_legs_and_pelvis", "baby_torso_and_arms", "baby_head_and_face", "mud_and_ground")):
+        slegs_bp = by_id.get("seated_legs_and_pelvis")
+        btorso_bp = by_id.get("baby_torso_and_arms")
+        bhead_bp = by_id.get("baby_head_and_face")
+        mud_bp = by_id.get("mud_and_ground")
+        pelvis_top = 0.16
+        torso_front_x = 0.10
+        if slegs_bp:
+            lb = _station_bounds(slegs_bp)
+            if lb is not None:
+                _shift_bp_parts(slegs_bp, dz=-lb[2])
+                lb2 = _station_bounds(slegs_bp, r"(?:pelvis|diaper|hip)") or _station_bounds(slegs_bp)
+                if lb2 is not None:
+                    pelvis_top = lb2[5]
+        neck_top = pelvis_top + 0.22
+        if btorso_bp:
+            tb = _station_bounds(btorso_bp, r"(?:torso|belly|chest|waist|spine)")
+            if tb is not None:
+                _shift_bp_parts(btorso_bp, dz=(pelvis_top - 0.03) - tb[2])
+                tb2 = _station_bounds(btorso_bp, r"(?:torso|belly|chest|waist|spine)")
+                if tb2 is not None:
+                    neck_top = tb2[5]
+                    torso_front_x = tb2[3]
+        if bhead_bp:
+            hb = _station_bounds(bhead_bp, r"(?:neck|head)")
+            if hb is not None:
+                _shift_bp_parts(bhead_bp, dz=(neck_top - 0.025) - hb[2])
+        if mud_bp:
+            mb = _station_bounds(mud_bp)
+            if mb is not None:
+                _shift_bp_parts(mud_bp, dz=-mb[2])
+                if mb[0] < torso_front_x + 0.02 and mb[3] < torso_front_x + 0.22:
+                    _shift_bp_parts(mud_bp, dx=(torso_front_x + 0.12) - 0.5 * (mb[0] + mb[3]))
+    elif archetype == "biped" and not bs._is_vehicle_subject(name, archetype):
         legs_bp = by_id.get("legs_and_feet")
         torso_bp = by_id.get("torso_and_skirt")
         head_bp = by_id.get("head_and_headwear")
@@ -1629,6 +1770,7 @@ def run_assembly_line(
     active_pool: list[Any],
     local_pool: list[Any],
     repo_root: Path,
+    tri_budget: int | None = None,
     max_station_tries: int = 3,
 ) -> dict[str, Any]:
     """Run all component stations in parallel (cloud) or sequentially (local CPU) and assemble."""
@@ -1659,7 +1801,7 @@ def run_assembly_line(
                 skill_lessons=skill_lessons,
                 ordered_attempts=ordered_attempts, active_pool=active_pool,
                 local_pool=local_pool, kit_bin=kit_bin,
-                max_station_tries=max_station_tries,
+                tri_budget=tri_budget, max_station_tries=max_station_tries,
             )
     else:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
@@ -1672,7 +1814,7 @@ def run_assembly_line(
                     skill_lessons=skill_lessons,
                     ordered_attempts=ordered_attempts, active_pool=active_pool,
                     local_pool=local_pool, kit_bin=kit_bin,
-                    max_station_tries=max_station_tries,
+                    tri_budget=tri_budget, max_station_tries=max_station_tries,
                 ): idx
                 for idx, st in enumerate(stations)
             }
@@ -1728,6 +1870,10 @@ def run_assembly_line(
 
 
 _STATION_FEEDBACK_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
+    ("mud_and_ground", ("mud", "puddle", "mound", "dirt", "soil", "splash", "ground")),
+    ("seated_legs_and_pelvis", ("pelvis", "diaper", "thigh", "shin", "foot", "feet", "leg", "knee")),
+    ("baby_torso_and_arms", ("torso", "belly", "chest", "arm", "hand", "shoulder", "wrist", "elbow")),
+    ("baby_head_and_face", ("head", "face", "cheek", "eye", "nose", "mouth", "ear", "hair", "neck")),
     ("head_and_headwear", ("head", "face", "eye", "nose", "mouth", "hat", "brim", "cone", "crown", "helmet", "visor", "horn", "ear", "neck")),
     ("props_and_accessories", ("broom", "staff", "wand", "sword", "shield", "lantern", "torch", "cloak", "cape", "quiver", "backpack", "prop", "held")),
     ("arms_and_hands", ("arm", "shoulder", "elbow", "forearm", "hand", "wrist", "grip")),

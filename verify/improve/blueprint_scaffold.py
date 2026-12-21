@@ -103,7 +103,7 @@ _BIPED_WORDS = (
     "zombie", "hero", "villain", "king", "queen", "guard", "ranger", "paladin",
     "monk", "cleric", "rogue", "character", "person", "man", "woman", "girl",
     "boy", "barbarian", "gladiator", "viking", "spartan", "cyborg", "trooper",
-    "pilot", "hunter", "witch", "sorcerer", "sentinel", "golem", "statue",
+    "pilot", "hunter", "witch", "sorcerer", "sentinel", "golem", "statue", "baby", "toddler", "infant", "child", "kid",
 )
 
 _ARCH_RE = re.compile(r"\b(?:" + "|".join(_ARCH_WORDS) + r")s?\b", re.IGNORECASE)
@@ -133,6 +133,25 @@ def _strip_injected_brief_annotations(brief: str) -> str:
     s = re.split(r"(?:—\s*|\b)CRITICAL FIXES LEARNED FROM PREVIOUS FAILED GENERATION:", s, maxsplit=1, flags=re.IGNORECASE)[0]
     s = re.sub(r"\[Hybrid TripoSR[^\]]*\]", " ", s, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", s).strip()
+
+
+_GROUNDED_PLAY_SUBJECT_RE = re.compile(
+    r"\b(?:baby|toddler|infant|crawling|sitting|seated|kneeling|crouching|squatting|"
+    r"playing\s+(?:with|in)\s+mud|sandbox|mud\s+puddle)\b",
+    re.I,
+)
+_HARD_SURFACE_OPT_RE = re.compile(
+    r"\b(?:robot|mech|android|cyborg|golem|minecraft|voxel|crate|chest|cabinet|table|chair|desk|"
+    r"house|castle|fortress|tower|building|bridge|car|bus|truck|van|tank|train|ship|boat|plane)\b",
+    re.I,
+)
+
+
+def _is_grounded_play_or_baby(name: str, brief: str = "") -> bool:
+    clean_name = str(name or "").replace("_", " ").strip()
+    clean_brief = _strip_injected_brief_annotations(brief).replace("_", " ").strip()
+    blob = f"{clean_name} {clean_brief}".strip()
+    return bool(_GROUNDED_PLAY_SUBJECT_RE.search(blob)) and not _VEHICLE_RE.search(blob)
 
 
 def _is_vehicle_subject(name: str, brief: str = "") -> bool:
@@ -1401,7 +1420,8 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                 if re.search(r"(?:humerus|upper_?arm|forearm|bicep|tricep|bracer)", nm, re.I) and p.get("mirror_y"):
                     lo, hi = pboxes[0]
                     arm_center_y = 0.5 * (lo[1] + hi[1])
-                    if arm_center_y < max(0.18, torso_half_y * 0.65):
+                    arm_min_y = 0.08 if total_z < 0.90 else max(0.18, torso_half_y * 0.65)
+                    if arm_center_y < arm_min_y:
                         findings.append({
                             "code": "ARM_COLLAPSED_INWARD",
                             "severity": "major",
@@ -1705,7 +1725,9 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                         ),
                     })
                 if re.search(r"(?:thigh|shank|shin|forearm|upper_?arm|scapula|humerus|femur|calf|leg)", nm, re.I):
-                    if (uz < -0.75 or abs(uz) < 0.45) and z_hi > 0.05 and "wing" not in nm.lower():
+                    is_seated_or_reaching = (is_upright_biped and (total_z < 0.95 or bool(re.search(r"forearm|upper_?arm|humerus", nm, re.I))))
+                    bad_dir = (uz < -0.75) if is_seated_or_reaching else (uz < -0.75 or abs(uz) < 0.45)
+                    if bad_dir and z_hi > 0.05 and "wing" not in nm.lower():
                         findings.append({
                             "code": "INVERTED_VERTICAL_LIMB_LOFT",
                             "severity": "major",
@@ -2939,6 +2961,13 @@ def _skeleton_archetype_guidance(name: str, archetype: str, brief: str = "") -> 
             "applicable, and four clearly separated support chains.\n"
             "- Keep the main body lifted above the ground by the support structure; ground all intended paws/hooves "
             "at Z=0.0 and keep upper/lower support segments connected. Keep paired supports symmetric."
+        )
+    if archetype == "biped" and _is_grounded_play_or_baby(name, brief):
+        return (
+            f"Stage-2 structural profile: SEATED/GROUNDED CHARACTER ({name}).\n"
+            "- Build compact seated/kneeling proportions resting on Z=0.0 (total height ~0.55-0.80m for a baby/toddler), NOT a 1.75m standing adult pillar.\n"
+            "- Ground the seated pelvis/diaper and bent legs/feet near Z=0.0, lean the chubby torso slightly forward (+X), reach paired arms downward/forward into the play area (+X), and keep a large expressive rounded head with small forward eyes and ears.\n"
+            "- Include any grounded scene props/mud puddle/mounds on Z=0.0 right in front of the reaching hands using smooth sculpted volumes (NEVER cubes or boxes)."
         )
     if archetype == "biped":
         return (
@@ -4338,6 +4367,43 @@ def enforce_character_readability_and_contrast(
     return bp
 
 
+def _boost_organic_8k_smoothness(
+    bp: dict[str, Any],
+    *,
+    name: str,
+    brief: str,
+    tri_budget: int | None,
+) -> dict[str, Any]:
+    """For high-detail organic budgets (>=4k tris), ensure smooth curved segments and focal subdivision without adding cubes."""
+    if not tri_budget or int(tri_budget) < 4000 or not isinstance(bp, dict):
+        return bp
+    cat = str((bp.get("asset") or {}).get("category") or "").lower()
+    if cat == "architecture" or _is_vehicle_subject(name, brief) or _HARD_SURFACE_OPT_RE.search(f"{name} {brief}"):
+        return bp
+    parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
+    if not parts or len(parts) > 32:
+        return bp
+    focal_re = re.compile(r"(?:head|torso|belly|pelvis|diaper|mud|puddle|mound|cheek|thigh|shin|calf)", re.I)
+    for p in parts:
+        prim = str(p.get("primitive") or "").lower()
+        pnm = str(p.get("name") or "")
+        if prim in ("loft", "lathe", "sphere", "capsule", "cone", "torus"):
+            cur_segs = int(_as_float(p.get("segments"), 0))
+            if cur_segs < 22:
+                p["segments"] = 24 if focal_re.search(pnm) else 20
+            cur_sm = int(_as_float(p.get("smooth_passes"), 0))
+            if cur_sm < 2:
+                p["smooth_passes"] = 2
+            cur_sub = int(_as_float(p.get("subdiv_levels"), 0))
+            if cur_sub < 1 and focal_re.search(pnm) and prim in ("loft", "sphere", "lathe"):
+                p["subdiv_levels"] = 1
+        elif prim in ("sdf_blend", "sdf"):
+            cur_res = int(_as_float(p.get("resolution"), 0))
+            if cur_res < 30:
+                p["resolution"] = 32
+    return bp
+
+
 def apply_skin_tone_with_geometry_guard(
     stage3_bp: dict[str, Any],
     stage4_bp: dict[str, Any],
@@ -4419,6 +4485,7 @@ def build_skeleton_prompt(
     *,
     previous_yaml: str = "",
     repair_error: str = "",
+    tri_budget: int | None = None,
     compact: bool = False,
 ) -> str:
     """Build Stage-2 bare skeleton authoring prompt anchored to Stage-1 design_spec."""
@@ -4445,6 +4512,11 @@ def build_skeleton_prompt(
         "Compact `agentrig-kit` Blueprint schema:",
         rewrite.kit_schema_context(),
     ]
+    brief_s = str((design_spec.get("subject") or {}).get("brief") or "")
+    if tri_budget and int(tri_budget) >= 4000 and archetype != "architecture" and not _is_vehicle_subject(name, brief_s) and not _HARD_SURFACE_OPT_RE.search(f"{name} {brief_s}"):
+        parts.append(
+            f"HIGH-DETAIL ~{int(tri_budget)} TRIS RULE (NO CUBES/BOXES): Use organic `loft`, `capsule`, `sphere`, or `sdf_blend` primitives — NEVER `beveled_box` or `box` on organic anatomy or mud/terrain!"
+        )
     if previous_yaml.strip() and repair_error.strip():
         parts += [
             "",
@@ -4510,10 +4582,20 @@ def build_mesh_cover_prompt(
     if skill_lessons.strip():
         parts += ["", "Additional field lessons:", skill_lessons.strip()[: (450 if compact else 1000)]]
     if tri_budget and int(tri_budget) > 0:
-        parts += [
-            "",
-            f"Target triangle budget: ~{int(tri_budget)} tris (soft budget) — use moderate lathe `segments` (14-24) and concise loft station counts while keeping silhouette fidelity crisp.",
-        ]
+        brief_m = str((design_spec.get("subject") or {}).get("brief") or "")
+        is_org_b = archetype != "architecture" and not _is_vehicle_subject(name, brief_m) and not _HARD_SURFACE_OPT_RE.search(f"{name} {brief_m}")
+        if int(tri_budget) >= 4000 and is_org_b:
+            parts += [
+                "",
+                f"Target ~{int(tri_budget)} tris (HIGH-DETAIL SCULPTED ORGANIC MODE — NO CUBES OR BOXES): "
+                "NEVER use `beveled_box` or `box` on organic body parts, limbs, hands, feet, faces, or mud/terrain! "
+                "Spend the ~8K triangle budget on contoured 5-8 station `loft` (`segments: 24`), `sdf_blend` (`resolution: 28-36`), smooth `capsule`/`sphere`/`lathe` (`segments: 20-28`), and `subdiv_levels: 1, smooth_passes: 2` on focal organic parts.",
+            ]
+        else:
+            parts += [
+                "",
+                f"Target triangle budget: ~{int(tri_budget)} tris (soft budget) — use moderate lathe `segments` (14-24) and concise loft station counts while keeping silhouette fidelity crisp.",
+            ]
     if previous_yaml.strip() and repair_error.strip():
         parts += [
             "",
@@ -4539,6 +4621,7 @@ def build_skin_tone_prompt(
     stage3_bp: dict[str, Any],
     *,
     repair_error: str = "",
+    tri_budget: int | None = None,
     compact: bool = False,
 ) -> str:
     """Build Stage-4 dedicated Skin, Tone & PBR Material Polish prompt."""
@@ -4563,6 +4646,10 @@ def build_skin_tone_prompt(
         "Verified Stage-3 Mesh Blueprint (preserve all part names and geometry):",
         bp_json[: (3200 if compact else 7500)],
     ]
+    if tri_budget and int(tri_budget) >= 4000:
+        parts.append(
+            f"Target triangle budget ~{int(tri_budget)} tris: set `subdiv_levels: 1` and `smooth_passes: 2` (with `segments: 24`) on primary organic `loft`/`sphere`/`lathe` parts so curved skin and terrain look sculpted rather than faceted."
+        )
     if repair_error.strip():
         parts += ["", "Specific skin/tone/material misses to fix:", repair_error.strip()[:1200]]
     parts += [
@@ -5150,6 +5237,7 @@ def _run_five_stage_once(
                 active_pool=active_pool,
                 local_pool=local_pool,
                 repo_root=repo_root,
+                tri_budget=tri_budget,
                 max_station_tries=max(2, min(4, 1 + int(max_repairs))),
             )
             asm_bp = asm_res.get("blueprint")
@@ -5252,7 +5340,7 @@ def _run_five_stage_once(
         print(f"[scaffold:{slug}] stage-2 skeleton attempt {attempt + 1}/{skel_tries} via {mname}{' [local-compact]' if is_local else ''}")
         sprompt = build_skeleton_prompt(
             name, archetype, design_spec,
-            previous_yaml=skel_last_yaml, repair_error=skel_last_err, compact=is_local,
+            previous_yaml=skel_last_yaml, repair_error=skel_last_err, tri_budget=tri_budget, compact=is_local,
         )
         sbp, sstatus, sraw_fb = _invoke_blueprint_with_rescue(
             model, SKELETON_SYSTEM, sprompt,
@@ -5502,7 +5590,7 @@ def _run_five_stage_once(
         is_local = bool(getattr(s4_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(s4_model.provider.base_url))
         print(f"[scaffold:{slug}] stage-4 skin & tone polish via {mname}...")
         try:
-            s4_prompt = build_skin_tone_prompt(name, archetype, design_spec, stage3_bp, compact=is_local)
+            s4_prompt = build_skin_tone_prompt(name, archetype, design_spec, stage3_bp, tri_budget=tri_budget, compact=is_local)
             cand_bp, _cstatus, _ = _invoke_blueprint_with_rescue(
                 s4_model, SKIN_TONE_SYSTEM, s4_prompt,
                 name=name, archetype=archetype,
@@ -5517,6 +5605,7 @@ def _run_five_stage_once(
             stage4_note = f"stage-4 fallback ({mname}): {_cstatus[:120]}"
         except Exception as e:  # noqa: BLE001
             stage4_note = f"stage-4 fallback ({mname}): {str(e)[:120]}"
+    stage4_bp = _boost_organic_8k_smoothness(stage4_bp, name=name, brief=brief, tri_budget=tri_budget)
     write_scaffold_files(
         out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage4_bp,
         brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
@@ -5549,6 +5638,7 @@ def _run_five_stage_once(
             brief=brief,
             models=_arch_pool,
             design_spec=design_spec,
+            tri_budget=tri_budget,
         )
         _ca_score = int(coord_audit_rep.get("overall_coordinate_score") or 0)
         _ca_defs = coord_audit_rep.get("spatial_defects") or []
@@ -5572,6 +5662,7 @@ def _run_five_stage_once(
                 skill_lessons=skill_lessons,
                 previous_yaml=yaml.safe_dump(stage4_bp, sort_keys=False, allow_unicode=True),
                 repair_error=_ca_block,
+                tri_budget=tri_budget,
                 compact=_rep_is_local,
             )
             _ca_bp, _ca_st, _ = _invoke_blueprint_with_rescue(
@@ -5589,8 +5680,12 @@ def _run_five_stage_once(
                     out_dir, name=name, slug=slug, archetype=archetype, blueprint=_ca_bp,
                     brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
                 )
+                _ca_audit_errs = [
+                    f for f in audit_blueprint_structure(_ca_bp)
+                    if str(f.get("severity") or "").lower() in ("critical", "major")
+                ]
                 _ok_ca, _vmsg_ca, _det_ca = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
-                if _ok_ca:
+                if _ok_ca and not _ca_audit_errs:
                     _ca_critic = float(((_det_ca or {}).get("critic") or {}).get("score_0_100", stage3_critic_score))
                     if _ca_critic >= stage3_critic_score - 5.0:
                         stage4_bp = _ca_bp

@@ -2047,6 +2047,86 @@ def test_coordinate_architect_audit_and_flagship_ranking() -> None:
     assert "COORDINATE ARCHITECT AUDIT (qwen/qwen3-235b-a22b" in prompt and "shrink eye_L_L r to 0.018m" in prompt
 
 
+def test_baby_mud_8k_anti_cube_and_seated_assembly() -> None:
+    import assembly_line as al
+    import blueprint_scaffold as bs
+    import coordinate_audit as ca
+
+    name = "Baby Playing With Mud"
+    brief = "small baby playing with mud"
+    arch = bs.classify_archetype(name, brief)
+    assert arch == "biped", arch
+
+    stations = al.plan_assembly_stations(name, arch, brief, {})
+    sids = [s["id"] for s in stations]
+    assert sids == [
+        "mud_and_ground",
+        "seated_legs_and_pelvis",
+        "baby_torso_and_arms",
+        "baby_head_and_face",
+    ], sids
+
+    # Under 8k organic budget, assembly_line rejects blocky beveled_box/box on mud or baby anatomy
+    box_mud_station = {
+        "version": 1,
+        "asset": {"name": "baby_playing_with_mud", "category": "biped", "ground_z": 0.0},
+        "materials": {"mud": {"preset": "carved_stone", "tint": [0.28, 0.18, 0.12], "roughness": 0.25}},
+        "parts": [
+            {"name": "mud_mound", "primitive": "beveled_box", "material": "mud", "at": [0.28, 0.0, 0.05], "size": [0.3, 0.3, 0.1]},
+            {"name": "mud_puddle", "primitive": "sphere", "material": "mud", "at": [0.28, 0.0, 0.01], "r": 0.2},
+        ],
+    }
+    ok_box, msg_box, _, _ = al._validate_station_blueprint(
+        stations[0], box_mud_station, name=name, archetype=arch, kit_bin=None, brief=brief, tri_budget=8000,
+    )
+    assert not ok_box and "box/cube" in msg_box, (ok_box, msg_box)
+
+    # Coordinate audit flags blocky boxes on organic baby/mud parts and missing mud
+    blocky_bp = {
+        "asset": {"name": "baby", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"skin": {"preset": "skin_warm"}},
+        "parts": [
+            {"name": "torso", "primitive": "beveled_box", "material": "skin", "at": [0.0, 0.0, 0.25], "size": [0.2, 0.2, 0.2]},
+            {"name": "head", "primitive": "sphere", "material": "skin", "at": [0.03, 0.0, 0.48], "r": 0.12},
+        ],
+    }
+    _tbl, flags = ca.summarize_blueprint_coordinates(blocky_bp, name=name, brief=brief, tri_budget=8000)
+    codes = {f.get("code") for f in flags}
+    assert "BLOCKY_BOX_ON_ORGANIC" in codes, flags
+    assert "MISSING_BRIEF_FEATURE" in codes, flags
+
+    # Clean seated sculpted baby playing with mud passes structural audit and receives 8k smoothness boost
+    clean_seated_bp = {
+        "version": 1,
+        "asset": {"name": "baby_playing_with_mud", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {
+            "skin": {"preset": "skin_warm", "tint": [0.92, 0.72, 0.60], "roughness": 0.55},
+            "mud": {"preset": "carved_stone", "tint": [0.28, 0.18, 0.11], "roughness": 0.22},
+        },
+        "parts": [
+            {"name": "pelvis", "primitive": "sphere", "material": "skin", "at": [0.0, 0.0, 0.09], "r": 0.11},
+            {"name": "thigh_L", "primitive": "loft", "material": "skin", "at": [0.04, 0.09, 0.09], "rot": [0.0, 78.0, 0.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.055, "ry": 0.055}, {"z": 0.08, "rx": 0.05, "ry": 0.05}, {"z": 0.16, "rx": 0.042, "ry": 0.042}]},
+            {"name": "torso", "primitive": "loft", "material": "skin", "at": [0.0, 0.0, 0.16],
+             "stations": [{"z": 0.0, "rx": 0.10, "ry": 0.11}, {"z": 0.12, "rx": 0.115, "ry": 0.125}, {"z": 0.24, "rx": 0.09, "ry": 0.11}]},
+            {"name": "upper_arm_L", "primitive": "capsule", "material": "skin", "at": [0.08, 0.13, 0.28], "rot": [0.0, 45.0, 0.0], "r": 0.036, "len": 0.14, "mirror_y": True},
+            {"name": "forearm_L", "primitive": "loft", "material": "skin", "at": [0.14, 0.12, 0.22], "rot": [0.0, 65.0, 0.0], "mirror_y": True,
+             "stations": [{"z": 0.0, "rx": 0.034, "ry": 0.034}, {"z": 0.07, "rx": 0.03, "ry": 0.03}, {"z": 0.13, "rx": 0.026, "ry": 0.026}]},
+            {"name": "head", "primitive": "sphere", "material": "skin", "at": [0.03, 0.0, 0.49], "r": 0.12},
+            {"name": "eye_L", "primitive": "sphere", "material": "skin", "at": [0.135, 0.042, 0.50], "r": 0.015, "mirror_y": True},
+            {"name": "mud_puddle", "primitive": "loft", "material": "mud", "at": [0.24, 0.0, 0.0],
+             "stations": [{"z": 0.0, "rx": 0.30, "ry": 0.34}, {"z": 0.03, "rx": 0.26, "ry": 0.30}]},
+        ],
+    }
+    clean_audit = bs.audit_blueprint_structure(clean_seated_bp)
+    assert not any(f.get("code") == "INVERTED_VERTICAL_LIMB_LOFT" for f in clean_audit), clean_audit
+    boosted = bs._boost_organic_8k_smoothness(clean_seated_bp, name=name, brief=brief, tri_budget=8000)
+    by_n = {p["name"]: p for p in boosted["parts"]}
+    assert by_n["head"].get("subdiv_levels") == 1 and by_n["head"].get("smooth_passes") == 2, by_n["head"]
+    assert by_n["torso"].get("subdiv_levels") == 1 and by_n["torso"].get("segments") == 24, by_n["torso"]
+    assert by_n["mud_puddle"].get("subdiv_levels") == 1, by_n["mud_puddle"]
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -2077,6 +2157,7 @@ if __name__ == "__main__":
         test_run290_primitive_collapse_preset_checkpoint_and_xs_ranking,
         test_run303_cm_scale_explosion_and_cpu_thinking_timeout_fixes,
         test_coordinate_architect_audit_and_flagship_ranking,
+        test_baby_mud_8k_anti_cube_and_seated_assembly,
     ]
     for test in tests:
         test()
