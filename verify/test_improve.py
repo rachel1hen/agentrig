@@ -3026,7 +3026,7 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
     wf_inputs = wf[True]["workflow_dispatch"]["inputs"]
     assert "local_vlm_repo" not in wf_inputs, "local_vlm_repo input should be removed in favor of fixed Google QAT Gemma 4 E4B"
-    assert wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "Qwen/Qwen3-VL-8B-Thinking-GGUF", wf.get("env")
+    assert wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "Qwen/Qwen3-VL-4B-Instruct-GGUF", wf.get("env")
     assert "agentos_ram" not in wf_inputs, "agentos_ram should be auto-sized, not a manual input"
 
     # Run #102/#103 regression: local_fallback_url works even when judge is omitted and prefer is empty
@@ -5055,8 +5055,8 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
     assert "local_vlm_repo" not in wf_txt, (
         "local_vlm_repo workflow input must be removed so only Google QAT Gemma 4 E4B is cached"
     )
-    assert "AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-8B-Thinking-GGUF" in wf_txt
-    assert wf_txt.count("key: llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF") == 4, (
+    assert "AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-4B-Instruct-GGUF" in wf_txt
+    assert wf_txt.count("key: llamacpp-vlm-v1-Qwen/Qwen3-VL-4B-Instruct-GGUF") == 4, (
         "expected unified Qwen3-VL-8B cache key across warm-qwen-cache, auto-scaffold, improve-loop, and skill-cycle"
     )
     assert "warm-qwen-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") >= 5, (
@@ -5072,7 +5072,7 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
     assert wf_txt.count("HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}") >= 4, (
         "all local Gemma warm-up and fallback steps must forward optional HF_TOKEN"
     )
-    assert wf_txt.count("Local Qwen3-VL-8B-Thinking warm-up failed in ${PROVIDER_MODE} mode") == 3, (
+    assert wf_txt.count("Local Qwen3-VL-4B-Instruct warm-up failed in ${PROVIDER_MODE} mode") == 3, (
         "hybrid mode must degrade gracefully to cloud NVIDIA NIM when local Gemma warm-up fails"
     )
 
@@ -5949,7 +5949,7 @@ def test_artifact_flat_layout_base_scorecard_and_pickscore_multivariant_gate(tmp
     assert "pickscore-scorecard" not in wf["jobs"]
     mv_wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig-movie.yml").read_text(encoding="utf-8"))
     mv_raw = (ROOT / ".github" / "workflows" / "agentrig-movie.yml").read_text(encoding="utf-8")
-    assert mv_wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "Qwen/Qwen3-VL-8B-Thinking-GGUF"
+    assert mv_wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "Qwen/Qwen3-VL-4B-Instruct-GGUF"
     assert "pickscore-v1-hf-v1" in mv_raw
     # 3. Leftover Gemma job/alias labels are cleanly renamed to Qwen3-VL
     assert "warm-qwen-cache" in wf["jobs"] and "warm-gemma-cache" not in wf["jobs"]
@@ -6013,14 +6013,14 @@ def test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore(tmp:
     import workbench_render as wr
     import judge_vision as jv
 
-    # 1. Runtime scripts: Thinking GGUF + ctx 4096 + physical-core threads + uncapped --reasoning-budget -1
+    # 1. Runtime scripts: 4B-Instruct GGUF + ctx 4096 + physical-core threads + --reasoning-budget 0 default
     setup_txt = (ROOT / "verify/improve/setup_llamacpp.sh").read_text(encoding="utf-8")
     start_txt = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
-    assert "Qwen/Qwen3-VL-8B-Thinking-GGUF" in setup_txt
-    assert "*qwen3-vl-8b*thinking*" in setup_txt
+    assert "Qwen/Qwen3-VL-4B-Instruct-GGUF" in setup_txt
+    assert "*qwen3-vl-4b*" in setup_txt
     assert "DEFAULT_CTX=4096" in start_txt
     assert "detect_physical_cores" in start_txt
-    assert "--reasoning-budget -1" in start_txt
+    assert "--reasoning-budget 0" in start_txt
 
     # 2. trimesh 3D topology hard-gate: passes valid shipped cat_v6.glb, rejects inverted normals & extreme slivers
     real_cat = ROOT / "docs/assets/models/cat_v6.glb"
@@ -6071,7 +6071,7 @@ def test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore(tmp:
     with Image.open(comp_out) as im_comp:
         assert im_comp.size == (1024, 1024)
 
-    # 4. Single-pass composite judging + uncapped Thinking handling (<think> stripped, 1 VLM call total)
+    # 4. Single-pass composite judging via Compact AI-to-AI Wire JSON + json_schema (1 VLM call total)
     assert jv._strip_think_tags("<think>step 1 check silhouette</think>\n{\"ok\": true}") == '{"ok": true}'
     vlm_calls: list[dict] = []
     orig_curl = jv._curl_json
@@ -6081,14 +6081,7 @@ def test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore(tmp:
             return {
                 "choices": [{
                     "message": {
-                        "content": (
-                            "<think>Looking at 4 tiles: PBR good, Clay smooth, Wire clean, Normals blue.</think>\n"
-                            '{"canary": "no", "answers": {"cp_hat": "yes", "cp_broom": "yes"}, '
-                            '"perceived_subject": "witch on broom", "silhouette_match": 86, '
-                            '"craftsmanship_score": 84, "aesthetic_score": 8, '
-                            '"defects": [], "guidance": ["sharpen brim"], '
-                            '"part_scores": {"hat": {"score": 88, "missing": ""}}, "summary": "solid witch"}'
-                        )
+                        "content": '{"v":0,"p":"witch on broom","s":86,"c":84,"k":8,"q":[1,1],"b":[]}'
                     }
                 }]
             }
@@ -6106,19 +6099,23 @@ def test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore(tmp:
             manifest_sp, [comp_out, tj_shot], "k",
             model="qwen3-vl-local",
             endpoint="http://127.0.0.1:8080/v1/chat/completions",
-            extra_body={"chat_template_kwargs": {"enable_thinking": True, "thinking": True}},
+            extra_body={"chat_template_kwargs": {"enable_thinking": False, "thinking": False}},
         )
         assert jrep["status"] == "PASS" and jrep.get("single_pass_batched") is True, jrep
         assert len(vlm_calls) == 1, f"expected 1 single-pass VLM call, got {len(vlm_calls)}"
-        assert vlm_calls[0]["max_tokens"] >= 2048, vlm_calls[0]["max_tokens"]
+        assert vlm_calls[0]["max_tokens"] <= 160, vlm_calls[0]["max_tokens"]
+        assert vlm_calls[0]["temperature"] == 0.0
+        assert (vlm_calls[0].get("response_format") or {}).get("type") == "json_schema", vlm_calls[0]
         # Subsequent critique_visual_defects hits single-pass cache -> 0 extra VLM calls!
         crit = jv.critique_visual_defects(
             manifest_sp, [comp_out, tj_shot], "k",
             model="qwen3-vl-local",
             endpoint="http://127.0.0.1:8080/v1/chat/completions",
+            extra_body={"chat_template_kwargs": {"enable_thinking": False, "thinking": False}},
             part_names=["hat"],
         )
         assert len(vlm_calls) == 1 and crit.get("craftsmanship_score") == 84, crit
+        assert crit.get("part_scores", {}).get("hat", {}).get("score") == 88, crit
     finally:
         jv._curl_json = orig_curl
 

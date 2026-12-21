@@ -1876,6 +1876,32 @@ def test_run303_cm_scale_explosion_and_cpu_thinking_timeout_fixes() -> None:
             )
             assert crit["craftsmanship_score"] is None
             assert len(seen_calls) == 1 and seen_calls[0] == (600, 2048), seen_calls
+            # Compact AI-to-AI wire protocol for Qwen3-VL-4B-Instruct (non-thinking)
+            seen_calls.clear()
+            wire_payloads: list[dict] = []
+
+            def _compact_ok(payload, api_key, timeout, endpoint):
+                wire_payloads.append(payload)
+                return {
+                    "choices": [{
+                        "message": {
+                            "content": '{"v":1,"p":"green goblin","s":78,"c":76,"k":8,"q":[1,0],"b":["ear_L"]}'
+                        }
+                    }]
+                }
+
+            jv._curl_json = _compact_ok
+            man_wire = dict(man, _part_names=["head", "ear_L"])
+            wrep = jv.judge_manifest(
+                man_wire, [comp, shot], "k", model="Qwen3-VL-4B-Instruct-Q4_K_M",
+                endpoint="http://127.0.0.1:8080/v1/chat/completions",
+                extra_body={"chat_template_kwargs": {"enable_thinking": False, "thinking": False}},
+            )
+            assert wrep["status"] == "FAIL" and wrep.get("single_pass_batched") is True, wrep
+            assert wire_payloads[0]["max_tokens"] <= 140 and wire_payloads[0]["response_format"]["type"] == "json_schema"
+            sc = wrep["single_pass_critique"]
+            assert sc["part_scores"]["ear_L"]["score"] == 45 and sc["part_scores"]["head"]["score"] == 88, sc
+            assert sc["defects"][0]["part"] == "ear_L", sc
         finally:
             jv._curl_json = orig_curl
             jv._image_bytes_for_endpoint = orig_img_bytes

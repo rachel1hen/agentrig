@@ -512,7 +512,8 @@ def _is_thinking_enabled(endpoint: str, model: str, extra_body: dict | None) -> 
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,
               want=None, timeout: int = TIMEOUT_S, endpoint: str = ENDPOINT,
               extra_body: dict | None = None, retries: int = 3,
-              max_tokens: int = 200) -> str:
+              max_tokens: int = 200,
+              response_format: dict | None = None) -> str:
     """Ask one constrained question of an image; return the model's raw answer.
 
     `endpoint` and `extra_body` let the same client serve a local llama-server
@@ -560,11 +561,13 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
         base_extra,
         model=model,
         messages=[{"role": "user", "content": content_parts}],
-        temperature=0.1,
+        temperature=0.0 if response_format is not None else 0.1,
         max_tokens=eff_max_tokens,
     )
     if local_ep:
         payload.setdefault("cache_prompt", True)
+    if response_format is not None:
+        payload["response_format"] = response_format
     resp: dict = {}
     for attempt in range(retries + 1):
         try:
@@ -901,33 +904,57 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
             f'Also populate "part_scores" (0-100 int + "missing" note) for: {", ".join(str(p) for p in part_names[:18])}. '
             if part_names else ""
         )
+        local_ep = not is_remote_endpoint(endpoint)
         thinking_batch = _is_thinking_enabled(endpoint, model, extra_body)
-        batched_prompt = (
-            f"Inspect this 2x2 composite sheet of `{rid}`" + (f" ({desc})" if desc else "") + ":\n"
-            "Tiles show Three.js PBR Color, Workbench Clay Matcap, Wireframe, and Face Orientation (blue=outward, red=flipped normals).\n"
-            "Think briefly (<120 words of internal thought) and answer ALL checkpoints + craftsmanship in ONE strict JSON object:\n"
-            + "\n".join(q_lines) + "\n"
-            + part_clause +
-            'Respond ONLY with JSON: {"canary": "yes|no", "answers": {"<id>": "yes|no|number"}, '
-            '"perceived_subject": "...", "silhouette_match": <0-100>, "craftsmanship_score": <0-100>, '
-            '"aesthetic_score": <1-10>, "defects": [{"part": "...", "severity": "major|minor", "issue": "...", "fix_hint": "..."}], '
-            '"guidance": ["..."], ' + ('"part_scores": {"<name>": {"score": <0-100>, "missing": "..."}}, ' if part_names else "") +
-            '"summary": "one sentence"}'
-        )
+        use_compact_wire = local_ep and not thinking_batch
+        batch_rf: dict | None = None
+        if use_compact_wire:
+            cq_lines: list[str] = []
+            for idx, q in enumerate(remaining_qs):
+                w_low = str("yes" if q.get("want") is True else "no" if q.get("want") is False else (q.get("want") or "")).strip().lower()
+                fmt = "1/0" if w_low in ("yes", "no", "true", "false") else _format_instruction(q.get("want"))
+                vhint = f" [{q.get('view')}]" if q.get("view") else ""
+                cq_lines.append(f"{idx}:{vhint} {q['q']} ({fmt})")
+            can_fmt = "1/0" if (canary and str(canary.get("want") or "").lower() in ("yes", "no")) else "str"
+            parts_hint = ("\nParts: " + ", ".join(str(p) for p in part_names[:18])) if part_names else ""
+            batched_prompt = (
+                f"2x2 sheet `{rid}`" + (f" ({desc})" if desc else "") + " [PBR, Clay, Wire, Normals].\n"
+                "Compact AI telemetry JSON ONLY (no prose):\n"
+                + (f"- v: {canary['q']} ({can_fmt})\n" if canary else "")
+                + "\n".join(cq_lines)
+                + parts_hint
+                + '\nOutput {"v":1|0,"p":"2-3 word subject","s":0-100,"c":0-100,"k":1-10,"q":[1|0,...],"b":["broken_part_only"]}'
+            )
+            batch_rf = _compact_wire_schema(remaining_qs, canary)
+        else:
+            batched_prompt = (
+                f"Inspect this 2x2 composite sheet of `{rid}`" + (f" ({desc})" if desc else "") + ":\n"
+                "Tiles show Three.js PBR Color, Workbench Clay Matcap, Wireframe, and Face Orientation (blue=outward, red=flipped normals).\n"
+                "Think briefly (<120 words of internal thought) and answer ALL checkpoints + craftsmanship in ONE strict JSON object:\n"
+                + "\n".join(q_lines) + "\n"
+                + part_clause +
+                'Respond ONLY with JSON: {"canary": "yes|no", "answers": {"<id>": "yes|no|number"}, '
+                '"perceived_subject": "...", "silhouette_match": <0-100>, "craftsmanship_score": <0-100>, '
+                '"aesthetic_score": <1-10>, "defects": [{"part": "...", "severity": "major|minor", "issue": "...", "fix_hint": "..."}], '
+                '"guidance": ["..."], ' + ('"part_scores": {"<name>": {"score": <0-100>, "missing": "..."}}, ' if part_names else "") +
+                '"summary": "one sentence"}'
+            )
         parsed_batch: dict = {}
         batch_reached = False
         batch_err: str | None = None
-        local_ep = not is_remote_endpoint(endpoint)
         try:
             raw_b = ask_image(
                 hero_img, batched_prompt, api_key, model=model, want="json",
-                timeout=max(timeout, 600 if thinking_batch else 300) if local_ep else timeout,
+                timeout=max(timeout, 600 if thinking_batch else 240) if local_ep else timeout,
                 endpoint=endpoint, extra_body=extra_body,
                 retries=0 if local_ep else 1,
-                max_tokens=2048 if thinking_batch else (768 if part_names else 512),
+                max_tokens=(140 if part_names else 96) if use_compact_wire else (2048 if thinking_batch else (768 if part_names else 512)),
+                response_format=batch_rf,
             )
             batch_reached = True
-            parsed_batch = _extract_json_obj(raw_b)
+            parsed_batch = _decode_compact_wire_payload(
+                _extract_json_obj(raw_b), remaining_qs, canary, part_names,
+            )
         except JudgeError as exc:
             batch_err = str(exc)
 
@@ -1063,6 +1090,121 @@ def _extract_json_obj(text: str) -> dict:
 
 
 
+
+def _wire_bool_str(val: object, want: object) -> str:
+    want_low = str("yes" if want is True else "no" if want is False else (want or "")).strip().lower()
+    if isinstance(val, bool):
+        return "yes" if val else "no"
+    if isinstance(val, (int, float)) and want_low in ("yes", "no"):
+        return "yes" if int(val) != 0 else "no"
+    s = str(val if val is not None else "").strip()
+    if want_low in ("yes", "no"):
+        if s in ("1", "true", "True"):
+            return "yes"
+        if s in ("0", "false", "False"):
+            return "no"
+    return s
+
+
+def _compact_wire_schema(questions: list[dict], canary: dict | None) -> dict:
+    all_int_qs = all(
+        str("yes" if q.get("want") is True else "no" if q.get("want") is False else (q.get("want") or "")).strip().lower()
+        in ("yes", "no", "true", "false")
+        or bool(re.fullmatch(r"-?\d+", str(q.get("want") or "").strip()))
+        for q in questions
+    )
+    can_is_bool = (not canary) or str("yes" if canary.get("want") is True else "no" if canary.get("want") is False else (canary.get("want") or "")).strip().lower() in ("yes", "no", "true", "false")
+    props: dict[str, dict] = {
+        "p": {"type": "string"},
+        "s": {"type": "integer"},
+        "c": {"type": "integer"},
+        "k": {"type": "integer"},
+        "q": {"type": "array", "items": {"type": "integer" if all_int_qs else "string"}},
+        "b": {"type": "array", "items": {"type": "string"}},
+    }
+    req = ["p", "s", "c", "k", "q", "b"]
+    if canary:
+        props["v"] = {"type": "integer" if can_is_bool else "string"}
+        req = ["v"] + req
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "compact_judge_wire",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": props,
+                "required": req,
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def _decode_compact_wire_payload(
+    parsed: dict,
+    questions: list[dict] | None = None,
+    canary: dict | None = None,
+    part_names: list[str] | None = None,
+) -> dict:
+    if not isinstance(parsed, dict):
+        return {}
+    out = dict(parsed)
+    # Translate compact AI-to-AI wire keys (v/p/s/c/k/q/b/g) into standard schema transparently
+    if "v" in out and "canary" not in out and canary:
+        out["canary"] = _wire_bool_str(out["v"], canary.get("want"))
+    if isinstance(out.get("q"), list) and "answers" not in out and questions:
+        ans_map: dict[str, str] = {}
+        q_arr = out["q"]
+        for idx, q in enumerate(questions):
+            if idx >= len(q_arr):
+                break
+            qid = str(q.get("id") or f"q_{idx}")
+            ans_map[qid] = _wire_bool_str(q_arr[idx], q.get("want"))
+        out["answers"] = ans_map
+    if "p" in out and "perceived_subject" not in out:
+        out["perceived_subject"] = str(out["p"] or "").strip()
+    if "s" in out and "silhouette_match" not in out:
+        out["silhouette_match"] = out["s"]
+    if "c" in out and "craftsmanship_score" not in out:
+        out["craftsmanship_score"] = out["c"]
+    if "k" in out and "aesthetic_score" not in out:
+        out["aesthetic_score"] = out["k"]
+    if isinstance(out.get("g"), list) and "guidance" not in out:
+        out["guidance"] = [str(g).strip() for g in out["g"] if str(g).strip()][:5]
+    raw_broken = out.get("b")
+    if isinstance(raw_broken, list):
+        broken = [
+            str(x).strip()
+            for x in raw_broken
+            if str(x).strip() and str(x).strip().lower() not in ("none", "ok", "n/a", "null")
+        ]
+        if "defects" not in out:
+            out["defects"] = [
+                {
+                    "part": bp,
+                    "severity": "major",
+                    "issue": f"part '{bp}' failed visual check",
+                    "fix_hint": f"Refine '{bp}' proportions, silhouette, or seam attachment",
+                }
+                for bp in broken[:6]
+            ]
+        if "guidance" not in out and broken:
+            out["guidance"] = [f"Fix/refine {bp}" for bp in broken[:4]]
+        if "part_scores" not in out and part_names:
+            broken_low = {bp.lower() for bp in broken}
+            ps: dict[str, dict] = {}
+            for pn in part_names[:18]:
+                pns = str(pn)
+                is_bad = pns.lower() in broken_low or any(b in pns.lower() for b in broken_low)
+                ps[pns] = {
+                    "score": 45 if is_bad else 88,
+                    "missing": "visibly misaligned/distorted" if is_bad else "",
+                }
+            out["part_scores"] = ps
+    return out
+
+
 def _normalize_critique_payload(data: dict, image_name: str) -> dict:
     defects: list[dict] = []
     for d in data.get("defects") or []:
@@ -1159,7 +1301,7 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
     rig_hint = str(manifest.get("rig") or "").strip()
     ctx = f" ({desc})" if desc else (f" (rig={rig_hint})" if rig_hint else "")
     q = (
-        f"Critique the 3D quality and visual fidelity of this `{rid}`{ctx} asset across all visible views as a brutally honest Lead 3D Art Director "
+        f"Critique the 3D quality and visual fidelity of this `{rid}`{ctx} asset across all visible views as a Lead 3D Technical Artist "
         "so a decision model can guide exact geometric fixes.\n"
         "Answer these detailed diagnostic questions in your JSON:\n"
         "1. BLIND SILHOUETTE CHECK (`perceived_subject` & `silhouette_match` 0-100): Looking ONLY at the render without assuming the label, "
@@ -1193,20 +1335,50 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
     )
     local_ep = not is_remote_endpoint(endpoint)
     thinking_crit = _is_thinking_enabled(endpoint, model, extra_body)
-    crit_timeout = max(timeout, 600 if thinking_crit else 300) if local_ep else timeout
+    use_compact_crit = local_ep and not thinking_crit
+    crit_rf: dict | None = None
+    if use_compact_crit:
+        parts_line = ("Parts: " + ", ".join(part_names[:18]) + "\n") if part_names else ""
+        q = (
+            f"Critique the 3D quality of `{rid}`{ctx}. Compact AI telemetry JSON ONLY (no prose):\n"
+            + parts_line
+            + '{"p":"2-3 word subject","s":0-100,"c":0-100,"k":1-10,"b":["broken_part"],"g":["short fix"]}'
+        )
+        crit_rf = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "compact_critique_wire",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "p": {"type": "string"},
+                        "s": {"type": "integer"},
+                        "c": {"type": "integer"},
+                        "k": {"type": "integer"},
+                        "b": {"type": "array", "items": {"type": "string"}},
+                        "g": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["p", "s", "c", "k", "b", "g"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+    crit_timeout = max(timeout, 600 if thinking_crit else 240) if local_ep else timeout
     crit_tokens = (
         2048 if (local_ep and thinking_crit)
-        else ((450 if part_names else 320) if local_ep else (900 if part_names else 550))
+        else (160 if use_compact_crit else (900 if part_names else 550))
     )
     try:
         raw = ask_image(
             target, q, api_key, model=model, want="json",
             timeout=crit_timeout, endpoint=endpoint, extra_body=extra_body,
             retries=0 if local_ep else 1, max_tokens=crit_tokens,
+            response_format=crit_rf,
         )
     except JudgeError:
         return empty
-    data = _extract_json_obj(raw)
+    data = _decode_compact_wire_payload(_extract_json_obj(raw), None, None, part_names)
     if not data:
         return empty
     defects: list[dict] = []

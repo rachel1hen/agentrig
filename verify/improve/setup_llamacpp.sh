@@ -18,7 +18,7 @@
 set -euo pipefail
 
 PREFIX="${1:-.llamacpp}"
-VLM_REPO="${AGENTRIG_VLM_REPO:-Qwen/Qwen3-VL-8B-Thinking-GGUF}"
+VLM_REPO="${AGENTRIG_VLM_REPO:-Qwen/Qwen3-VL-4B-Instruct-GGUF}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 PREBAKED="${AGENTRIG_LLAMA_SERVER:-/opt/llamacpp/llama-server}"
 HF_AUTH_TOKEN="${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}"

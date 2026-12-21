@@ -9,7 +9,7 @@ hardware-free Workbench rasterizer (wrapped in xvfb-run when headless on Linux):
 
 Then composes a single 1024x1024 2x2 labeled inspection PNG (`composite_inspection.png`)
 combining Three.js PBR color + Workbench Clay Matcap + Wireframe + Face Orientation so
-local CPU VLMs (Qwen3-VL-8B-Thinking) run their vision encoder ONCE per model.
+local CPU VLMs (Qwen3-VL-4B-Instruct) run their vision encoder ONCE per model.
 
 Can run Three.js and Blender Workbench IN PARALLEL (`render_hybrid_parallel`) in CI!
 """

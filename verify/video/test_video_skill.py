@@ -210,7 +210,7 @@ def main() -> int:
         movie_wf = ROOT / ".github" / "workflows" / "agentrig-movie.yml"
         assert movie_wf.is_file(), "missing .github/workflows/agentrig-movie.yml"
         wf_raw = movie_wf.read_text(encoding="utf-8")
-        for tok in ("workflow_dispatch", "plan_movie.py", "llamacpp-vlm-v1-Qwen/Qwen3-VL-8B-Thinking-GGUF", "pickscore-v1-hf-v1", "output.mp4", "custom_code", "workprint", "video_skill_state.py"):
+        for tok in ("workflow_dispatch", "plan_movie.py", "llamacpp-vlm-v1-Qwen/Qwen3-VL-4B-Instruct-GGUF", "pickscore-v1-hf-v1", "output.mp4", "custom_code", "workprint", "video_skill_state.py"):
             assert tok in wf_raw, f"agentrig-movie.yml missing {tok}"
         dragon_fx = _write_minimal_glb(tmp / "cast_fx" / "dragon_fx.glb", anim_name="run")
         kind_d, glb_d = plan_movie.resolve_cast_glb(str(dragon_fx), "A crimson fire dragon soars above sunset peaks", repo_root=ROOT)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start the local llama-server on CPU and poll /v1/models until ready.
 # Uses physical core count (capped at 8) and --ctx-size 4096 by default so
-# Qwen3-VL-8B-Thinking (Q4_K_M) + mmproj fit cleanly inside 16 GB RAM without
+# Qwen3-VL-4B-Instruct (Q4_K_M) + mmproj fit cleanly inside 16 GB RAM without
 # hyperthread contention or KV-cache spikes.
 set -euo pipefail
 
