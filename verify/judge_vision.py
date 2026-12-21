@@ -906,26 +906,48 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         )
         local_ep = not is_remote_endpoint(endpoint)
         thinking_batch = _is_thinking_enabled(endpoint, model, extra_body)
-        use_compact_wire = local_ep and not thinking_batch
+        use_rigid_schema = local_ep and not thinking_batch
+        clean_parts = list(dict.fromkeys(str(pn).strip() for pn in (part_names or []) if str(pn).strip()))[:18]
         batch_rf: dict | None = None
-        if use_compact_wire:
+        if use_rigid_schema:
             cq_lines: list[str] = []
             for idx, q in enumerate(remaining_qs):
-                w_low = str("yes" if q.get("want") is True else "no" if q.get("want") is False else (q.get("want") or "")).strip().lower()
-                fmt = "1/0" if w_low in ("yes", "no", "true", "false") else _format_instruction(q.get("want"))
-                vhint = f" [{q.get('view')}]" if q.get("view") else ""
-                cq_lines.append(f"{idx}:{vhint} {q['q']} ({fmt})")
-            can_fmt = "1/0" if (canary and str(canary.get("want") or "").lower() in ("yes", "no")) else "str"
-            parts_hint = ("\nParts: " + ", ".join(str(p) for p in part_names[:18])) if part_names else ""
+                qid = str(q.get("id") or f"q_{idx}")
+                w_raw = q.get("want", "")
+                w_low = str("yes" if w_raw is True else "no" if w_raw is False else (w_raw or "")).strip().lower()
+                if w_low in ("yes", "no", "true", "false"):
+                    fmt = '"yes" or "no"'
+                elif re.fullmatch(r"-?\d+", w_low):
+                    fmt = "integer"
+                else:
+                    fmt = _format_instruction(w_raw)
+                vhint = f" [view: {q.get('view')}]" if q.get("view") else ""
+                cq_lines.append(f'- answers.{qid}{vhint}: "{q["q"]}" -> {fmt}')
+            can_line = ""
+            if canary:
+                cw = canary.get("want", "")
+                cw_low = str("yes" if cw is True else "no" if cw is False else (cw or "")).strip().lower()
+                cfmt = '"yes" or "no"' if cw_low in ("yes", "no", "true", "false") else (
+                    "integer" if re.fullmatch(r"-?\d+", cw_low) else _format_instruction(cw)
+                )
+                can_line = f'- canary: "{canary["q"]}" -> {cfmt}\n'
+            parts_hint = ("Known parts: " + ", ".join(clean_parts) + "\n") if clean_parts else ""
             batched_prompt = (
-                f"2x2 sheet `{rid}`" + (f" ({desc})" if desc else "") + " [PBR, Clay, Wire, Normals].\n"
-                "Compact AI telemetry JSON ONLY (no prose):\n"
-                + (f"- v: {canary['q']} ({can_fmt})\n" if canary else "")
-                + "\n".join(cq_lines)
+                f"Inspect this 2x2 composite sheet of `{rid}`" + (f" ({desc})" if desc else "")
+                + " (tiles: PBR Color, Clay Matcap, Wireframe, Face Orientation).\n"
+                + "Return ONE strictly valid JSON object matching the response schema (no prose, no placeholder labels).\n"
+                + "Answer each checkpoint strictly based on what is actually visible in the renders:\n"
+                + can_line
+                + ("\n".join(cq_lines) + "\n" if cq_lines else "")
                 + parts_hint
-                + '\nOutput {"v":1|0,"p":"2-3 word subject","s":0-100,"c":0-100,"k":1-10,"q":[1|0,...],"b":["broken_part_only"]}'
+                + "Also fill:\n"
+                + "- perceived_subject: concise honest description of what the 3D model actually looks like\n"
+                + "- silhouette_match: integer 0-100 for how well the 3D shape fits the requested subject\n"
+                + "- craftsmanship_score: integer 0-100 for geometry, seams, proportions, and PBR materials\n"
+                + "- aesthetic_score: integer 1-10\n"
+                + "- broken_parts: array of ONLY known part names that are visibly broken, floating, or misshapen (use [] if none)"
             )
-            batch_rf = _compact_wire_schema(remaining_qs, canary)
+            batch_rf = _standard_judge_schema(remaining_qs, canary, clean_parts)
         else:
             batched_prompt = (
                 f"Inspect this 2x2 composite sheet of `{rid}`" + (f" ({desc})" if desc else "") + ":\n"
@@ -948,7 +970,7 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                 timeout=max(timeout, 600 if thinking_batch else 240) if local_ep else timeout,
                 endpoint=endpoint, extra_body=extra_body,
                 retries=0 if local_ep else 1,
-                max_tokens=(140 if part_names else 96) if use_compact_wire else (2048 if thinking_batch else (768 if part_names else 512)),
+                max_tokens=(min(512, max(128, 96 + 16 * len(remaining_qs))) if use_rigid_schema else (2048 if thinking_batch else (768 if part_names else 512))),
                 response_format=batch_rf,
             )
             batch_reached = True
@@ -1106,30 +1128,74 @@ def _wire_bool_str(val: object, want: object) -> str:
     return s
 
 
-def _compact_wire_schema(questions: list[dict], canary: dict | None) -> dict:
-    all_int_qs = all(
-        str("yes" if q.get("want") is True else "no" if q.get("want") is False else (q.get("want") or "")).strip().lower()
-        in ("yes", "no", "true", "false")
-        or bool(re.fullmatch(r"-?\d+", str(q.get("want") or "").strip()))
-        for q in questions
-    )
-    can_is_bool = (not canary) or str("yes" if canary.get("want") is True else "no" if canary.get("want") is False else (canary.get("want") or "")).strip().lower() in ("yes", "no", "true", "false")
-    props: dict[str, dict] = {
-        "p": {"type": "string"},
-        "s": {"type": "integer"},
-        "c": {"type": "integer"},
-        "k": {"type": "integer"},
-        "q": {"type": "array", "items": {"type": "integer" if all_int_qs else "string"}},
-        "b": {"type": "array", "items": {"type": "string"}},
-    }
-    req = ["p", "s", "c", "k", "q", "b"]
+_PLACEHOLDER_TEXT_RE = re.compile(
+    r"^(?:none|ok|n/?a|null|todo|string|asset|\.{2,}|<[^>]+>|broken_part(?:_only)?|short[_ ]?fix|part_name|2-3 word subject)$",
+    re.I,
+)
+
+
+def _want_json_schema(want: object) -> dict:
+    want_s = str("yes" if want is True else "no" if want is False else (want or "")).strip().lower()
+    if want_s in ("yes", "no", "true", "false"):
+        return {"type": "string", "enum": ["yes", "no"]}
+    if re.fullmatch(r"-?\d+", want_s):
+        return {"type": "integer"}
+    return {"type": "string"}
+
+
+def _clean_part_names(part_names: list[str] | None) -> list[str]:
+    return list(dict.fromkeys(
+        str(pn).strip()
+        for pn in (part_names or [])
+        if str(pn).strip() and not _PLACEHOLDER_TEXT_RE.match(str(pn).strip())
+    ))[:18]
+
+
+def _standard_judge_schema(
+    questions: list[dict],
+    canary: dict | None,
+    part_names: list[str] | None = None,
+) -> dict:
+    ans_props: dict[str, dict] = {}
+    ans_req: list[str] = []
+    for idx, q in enumerate(questions):
+        qid = str(q.get("id") or f"q_{idx}")
+        if qid in ans_props:
+            continue
+        ans_props[qid] = _want_json_schema(q.get("want"))
+        ans_req.append(qid)
+    clean_parts = _clean_part_names(part_names)
+    broken_item = {"type": "string", "enum": clean_parts} if clean_parts else {"type": "string"}
+    props: dict[str, dict] = {}
+    req: list[str] = []
     if canary:
-        props["v"] = {"type": "integer" if can_is_bool else "string"}
-        req = ["v"] + req
+        props["canary"] = _want_json_schema(canary.get("want"))
+        req.append("canary")
+    props.update({
+        "answers": {
+            "type": "object",
+            "properties": ans_props,
+            "required": ans_req,
+            "additionalProperties": False,
+        },
+        "perceived_subject": {"type": "string"},
+        "silhouette_match": {"type": "integer", "minimum": 0, "maximum": 100},
+        "craftsmanship_score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "aesthetic_score": {"type": "integer", "minimum": 1, "maximum": 10},
+        "broken_parts": {"type": "array", "items": broken_item, "maxItems": 6},
+    })
+    req += [
+        "answers",
+        "perceived_subject",
+        "silhouette_match",
+        "craftsmanship_score",
+        "aesthetic_score",
+        "broken_parts",
+    ]
     return {
         "type": "json_schema",
         "json_schema": {
-            "name": "compact_judge_wire",
+            "name": "standard_judge_schema",
             "strict": True,
             "schema": {
                 "type": "object",
@@ -1141,6 +1207,66 @@ def _compact_wire_schema(questions: list[dict], canary: dict | None) -> dict:
     }
 
 
+def _standard_critique_schema(part_names: list[str] | None = None) -> dict:
+    clean_parts = _clean_part_names(part_names)
+    broken_item = {"type": "string", "enum": clean_parts} if clean_parts else {"type": "string"}
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "standard_critique_schema",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "perceived_subject": {"type": "string"},
+                    "silhouette_match": {"type": "integer", "minimum": 0, "maximum": 100},
+                    "craftsmanship_score": {"type": "integer", "minimum": 0, "maximum": 100},
+                    "aesthetic_score": {"type": "integer", "minimum": 1, "maximum": 10},
+                    "broken_parts": {"type": "array", "items": broken_item, "maxItems": 6},
+                    "guidance": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
+                },
+                "required": [
+                    "perceived_subject",
+                    "silhouette_match",
+                    "craftsmanship_score",
+                    "aesthetic_score",
+                    "broken_parts",
+                    "guidance",
+                ],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+_compact_wire_schema = _standard_judge_schema
+
+
+def _filter_broken_parts(raw_broken: object, part_names: list[str] | None) -> list[str]:
+    if not isinstance(raw_broken, list):
+        return []
+    clean_known = _clean_part_names(part_names)
+    known_low = {pn.lower(): pn for pn in clean_known}
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_broken:
+        s = str(item or "").strip()
+        if not s or _PLACEHOLDER_TEXT_RE.match(s):
+            continue
+        if clean_known:
+            matched = known_low.get(s.lower())
+            if matched is None:
+                hits = [pn for pn in clean_known if len(s) >= 2 and (s.lower() in pn.lower() or pn.lower() in s.lower())]
+                matched = hits[0] if len(hits) == 1 else None
+            if matched is None:
+                continue
+            s = matched
+        if s.lower() not in seen:
+            seen.add(s.lower())
+            out.append(s)
+    return out[:6]
+
+
 def _decode_compact_wire_payload(
     parsed: dict,
     questions: list[dict] | None = None,
@@ -1150,10 +1276,19 @@ def _decode_compact_wire_payload(
     if not isinstance(parsed, dict):
         return {}
     out = dict(parsed)
-    # Translate compact AI-to-AI wire keys (v/p/s/c/k/q/b/g) into standard schema transparently
-    if "v" in out and "canary" not in out and canary:
+    # Accept both the rigid standard schema and legacy short wire keys (v/p/s/c/k/q/b/g).
+    if "canary" in out and canary:
+        out["canary"] = _wire_bool_str(out["canary"], canary.get("want"))
+    elif "v" in out and canary:
         out["canary"] = _wire_bool_str(out["v"], canary.get("want"))
-    if isinstance(out.get("q"), list) and "answers" not in out and questions:
+    if isinstance(out.get("answers"), dict) and questions:
+        q_by_id = {str(q.get("id") or f"q_{idx}"): q for idx, q in enumerate(questions)}
+        out["answers"] = {
+            str(qid): _wire_bool_str(val, (q_by_id.get(str(qid)) or {}).get("want"))
+            for qid, val in out["answers"].items()
+            if str(qid) in q_by_id
+        }
+    elif isinstance(out.get("q"), list) and "answers" not in out and questions:
         ans_map: dict[str, str] = {}
         q_arr = out["q"]
         for idx, q in enumerate(questions):
@@ -1170,15 +1305,16 @@ def _decode_compact_wire_payload(
         out["craftsmanship_score"] = out["c"]
     if "k" in out and "aesthetic_score" not in out:
         out["aesthetic_score"] = out["k"]
-    if isinstance(out.get("g"), list) and "guidance" not in out:
-        out["guidance"] = [str(g).strip() for g in out["g"] if str(g).strip()][:5]
-    raw_broken = out.get("b")
+    raw_g = out.get("guidance") if isinstance(out.get("guidance"), list) else out.get("g")
+    if isinstance(raw_g, list):
+        out["guidance"] = [
+            str(g).strip()
+            for g in raw_g
+            if str(g).strip() and not _PLACEHOLDER_TEXT_RE.match(str(g).strip())
+        ][:5]
+    raw_broken = out.get("broken_parts") if "broken_parts" in out else out.get("b")
     if isinstance(raw_broken, list):
-        broken = [
-            str(x).strip()
-            for x in raw_broken
-            if str(x).strip() and str(x).strip().lower() not in ("none", "ok", "n/a", "null")
-        ]
+        broken = _filter_broken_parts(raw_broken, part_names)
         if "defects" not in out:
             out["defects"] = [
                 {
@@ -1187,9 +1323,9 @@ def _decode_compact_wire_payload(
                     "issue": f"part '{bp}' failed visual check",
                     "fix_hint": f"Refine '{bp}' proportions, silhouette, or seam attachment",
                 }
-                for bp in broken[:6]
+                for bp in broken
             ]
-        if "guidance" not in out and broken:
+        if not out.get("guidance") and broken:
             out["guidance"] = [f"Fix/refine {bp}" for bp in broken[:4]]
         if "part_scores" not in out and part_names:
             broken_low = {bp.lower() for bp in broken}
@@ -1210,12 +1346,13 @@ def _normalize_critique_payload(data: dict, image_name: str) -> dict:
     for d in data.get("defects") or []:
         if not isinstance(d, dict):
             continue
+        part_nm = str(d.get("part") or "asset").strip()
         issue = str(d.get("issue") or "").strip()
-        if not issue:
+        if not issue or _PLACEHOLDER_TEXT_RE.match(part_nm) or _PLACEHOLDER_TEXT_RE.match(issue):
             continue
         sev = str(d.get("severity") or "minor").strip().lower()
         defects.append({
-            "part": str(d.get("part") or "asset").strip(),
+            "part": part_nm,
             "severity": sev if sev in ("major", "minor") else "minor",
             "issue": issue[:200],
             "fix_hint": str(d.get("fix_hint") or "").strip()[:200],
@@ -1258,7 +1395,7 @@ def _normalize_critique_payload(data: dict, image_name: str) -> dict:
         sil_val = None
     perceived = str(data.get("perceived_subject") or "").strip()[:200]
     raw_guidance = data.get("guidance")
-    guidance = [str(g).strip()[:220] for g in (raw_guidance if isinstance(raw_guidance, list) else []) if str(g).strip()][:5]
+    guidance = [str(g).strip()[:220] for g in (raw_guidance if isinstance(raw_guidance, list) else []) if str(g).strip() and not _PLACEHOLDER_TEXT_RE.match(str(g).strip())][:5]
     return {
         "defects": defects,
         "aesthetic_score": aes_val,
@@ -1335,39 +1472,27 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
     )
     local_ep = not is_remote_endpoint(endpoint)
     thinking_crit = _is_thinking_enabled(endpoint, model, extra_body)
-    use_compact_crit = local_ep and not thinking_crit
+    use_rigid_crit = local_ep and not thinking_crit
     crit_rf: dict | None = None
-    if use_compact_crit:
-        parts_line = ("Parts: " + ", ".join(part_names[:18]) + "\n") if part_names else ""
+    if use_rigid_crit:
+        clean_crit_parts = _clean_part_names(part_names)
+        parts_line = ("Known parts: " + ", ".join(clean_crit_parts) + "\n") if clean_crit_parts else ""
         q = (
-            f"Critique the 3D quality of `{rid}`{ctx}. Compact AI telemetry JSON ONLY (no prose):\n"
+            f"Critique the 3D quality of `{rid}`{ctx}. Return ONE strictly valid JSON object matching the response schema (no prose, no placeholder labels).\n"
             + parts_line
-            + '{"p":"2-3 word subject","s":0-100,"c":0-100,"k":1-10,"b":["broken_part"],"g":["short fix"]}'
+            + "Fill:\n"
+            + "- perceived_subject: concise honest description of what the 3D model actually looks like\n"
+            + "- silhouette_match: integer 0-100\n"
+            + "- craftsmanship_score: integer 0-100\n"
+            + "- aesthetic_score: integer 1-10\n"
+            + "- broken_parts: array of ONLY known part names that look broken, floating, or misshapen (use [] if none)\n"
+            + "- guidance: array of up to 4 concise concrete structural fix directives (use [] if none)"
         )
-        crit_rf = {
-            "type": "json_schema",
-            "json_schema": {
-                "name": "compact_critique_wire",
-                "strict": True,
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "p": {"type": "string"},
-                        "s": {"type": "integer"},
-                        "c": {"type": "integer"},
-                        "k": {"type": "integer"},
-                        "b": {"type": "array", "items": {"type": "string"}},
-                        "g": {"type": "array", "items": {"type": "string"}},
-                    },
-                    "required": ["p", "s", "c", "k", "b", "g"],
-                    "additionalProperties": False,
-                },
-            },
-        }
+        crit_rf = _standard_critique_schema(clean_crit_parts)
     crit_timeout = max(timeout, 600 if thinking_crit else 240) if local_ep else timeout
     crit_tokens = (
         2048 if (local_ep and thinking_crit)
-        else (160 if use_compact_crit else (900 if part_names else 550))
+        else (220 if use_rigid_crit else (900 if part_names else 550))
     )
     try:
         raw = ask_image(
@@ -1385,12 +1510,13 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
     for d in data.get("defects") or []:
         if not isinstance(d, dict):
             continue
+        part_nm = str(d.get("part") or "asset").strip()
         issue = str(d.get("issue") or "").strip()
-        if not issue:
+        if not issue or _PLACEHOLDER_TEXT_RE.match(part_nm) or _PLACEHOLDER_TEXT_RE.match(issue):
             continue
         sev = str(d.get("severity") or "minor").strip().lower()
         defects.append({
-            "part": str(d.get("part") or "asset").strip(),
+            "part": part_nm,
             "severity": sev if sev in ("major", "minor") else "minor",
             "issue": issue[:200],
             "fix_hint": str(d.get("fix_hint") or "").strip()[:200],
@@ -1435,7 +1561,7 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
     raw_guid = data.get("guidance")
     if isinstance(raw_guid, str):
         raw_guid = [raw_guid]
-    guidance = [str(g).strip()[:220] for g in (raw_guid or []) if str(g).strip()][:4]
+    guidance = [str(g).strip()[:220] for g in (raw_guid or []) if str(g).strip() and not _PLACEHOLDER_TEXT_RE.match(str(g).strip())][:4]
     return {
         "defects": defects,
         "aesthetic_score": aes_val,

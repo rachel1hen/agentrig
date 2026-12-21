@@ -1876,21 +1876,26 @@ def test_run303_cm_scale_explosion_and_cpu_thinking_timeout_fixes() -> None:
             )
             assert crit["craftsmanship_score"] is None
             assert len(seen_calls) == 1 and seen_calls[0] == (600, 2048), seen_calls
-            # Compact AI-to-AI wire protocol for Qwen3-VL-4B-Instruct (non-thinking)
+            # Rigid standard JSON Schema for Qwen3-VL-4B-Instruct (non-thinking): keyed answers, enum-locked parts, zero placeholders
             seen_calls.clear()
             wire_payloads: list[dict] = []
 
-            def _compact_ok(payload, api_key, timeout, endpoint):
+            def _rigid_ok(payload, api_key, timeout, endpoint):
                 wire_payloads.append(payload)
                 return {
                     "choices": [{
                         "message": {
-                            "content": '{"v":1,"p":"green goblin","s":78,"c":76,"k":8,"q":[1,0],"b":["ear_L"]}'
+                            "content": (
+                                '{"canary":"yes","answers":{"q1":"yes","q2":"no"},'
+                                '"perceived_subject":"green goblin","silhouette_match":78,'
+                                '"craftsmanship_score":76,"aesthetic_score":8,'
+                                '"broken_parts":["ear_L","broken_part"]}'
+                            )
                         }
                     }]
                 }
 
-            jv._curl_json = _compact_ok
+            jv._curl_json = _rigid_ok
             man_wire = dict(man, _part_names=["head", "ear_L"])
             wrep = jv.judge_manifest(
                 man_wire, [comp, shot], "k", model="Qwen3-VL-4B-Instruct-Q4_K_M",
@@ -1899,9 +1904,15 @@ def test_run303_cm_scale_explosion_and_cpu_thinking_timeout_fixes() -> None:
             )
             assert wrep["status"] == "FAIL" and wrep.get("single_pass_batched") is True, wrep
             assert wire_payloads[0]["max_tokens"] <= 140 and wire_payloads[0]["response_format"]["type"] == "json_schema"
+            rf_schema = wire_payloads[0]["response_format"]["json_schema"]["schema"]
+            assert set(rf_schema["properties"]["answers"]["required"]) == {"q1", "q2"}, rf_schema
+            assert rf_schema["properties"]["answers"]["properties"]["q1"]["enum"] == ["yes", "no"], rf_schema
+            assert rf_schema["properties"]["broken_parts"]["items"]["enum"] == ["head", "ear_L"], rf_schema
+            prompt_txt = wire_payloads[0]["messages"][0]["content"][1]["text"]
+            assert '"broken_part"' not in prompt_txt and "broken_part_only" not in prompt_txt and "1|0" not in prompt_txt, prompt_txt
             sc = wrep["single_pass_critique"]
             assert sc["part_scores"]["ear_L"]["score"] == 45 and sc["part_scores"]["head"]["score"] == 88, sc
-            assert sc["defects"][0]["part"] == "ear_L", sc
+            assert len(sc["defects"]) == 1 and sc["defects"][0]["part"] == "ear_L", sc
         finally:
             jv._curl_json = orig_curl
             jv._image_bytes_for_endpoint = orig_img_bytes

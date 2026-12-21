@@ -6071,7 +6071,7 @@ def test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore(tmp:
     with Image.open(comp_out) as im_comp:
         assert im_comp.size == (1024, 1024)
 
-    # 4. Single-pass composite judging via Compact AI-to-AI Wire JSON + json_schema (1 VLM call total)
+    # 4. Single-pass composite judging via Rigid Standard JSON Schema (1 VLM call total)
     assert jv._strip_think_tags("<think>step 1 check silhouette</think>\n{\"ok\": true}") == '{"ok": true}'
     vlm_calls: list[dict] = []
     orig_curl = jv._curl_json
@@ -6081,7 +6081,11 @@ def test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore(tmp:
             return {
                 "choices": [{
                     "message": {
-                        "content": '{"v":0,"p":"witch on broom","s":86,"c":84,"k":8,"q":[1,1],"b":[]}'
+                        "content": (
+                            '{"canary":"no","answers":{"cp_hat":"yes","cp_broom":"yes"},'
+                            '"perceived_subject":"witch on broom","silhouette_match":86,'
+                            '"craftsmanship_score":84,"aesthetic_score":8,"broken_parts":[]}'
+                        )
                     }
                 }]
             }
