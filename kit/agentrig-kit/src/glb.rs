@@ -338,6 +338,9 @@ pub fn write_sculpted_glb(
                     mat_obj.insert("emissiveFactor".into(), json!([em[0], em[1], em[2]]));
                 }
             }
+            if pbr.double_sided {
+                mat_obj.insert("doubleSided".into(), json!(true));
+            }
             materials.push(Value::Object(mat_obj));
         } else {
             materials.push(json!({

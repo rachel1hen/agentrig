@@ -80,9 +80,10 @@ class RateLimiter:
                 cutoff = now - self._window_s
                 while self._times and self._times[0] <= cutoff:
                     self._times.popleft()
-                # Enforce both the sliding-window ceiling and smooth inter-call spacing
-                # (when window_s >= 10s) so threads never fire an entire minute's quota in 1s.
-                min_gap = (self._window_s / float(limit)) * 0.85 if self._window_s >= 10.0 else 0.0
+                # Allow a small burst (min(limit, max(4, limit // 4))) before pacing
+                # so parallel stage startup isn't throttled, while honoring the sliding window.
+                burst = min(limit, max(4, limit // 4))
+                min_gap = (self._window_s / float(limit)) * 0.70 if (self._window_s >= 10.0 and len(self._times) >= burst) else 0.0
                 gap_wait = 0.0
                 if min_gap > 0.0 and self._times:
                     gap_wait = (self._times[-1] + min_gap) - now
@@ -577,6 +578,10 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
             else:
                 resp = _curl_json(payload, api_key, eff_req_timeout, endpoint)
         except JudgeError as e:
+            low_e = str(e).lower()
+            if "response_format" in payload and any(k in low_e for k in ("response_format", "json_schema", "json_object", "unsupported", "unknown field", "extra_forbidden")):
+                payload.pop("response_format", None)
+                continue
             if _is_capacity(str(e)) and attempt < retries:
                 time.sleep(min(20, 5 * (attempt + 1)))
                 continue
@@ -591,6 +596,10 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
             msg_err = json.dumps(
                 resp.get("error") or resp.get("detail") or resp.get("message") or resp
             )[:220]
+            low_m = msg_err.lower()
+            if "response_format" in payload and any(k in low_m for k in ("response_format", "json_schema", "json_object", "unsupported", "unknown field", "extra_forbidden")):
+                payload.pop("response_format", None)
+                continue
             if _is_capacity(msg_err) and attempt < retries:
                 time.sleep(min(20, 5 * (attempt + 1)))
                 continue
@@ -1094,21 +1103,27 @@ def _is_unreachable_judge_error(err: str | None) -> bool:
 
 def _extract_json_obj(text: str) -> dict:
     raw = _strip_think_tags(text)
-    # If an unclosed/stray </think> remains, search after the final </think> first.
     end_think = raw.lower().rfind("</think>")
     if end_think >= 0:
         after = raw[end_think + len("</think>"):].strip()
         if "{" in after and "}" in after:
             raw = after
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start >= 0 and end > start:
+    dec = json.JSONDecoder()
+    best: dict | None = None
+    pos = 0
+    while True:
+        idx = raw.find("{", pos)
+        if idx < 0:
+            break
         try:
-            obj = json.loads(raw[start:end + 1])
-            return obj if isinstance(obj, dict) else {}
+            obj, end_idx = dec.raw_decode(raw, idx)
+            if isinstance(obj, dict):
+                if best is None or len(obj) >= len(best):
+                    best = obj
+            pos = max(idx + 1, end_idx)
         except json.JSONDecodeError:
-            return {}
-    return {}
+            pos = idx + 1
+    return best if best is not None else {}
 
 
 

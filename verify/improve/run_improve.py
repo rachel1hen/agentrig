@@ -783,7 +783,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     kind, _, version = recipe_id.partition("/")
     rdir = recipe_dir(recipe_id)
     manifest = yaml.safe_load((rdir / "manifest.yml").read_text(encoding="utf-8"))
-    base_text = rdir.joinpath(manifest.get("script", f"{version}.bd")).read_text(encoding="utf-8")
+    _bd_p = rdir / manifest.get("script", f"{version}.bd")
+    base_text = _bd_p.read_text(encoding="utf-8") if _bd_p.exists() else ""
 
     result: dict = {"recipe": recipe_id, "variants": [], "rounds_run": 0,
                     "judge": {"provider": None, "probes": [], "spend": 0},

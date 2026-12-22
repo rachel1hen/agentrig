@@ -675,14 +675,30 @@ STYLE_PRESETS: dict[str, dict[str, Any]] = {
         "inspiration": "cpp-3d-styles streamlined metal trim + travelling highlights over matte chassis",
         "stage2_cast_note": "Check wheel/leg stance and aerodynamic silhouette in plain grey primer before metallic finishes.",
         "materials": {
-            "chassis_paint": {"preset": "gloss_ceramic", "tint": [0.76, 0.20, 0.18], "roughness": 0.26, "metallic": 0.35, "wear": 0.12},
-            "machined_alloy": {"preset": "forged_iron", "tint": [0.68, 0.70, 0.74], "roughness": 0.28, "metallic": 0.92, "wear": 0.20},
-            "matte_rubber": {"preset": "dark_leather", "tint": [0.14, 0.15, 0.16], "roughness": 0.86, "metallic": 0.0, "wear": 0.22},
-            "visor_glass": {"preset": "gloss_ceramic", "tint": [0.10, 0.24, 0.36], "roughness": 0.08, "metallic": 0.25, "wear": 0.0},
+            "chassis_paint": {"preset": "ceramic_gloss", "tint": [0.90, 0.64, 0.06], "roughness": 0.14, "metallic": 0.42, "wear": 0.02},
+            "machined_alloy": {"preset": "brushed_titanium", "tint": [0.68, 0.70, 0.74], "roughness": 0.24, "metallic": 0.92, "wear": 0.06},
+            "matte_rubber": {"preset": "matte_rubber", "tint": [0.16, 0.17, 0.19], "roughness": 0.86, "metallic": 0.0, "wear": 0.10},
+            "visor_glass": {"preset": "ceramic_gloss", "tint": [0.12, 0.26, 0.38], "roughness": 0.06, "metallic": 0.25, "wear": 0.0},
             "headlight_led": {"preset": "emissive_accent", "tint": [0.95, 0.96, 1.0], "roughness": 0.10, "metallic": 0.0, "wear": 0.0},
         },
         "look_dev_rules": [
-            "Pair glossy painted hull panels (roughness 0.24) with matte charcoal joints/tires (0.86) and bright emissive beacons.",
+            "Keep automotive painted hull panels factory-smooth ceramic_gloss clearcoat (roughness 0.12-0.18, wear <= 0.02) contrasted against matte charcoal rubber tires (0.86), smoked glass (0.06), and bright emissive headlamps/taillights.",
+        ],
+    },
+    "botanical_bark_foliage": {
+        "label": "Furrowed Bark, Living Wood & Veined Botanical Foliage",
+        "inspiration": "Botanical hero tree look-dev: deeply fissured matte bark + translucent sun-dappled veined leaves",
+        "stage2_cast_note": "Verify root buttress flare, curved tapering trunk, and asymmetric multi-tier boughs in matte plaster before adding leaf sprays.",
+        "materials": {
+            "trunk_bark": {"preset": "tree_bark", "tint": [0.34, 0.24, 0.16], "roughness": 0.91, "metallic": 0.0, "wear": 0.26},
+            "branch_wood": {"preset": "tree_bark", "tint": [0.38, 0.28, 0.19], "roughness": 0.88, "metallic": 0.0, "wear": 0.22},
+            "canopy_leaves": {"preset": "foliage_leaf", "tint": [0.22, 0.48, 0.19], "roughness": 0.72, "metallic": 0.0, "wear": 0.16},
+            "sunlit_leaves": {"preset": "foliage_leaf", "tint": [0.34, 0.58, 0.22], "roughness": 0.68, "metallic": 0.0, "wear": 0.14},
+            "blossom_accent": {"preset": "foliage_leaf", "tint": [0.92, 0.66, 0.74], "roughness": 0.64, "metallic": 0.0, "wear": 0.08},
+        },
+        "look_dev_rules": [
+            "Keep bark deeply furrowed and matte (roughness ~0.90, metallic 0.0) from root buttress through primary boughs and twigs.",
+            "Layer 2-3 slightly varied foliage greens (deep shaded inner canopy + sunlit outer shoots, or cherry blossom pink) on `foliage_leaf` double-sided leaf sprays.",
         ],
     },
     "carved_wood_brass_inlay": {
@@ -711,10 +727,12 @@ def select_look_dev_style(name: str, archetype: str, brief: str = "") -> dict[st
         key = "enchanted_fabric_velvet"
     elif re.search(r"\b(dragon|wyvern|drake|lizard|dinosaur|rex|hydra|serpent|griffin|gargoyle|insect|beetle|scorpion)\b", blob):
         key = "chitin_scales_biolum"
-    elif re.search(r"\b(mech|robot|cyborg|android|drone|car|sedan|suv|truck|pickup|bus|school_bus|van|taxi|ambulance|firetruck|fire_truck|tank|tractor|tram|trolley|locomotive|train|wagon|carriage|rover|spaceship|starfighter|jet|bike|motorcycle|helicopter|boat|ship|yacht|submarine|vehicle)\b", blob):
+    elif re.search(r"\b(mech|robot|cyborg|android|drone|car|sedan|suv|lamborghini|ferrari|porsche|bugatti|mclaren|aston_martin|corvette|supercar|hypercar|sports_car|coupe|roadster|race_car|f1|truck|pickup|bus|school_bus|van|taxi|ambulance|firetruck|fire_truck|tank|tractor|tram|trolley|locomotive|train|wagon|carriage|rover|spaceship|starfighter|jet|bike|motorcycle|helicopter|boat|ship|yacht|submarine|vehicle)\b", blob):
         key = "brushed_chassis_anodized"
     elif re.search(r"\b(orc|goblin|troll|ogre|knight|warrior|samurai|viking|gladiator|paladin|soldier|barbarian|dwarf|elf|pirate|cowboy|astronaut)\b", blob):
         key = "forged_bronze_patina"
+    elif re.search(r"\b(tree|oak|pine|maple|birch|willow|sakura|cherry_blossom|cherry_tree|redwood|sequoia|cedar|spruce|fir|cypress|palm|banyan|bonsai|sapling|baobab|ash_tree|elm|aspen|apple_tree|olive_tree)\b", blob) and not re.search(r"\b(treehouse|tree_house|cat_tree|shoe_tree|family_tree|tech_tree|skill_tree)\b", blob):
+        key = "botanical_bark_foliage"
     elif archetype == "quadruped" or re.search(r"\b(dog|puppy|wolf|fox|cat|kitten|lion|tiger|bear|deer|horse|rabbit|panda|otter|owl|bird|squirrel)\b", blob):
         key = "sculpted_organic_fur"
     else:

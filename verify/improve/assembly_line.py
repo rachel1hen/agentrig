@@ -46,7 +46,7 @@ def _has_props(name: str, brief: str, design_spec: dict[str, Any]) -> bool:
 
 
 _LAND_VEHICLE_RE = re.compile(
-    r"\b(?:car|bus|truck|van|tank|jeep|tractor|train|motorcycle|ambulance|firetruck|buggy|rover|wagon|cart|scooter)(?:es|s)?\b",
+    r"\b(?:car|lamborghini|ferrari|porsche|bugatti|mclaren|aston_martin|corvette|supercar|hypercar|sports_car|coupe|roadster|race_car|f1|bus|truck|van|tank|jeep|tractor|train|motorcycle|ambulance|firetruck|buggy|rover|wagon|cart|scooter)(?:es|s)?\b",
     re.IGNORECASE,
 )
 _NONWHEELED_CRAFT_RE = re.compile(
@@ -138,6 +138,41 @@ def plan_assembly_stations(
         ]
 
     if allow_vehicle_stations and bs._is_vehicle_subject(name, clean_brief):
+        if bs._is_sports_car_subject(name, clean_brief):
+            return [
+                {
+                    "id": "wheels_and_brakes",
+                    "label": "Low Supercar Wheels & Brake Discs",
+                    "target_z": [0.0, 0.70],
+                    "guidance": (
+                        "Build wide front & rear supercar wheels (`wheel_FL`, `wheel_RL`) with `mirror_y: true` resting on Z=0.0 (`r ~ 0.34m`), "
+                        "using smooth 32-segment `lathe(rot=[-90,0,0])` (NEVER `beveled_box`), inset at wheelbase (`X ~ +1.40m` / `-1.35m`), "
+                        "with metallic brake rotor & rim hub (`wheel_hub_FL`/`RL`)."
+                    ),
+                    "required_keywords": ("wheel",),
+                },
+                {
+                    "id": "aero_chassis_and_body",
+                    "label": "Low Wedge Chassis, Fenders & Fastback Cabin",
+                    "target_z": [0.06, 1.14],
+                    "guidance": (
+                        "Build an aggressive low-slung wedge body (`aero_undertray` bottom Z~0.08m, sweeping `hood` + `fender_FL` + `fender_RL` + "
+                        "`door_side_L` + tapered fastback `roof_canopy` + `windshield_raked`) using contoured multi-station `loft` (`segments: 32, subdiv_levels: 1-2, smooth_passes: 2`, NO harsh low `crease_deg`) "
+                        "and filleted panels in smooth `ceramic_gloss` paint + smoked glass."
+                    ),
+                    "required_keywords": ("body", "hood", "roof", "canopy", "chassis"),
+                },
+                {
+                    "id": "aero_trim_and_lights",
+                    "label": "Front Splitter, Side Intakes, Wing & LED Lights",
+                    "target_z": [0.08, 1.05],
+                    "guidance": (
+                        "Build aggressive front `splitter` (`+X`), angular side `intake_L` (`mirror_y: true`), rear `diffuser`, rear `wing_spoiler` (`-X`), "
+                        "emissive LED `headlight_L` (`+X`, `mirror_y: true`), `taillight_L` (`-X`, `mirror_y: true`), and twin `exhaust_L` pipes."
+                    ),
+                    "required_keywords": ("splitter", "spoiler", "wing", "light"),
+                },
+            ]
         return [
             {
                 "id": "wheels_and_axles",
@@ -379,6 +414,46 @@ def plan_assembly_stations(
             })
         return quad_stations
 
+    if bs._is_botanical_tree_subject(name, brief):
+        lstyle = bs._infer_leaf_style(name, brief)
+        return [
+            {
+                "id": "roots_and_trunk",
+                "label": "Flared Roots & Gnarled Trunk",
+                "target_z": [0.0, 2.40],
+                "guidance": (
+                    f"Build ONLY `trunk_and_roots` for {name} using `primitive: botanical_branch`, `material: trunk_bark` (`preset: tree_bark`), "
+                    "`points: [[0.0, 0.0, 0.0, 0.34], [0.04, 0.02, 0.85, 0.22], [0.09, -0.03, 1.75, 0.16], [0.04, 0.02, 2.35, 0.11]]`, "
+                    "`segments: 18, flute_count: 6, flute_amp: 0.24, fork_depth: 1, fork_count: 3, subdiv_levels: 1, smooth_passes: 2`. "
+                    "NEVER use `beveled_box` or plain `capsule` cylinders."
+                ),
+                "required_keywords": ("trunk", "root"),
+            },
+            {
+                "id": "primary_boughs_and_twigs",
+                "label": "Asymmetric Boughs & Fine Twigs",
+                "target_z": [1.55, 3.70],
+                "guidance": (
+                    f"Build 4-6 asymmetric primary boughs (`bough_front`, `bough_rear`, `bough_left`, `bough_right`, `crown_leader`) for {name} using `primitive: botanical_branch` "
+                    "(`segments: 14, fork_depth: 2, fork_count: 3, subdiv_levels: 1, smooth_passes: 2`, `material: branch_wood`). "
+                    "Each bough MUST start overlapped inside upper trunk (`z=1.55..2.25m`) and sweep outward & upward along different compass directions (`+X/-X/+Y/-Y`) down to slender `r=0.025m` twigs."
+                ),
+                "required_keywords": ("bough", "branch"),
+            },
+            {
+                "id": "foliage_leaf_sprays",
+                "label": "Sculpted 3D Leaf Sprays & Crown",
+                "target_z": [2.25, 4.65],
+                "guidance": (
+                    f"Build 8-12 layered crown foliage clusters (`leaf_canopy_1`..`leaf_canopy_10`) for {name} using `primitive: leaf_spray` "
+                    f"(`leaf_style: '{lstyle}'`, `leaf_count: 160-200`, `spread: [0.62, 0.62, 0.42]`, `leaf_len: 0.13`, `leaf_width: 0.068`, `twig_branches: 5`, `material: foliage_leaf`). "
+                    "Anchor each `leaf_spray` overlapping the outer bough & twig tips (`z=2.4..4.3m`) with varied radial XY positions and airy gaps showing inner bark boughs. "
+                    "NEVER emit `sphere`, `cone`, or `beveled_box`!"
+                ),
+                "required_keywords": ("leaf", "foliage", "canopy", "crown"),
+            },
+        ]
+
     if archetype == "architecture":
         return [
             {
@@ -473,11 +548,16 @@ def _build_station_prompt(
         "- Keep paired left/right parts on `+Y` with `mirror_y: true`; keep central midline parts strictly at `at[1] = 0.0`.",
         "- Use rich PBR materials matching the brief (`max(rgb) >= 0.24` on dark cloth/hat so silhouettes stay crisp).",
     ]
-    if tri_budget and int(tri_budget) >= 4000 and archetype != "architecture" and not bs._is_vehicle_subject(name, brief) and not _HARD_SURFACE_SUBJ_RE.search(f"{name} {brief}"):
-        parts.append(
-            f"- HIGH-DETAIL ~{int(tri_budget)} TRIS TARGET (NO CUBES OR BOXES): NEVER use `beveled_box` or `box` on organic anatomy (head, torso, limbs, hands, feet) or mud/terrain! "
-            "Use contoured multi-station `loft` (5-7 stations, `segments: 24`), `sdf_blend` (`resolution: 28-36`), `sphere`/`capsule`/`lathe` (`segments: 20-28`), and `subdiv_levels: 1, smooth_passes: 2` on focal shapes."
-        )
+    if tri_budget and int(tri_budget) >= 4000 and archetype != "architecture":
+        if bs._is_sports_car_subject(name, brief) or bs._is_vehicle_subject(name, brief):
+            parts.append(
+                f"- HIGH-DETAIL ~{int(tri_budget)} TRIS TARGET (SMOOTH 8K, NO FACETED POLYGONS): Use 32-segment `lathe` wheels and aerodynamic `loft` panels (`segments: 28-32, subdiv_levels: 1-2, smooth_passes: 2`), `beveled_box` with `segments: 5, bevel >= 0.025`, and OMIT low `crease_deg` so body curves reflect highlights cleanly."
+            )
+        elif not _HARD_SURFACE_SUBJ_RE.search(f"{name} {brief}"):
+            parts.append(
+                f"- HIGH-DETAIL ~{int(tri_budget)} TRIS TARGET (NO CUBES OR BOXES): NEVER use `beveled_box` or `box` on organic anatomy (head, torso, limbs, hands, feet) or mud/terrain! "
+                "Use contoured multi-station `loft` (5-7 stations, `segments: 28-32`), `sdf_blend` (`resolution: 36-42`), `sphere`/`capsule`/`lathe` (`segments: 28-32`), and `subdiv_levels: 1-2, smooth_passes: 2-3` on focal shapes (OMIT `crease_deg`!)."
+            )
     parts += [
         "",
         "Suggested palette from visual plan:",
@@ -1057,6 +1137,7 @@ def _repair_station_ant_mistakes(
     if sid in (
         "torso_and_tail", "head_and_neck",
         "chassis_and_bumpers", "cabin_and_roof", "front_hood_and_lights",
+        "aero_chassis_and_body", "aero_trim_and_lights",
         "hull_and_keel", "cockpit_and_superstructure",
         "foundation_and_plinth", "walls_and_gate", "central_keep",
         "base_support", "main_body", "upper_details",
@@ -1607,6 +1688,32 @@ def assemble_stations(
                 torso_cx = 0.5 * (torso_lo_x + torso_front_x)
                 _shift_bp_parts(w_bp, dx=torso_cx - 0.5 * (wb[0] + wb[3]), dz=(torso_top_z - 0.05) - wb[2])
 
+    elif bs._is_botanical_tree_subject(name, name) or bs._is_botanical_tree_subject(name, archetype):
+        tr_bp = by_id.get("roots_and_trunk")
+        bg_bp = by_id.get("primary_boughs_and_twigs")
+        lf_bp = by_id.get("foliage_leaf_sprays")
+        trunk_top_z = 2.30
+        if tr_bp:
+            tb = _station_bounds(tr_bp)
+            if tb is not None:
+                _shift_bp_parts(tr_bp, dz=-tb[2])
+                tb2 = _station_bounds(tr_bp)
+                if tb2 is not None:
+                    trunk_top_z = tb2[5]
+        bough_top_z = trunk_top_z + 1.0
+        if bg_bp:
+            bb = _station_bounds(bg_bp)
+            if bb is not None:
+                if bb[2] > trunk_top_z - 0.15:
+                    _shift_bp_parts(bg_bp, dz=(trunk_top_z - 0.35) - bb[2])
+                bb2 = _station_bounds(bg_bp)
+                if bb2 is not None:
+                    bough_top_z = bb2[5]
+        if lf_bp:
+            lb = _station_bounds(lf_bp)
+            if lb is not None and lb[2] > bough_top_z - 0.10:
+                _shift_bp_parts(lf_bp, dz=(bough_top_z - 0.30) - lb[2])
+
     elif bs._is_vehicle_subject(name, name) or bs._is_vehicle_subject(name, archetype):
         if "hull_and_keel" in by_id or "cockpit_and_superstructure" in by_id:
             hull_bp = by_id.get("hull_and_keel")
@@ -1630,6 +1737,27 @@ def assemble_stations(
                 wb = _station_bounds(wing_bp)
                 if wb is not None:
                     _shift_bp_parts(wing_bp, dz=hull_cz - 0.5 * (wb[2] + wb[5]))
+        elif by_id.get("aero_chassis_and_body") or by_id.get("wheels_and_brakes"):
+            w_bp = by_id.get("wheels_and_brakes") or by_id.get("wheels_and_axles")
+            body_bp = by_id.get("aero_chassis_and_body")
+            trim_bp = by_id.get("aero_trim_and_lights")
+            wheel_top_z = 0.68
+            if w_bp:
+                wb = _station_bounds(w_bp)
+                if wb is not None:
+                    _shift_bp_parts(w_bp, dz=-wb[2])
+                    wb2 = _station_bounds(w_bp)
+                    if wb2 is not None:
+                        wheel_top_z = wb2[5]
+            low_clear = round(min(0.09, max(0.055, 0.16 * wheel_top_z)), 3)
+            if body_bp:
+                bb = _station_bounds(body_bp)
+                if bb is not None and bb[2] < low_clear - 0.01:
+                    _shift_bp_parts(body_bp, dz=low_clear - bb[2])
+            if trim_bp:
+                tb = _station_bounds(trim_bp)
+                if tb is not None and tb[2] < low_clear - 0.01:
+                    _shift_bp_parts(trim_bp, dz=low_clear - tb[2])
         else:
             w_bp = by_id.get("wheels_and_axles")
             c_bp = by_id.get("chassis_and_bumpers")
@@ -1870,6 +1998,9 @@ def run_assembly_line(
 
 
 _STATION_FEEDBACK_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
+    ("roots_and_trunk", ("trunk", "root", "bark", "buttress", "flared")),
+    ("primary_boughs_and_twigs", ("bough", "branch", "limb", "twig", "fork")),
+    ("foliage_leaf_sprays", ("leaf", "leaves", "foliage", "canopy", "crown", "needle", "blossom")),
     ("mud_and_ground", ("mud", "puddle", "mound", "dirt", "soil", "splash", "ground")),
     ("seated_legs_and_pelvis", ("pelvis", "diaper", "thigh", "shin", "foot", "feet", "leg", "knee")),
     ("baby_torso_and_arms", ("torso", "belly", "chest", "arm", "hand", "shoulder", "wrist", "elbow")),
@@ -1927,7 +2058,7 @@ def _pick_stations_from_feedback(
         defaults = {
             "biped": ("head_and_headwear", "torso_and_skirt", "props_and_accessories"),
             "quadruped": ("head_and_neck", "torso_and_tail", "wings_and_crest"),
-            "vehicle": ("cabin_and_roof", "chassis_and_bumpers", "hull_and_keel", "wings_and_thrusters"),
+            "vehicle": ("aero_chassis_and_body", "aero_trim_and_lights", "cabin_and_roof", "chassis_and_bumpers", "hull_and_keel", "wings_and_thrusters"),
             "architecture": ("central_keep", "corner_towers", "walls_and_gate"),
         }.get(archetype, ("upper_details", "main_body"))
         for sid in defaults:

@@ -33,7 +33,13 @@ MAX_IMAGE_BYTES = 12 * 1024 * 1024
 _BAD_IMAGE_TOKENS = (
     "logo", "icon", "flag", "map", "chart", "diagram", "coat_of_arms",
     "signature", "watermark", "placeholder", "banner", "screenshot", "sprite_sheet",
+    "sprite", "pixel_art", "pixelart", "8bit", "8-bit", "16bit", "16-bit", "tileset",
+    "spiderman", "spider-man", "spider_man", "batman", "superman", "avengers", "marvel", "dc_comics",
+    "versus", "fighting", "fight", "battle", "brawl", "clash", "duel", "comic", "poster",
+    "collage", "wallpaper", "meme", "gameplay", "arcade", "nes", "snes", "gba",
+    "minecraft", "voxel", "lowpoly", "low_poly", "clipart", "silhouette", "vector_art",
 )
+_QUERY_NEGATIVES = "-spiderman -spider-man -pixel -sprite -fighting -comic -screenshot -logo -minecraft -clipart"
 
 
 def _detect_image_magic(data: bytes) -> str | None:
@@ -199,6 +205,46 @@ _SEARCH_STOPWORDS = frozenset({
 })
 
 
+def _is_pixel_art_or_blocky(img_path: Path) -> bool:
+    """Detect retro upscaled pixel-art sprites while sparing smooth renders and solid test PNGs."""
+    try:
+        from PIL import Image
+        import numpy as np
+
+        im = Image.open(img_path).convert("RGB")
+        w, h = im.size
+        if w < 64 or h < 64:
+            return False
+        arr = np.asarray(im, dtype=np.int16)
+        uniq = len(np.unique(arr[::4, ::4].reshape(-1, 3), axis=0))
+        if uniq < 6 or uniq > 72:
+            return False
+        dx = np.abs(arr[:, 1:] - arr[:, :-1]).sum(axis=2)
+        dy = np.abs(arr[1:, :] - arr[:-1, :]).sum(axis=2)
+        # Upscaled pixel art repeats rows/cols cleanly in >=2px steps with razor-sharp jumps
+        same_even_x = float((dx[:, 0::2] == 0).mean())
+        same_odd_x = float((dx[:, 1::2] == 0).mean())
+        same_even_y = float((dy[0::2, :] == 0).mean())
+        same_odd_y = float((dy[1::2, :] == 0).mean())
+        stair_x = max(abs(same_even_x - same_odd_x), 0.0)
+        stair_y = max(abs(same_even_y - same_odd_y), 0.0)
+        sharp_jumps = float((dx > 40).mean() + (dy > 40).mean())
+        return sharp_jumps > 0.02 and (stair_x > 0.25 or stair_y > 0.25)
+    except Exception:
+        return False
+
+
+def _title_has_extra_subject(title: str, subject_tokens: list[str]) -> bool:
+    t = re.sub(r"[^a-z0-9\s_-]+", " ", str(title or "").lower())
+    if any(tok in t for tok in _BAD_IMAGE_TOKENS):
+        return True
+    if any(w in t for w in (" vs ", " versus ", " fighting ", " battling ", " with spider")):
+        return True
+    if subject_tokens and not any(st in t for st in subject_tokens):
+        return False
+    return False
+
+
 def _build_search_queries(name: str, brief: str = "") -> list[str]:
     clean = re.sub(r"[^A-Za-z0-9\s-]+", " ", name).strip()
     raw_tokens = [t.lower() for t in clean.split() if len(t) > 1]
@@ -207,12 +253,28 @@ def _build_search_queries(name: str, brief: str = "") -> list[str]:
         core = raw_tokens[:3] or ["character"]
     phrase = " ".join(core)
     lead = core[0]
-    queries = [
-        phrase,
-        f"{phrase} sculpture" if len(core) <= 2 else f"{lead} sculpture",
-        f"{lead} figurine",
-        lead,
-    ]
+    _car_toks = {"lamborghini", "ferrari", "porsche", "car", "supercar", "hypercar", "bus", "truck", "sedan", "suv", "vehicle"}
+    if any(t in _car_toks for t in core):
+        queries = [
+            f"{phrase} car photo {_QUERY_NEGATIVES}",
+            f"{phrase} side studio",
+            f"{phrase} exterior",
+            phrase,
+        ]
+    elif any(t in {"tree", "oak", "pine", "maple", "birch", "willow", "redwood", "bonsai", "banyan", "cherry", "spruce", "cedar", "palm"} for t in core):
+        queries = [
+            f"{phrase} full tree branches leaves",
+            f"{phrase} botanical photograph",
+            phrase,
+            lead,
+        ]
+    else:
+        queries = [
+            f"{phrase} isolated studio",
+            phrase,
+            f"{phrase} sculpture",
+            lead,
+        ]
     seen: set[str] = set()
     out: list[str] = []
     for q in queries:
@@ -426,7 +488,7 @@ def _vlm_score_candidate(
             "judge_questions": [{
                 "id": "front_ref",
                 "view": "front",
-                "q": f"Does this image clearly show {subj} itself as the main visible subject suitable for a 3D modeling reference (not an empty wall/room, missing main subject, logo, or text poster)?",
+                "q": f"Does this image clearly show a single isolated {subj} as the sole main subject suitable for high-detail 3D modeling (NO fighting/vs crossover with other characters like Spider-Man, NO 8-bit pixel art sprite, NO screenshot, logo, or empty room)?",
                 "want": "yes",
             }],
         }
@@ -552,10 +614,15 @@ def resolve_or_fetch_reference(
     temp_dir = dest.parent / "_ref_candidates"
     temp_dir.mkdir(parents=True, exist_ok=True)
     try:
+        subj_toks = [t.lower() for t in re.findall(r"[a-z0-9]+", name) if len(t) > 2]
         for idx, cand in enumerate(candidates[:8]):
+            if _title_has_extra_subject(str(cand.get("title") or ""), subj_toks):
+                continue
             tmp_p = temp_dir / f"cand_{idx}.png"
             ok, dims, msg = download_reference_url(cand["url"], tmp_p, timeout=min(15.0, timeout))
             if not ok or dims is None:
+                continue
+            if _is_pixel_art_or_blocky(tmp_p):
                 continue
             w, h = dims
             if w < 256 or h < 256:

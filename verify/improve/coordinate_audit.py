@@ -296,14 +296,21 @@ def _extract_json_dict(raw: str) -> dict[str, Any]:
     txt = str(raw or "").strip()
     if not txt:
         return {}
-    s, e = txt.find("{"), txt.rfind("}")
-    if s >= 0 and e > s:
+    dec = json.JSONDecoder()
+    best: dict[str, Any] | None = None
+    pos = 0
+    while True:
+        idx = txt.find("{", pos)
+        if idx < 0:
+            break
         try:
-            obj = json.loads(txt[s : e + 1])
-            return obj if isinstance(obj, dict) else {}
+            obj, end_idx = dec.raw_decode(txt, idx)
+            if isinstance(obj, dict) and (best is None or len(obj) >= len(best)):
+                best = obj
+            pos = max(idx + 1, end_idx)
         except json.JSONDecodeError:
-            return {}
-    return {}
+            pos = idx + 1
+    return best if best is not None else {}
 
 
 def audit_coordinates_with_architect(

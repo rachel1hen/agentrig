@@ -56,6 +56,7 @@ CANONICAL_PRESETS: tuple[str, ...] = (
     "woven_cloth",
     "cream_tabard",
     "polished_wood",
+    "tree_bark",
     "carved_stone",
     "ceramic_gloss",
     "skin_warm",
@@ -112,6 +113,8 @@ _BIPED_RE = re.compile(r"\b(?:" + "|".join(_BIPED_WORDS) + r")s?\b", re.IGNORECA
 
 _VEHICLE_WORDS = (
     "bus", "school_bus", "car", "sedan", "truck", "pickup", "van", "suv",
+    "lamborghini", "ferrari", "porsche", "bugatti", "mclaren", "aston_martin",
+    "corvette", "supercar", "hypercar", "sports_car", "coupe", "roadster", "race_car", "f1",
     "taxi", "ambulance", "firetruck", "fire_truck", "train", "locomotive",
     "tram", "trolley", "tractor", "tank", "jeep", "wagon", "carriage", "cart",
     "motorcycle", "motorbike", "bicycle", "scooter", "airplane", "plane", "jet",
@@ -142,9 +145,55 @@ _GROUNDED_PLAY_SUBJECT_RE = re.compile(
 )
 _HARD_SURFACE_OPT_RE = re.compile(
     r"\b(?:robot|mech|android|cyborg|golem|minecraft|voxel|crate|chest|cabinet|table|chair|desk|"
-    r"house|castle|fortress|tower|building|bridge|car|bus|truck|van|tank|train|ship|boat|plane)\b",
+    r"house|castle|fortress|tower|building|bridge|car|lamborghini|ferrari|porsche|supercar|"
+    r"hypercar|sports_car|coupe|roadster|race_car|bus|truck|van|tank|train|ship|boat|plane)\b",
     re.I,
 )
+_SPORTS_CAR_RE = re.compile(
+    r"\b(?:lamborghini|ferrari|porsche|bugatti|mclaren|aston_martin|corvette|"
+    r"supercar|hypercar|sports[_\s]+car|coupe|roadster|race[_\s]+car|f1|aventador|huracan|revuelto)\b",
+    re.I,
+)
+
+
+def _is_sports_car_subject(name: str, brief: str = "") -> bool:
+    blob = f"{name} {_strip_injected_brief_annotations(brief)}".replace("_", " ").strip()
+    return bool(_SPORTS_CAR_RE.search(blob))
+
+_BOTANICAL_TREE_RE = re.compile(
+    r"\b(?:tree|oak|pine|maple|birch|willow|sakura|cherry[\s_]+blossom|cherry[\s_]+tree|"
+    r"redwood|sequoia|cedar|spruce|fir|cypress|palm[\s_]+tree|palm|banyan|bonsai|"
+    r"sapling|baobab|ash[\s_]+tree|elm|aspen|apple[\s_]+tree|olive[\s_]+tree)\b",
+    re.I,
+)
+_NON_BOTANICAL_TREE_RE = re.compile(
+    r"\b(?:treehouse|tree[\s_]+house|cat[\s_]+tree|shoe[\s_]+tree|family[\s_]+tree|"
+    r"skill[\s_]+tree|tech[\s_]+tree|decision[\s_]+tree|binary[\s_]+tree)\b",
+    re.I,
+)
+
+
+def _is_botanical_tree_subject(name: str, brief: str = "") -> bool:
+    clean_name = str(name or "").replace("_", " ").strip()
+    clean_brief = _strip_injected_brief_annotations(brief).replace("_", " ").strip()
+    blob = f"{clean_name} {clean_brief}".strip()
+    if _NON_BOTANICAL_TREE_RE.search(blob):
+        return False
+    if _ARCH_RE.search(clean_name) or _QUAD_RE.search(clean_name) or _BIPED_RE.search(clean_name) or _VEHICLE_RE.search(clean_name):
+        return False
+    return bool(_BOTANICAL_TREE_RE.search(blob))
+
+
+def _infer_leaf_style(name: str, brief: str = "") -> str:
+    blob = f"{name} {brief}".lower()
+    if re.search(r"\b(?:pine|spruce|fir|cedar|cypress|conifer|evergreen|redwood|sequoia)\b", blob):
+        return "needle"
+    if re.search(r"\b(?:willow|olive|bamboo|palm)\b", blob):
+        return "lanceolate"
+    if re.search(r"\b(?:cherry|sakura|blossom|peach|plum)\b", blob):
+        return "blossom"
+    return "broadleaf"
+
 
 
 def _is_grounded_play_or_baby(name: str, brief: str = "") -> bool:
@@ -212,7 +261,8 @@ def resolve_preset_name(raw: str, *, archetype: str = "prop_creature") -> str:
     if key in _PRESET_SET:
         return key
     rules: tuple[tuple[tuple[str, ...], str], ...] = (
-        (("emissive", "glow", "neon", "plasma", "magic", "laser", "energy", "lantern", "fire", "flame"), "emissive_accent"),
+        (("emissive", "glow", "neon", "plasma", "magic", "laser", "energy", "lantern", "fire", "flame", "headlight", "taillight", "led"), "emissive_accent"),
+        (("ceramic", "porcelain", "glass", "windshield", "clearcoat", "lacquer", "enamel", "gloss", "paint", "body_paint", "eye", "gem", "crystal", "window"), "ceramic_gloss"),
         (("fur", "pelt", "mane", "whisker", "fleece", "wool", "feather", "plume", "hair", "coat", "tabby", "calico", "tuxedo", "fluff"), "fur_coat"),
         (("scale", "chitin", "dragon", "reptile", "carapace", "shell", "lizard", "serpent", "wyvern"), "scales_chitin"),
         (("leaf", "leaves", "foliage", "moss", "grass", "vine", "bush", "canopy", "fern", "ivy", "plant", "hedge"), "foliage_leaf"),
@@ -220,7 +270,8 @@ def resolve_preset_name(raw: str, *, archetype: str = "prop_creature") -> str:
         (("brick", "terracotta", "cobble", "masonry"), "brick_masonry"),
         (("slate", "shingle", "roof", "thatch", "tile"), "roof_slate"),
         (("stone", "rock", "granite", "marble", "limestone", "concrete", "plaster", "castle", "wall", "flagstone", "pillar"), "carved_stone"),
-        (("wood", "oak", "timber", "pine", "bark", "plank", "log", "mahogany", "walnut", "bamboo", "trunk"), "polished_wood"),
+        (("bark", "trunk", "bough", "twig", "branch", "root"), "tree_bark"),
+        (("wood", "oak", "timber", "pine", "plank", "log", "mahogany", "walnut", "bamboo"), "polished_wood"),
         (("chain", "mail", "mesh_metal"), "chainmail"),
         (("gold", "brass", "bronze", "copper", "gilded", "crown", "amber", "bell"), "gilded_gold"),
         (("black", "dark_iron", "gunmetal", "obsidian", "charcoal", "wrought", "cast_iron", "iron_bar"), "blackened_steel"),
@@ -231,7 +282,6 @@ def resolve_preset_name(raw: str, *, archetype: str = "prop_creature") -> str:
         (("tabard", "parchment", "cream", "canvas", "linen", "sail", "white_fur"), "cream_tabard"),
         (("straw", "bristle", "broom", "reed", "hay"), "cream_tabard"),
         (("cloth", "fabric", "silk", "velvet", "cape", "cloak", "banner", "robe", "tunic", "ribbon", "flag", "hat", "brim", "skirt", "felt", "dress", "sleeve", "headwear"), "woven_cloth"),
-        (("ceramic", "porcelain", "glass", "enamel", "gloss", "eye", "gem", "crystal", "lacquer", "paint", "window"), "ceramic_gloss"),
         (("skin", "flesh", "face", "hand", "pink_ear", "inner_ear"), "skin_warm"),
     )
     boundary_tokens = ("face", "hand", "pad", "bell", "eye", "gem", "flag", "hat", "brim", "coat", "hull", "mail", "log")
@@ -296,6 +346,13 @@ _PRIMITIVE_ALIASES = {
     "poly": "extrude_poly",
     "extrude": "extrude_poly",
     "polygon": "extrude_poly",
+    "branch": "botanical_branch",
+    "tree_branch": "botanical_branch",
+    "trunk_branch": "botanical_branch",
+    "foliage_cluster": "leaf_spray",
+    "leaf_cluster": "leaf_spray",
+    "canopy_spray": "leaf_spray",
+    "foliage_spray": "leaf_spray",
 }
 
 
@@ -359,10 +416,16 @@ def normalize_blueprint_dict(
             ) and max(tint) < 0.30:
                 tint = [max(tint[0], 0.24), max(tint[1], 0.40), max(tint[2], 0.56)]
             spec_out["tint"] = tint
+        if _is_vehicle_subject(name, "") and re.search(r"(?:body|paint|lacquer|clearcoat|hood|fender|roof|door|panel|spoiler|shell|chassis_paint|car)", clean_k, re.I) and not re.search(r"(?:glass|window|windshield|rubber|tire|brake|caliper|alloy|rim|chrome|steel|carbon)", clean_k, re.I):
+            spec_out["preset"] = "ceramic_gloss"
+            if spec_in.get("roughness") is None:
+                spec_out["roughness"] = 0.14
+            if spec_in.get("wear") is None:
+                spec_out["wear"] = 0.02
         if spec_in.get("roughness") is not None:
             rval = max(0.04, min(1.0, _as_float(spec_in["roughness"], 0.65)))
-            if _is_vehicle_subject(name, "") and spec_out["preset"] == "ceramic_gloss" and rval < 0.14:
-                rval = 0.16
+            if _is_vehicle_subject(name, "") and spec_out["preset"] == "ceramic_gloss" and any(k in clean_k for k in ("glass", "window", "windshield")) and rval < 0.06:
+                rval = 0.06
             spec_out["roughness"] = round(rval, 3)
         if spec_in.get("metallic") is not None:
             spec_out["metallic"] = round(max(0.0, min(1.0, _as_float(spec_in["metallic"], 0.0))), 3)
@@ -376,7 +439,11 @@ def normalize_blueprint_dict(
         mats_out[clean_k] = spec_out
 
     if not mats_out:
-        mats_out["primary"] = {"preset": _ARCHETYPE_DEFAULT_PRESET.get(archetype, "carved_stone")}
+        if _is_botanical_tree_subject(name, ""):
+            mats_out["trunk_bark"] = {"preset": "tree_bark", "tint": [0.34, 0.24, 0.16], "roughness": 0.91, "wear": 0.25}
+            mats_out["canopy_leaves"] = {"preset": "foliage_leaf", "tint": [0.22, 0.48, 0.19], "roughness": 0.72, "wear": 0.16}
+        else:
+            mats_out["primary"] = {"preset": _ARCHETYPE_DEFAULT_PRESET.get(archetype, "carved_stone")}
     default_mat = next(iter(mats_out))
 
     # --- Parts ---
@@ -752,6 +819,58 @@ def normalize_blueprint_dict(
             part_out["minor_r"] = round(mnr, 5)
             part_out["segments"] = int(max(10, min(36, round(_as_float(p.get("segments"), 24)))))
             part_out["tube_segments"] = int(max(6, min(24, round(_as_float(p.get("tube_segments"), 12)))))
+        elif prim == "botanical_branch":
+            raw_pts = p.get("points") if isinstance(p.get("points"), list) else []
+            pts_out: list[list[float]] = []
+            for pt in raw_pts:
+                if isinstance(pt, (list, tuple)) and len(pt) >= 3:
+                    px = _as_float(pt[0], 0.0)
+                    py = _as_float(pt[1], 0.0)
+                    pz = _as_float(pt[2], 0.0)
+                    pr = max(0.005, abs(_as_float(pt[3], 0.08))) if len(pt) >= 4 else 0.08
+                    pts_out.append([round(px, 5), round(py, 5), round(pz, 5), round(pr, 5)])
+                elif isinstance(pt, dict):
+                    px = _as_float(pt.get("x"), 0.0)
+                    py = _as_float(pt.get("y"), 0.0)
+                    pz = _as_float(pt.get("z"), 0.0)
+                    pr = max(0.005, abs(_as_float(pt.get("r", pt.get("radius", 0.08)), 0.08)))
+                    pts_out.append([round(px, 5), round(py, 5), round(pz, 5), round(pr, 5)])
+            if len(pts_out) < 2:
+                pts_out = [[0.0, 0.0, 0.0, 0.24], [0.04, 0.01, 0.9, 0.16], [0.08, -0.02, 1.8, 0.09]]
+            part_out["primitive"] = "botanical_branch"
+            part_out["points"] = pts_out
+            part_out["segments"] = int(max(6, min(36, round(_as_float(p.get("segments"), 16)))))
+            fc = int(max(0, min(12, round(_as_float(p.get("flute_count"), 0)))))
+            if fc > 0:
+                part_out["flute_count"] = fc
+                part_out["flute_amp"] = round(max(0.0, min(0.45, _as_float(p.get("flute_amp"), 0.22))), 4)
+            fd = int(max(0, min(3, round(_as_float(p.get("fork_depth"), 1)))))
+            part_out["fork_depth"] = fd
+            part_out["fork_count"] = int(max(0, min(6, round(_as_float(p.get("fork_count"), 3)))))
+            if p.get("seed") is not None:
+                part_out["seed"] = int(max(1, round(_as_float(p.get("seed"), 1))))
+        elif prim == "leaf_spray":
+            sp_raw = p.get("spread") if isinstance(p.get("spread"), (list, tuple)) and len(p.get("spread")) >= 3 else None
+            if sp_raw is None and isinstance(p.get("size"), (list, tuple)) and len(p.get("size")) >= 3:
+                sp_raw = [0.5 * abs(_as_float(v, 0.9)) for v in p["size"][:3]]
+            if sp_raw is None:
+                rr = max(0.15, abs(_as_float(p.get("r", p.get("radius", 0.55)), 0.55)))
+                sp_raw = [rr, rr, rr * 0.65]
+            spread = [round(max(0.08, abs(_as_float(sp_raw[k], 0.55))), 4) for k in range(3)]
+            part_out["primitive"] = "leaf_spray"
+            part_out["spread"] = spread
+            part_out["leaf_count"] = int(max(20, min(800, round(_as_float(p.get("leaf_count"), 150)))))
+            part_out["leaf_len"] = round(max(0.03, min(0.45, _as_float(p.get("leaf_len"), 0.13))), 4)
+            part_out["leaf_width"] = round(max(0.012, min(0.28, _as_float(p.get("leaf_width"), 0.068))), 4)
+            lstyle = str(p.get("leaf_style") or _infer_leaf_style(name, cand)).strip().lower()
+            if lstyle not in ("broadleaf", "lanceolate", "needle", "blossom"):
+                lstyle = _infer_leaf_style(name, lstyle)
+            part_out["leaf_style"] = lstyle
+            part_out["twig_branches"] = int(max(0, min(12, round(_as_float(p.get("twig_branches"), 5)))))
+            if p.get("seed") is not None:
+                part_out["seed"] = int(max(1, round(_as_float(p.get("seed"), 42))))
+            part_out.pop("subdiv_levels", None)
+            part_out.pop("smooth_passes", None)
         elif "primitive" not in part_out:
             raw_sz = p.get("size") or p.get("extents") or p.get("dimensions") or p.get("dims")
             if not (isinstance(raw_sz, (list, tuple)) and len(raw_sz) >= 3):
@@ -765,7 +884,7 @@ def normalize_blueprint_dict(
             part_out["primitive"] = "beveled_box"
             part_out["size"] = [round(v, 5) for v in sz]
             part_out["bevel"] = round(bev, 5)
-            part_out["segments"] = int(max(1, min(4, round(_as_float(p.get("segments"), 2)))))
+            part_out["segments"] = int(max(1, min(8, round(_as_float(p.get("segments"), 3)))))
 
         parts_out.append(part_out)
 
@@ -896,6 +1015,25 @@ def _part_local_extents(p: dict[str, Any]) -> tuple[float, float, float, float, 
             x_lo, x_hi = min(xs), max(xs)
             y_lo, y_hi = min(ys), max(ys)
             z_lo, z_hi = -0.5 * d, 0.5 * d
+    elif prim == "botanical_branch":
+        pts = p.get("points") or []
+        if pts:
+            xs0 = [_as_float(pt[0], 0.0) - abs(_as_float(pt[3] if len(pt) >= 4 else 0.08, 0.08)) for pt in pts if isinstance(pt, (list, tuple)) and len(pt) >= 3]
+            xs1 = [_as_float(pt[0], 0.0) + abs(_as_float(pt[3] if len(pt) >= 4 else 0.08, 0.08)) for pt in pts if isinstance(pt, (list, tuple)) and len(pt) >= 3]
+            ys0 = [_as_float(pt[1], 0.0) - abs(_as_float(pt[3] if len(pt) >= 4 else 0.08, 0.08)) for pt in pts if isinstance(pt, (list, tuple)) and len(pt) >= 3]
+            ys1 = [_as_float(pt[1], 0.0) + abs(_as_float(pt[3] if len(pt) >= 4 else 0.08, 0.08)) for pt in pts if isinstance(pt, (list, tuple)) and len(pt) >= 3]
+            zs0 = [_as_float(pt[2], 0.0) for pt in pts if isinstance(pt, (list, tuple)) and len(pt) >= 3]
+            zs1 = [_as_float(pt[2], 0.0) for pt in pts if isinstance(pt, (list, tuple)) and len(pt) >= 3]
+            if xs0:
+                x_lo, x_hi = min(xs0), max(xs1)
+                y_lo, y_hi = min(ys0), max(ys1)
+                z_lo, z_hi = min(zs0), max(zs1)
+    elif prim == "leaf_spray":
+        sp = _as_vec3(p.get("spread"), (0.55, 0.55, 0.35))
+        ll = _as_float(p.get("leaf_len"), 0.13)
+        x_lo, x_hi = -(sp[0] + 0.5 * ll), sp[0] + 0.5 * ll
+        y_lo, y_hi = -(sp[1] + 0.5 * ll), sp[1] + 0.5 * ll
+        z_lo, z_hi = -(sp[2] * 0.65), sp[2] + 0.5 * ll
     return (
         x_lo * sc[0], x_hi * sc[0],
         y_lo * sc[1], y_hi * sc[1],
@@ -940,6 +1078,14 @@ def _part_local_sample_points(p: dict[str, Any]) -> list[tuple[float, float, flo
                 y = _as_float(pt[1], 0.0)
                 pts.append((x * sc[0], y * sc[1], -hz * sc[2]))
                 pts.append((x * sc[0], y * sc[1], hz * sc[2]))
+    elif prim == "botanical_branch":
+        for pt in (p.get("points") or []):
+            if isinstance(pt, (list, tuple)) and len(pt) >= 3:
+                px, py, pz = _as_float(pt[0], 0.0), _as_float(pt[1], 0.0), _as_float(pt[2], 0.0)
+                pr = abs(_as_float(pt[3] if len(pt) >= 4 else 0.08, 0.08))
+                for sx in (px - pr, px + pr):
+                    for sy in (py - pr, py + pr):
+                        pts.append((sx * sc[0], sy * sc[1], pz * sc[2]))
     if not pts:
         x0, x1, y0, y1, z0, z1 = _part_local_extents(p)
         for dx in (x0, x1):
@@ -1952,7 +2098,12 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
             low_bodies = [(p, min(b[0][2] for b in pbs), max(b[1][2] for b in pbs)) for p, pbs in veh_body_items]
             lowest_part, body_min_z, _ = min(low_bodies, key=lambda kv: kv[1])
             clearance = body_min_z - wheel_min_z
-            min_required = min(max(0.20, 0.45 * wheel_h), max(0.14, wheel_max_z - 0.06))
+            is_sport = _is_sports_car_subject(str((bp.get("asset") or {}).get("name") or ""), "")
+            min_required = (
+                min(0.09, max(0.05, 0.18 * wheel_h))
+                if is_sport
+                else min(max(0.20, 0.45 * wheel_h), max(0.14, wheel_max_z - 0.06))
+            )
             chassis_items = [
                 (p, lo_z, hi_z) for p, lo_z, hi_z in low_bodies
                 if re.search(r"(?:chassis|frame|undercarriage|subframe)", str(p.get("name") or ""), re.I)
@@ -1971,7 +2122,7 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
             if clearance < min_required or hidden_chassis:
                 bad_part = min(cabin_items, key=lambda kv: kv[1])[0] if hidden_chassis else lowest_part
                 bad_lo = min(cabin_items, key=lambda kv: kv[1])[1] if hidden_chassis else body_min_z
-                target_z = round(min(max(0.22, 0.56 * wheel_h), max(0.15, wheel_max_z - 0.06)), 2)
+                target_z = round(0.08 if is_sport else min(max(0.22, 0.56 * wheel_h), max(0.15, wheel_max_z - 0.06)), 2)
                 findings.append({
                     "code": "VEHICLE_GROUND_SCRAPE",
                     "severity": "major",
@@ -2194,7 +2345,8 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
 
     # 6) Cross-asset meter-scale explosion & floating foot base guards
     is_arch_asset = (asset_cat_top in ("architecture", "castle", "building")) or bool(_ARCH_RE.search(asset_name_str))
-    has_wing_or_giant = any(_WING_NAME_RE.search(str(p.get("name") or "")) for p in parts) or bool(
+    is_tree_asset = _is_botanical_tree_subject(asset_name_str, asset_cat_top)
+    has_wing_or_giant = is_tree_asset or any(_WING_NAME_RE.search(str(p.get("name") or "")) for p in parts) or bool(
         re.search(r"dragon|wyvern|griffin|pegasus|hydra|kaiju|titan|giant|colossus", asset_name_str, re.I)
     )
     if not is_vehicle_asset and not is_arch_asset:
@@ -2255,8 +2407,28 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                     "fix_hint": f"Ensure `{low_fnm}` is the lowest part resting at Z=0.0 and shrink/raise any part hanging below feet.",
                 })
 
-    return findings
+    if is_tree_asset:
+        for p, _pboxes in boxes_by_part:
+            nm = str(p.get("name") or "part")
+            prim = str(p.get("primitive") or "").lower()
+            if prim in ("beveled_box", "box"):
+                findings.append({
+                    "code": "TREE_BOX_PRIMITIVE",
+                    "severity": "major",
+                    "part": nm,
+                    "issue": f"Tree part '{nm}' uses blocky primitive `{prim}` instead of organic branching wood or sculpted leaf sprays.",
+                    "fix_hint": f"Replace `{nm}` with `botanical_branch` (for trunk/boughs) or `leaf_spray` (for canopy leaves).",
+                })
+            elif prim in ("sphere", "cone") and re.search(r"(?:canopy|leaf|leaves|foliage|crown|bush|needle)", nm, re.I):
+                findings.append({
+                    "code": "TREE_BLOB_CANOPY",
+                    "severity": "major",
+                    "part": nm,
+                    "issue": f"Tree foliage '{nm}' uses primitive `{prim}` (lollipop blob/cone) instead of individual 3D `leaf_spray` blades.",
+                    "fix_hint": f"Replace `{nm}` with `primitive: leaf_spray` (`leaf_count: 160`, `twig_branches: 5`) anchored at the bough tips.",
+                })
 
+    return findings
 
 
 def snap_slightly_floating_parts(
@@ -2523,7 +2695,9 @@ def synthesize_manifest(
     stage_comparison_file: str | None = None,
     stage5_gaps: list[str] | None = None,
     hybrid_front_glb: str | None = None,
+    neural_full_glb: str | None = None,
     reference_image_file: str | None = None,
+    tri_budget: int | None = None,
 ) -> dict[str, Any]:
     """Build a complete, gate-ready `manifest.yml` with tailored discriminative vision-judge checks."""
     label = name.strip() or slug.replace("_", " ").title()
@@ -2761,20 +2935,23 @@ def synthesize_manifest(
         if inserted:
             questions = questions[:1] + inserted + questions[1:]
 
+    tex_sz = 1024 if (tri_budget and int(tri_budget) >= 4000) else 512
+    eff_clips = list(clips) if clips else ["idle"]
     manifest: dict[str, Any] = {
         "id": f"{slug}/v1",
-        "rig": "skeleton_bind_skin",
+        "pipeline_mode": "direct_mesh",
+        "rig": "direct_mesh_rigid",
         "mesh_blueprint": "blueprint.yml",
         "mesh_out": f"build/{slug}_mesh.glb",
-        "mesh_tex_size": 512,
+        "mesh_tex_size": tex_sz,
         "script": f"{slug}_pack.bd",
         "render_mode": "architecture" if archetype == "architecture" else "character",
         "fps": 30,
-        "clips": list(clips),
+        "clips": eff_clips,
         "expect": {
-            "clips_count": len(clips),
-            "animations_min": len(clips),
-            "rig_mode": "skinned",
+            "clips_count": len(eff_clips),
+            "animations_min": len(eff_clips),
+            "rig_mode": "rigid",
         },
         "exports": [
             f"out/{slug}.glb",
@@ -2805,6 +2982,8 @@ def synthesize_manifest(
         manifest["stage5_gaps"] = [str(g).strip()[:240] for g in stage5_gaps if str(g).strip()][:8]
     if hybrid_front_glb:
         manifest["hybrid_front_glb"] = hybrid_front_glb
+    if neural_full_glb:
+        manifest["neural_full_glb"] = neural_full_glb
     if reference_image_file:
         manifest["reference_image"] = reference_image_file
     return manifest
@@ -2891,13 +3070,18 @@ def _archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
             "- Typical scale: cat ~0.38-0.45m tall & ~0.55m long; dog/wolf ~0.60-0.70m shoulder height & ~0.95m long; horse ~1.5m tall. Keep all parts seamlessly overlapped/joined with zero gaps."
         )
     if archetype == "biped":
+        _is_witch_biped = bool(re.search(r"\b(?:witch|wizard|mage|sorcer)\b", f"{name} {brief}", re.I))
         return (
             f"Archetype: BIPED ({name}).\n"
-            "- Upright humanoid standing on Z=0.0, facing +X, ~1.72m tall.\n"
+            "- Upright humanoid standing on Z=0.0, facing +X (~1.72m adult, ~0.65m seated baby/toddler).\n"
             "- Paired limbs (`boot_L`/`foot_L`, `shin_L`, `thigh_L`, `upper_arm_L`, `forearm_L`, `hand_L`) MUST set `mirror_y: true` on `+Y` (NEVER single plural limbs at `Y=0` or separate `_left`/`_right` clones).\n"
-            "- Include pelvis/belt, contoured `loft` torso, neck + head + forward `eye_L` (`mirror_y: true`, `at[0] > 0`) + headwear/hair + props.\n"
-            "- Wide hats: circular `hat_brim` `lathe` (not `beveled_box`) + tall pointed `cone` (`h >= 0.35m`). Horizontal `broom_handle`/`staff`: `capsule(axis=\"z\", rot=[0,90,0])` (NEVER `axis=\"y\"`!) with `broom_bristles` at `-X`.\n"
-            "- Keep dark hats/robes `max(rgb) >= 0.24` (rich charcoal/indigo/plum, never near-black) so silhouettes read on the dark backdrop; zero floating parts."
+            "- Include contoured `loft` pelvis/torso, neck + head + forward `eye_L` (`mirror_y: true`, `at[0] > 0`) and smooth `subdiv_levels`/`smooth_passes` (OMIT low `crease_deg` so organic forms stay smooth).\n"
+            + (
+                "- Wide hats: circular `hat_brim` `lathe` (not `beveled_box`) + tall pointed `cone` (`h >= 0.35m`). Horizontal `broom_handle`/`staff`: `capsule(axis=\"z\", rot=[0,90,0])` (NEVER `axis=\"y\"`!) with `broom_bristles` at `-X`.\n"
+                if _is_witch_biped
+                else "- Model only clothing, hair, gear, or props explicitly requested by the brief; omit unrelated wizard/knight accessories.\n"
+            )
+            + "- Keep dark cloth/hair `max(rgb) >= 0.24` (never pitch black) so silhouettes read clearly; zero floating parts."
         )
     if archetype == "architecture":
         return (
@@ -2907,20 +3091,42 @@ def _archetype_guidance(name: str, archetype: str, brief: str = "") -> str:
             "- Ensure every tower, wall, roof, and crenelation overlaps cleanly into the structure below (zero floating roofs or bricks)."
         )
     if _is_vehicle_subject(name, brief):
+        if _is_sports_car_subject(name, brief):
+            return (
+                f"Archetype: VEHICLE / LOW-SLUNG SUPERCAR ({name}).\n"
+                "- SKELETON FIRST: Centered at X=0.0, Y=0.0, facing +X (low pointed front splitter/nose at +X, rear diffuser/wing at -X), ~4.6m long x 2.0m wide x 1.13m tall, 4 wide wheels resting cleanly on Z=0.0 (never a tall boxy bus!).\n"
+                "- Low Stance & Wheel Arches: Keep `chassis_undertray` low (`Z = 0.07..0.14m`), inset wide `wheel_FL`/`wheel_RL` (`r~0.34m`, width~0.30m) using smooth 32-segment `lathe(rot=[-90.0, 0.0, 0.0], mirror_y=true)` (NEVER `beveled_box` wheels!) with machined multi-spoke alloy hubs (`wheel_hub_FL`/`RL`) & brake discs inside.\n"
+                "- Flowing Wedge Silhouette (SMOOTH 8K, NO FACETED BOXES): Sculpt the sleek fastback body shell, flared front/rear fenders (`mirror_y: true`), raked hood, sloped canopy/greenhouse, side air intakes (`mirror_y: true`), and rear diffuser/spoiler using contoured multi-station `loft` (`segments: 32, subdiv_levels: 2, smooth_passes: 2`, OMIT `crease_deg`!) + tightly filleted sculpted panels (`segments: 5-6, bevel >= 0.025`).\n"
+                "- Clearcoat Automotive PBR: Paint body/hood/fenders/roof/doors in `ceramic_gloss` (`roughness: 0.14, metallic: 0.42, wear: 0.01`, rich glossy color), smoked windshield/windows (`[0.14, 0.24, 0.34]`, `roughness: 0.06`), matte charcoal rubber tires (`[0.15, 0.16, 0.18]`, `roughness: 0.86`), and bright emissive LED headlights (`+X`) + Y-shaped taillights (`-X`)."
+            )
         return (
             f"Archetype: VEHICLE ({name}).\n"
             "- SKELETON FIRST: Centered at X=0.0, Y=0.0, facing +X (front bumper/hood/grille/windshield at +X, rear bumper at -X; NEVER put front at X=0 or -X!), lowest tires/wheels resting cleanly on Z=0.0.\n"
             "- Ground Clearance & Wheels: Lift `chassis_frame` and `body_shell` cleanly above ground (`chassis_bottom_z >= 0.20m` and `>= 0.45 * wheel_diameter`, e.g. for ~0.8-0.95m bus wheels keep `chassis_frame` bottom ~0.40-0.50m, visible `front_axle_beam`/`rear_axle_beam`, and `body_shell` bottom ~0.55-0.75m so clear daylight and axles show beneath the body!); build 4+ mirrored round wheels on the `+Y` left side ONLY using `lathe(rot=[-90.0, 0.0, 0.0], mirror_y=true, profile=[[r_hub,-w/2],[r_tire,-w*0.36],[r_tire,w*0.36],[r_hub,w/2]])` OR `capsule(r, len, axis=\"y\", rot=[0.0, 0.0, 0.0], mirror_y=true)` — NEVER `beveled_box` wheels, NEVER `rot: [0, 0, 90]`, and NEVER emit both `_FL`/`door_left_*` (`mirror_y: true`) AND `_FR`/`door_right_*`!\n"
             "- Protruding Hood, Exposed Windshield & Inset Wheelbase (CRITICAL): End `body_shell` & `roof_panel` BEHIND the front `hood` (e.g. body_shell X=-5.0..+3.9m, upright `windshield` proud on cabin front X~+3.9m ABOVE the hood, and `hood` visibly protruding ahead [+3.85..+5.0]m at lower height Z~0.65..1.45m — NEVER let `body_shell` swallow `hood` or `windshield`!); inset `wheel_FL`/`front_axle_beam` cleanly under the front hood/cab and `wheel_RL`/`rear_axle_beam` inside rear overhang (NEVER at extreme ±half_length bumper tips!), keep `chassis_frame` inside bumpers!\n"
             "- Vertical Z-Tiers & Connected Panels (ZERO FLOATING OR ROOF-BUMPER PARTS): Place `front_bumper`/`front_grille`/`rear_bumper`/`headlight_L`/`taillight_L` proud at the LOWER front/rear tier (`Z = 0.15*H .. 0.48*H`, NEVER on roof or buried!); span `roof_panel` across cabin top; use `beveled_box` (NEVER `extrude_poly`) for rectangular panels/windows/doors/hood/bumpers; keep dark charcoal rubber (`tint >= 0.15`, not pitch black) + visible steel wheel hubs (`wheel_hub_FL`/`RL`) and tinted glass (`[0.24, 0.40, 0.56]`) so tires and windows stay crisp against the dark backdrop.\n"
-            "- Build 16-36 distinct named parts with 4-6 contrasting PBR materials and `crease_deg: 35-55`."
+            "- Build 16-36 distinct named parts with 4-6 contrasting smooth PBR materials (`ceramic_gloss` clearcoat on painted body, matte rubber tires, smoked glass) — omit low `crease_deg` on curved parts so geometry renders ultra-smooth."
+        )
+    if _is_botanical_tree_subject(name, brief):
+        _lstyle = _infer_leaf_style(name, brief)
+        return (
+            f"Archetype: BOTANICAL TREE ({name}, leaf_style: {_lstyle}).\n"
+            "- REAL-WORLD TREE STRUCTURE (ZERO BOXES, ZERO STRAIGHT CYLINDER TRUNKS, ZERO SPHERE/CONE BLOBS!):\n"
+            "- Gnarled Root-Flared Trunk: Emit `trunk_and_roots` with `primitive: botanical_branch`, `material: trunk_bark` (`preset: tree_bark`), "
+            "`points: [[0,0,0, 0.34], [0.05,0.02,0.85, 0.22], [0.10,-0.03,1.85, 0.16], [0.04,0.02,2.55, 0.11]]`, "
+            "`flute_count: 6, flute_amp: 0.24, fork_depth: 1, fork_count: 3, segments: 18` so flared root buttresses rest cleanly on Z=0.0!\n"
+            "- Asymmetric Curved Primary Boughs & Twigs: Emit 4-6 primary `bough_*` parts (`primitive: botanical_branch`, `fork_depth: 2, fork_count: 3, segments: 12`, `material: branch_wood`) "
+            "starting overlapped INSIDE the upper trunk (`z ~ 1.5..2.4m`) and sweeping outward/upward across all azimuths (`+X/-X/+Y/-Y`) down to fine twigs (`r ~ 0.025m`).\n"
+            f"- Individual 3D Leaves (`leaf_spray`): Emit 10-16 layered `leaf_canopy_*` parts (`primitive: leaf_spray`, `leaf_style: {_lstyle}`, `leaf_count: 150-210`, `leaf_len: 0.13`, `leaf_width: 0.068`, `twig_branches: 5`, `material: foliage_leaf`) "
+            "anchored directly onto the outer bough & twig tips (`at` overlapping bough endpoints so zero parts float!). "
+            "Leave airy negative space between clusters so dark furrowed boughs show through the canopy — NEVER emit `sphere`, `cone`, `beveled_box`, or plain `capsule` cylinders!"
         )
     return (
         f"Archetype: COMPLEX HERO CREATURE / VEHICLE / PROP ({name}).\n"
         "- SKELETON FIRST: Centered at X=0, Y=0, facing +X, lowest feet/base resting cleanly at Z=0.0.\n"
         "- Proportions & Ground Clearance: If the subject has legs/supports, lift the main torso/chassis cleanly off the ground (`torso_bottom_z >= 0.25 * height`) with articulated upper + lower legs down to `Z=0.0` (never stubby feet poking out of a ground-scraping egg).\n"
         "- Directional Appendages: Front/neck/snout extends toward `+X` (`rot: [0, 90, 0]` or `[0, 55, 0]`, sculpted upper+lower jaws — no cone beak unless a bird). Any tail/exhaust/rudder extends BACKWARD toward `-X` (`rot: [0, -90, 0]`, NEVER `[0, 90, 0]`). Vertical legs MUST stay upright (`rot: [0, 0, 0]`, NEVER `[0, 90, 0]`). Any wings/arms/fins fan OUTWARD laterally along `+Y` (`rot: [-90, 0, -15]` with `mirror_y: true` on `+Y` left parts ONLY, flat `extrude_poly` membranes in `stitched_leather`/`scales_chitin` — NEVER `lathe` or `woven_cloth`).\n"
-        "- Build 16-36 distinct named parts across Primary -> Secondary -> Tertiary tiers with 4-6 contrasting PBR materials (`crease_deg: 35-55`), every child declaring `attach_to: <parent>` with 5-10% overlap (`gap <= 0.004m`, zero floating parts)."
+        "- Build 16-36 distinct named parts across Primary -> Secondary -> Tertiary tiers with 4-6 contrasting smooth PBR materials (`subdiv_levels`/`smooth_passes`, omit low `crease_deg` on curved surfaces), every child declaring `attach_to: <parent>` with 5-10% overlap (`gap <= 0.004m`, zero floating parts)."
     )
 
 
@@ -2987,6 +3193,13 @@ def _skeleton_archetype_guidance(name: str, archetype: str, brief: str = "") -> 
             "supports, floors, and roof volumes where required by the Stage-1 plan.\n"
             "- Keep stacked elements seated on their supports; avoid floating roof/tower assemblies and preserve "
             "openings or major facade setbacks that define the structure. Omit small facade decoration and finish."
+        )
+    if _is_botanical_tree_subject(name, brief):
+        return (
+            f"Stage-2 structural profile: BOTANICAL TREE ({name}).\n"
+            "- Establish a grounded root-flared curved trunk (`botanical_branch` at `[0,0,0]` with `flute_count: 6, flute_amp: 0.24`) "
+            "plus 4-6 curved asymmetric primary bough skeletons (`botanical_branch`, `fork_depth: 2`) spreading radially outward and upward into the crown.\n"
+            "- Every bough MUST originate inside the upper trunk (zero floating branches) and taper organically toward twig tips; NEVER use `beveled_box` or straight `capsule` cylinders."
         )
     return (
         f"Stage-2 structural profile: {archetype.upper()} ({name}).\n"
@@ -3329,7 +3542,7 @@ def plan_asset_skeleton(
     ]
     if brief.strip():
         user_lines.append(f"Design brief: {brief.strip()}")
-    if archetype in ("quadruped", "biped", "architecture") or _is_vehicle_subject(name, brief):
+    if archetype in ("quadruped", "biped", "architecture") or _is_vehicle_subject(name, brief) or _is_botanical_tree_subject(name, brief):
         user_lines += ["", _archetype_guidance(name, archetype, brief)]
     user_lines += [
         "Focus on an unmistakable, anatomically/structurally sound skeleton silhouette FIRST (not an egg/blob).",
@@ -3738,6 +3951,7 @@ def write_scaffold_files(
     design_spec_file: str | None = None,
     stage_comparison_file: str | None = None,
     stage5_gaps: list[str] | None = None,
+    tri_budget: int | None = None,
 ) -> dict[str, Path]:
     """Write `blueprint.yml`, `<slug>_pack.bd`, `manifest.yml`, and `improve.yml` into `out_dir`."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -3752,7 +3966,14 @@ def write_scaffold_files(
     bd_path.write_text(bd_text, encoding="utf-8")
 
     hf_rel = "assets/front_sculpt.glb" if (out_dir / "assets" / "front_sculpt.glb").is_file() else None
+    nf_rel = "assets/neural_full.glb" if (out_dir / "assets" / "neural_full.glb").is_file() else None
     ref_rel = "ref_front.png" if (out_dir / "ref_front.png").is_file() else None
+    eff_budget = tri_budget
+    if eff_budget is None and any(
+        isinstance(p, dict) and (_as_float(p.get("subdiv_levels"), 0) >= 1 or _as_float(p.get("segments"), 0) >= 24)
+        for p in (blueprint.get("parts") or [])
+    ):
+        eff_budget = 8000
     manifest = synthesize_manifest(
         name, slug, archetype, clips, sm_name,
         brief=brief,
@@ -3761,7 +3982,9 @@ def write_scaffold_files(
         stage_comparison_file=stage_comparison_file,
         stage5_gaps=stage5_gaps,
         hybrid_front_glb=hf_rel,
+        neural_full_glb=nf_rel,
         reference_image_file=ref_rel,
+        tri_budget=eff_budget,
     )
     man_path = out_dir / "manifest.yml"
     man_path.write_text(
@@ -3807,7 +4030,7 @@ Output ONLY a complete valid raw JSON blueprint object (no markdown fences, no p
 Hard rules:
 1. LOCK TO THE APPROVED SKELETON: Keep the exact stance height, grounded paws/feet at Z=0.0, clear underbelly height, upright stacked limbs (`rot: [0,0,0]` or +/-15 deg — NEVER `rot: [0, 90, 0]` or `[0, 180, 0]` on vertical legs!), and directional Euler axes proven in Stage 2.
 2. LOFT LOCAL-ZERO LAW (CRITICAL): Every `loft` part's `stations[].z` MUST be LOCAL coordinates starting at `z = 0.0` up to segment length `L`! Remember `world = at + rot * [ox, oy, z]`. NEVER put world X/Z offsets in BOTH `at` AND `stations[].z` (double-offsetting launches `chest_fluff`, `muzzle`, or limbs into mid-air!).
-3. Cover every skeleton segment with contoured multi-station `loft` muscles/torso/limbs, sculpted head/muzzle/ears, thin `extrude_poly` membranes/fins/blades/cloaks (NEVER `lathe` for flat parts, NEVER `woven_cloth` on creature wings), and secondary armor/gear/props (16-32 distinct named parts with `crease_deg: 35-55` for crisp silhouette edges). Keep all midline parts strictly at `at[1] = 0.0`, keep paws compact and resting on Z=0.0 (never mid-shin bricks!), NEVER place `chest_fluff`/accessories forward of the face, and NEVER add forward `axis: x` stick whiskers.
+3. Cover every skeleton segment with contoured multi-station `loft` muscles/torso/limbs, sculpted head/muzzle/ears, thin `extrude_poly` membranes/fins/blades/cloaks (NEVER `lathe` for flat parts, NEVER `woven_cloth` on creature wings), and secondary armor/gear/props (16-32 distinct named parts with smooth `subdiv_levels: 1-2, smooth_passes: 2` (omit `crease_deg` on curved organic/automotive surfaces)). Keep all midline parts strictly at `at[1] = 0.0`, keep paws compact and resting on Z=0.0 (never mid-shin bricks!), NEVER place `chest_fluff`/accessories forward of the face, and NEVER add forward `axis: x` stick whiskers.
 4. Every child part MUST set `attach_to: <parent>` and physically overlap its parent by 5-10% (`gap <= 0.004m`) so zero floating parts exist, with `mirror_y: true` ONLY on left (`+Y`) paired parts."""
 
 SKIN_TONE_SYSTEM = """You are a Lead 3D Look-Dev & Surface Artist executing Stage 4 (Skin, Tone & PBR Material Polish) for AgentRig.
@@ -3816,7 +4039,7 @@ Output ONLY the complete updated raw JSON blueprint object (no markdown fences, 
 Hard rules:
 1. PRESERVE GEOMETRY: Keep EVERY part name, primitive type, coordinates (`at`), rotations (`rot`), and proportions intact — do NOT drop parts or shift limbs!
 2. Upgrade `materials` to 4-6 distinct, richly contrasting PBR materials matching the Stage-1 skin & tone plan (accurate RGB `tint`, realistic `roughness`/`metallic`/`wear` separation between organic skin/fur/scales, matte leather/cloth, burnished metal, bone/tusks, and subtle emissive/glossy eye focal accents).
-3. Assign the right `material` to each part and tune `subdiv_levels` (1-2) / `smooth_passes` (1-3) on organic skin/muscle parts vs crisp `crease_deg` (35-50) on hard-surface armor/weapons."""
+3. Assign the right `material` to each part and tune `subdiv_levels` (1-2) / `smooth_passes` (1-3) on organic skin/muscle parts (omit low `crease_deg` on organic/automotive surfaces so surfaces render glassy smooth rather than faceted)."""
 
 SURGICAL_REPAIR_SYSTEM = """You are a Surgical 3D Blueprint Repair Engineer for AgentRig.
 You are given a nearly valid `agentrig-kit` JSON blueprint AND the exact geometric audit / critic / vision errors detected on it.
@@ -3828,7 +4051,7 @@ Hard rules:
    - For zero-area triangles on `extrude_poly`/`loft`: ensure polygon vertices are non-collinear and `loft` stations have strictly distinct positive `r` and strictly increasing `z`.
    - For `LOFT_STATION_DOUBLE_OFFSET` / `INVERTED_VERTICAL_LIMB_LOFT`: keep `loft` `stations[].z` LOCAL starting at `0.0` (never world coords when `at` is non-zero), and keep vertical legs upright `rot: [0, 0, 0]` (never `[0, 90, 0]` or `[0, 180, 0]`).
    - For `WOVEN_CLOTH_WING_MEMBRANE`: switch creature/dragon/bat wing membranes off `woven_cloth` onto `stitched_leather` or `scales_chitin`.
-   - Require `attach_to: <parent>` + `gap <= 0.004m` on child parts and `crease_deg: 35..55` for crisp silhouettes.
+   - Require `attach_to: <parent>` + `gap <= 0.004m` on child parts while keeping curved surfaces smooth (`subdiv_levels`/`smooth_passes`, no low `crease_deg` facets).
    - NEVER duplicate `_L`/`_R` suffixes on mirrored parts (`mirror_y: true` automatically mirrors `<name>` into `<name>_L` and `<name>_R` in critic output — always edit the original blueprint part `<name>` directly!).
 3. Output ONLY one complete, valid raw JSON blueprint object (no markdown fences, no prose)."""
 
@@ -4374,33 +4597,152 @@ def _boost_organic_8k_smoothness(
     brief: str,
     tri_budget: int | None,
 ) -> dict[str, Any]:
-    """For high-detail organic budgets (>=4k tris), ensure smooth curved segments and focal subdivision without adding cubes."""
+    """For high-detail budgets (>=4k tris / 8k), enforce high-density Loop subdivision, Taubin smoothing, and zero harsh crease-angle faceting."""
     if not tri_budget or int(tri_budget) < 4000 or not isinstance(bp, dict):
         return bp
     cat = str((bp.get("asset") or {}).get("category") or "").lower()
-    if cat == "architecture" or _is_vehicle_subject(name, brief) or _HARD_SURFACE_OPT_RE.search(f"{name} {brief}"):
+    if cat == "architecture":
         return bp
     parts = [p for p in (bp.get("parts") or []) if isinstance(p, dict)]
-    if not parts or len(parts) > 32:
+    if not parts:
         return bp
-    focal_re = re.compile(r"(?:head|torso|belly|pelvis|diaper|mud|puddle|mound|cheek|thigh|shin|calf)", re.I)
+
+    is_veh = _is_vehicle_subject(name, brief)
+    if is_veh:
+        car_focal_re = re.compile(r"(?:body|shell|hood|fender|roof|canopy|cabin|door|spoiler|splitter|bumper|diffuser|wheel|tire)", re.I)
+        for p in parts:
+            prim = str(p.get("primitive") or "").lower()
+            pnm = str(p.get("name") or "")
+            is_foc = bool(car_focal_re.search(pnm))
+            if prim in ("loft", "lathe", "sphere", "capsule", "cone", "torus"):
+                p["segments"] = max(int(_as_float(p.get("segments"), 0)), 32)
+                p["smooth_passes"] = max(int(_as_float(p.get("smooth_passes"), 0)), 2)
+                if len(parts) <= 44 and prim in ("loft", "sphere", "lathe", "torus"):
+                    p["subdiv_levels"] = max(int(_as_float(p.get("subdiv_levels"), 0)), 2 if is_foc else 1)
+                if p.get("crease_deg") is not None and _as_float(p.get("crease_deg"), 90.0) < 110.0:
+                    p.pop("crease_deg", None)
+            elif prim == "beveled_box":
+                p["segments"] = max(int(_as_float(p.get("segments"), 0)), 5 if is_foc else 4)
+                sz = p.get("size") if isinstance(p.get("size"), list) and len(p["size"]) >= 3 else [0.2, 0.2, 0.2]
+                min_d = min(abs(_as_float(sz[0], 0.2)), abs(_as_float(sz[1], 0.2)), abs(_as_float(sz[2], 0.2)))
+                if min_d >= 0.06:
+                    p["bevel"] = round(max(_as_float(p.get("bevel"), 0.0), min(min_d * 0.28, 0.026)), 5)
+                if is_foc and min_d >= 0.06 and len(parts) <= 40:
+                    p["subdiv_levels"] = max(int(_as_float(p.get("subdiv_levels"), 0)), 1)
+                    p["smooth_passes"] = max(int(_as_float(p.get("smooth_passes"), 0)), 1)
+                if p.get("crease_deg") is not None and _as_float(p.get("crease_deg"), 90.0) < 75.0:
+                    p.pop("crease_deg", None)
+            elif prim in ("sdf_blend", "sdf"):
+                p["resolution"] = max(int(_as_float(p.get("resolution"), 0)), 42)
+                p["smooth_passes"] = max(int(_as_float(p.get("smooth_passes"), 0)), 3)
+                p.pop("crease_deg", None)
+        return bp
+
+    if _is_botanical_tree_subject(name, brief):
+        lstyle = _infer_leaf_style(name, brief)
+        mats = bp.setdefault("materials", {})
+        if not any(isinstance(v, dict) and v.get("preset") == "tree_bark" for v in mats.values()):
+            mats["trunk_bark"] = {"preset": "tree_bark", "tint": [0.34, 0.24, 0.16], "roughness": 0.91, "wear": 0.25}
+        if not any(isinstance(v, dict) and v.get("preset") == "foliage_leaf" for v in mats.values()):
+            mats["canopy_leaves"] = {"preset": "foliage_leaf", "tint": [0.22, 0.48, 0.19], "roughness": 0.72, "wear": 0.16}
+        bark_mat = next((k for k, v in mats.items() if isinstance(v, dict) and v.get("preset") in ("tree_bark", "polished_wood")), "trunk_bark")
+        leaf_mat = next((k for k, v in mats.items() if isinstance(v, dict) and v.get("preset") == "foliage_leaf"), "canopy_leaves")
+        upgraded: list[dict[str, Any]] = []
+        for idx, p in enumerate(parts):
+            prim = str(p.get("primitive") or "").lower()
+            pnm = str(p.get("name") or f"tree_part_{idx}")
+            is_trunk_like = bool(re.search(r"(?:trunk|root|bough|branch|limb|stem|twig|base)", pnm, re.I)) and not re.search(r"(?:leaf|leaves|foliage|canopy|crown|blossom)", pnm, re.I)
+            if prim == "botanical_branch":
+                p["segments"] = max(int(_as_float(p.get("segments"), 0)), 18 if "trunk" in pnm.lower() else 14)
+                p["fork_depth"] = max(int(_as_float(p.get("fork_depth"), 0)), 1 if "trunk" in pnm.lower() else 2)
+                p["fork_count"] = max(int(_as_float(p.get("fork_count"), 0)), 3)
+                p["subdiv_levels"] = max(int(_as_float(p.get("subdiv_levels"), 0)), 1)
+                p["smooth_passes"] = max(int(_as_float(p.get("smooth_passes"), 0)), 2)
+                p.pop("crease_deg", None)
+                upgraded.append(p)
+            elif prim == "leaf_spray":
+                p["leaf_count"] = max(int(_as_float(p.get("leaf_count"), 0)), 180)
+                p["twig_branches"] = max(int(_as_float(p.get("twig_branches"), 0)), 5)
+                p.pop("subdiv_levels", None)
+                p.pop("smooth_passes", None)
+                p.pop("crease_deg", None)
+                upgraded.append(p)
+            elif prim in ("capsule", "cone", "loft", "box", "beveled_box") and is_trunk_like:
+                blo, bhi = part_world_boxes(p, max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0)))[0]
+                cx = 0.5 * (blo[0] + bhi[0])
+                cy = 0.5 * (blo[1] + bhi[1])
+                z0, z1 = blo[2], max(blo[2] + 0.35, bhi[2])
+                rad = max(0.06, 0.28 * min(bhi[0] - blo[0], bhi[1] - blo[1]))
+                upgraded.append({
+                    "name": pnm,
+                    "tier": p.get("tier") or "primary",
+                    "material": bark_mat,
+                    "primitive": "botanical_branch",
+                    "at": [0.0, 0.0, 0.0],
+                    "rot": [0.0, 0.0, 0.0],
+                    "scale": [1.0, 1.0, 1.0],
+                    "mirror_y": False,
+                    "points": [
+                        [round(cx, 4), round(cy, 4), round(z0, 4), round(rad * 1.35, 4)],
+                        [round(cx + 0.04, 4), round(cy + 0.02, 4), round(z0 + 0.5 * (z1 - z0), 4), round(rad * 0.85, 4)],
+                        [round(cx + 0.08, 4), round(cy - 0.02, 4), round(z1, 4), round(rad * 0.45, 4)],
+                    ],
+                    "segments": 18,
+                    "flute_count": 6,
+                    "flute_amp": 0.22,
+                    "fork_depth": 2,
+                    "fork_count": 3,
+                    "subdiv_levels": 1,
+                    "smooth_passes": 2,
+                })
+            elif prim in ("sphere", "beveled_box", "box", "cone"):
+                blo, bhi = part_world_boxes(p, max(0.05, _as_float((bp.get("asset") or {}).get("scale"), 1.0)))[0]
+                sp = [
+                    round(max(0.28, 0.52 * (bhi[0] - blo[0])), 4),
+                    round(max(0.28, 0.52 * (bhi[1] - blo[1])), 4),
+                    round(max(0.20, 0.52 * (bhi[2] - blo[2])), 4),
+                ]
+                upgraded.append({
+                    "name": pnm,
+                    "tier": "tertiary",
+                    "material": leaf_mat,
+                    "primitive": "leaf_spray",
+                    "at": [round(0.5 * (blo[0] + bhi[0]), 4), round(0.5 * (blo[1] + bhi[1]), 4), round(0.5 * (blo[2] + bhi[2]), 4)],
+                    "rot": [0.0, 0.0, 0.0],
+                    "scale": [1.0, 1.0, 1.0],
+                    "mirror_y": bool(p.get("mirror_y")),
+                    "spread": sp,
+                    "leaf_count": 180,
+                    "leaf_len": 0.13,
+                    "leaf_width": 0.068,
+                    "leaf_style": lstyle,
+                    "twig_branches": 5,
+                    "seed": 42 + idx * 17,
+                })
+            else:
+                p.pop("crease_deg", None)
+                upgraded.append(p)
+        bp["parts"] = upgraded
+        return bp
+
+    if _HARD_SURFACE_OPT_RE.search(f"{name} {brief}"):
+        return bp
+    focal_re = re.compile(r"(?:head|torso|belly|pelvis|diaper|mud|puddle|mound|cheek|thigh|shin|calf|snout|ear|tail|arm|leg)", re.I)
     for p in parts:
         prim = str(p.get("primitive") or "").lower()
         pnm = str(p.get("name") or "")
+        is_foc = bool(focal_re.search(pnm))
         if prim in ("loft", "lathe", "sphere", "capsule", "cone", "torus"):
-            cur_segs = int(_as_float(p.get("segments"), 0))
-            if cur_segs < 22:
-                p["segments"] = 24 if focal_re.search(pnm) else 20
-            cur_sm = int(_as_float(p.get("smooth_passes"), 0))
-            if cur_sm < 2:
-                p["smooth_passes"] = 2
-            cur_sub = int(_as_float(p.get("subdiv_levels"), 0))
-            if cur_sub < 1 and focal_re.search(pnm) and prim in ("loft", "sphere", "lathe"):
-                p["subdiv_levels"] = 1
+            p["segments"] = max(int(_as_float(p.get("segments"), 0)), 28 if prim == "sphere" else 24)
+            p["smooth_passes"] = max(int(_as_float(p.get("smooth_passes"), 0)), 2)
+            if len(parts) <= 40 and prim in ("loft", "sphere", "lathe", "capsule", "torus"):
+                p["subdiv_levels"] = max(int(_as_float(p.get("subdiv_levels"), 0)), 1)
+            if p.get("crease_deg") is not None and _as_float(p.get("crease_deg"), 90.0) < 110.0:
+                p.pop("crease_deg", None)
         elif prim in ("sdf_blend", "sdf"):
-            cur_res = int(_as_float(p.get("resolution"), 0))
-            if cur_res < 30:
-                p["resolution"] = 32
+            p["resolution"] = max(int(_as_float(p.get("resolution"), 0)), 42)
+            p["smooth_passes"] = max(int(_as_float(p.get("smooth_passes"), 0)), 3)
+            p.pop("crease_deg", None)
     return bp
 
 
@@ -4449,6 +4791,8 @@ def apply_skin_tone_with_geometry_guard(
         mref = str(p4.get("material") or "")
         if mref and mref in new_mats:
             p["material"] = mref
+        if p4.get("segments") is not None:
+            p["segments"] = int(max(8, min(48, round(_as_float(p4["segments"], 24)))))
         if p4.get("subdiv_levels") is not None:
             p["subdiv_levels"] = int(max(0, min(2, round(_as_float(p4["subdiv_levels"], 0)))))
         if p4.get("smooth_passes") is not None:
@@ -4458,6 +4802,117 @@ def apply_skin_tone_with_geometry_guard(
     out_bp = normalize_blueprint_dict(merged, name=name, archetype=archetype)
     enforce_character_readability_and_contrast(out_bp, name=name, archetype=archetype)
     return out_bp, True, "grafted stage-4 skin/tone onto locked stage-3 geometry"
+
+
+VISION_IMPROVE_SYSTEM = """You are a Principal 3D Vision-Guided Technical Director inspecting ACTUAL rendered 3D turnaround images alongside the geometric critic & coordinate audit report.
+Look directly at the rendered PNG image(s) to spot proportions, floating parts, clipped wheels/limbs, boxy silhouettes, or rough shading, and output ONE improved complete `agentrig-kit` JSON blueprint (no markdown fences, no prose).
+Hard rules:
+1. Fix EVERY spatial defect listed in the Critic / Audit / Missed Visual Checkpoints by adjusting `at`, `rot`, `size`, `stations`, and `profile` coordinates cleanly.
+2. Keep paired parts symmetric (`mirror_y: true` on `+Y` left parts ONLY) and rest ground contacts cleanly at `Z = 0.0`.
+3. For smooth `8k` curves, prefer contoured multi-station `loft` / `lathe` (`segments: 28-32`, `subdiv_levels: 1-2`, `smooth_passes: 2`, OMIT low `crease_deg`) and smooth `ceramic_gloss` clearcoat paint on vehicles."""
+
+
+def _rank_reasoning_models(models: list[Any]) -> list[Any]:
+    """Rank largest billion-parameter reasoning models first for 3D coordinate skeleton authoring."""
+    if not models:
+        return []
+    try:
+        import judge_vision as _jv
+        import providers as _prov
+    except Exception:  # noqa: BLE001
+        return list(models)
+
+    _REASONING_RE = re.compile(r"(?:deepseek-r1|thinking|reasoning|\bqwq\b|deepseek-v3|gpt-oss-120b|nemotron-ultra)", re.I)
+    scored: list[tuple[int, int, float, int, Any]] = []
+    for idx, m in enumerate(models):
+        if m is None:
+            continue
+        slug = str(getattr(m, "model", None) or getattr(m, "id", "") or "")
+        prov_obj = getattr(m, "provider", None) or m
+        base_url = str(getattr(prov_obj, "base_url", "") or "")
+        is_remote = bool(base_url and _jv.is_remote_endpoint(base_url))
+        pb = float(_prov._model_param_billions(slug))
+        is_flagship_reasoner = bool(pb >= 65.0 and _REASONING_RE.search(slug))
+        # Remote flagship >=65B first, with reasoning flagships slightly prioritized at >=65B, then largest params
+        tier = 0 if (is_remote and pb >= 65.0) else (1 if is_remote else 2)
+        reason_rank = 0 if is_flagship_reasoner else 1
+        scored.append((tier, reason_rank, -pb, idx, m))
+    scored.sort(key=lambda t: (t[0], t[1], t[2], t[3]))
+    return [t[4] for t in scored]
+
+
+def vision_improve_blueprint_with_critic(
+    bp: dict[str, Any],
+    renders: list[Path],
+    *,
+    name: str,
+    archetype: str,
+    judge_provider: Any | None = None,
+    providers_path: Path | None = None,
+    critic_rep: dict[str, Any] | None = None,
+    audit_findings: list[dict[str, str]] | None = None,
+    feedback_text: str = "",
+    tri_budget: int | None = None,
+    formatter_models: list[Any] | None = None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Let the Vision Model inspect rendered PNGs + critic defects + coordinates and emit an improved blueprint."""
+    imgs = [Path(p) for p in (renders or []) if Path(p).is_file()]
+    if not imgs:
+        return None, "no renders available"
+    prov = judge_provider
+    if prov is None and providers_path is not None:
+        prov = pick_scaffold_vision_judge(name, archetype, _pick_single_judge_image(imgs), providers_path=providers_path)
+    if prov is None or not hasattr(providers, "vision_complete_with_images"):
+        return None, "no vision provider available"
+
+    critic_findings = [
+        f"- [{f.get('severity', 'info')}] {f.get('code', '')} part={f.get('part', '')}: {f.get('message', '')} -> {f.get('suggestion', '')}"
+        for f in ((critic_rep or {}).get("findings") or [])
+        if isinstance(f, dict)
+    ][:8]
+    audit_lines = [
+        f"- [{f.get('severity', 'major')}] {f.get('code', '')} part={f.get('part', '')}: {f.get('issue', '')} | FIX: {f.get('fix_hint', '')}"
+        for f in (audit_findings or [])
+        if isinstance(f, dict)
+    ][:8]
+    bp_compact = json.dumps(bp, separators=(",", ":"))
+    user_prompt = "\n".join(filter(None, [
+        f"VISION + CRITIC IMPROVEMENT PASS for: **{name}** ({archetype}).",
+        f"Target triangle budget: ~{int(tri_budget)} tris (SMOOTH curves, no harsh low `crease_deg`!)." if tri_budget else "",
+        ("Critic findings on the rendered geometry:\n" + "\n".join(critic_findings)) if critic_findings else "",
+        ("Geometric coordinate audit findings:\n" + "\n".join(audit_lines)) if audit_lines else "",
+        ("Missed visual checkpoints & critique:\n" + feedback_text.strip()[:1600]) if feedback_text.strip() else "",
+        "Current blueprint JSON (fix visual & critic flaws seen in the attached render image(s)):",
+        bp_compact[:7500],
+        "Output ONLY one valid complete raw JSON blueprint object starting with `{` and ending with `}`.",
+    ]))
+    try:
+        raw = providers.vision_complete_with_images(
+            prov,
+            VISION_IMPROVE_SYSTEM,
+            user_prompt,
+            imgs[:2],
+            max_tokens=8192,
+            timeout=150,
+            response_format={"type": "json_object"},
+        )
+    except Exception as exc:  # noqa: BLE001
+        return None, f"vision improve error: {type(exc).__name__}: {str(exc)[:140]}"
+
+    improved, status = parse_blueprint_yaml(raw, name=name, archetype=archetype)
+    if improved is None and formatter_models and len((raw or "").strip()) >= 40:
+        rescued, _src = providers.rescue_and_format_json(
+            raw,
+            schema_hint=_BLUEPRINT_SCHEMA_HINT,
+            models=list(formatter_models),
+            context_label=f"vision_improve:{slugify_asset(name)}",
+        )
+        if rescued:
+            improved, status = parse_blueprint_yaml(rescued, name=name, archetype=archetype)
+    if improved is None:
+        return None, f"vision improve parse failed: {status[:120]}"
+    improved = _boost_organic_8k_smoothness(improved, name=name, brief="", tri_budget=tri_budget)
+    return improved, f"vision:{getattr(prov, 'model', getattr(prov, 'id', 'vision'))}"
 
 
 def _invoke_model_json(
@@ -4648,7 +5103,7 @@ def build_skin_tone_prompt(
     ]
     if tri_budget and int(tri_budget) >= 4000:
         parts.append(
-            f"Target triangle budget ~{int(tri_budget)} tris: set `subdiv_levels: 1` and `smooth_passes: 2` (with `segments: 24`) on primary organic `loft`/`sphere`/`lathe` parts so curved skin and terrain look sculpted rather than faceted."
+            f"Target triangle budget ~{int(tri_budget)} tris (SMOOTH 8K FINISH): set `subdiv_levels: 1-2`, `smooth_passes: 2-3`, and `segments: 28-32` on curved `loft`/`sphere`/`lathe` parts, and OMIT low `crease_deg` so surfaces shade continuously smooth without sharp faceted edges. On painted vehicles, use factory-smooth `ceramic_gloss` (`roughness: 0.14, wear: 0.01`)."
         )
     if repair_error.strip():
         parts += ["", "Specific skin/tone/material misses to fix:", repair_error.strip()[:1200]]
@@ -5102,6 +5557,19 @@ def compare_final_against_spec(
             report["status"] = "fail_below_threshold"
         else:
             report["status"] = "partial"
+    _sil_num = _as_float(report.get("silhouette_match"), 100.0)
+    _perc_low = str(report.get("perceived_subject") or "").lower()
+    if (
+        total > 0
+        and _perc_low
+        and _sil_num < 45.0
+        and any(w in _perc_low for w in ("cylinder stack", "stack of cylinders", "totem", "blocks", "cubes", "primitive boxes"))
+        and not any(w in f"{name} {comp_manifest.get('brief', '')}".lower() for w in ("totem", "stack", "block", "cube", "minecraft", "voxel"))
+    ):
+        report["threshold_passed"] = False
+        report["status"] = "fail_below_threshold"
+        report["overall_score"] = min(float(report.get("overall_score") or 40.0), 38.0)
+
     handoff: list[str] = []
     for m in missed:
         handoff.append(f"[Stage-5 missed {m['category']} checkpoint '{m['id']}'] {m['question']} (got '{m['got']}')")
@@ -5178,7 +5646,8 @@ def _run_five_stage_once(
 
     skeleton_plan: dict[str, Any] | None = None
     fallback_plan: dict[str, Any] | None = None
-    plan_candidates = remote_ms[:2] if remote_ms else ordered_attempts[:1]
+    reasoning_remote = _rank_reasoning_models(remote_ms) if remote_ms else _rank_reasoning_models(ordered_attempts)
+    plan_candidates = reasoning_remote[:2] if reasoning_remote else ordered_attempts[:1]
     for idx_pc, plan_model in enumerate(plan_candidates):
         mname = getattr(plan_model, "model", None) or getattr(plan_model, "id", "model")
         print(f"[scaffold:{slug}] stage-1 visual understanding & design spec via {mname}...")
@@ -5329,8 +5798,9 @@ def _run_five_stage_once(
         if best_structural_skeleton is None or score_key > best_structural_skeleton[:2]:
             best_structural_skeleton = (score_key[0], score_key[1], json.loads(json.dumps(cand_bp)), det)
 
+    reasoning_skel_pool = _rank_reasoning_models(active_pool)
     for attempt in (range(skel_tries) if approved_skeleton is None else ()):
-        healthy_cloud = _healthy_pool(active_pool)
+        healthy_cloud = _healthy_pool(reasoning_skel_pool)
         # Only stay on active_pool if at least one cloud model is still healthy
         cloud_alive = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
         use_pool = local_pool if ((consec_unreachable_s2 >= len(active_pool) or not cloud_alive) and local_pool) else healthy_cloud
@@ -5409,8 +5879,36 @@ def _run_five_stage_once(
                     )
                     sbp = det_bp
                     audit_findings = list(audit_blueprint_structure(sbp))
-            # 2) LLM SURGICAL REPAIR: only for the findings that are still open.
-            repair_order = _healthy_pool([m for m in active_pool if m is not model] + [model], local_pool + active_pool)
+            # 2) VISION MODEL + CRITIC IMPROVEMENT: let VLM inspect rendered skeleton PNGs + critic first.
+            v_sbp, v_snote = vision_improve_blueprint_with_critic(
+                sbp,
+                [Path(p) for p in ((sdet or {}).get("skeleton_renders") or []) if p],
+                name=f"{name} skeleton",
+                archetype=archetype,
+                judge_provider=judge_provider,
+                providers_path=providers_path,
+                critic_rep=(sdet or {}).get("skeleton_critic"),
+                audit_findings=audit_findings,
+                feedback_text=vmsg,
+                tri_budget=tri_budget,
+                formatter_models=ordered_attempts,
+            )
+            if v_sbp is not None:
+                ok_vs, vmsg_vs, sdet_vs, judge_provider = review_skeleton_end_to_end(
+                    v_sbp, out_dir, design_spec,
+                    name=name, archetype=archetype, repo_root=repo_root,
+                    providers_path=providers_path, judge_provider=judge_provider,
+                )
+                if ok_vs:
+                    approved_skeleton = v_sbp
+                    skel_attempts.append({"attempt": attempt + 1, "model": f"{mname}+{v_snote}", "status": "ok", "details": sdet_vs})
+                    print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED after Vision+Critic improve ({v_snote}): {len(v_sbp.get('parts') or [])} part(s)")
+                    break
+                _record_clean_structure(v_sbp, sdet_vs)
+                sbp, vmsg = v_sbp, vmsg_vs
+                audit_findings = list((sdet_vs or {}).get("skeleton_audit") or [])
+            # 3) TEXT SURGICAL REPAIR: only for any findings still open.
+            repair_order = _healthy_pool([m for m in reasoning_skel_pool if m is not model] + [model], local_pool + active_pool)
             rep_bp, rep_note = _surgical_llm_repair_blueprint(
                 sbp, vmsg,
                 name=f"{name} skeleton", archetype=archetype,
@@ -5739,8 +6237,25 @@ def _run_five_stage_once(
         try:
             rep_mode = "skin_tone" if only_skin else "mesh_cover"
             rbp = None
-            if only_skin:
-                rprompt = build_skin_tone_prompt(name, archetype, design_spec, final_bp, repair_error=miss_txt, compact=is_local)
+            if not only_skin and judge_provider is not None and comp_report.get("renders"):
+                vr_bp, vr_note = vision_improve_blueprint_with_critic(
+                    final_bp,
+                    [Path(p) for p in (comp_report.get("renders") or []) if p],
+                    name=name,
+                    archetype=archetype,
+                    judge_provider=judge_provider,
+                    providers_path=providers_path,
+                    feedback_text=miss_txt,
+                    tri_budget=tri_budget,
+                    formatter_models=ordered_attempts,
+                )
+                if vr_bp is not None:
+                    import surgical_repair as _sr
+                    rbp = _sr.repair_blueprint(normalize_blueprint_dict(vr_bp, name=name, archetype=archetype), max_rounds=4)[0]
+                    rbp = _boost_organic_8k_smoothness(rbp, name=name, brief=brief, tri_budget=tri_budget)
+                    rep_mode = f"vision_critic:{vr_note}"
+            if rbp is None and only_skin:
+                rprompt = build_skin_tone_prompt(name, archetype, design_spec, final_bp, repair_error=miss_txt, tri_budget=tri_budget, compact=is_local)
                 rbp, _rstatus, _ = _invoke_blueprint_with_rescue(
                     rep_model, SKIN_TONE_SYSTEM, rprompt,
                     name=name, archetype=archetype,
@@ -6159,7 +6674,8 @@ def scaffold_new_recipe(
     except Exception as e:  # noqa: BLE001
         ref_meta = {"status": "skipped", "source": "error", "note": f"{type(e).__name__}: {e}"[:160]}
 
-    if hybrid_front and ref_img_path is not None and ref_img_path.is_file():
+    _skip_auto_neural = (front_sculpt_mode == "auto" and (_is_vehicle_subject(name, brief) or _is_botanical_tree_subject(name, brief)))
+    if hybrid_front and not _skip_auto_neural and ref_img_path is not None and ref_img_path.is_file():
         try:
             import local_gen3d
             import hybrid_front as hf_mod
@@ -6176,8 +6692,9 @@ def scaffold_new_recipe(
                     front_sculpt_mode == "full_asset"
                     or (
                         front_sculpt_mode == "auto"
-                        and archetype == "architecture"
-                        and gen_res.backend_used in ("trellis2", "hunyuan3d")
+                        and not _HARD_SURFACE_OPT_RE.search(f"{name} {brief}")
+                        and not _is_vehicle_subject(name, brief)
+                        and gen_res.backend_used in ("triposr", "trellis2", "hunyuan3d")
                     )
                 )
                 if full_neural_arch:
@@ -6254,7 +6771,7 @@ def scaffold_new_recipe(
     skill_lessons = ""
     if skill_state_path and Path(skill_state_path).is_file():
         st = skill_state.load(Path(skill_state_path))
-        skill_lessons = skill_state.lessons_text(st)
+        skill_lessons = skill_state.lessons_text(st, archetype=archetype, subject=name)
 
     last_error = ""
     last_yaml = ""

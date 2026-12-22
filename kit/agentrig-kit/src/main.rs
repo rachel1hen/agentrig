@@ -911,4 +911,87 @@ parts:
         assert!(rep.ok, "SDF+repeat glb failed critic: {:?}", rep.findings);
         let _ = fs::remove_file(&glb_p);
     }
+
+    #[test]
+    fn test_ceramic_gloss_is_smooth_clearcoat() {
+        let spec = blueprint::MaterialSpec {
+            preset: "ceramic_gloss".to_string(),
+            tint: Some([0.92, 0.68, 0.04]),
+            roughness: Some(0.12),
+            metallic: Some(0.45),
+            wear: Some(0.01),
+            emissive: None,
+            tiling: None,
+        };
+        let baked = pbr::bake_material("lambo_paint", &spec, 64);
+        assert!(!baked.normal_png.is_empty());
+        assert!(!baked.mr_png.is_empty());
+        assert!(!baked.double_sided);
+    }
+
+    #[test]
+    fn test_botanical_branch_and_leaf_spray_sculpt_and_critic() {
+        let yaml = r#"
+version: 1
+asset:
+  name: oak_tree_test
+  category: prop
+  ground_z: 0.0
+materials:
+  bark:
+    preset: tree_bark
+    tint: [0.35, 0.25, 0.16]
+    roughness: 0.90
+  leaves:
+    preset: foliage_leaf
+    tint: [0.22, 0.48, 0.18]
+    roughness: 0.72
+parts:
+  - name: trunk_and_roots
+    tier: primary
+    material: bark
+    primitive: botanical_branch
+    at: [0.0, 0.0, 0.0]
+    points: [[0.0, 0.0, 0.0, 0.32], [0.04, 0.02, 0.85, 0.21], [0.08, -0.02, 1.80, 0.15]]
+    segments: 16
+    flute_count: 6
+    flute_amp: 0.22
+    fork_depth: 1
+    fork_count: 3
+  - name: bough_north
+    tier: secondary
+    material: bark
+    primitive: botanical_branch
+    at: [0.0, 0.0, 0.0]
+    points: [[0.06, -0.01, 1.55, 0.13], [0.45, 0.25, 2.25, 0.08], [0.95, 0.55, 2.75, 0.03]]
+    segments: 12
+    fork_depth: 2
+    fork_count: 3
+  - name: crown_leaves_north
+    tier: tertiary
+    material: leaves
+    primitive: leaf_spray
+    at: [0.90, 0.50, 2.70]
+    spread: [0.55, 0.55, 0.36]
+    leaf_count: 90
+    leaf_len: 0.14
+    leaf_width: 0.07
+    leaf_style: broadleaf
+    twig_branches: 5
+"#;
+        let bp = blueprint::Blueprint::parse(yaml, Some("yml")).expect("tree parse");
+        let meshes = sculpt_blueprint(&bp);
+        assert_eq!(meshes.len(), 3);
+        let mut baked = std::collections::HashMap::new();
+        for (k, mspec) in &bp.materials {
+            baked.insert(k.clone(), pbr::bake_material(k, mspec, 64));
+        }
+        assert!(baked["leaves"].double_sided);
+        let glb_p = tmp_path("oak_tree_test.glb");
+        let sum = write_sculpted_glb(&glb_p, &bp, &meshes, &baked).expect("write tree glb");
+        assert!(sum.triangle_count > 1000);
+        let rep = critic::critic_glb(&glb_p, Some(&bp), Some(0.0)).expect("critic tree");
+        assert!(rep.ok, "tree glb failed critic: {:?}", rep.findings);
+        let _ = fs::remove_file(&glb_p);
+    }
 }

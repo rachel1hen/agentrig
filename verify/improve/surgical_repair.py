@@ -1160,6 +1160,59 @@ UNRESOLVABLE_CODES = frozenset({
 })
 
 
+def _op_tree_box_or_blob(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
+    """TREE_BOX_PRIMITIVE / TREE_BLOB_CANOPY: upgrade blocky boxes or lollipop spheres/cones into botanical_branch / leaf_spray."""
+    part = ctx.by_name.get(f.get("part", ""))
+    if part is None:
+        return None
+    nm = str(part.get("name") or "tree_part")
+    tbs = ctx.boxes_of(part)
+    blo, bhi = tbs[0] if tbs else ([-0.4, -0.4, 0.0], [0.4, 0.4, 0.8])
+    is_wood = bool(re.search(r"(?:trunk|root|bough|branch|limb|stem|twig)", nm, re.I)) and not re.search(r"(?:leaf|leaves|foliage|canopy|crown|blossom)", nm, re.I)
+    if is_wood:
+        part["primitive"] = "botanical_branch"
+        cx = 0.5 * (blo[0] + bhi[0])
+        cy = 0.5 * (blo[1] + bhi[1])
+        z0, z1 = blo[2], max(blo[2] + 0.4, bhi[2])
+        rad = max(0.06, 0.25 * min(bhi[0] - blo[0], bhi[1] - blo[1]))
+        part["at"] = [0.0, 0.0, 0.0]
+        part["rot"] = [0.0, 0.0, 0.0]
+        part["scale"] = [1.0, 1.0, 1.0]
+        part["points"] = [
+            [round(cx, 4), round(cy, 4), round(z0, 4), round(rad * 1.3, 4)],
+            [round(cx + 0.04, 4), round(cy + 0.02, 4), round(0.5 * (z0 + z1), 4), round(rad * 0.85, 4)],
+            [round(cx + 0.08, 4), round(cy - 0.02, 4), round(z1, 4), round(rad * 0.45, 4)],
+        ]
+        part["segments"] = 16
+        part["flute_count"] = 6
+        part["flute_amp"] = 0.22
+        part["fork_depth"] = 2
+        part["fork_count"] = 3
+        for stale in ("size", "bevel", "r", "r_bottom", "r_top", "h", "len", "axis"):
+            part.pop(stale, None)
+        return RepairAction(str(f.get("code") or "TREE_BOX_PRIMITIVE"), nm, "converted blocky trunk/branch into fluted botanical_branch", "primitive=botanical_branch")
+
+    asset_nm = str((bp.get("asset") or {}).get("name") or "")
+    lstyle = bs._infer_leaf_style(asset_nm, nm)
+    part["primitive"] = "leaf_spray"
+    part["at"] = [round(0.5 * (blo[0] + bhi[0]), 4), round(0.5 * (blo[1] + bhi[1]), 4), round(0.5 * (blo[2] + bhi[2]), 4)]
+    part["rot"] = [0.0, 0.0, 0.0]
+    part["scale"] = [1.0, 1.0, 1.0]
+    part["spread"] = [
+        round(max(0.28, 0.52 * (bhi[0] - blo[0])), 4),
+        round(max(0.28, 0.52 * (bhi[1] - blo[1])), 4),
+        round(max(0.22, 0.52 * (bhi[2] - blo[2])), 4),
+    ]
+    part["leaf_count"] = 180
+    part["leaf_len"] = 0.13
+    part["leaf_width"] = 0.068
+    part["leaf_style"] = lstyle
+    part["twig_branches"] = 5
+    for stale in ("size", "bevel", "r", "r_bottom", "r_top", "h", "rings", "segments", "subdiv_levels", "smooth_passes"):
+        part.pop(stale, None)
+    return RepairAction(str(f.get("code") or "TREE_BLOB_CANOPY"), nm, "converted blob/box canopy into sculpted 3D leaf_spray", f"primitive=leaf_spray style={lstyle}")
+
+
 def _op_vehicle_box_wheels(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairAction | None:
     """VEHICLE_BOX_WHEELS: convert rectangular `beveled_box` wheels into round `lathe` tires."""
     part = ctx.by_name.get(f.get("part", ""))
@@ -1243,7 +1296,12 @@ def _op_vehicle_ground_scrape(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) 
     wheel_min_z = min(b[0][2] for b in wheel_boxes)
     wheel_max_z = max(b[1][2] for b in wheel_boxes)
     wheel_h = max(0.12, wheel_max_z - wheel_min_z)
-    frame_clear = min(max(0.20, 0.48 * wheel_h), max(0.14, wheel_max_z - 0.08))
+    is_sport = bs._is_sports_car_subject(str((bp.get("asset") or {}).get("name") or ""), "")
+    if is_sport:
+        frame_clear = min(0.09, max(0.055, 0.16 * wheel_h))
+        cabin_clear = min(0.12, max(0.07, frame_clear + 0.02))
+    else:
+        frame_clear = min(max(0.20, 0.48 * wheel_h), max(0.14, wheel_max_z - 0.08))
     frame_lo_z = wheel_min_z + frame_clear
     chassis_boxes = [
         pbs[0] for p, pbs in zip(ctx.parts, ctx.boxes)
@@ -1251,10 +1309,11 @@ def _op_vehicle_ground_scrape(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) 
         and not bs._WHEEL_NAME_RE.search(_name(p))
     ]
     chassis_top = max(frame_lo_z + 0.10, max(b[1][2] for b in chassis_boxes)) if chassis_boxes else wheel_max_z
-    if chassis_boxes:
-        cabin_clear = min(max(0.24, 0.72 * wheel_h), max(frame_clear + 0.08, min(wheel_max_z - 0.05, chassis_top - wheel_min_z - 0.04)))
-    else:
-        cabin_clear = min(max(0.22, 0.56 * wheel_h), max(0.15, wheel_max_z - 0.06))
+    if not is_sport:
+        if chassis_boxes:
+            cabin_clear = min(max(0.24, 0.72 * wheel_h), max(frame_clear + 0.08, min(wheel_max_z - 0.05, chassis_top - wheel_min_z - 0.04)))
+        else:
+            cabin_clear = min(max(0.22, 0.56 * wheel_h), max(0.15, wheel_max_z - 0.06))
     cabin_lo_z = wheel_min_z + cabin_clear
 
     def _raise_part_bottom(p: dict[str, Any], lo: list[float], hi: list[float], target_lo_z: float) -> bool:
@@ -1685,6 +1744,8 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
         "BLOATED_BLOB_TORSO": _op_bloated_torso,
         "BURIED_LEGS": _op_body_clearance,
         "STUBBY_QUADRUPED_LEGS": _op_body_clearance,
+        "TREE_BOX_PRIMITIVE": _op_tree_box_or_blob,
+        "TREE_BLOB_CANOPY": _op_tree_box_or_blob,
         "VEHICLE_BOX_WHEELS": _op_vehicle_box_wheels,
         "VEHICLE_WHEEL_ORIENTATION": _op_vehicle_wheel_orientation,
         "VEHICLE_GROUND_SCRAPE": _op_vehicle_ground_scrape,
@@ -1701,6 +1762,8 @@ def _operator_for(code: str) -> Callable[[dict[str, Any], dict[str, str], _Ctx],
 #: is straightened only moves it further away from the floor.
 _FINDING_PRIORITY: dict[str, int] = {
     "VEHICLE_FACING_BACKWARDS": 5,
+    "TREE_BOX_PRIMITIVE": 4,
+    "TREE_BLOB_CANOPY": 4,
     "VEHICLE_BOX_WHEELS": 8,
     "VEHICLE_WHEEL_ORIENTATION": 9,
     "MISPLACED_PAW": 10,

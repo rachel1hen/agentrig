@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import threading
+import concurrent.futures
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -404,6 +405,96 @@ def critique_with(provider: Provider, manifest: dict, renders: list[Path],
     except Exception:  # noqa: BLE001
         return {"defects": [], "aesthetic_score": None, "craftsmanship_score": None,
                 "part_scores": {}, "summary": "", "image": None}
+
+
+def vision_complete_with_images(
+    provider: Provider,
+    system_prompt: str,
+    user_prompt: str,
+    images: list[Path],
+    *,
+    max_tokens: int = 8192,
+    timeout: int = 120,
+    response_format: dict | None = None,
+) -> str:
+    """Send rendered 3D turnaround image(s) + critic/blueprint prompt to a multimodal Vision Model."""
+    import base64
+
+    model_id = resolve_judge_model(provider)
+    endpoint = provider.endpoint
+    local_ep = not judge_vision.is_remote_endpoint(endpoint)
+    eff_timeout = max(timeout, 300) if local_ep else timeout
+    eff_tokens = min(max_tokens, 4096) if local_ep else max_tokens
+
+    content_parts: list[dict[str, Any]] = []
+    img_blocks: list[dict[str, Any]] = []
+    for p in images[:3]:
+        if not Path(p).is_file():
+            continue
+        img_bytes = judge_vision._image_bytes_for_endpoint(
+            Path(p),
+            endpoint,
+            max_dim=(judge_vision.LOCAL_VLM_MAX_DIM if local_ep else 1024),
+        )
+        b64 = base64.b64encode(img_bytes).decode("ascii")
+        img_blocks.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
+    if local_ep:
+        content_parts.extend(img_blocks)
+        content_parts.append({"type": "text", "text": user_prompt})
+    else:
+        content_parts.append({"type": "text", "text": user_prompt})
+        content_parts.extend(img_blocks)
+
+    extra = dict(provider.extra_body or {})
+    if "chat_template_kwargs" in extra and "nemotron" not in model_id.lower() and not local_ep:
+        extra.pop("chat_template_kwargs", None)
+    payload: dict[str, Any] = dict(
+        extra,
+        model=model_id,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": content_parts},
+        ],
+        temperature=0.1,
+        max_tokens=eff_tokens,
+    )
+    if response_format is not None:
+        payload["response_format"] = response_format
+    if local_ep:
+        payload.setdefault("cache_prompt", True)
+
+    api_key = provider.api_key()
+    judge_vision.acquire_rate_limit(endpoint)
+    resp: dict[str, Any] = {}
+    for attempt in range(2):
+        try:
+            resp = judge_vision._curl_json(payload, api_key, eff_timeout, endpoint)
+        except Exception as e:
+            low_e = str(e).lower()
+            if "response_format" in payload and any(k in low_e for k in ("response_format", "json_object", "unsupported", "unknown field")):
+                payload.pop("response_format", None)
+                continue
+            if _is_capacity(str(e)) and attempt == 0:
+                time.sleep(10)
+                continue
+            raise ProviderError(str(e)) from e
+        if isinstance(resp, dict) and (resp.get("error") or resp.get("detail")):
+            err_s = json.dumps(resp.get("error") or resp.get("detail"))[:220]
+            if "response_format" in payload and any(k in err_s.lower() for k in ("response_format", "json_object", "unsupported")):
+                payload.pop("response_format", None)
+                continue
+            raise ProviderError(err_s)
+        break
+    try:
+        msg = resp["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError) as e:
+        raise ProviderError(f"unexpected vision response shape: {str(resp)[:240]}") from e
+    content = judge_vision._strip_think_tags(msg.get("content") or "")
+    if not content:
+        content = judge_vision._strip_think_tags(msg.get("reasoning_content") or "")
+    if not content:
+        raise ProviderError("empty content from vision_complete_with_images")
+    return content
 
 
 # --------------------------------------------------------------------- text side
@@ -850,31 +941,52 @@ def text_models(role: str = "text", providers_path: Path | None = None,
 
 def _healthy_first(models: list[TextModel], *, max_probe: int = 8,
                    stop_after_ok: int = 3) -> list[TextModel]:
-    """Answering models first, then unknown, then known-bad — in preference order.
-
-    Only a *known-bad* answer (404 not provisioned, or a reply that is not a
-    completion) demotes a model. A capacity or timeout failure is "unknown",
-    not "bad". Probing is bounded by `(max_probe, stop_after_ok)` so large
-    `/v1/models` catalogs do not stall CI on dozens of serial probes.
-    """
-    good: list[TextModel] = []
-    unknown: list[TextModel] = []
-    bad: list[TextModel] = []
-    probed = 0
+    """Answering models first, then unknown, then known-bad — probed in parallel."""
+    to_probe: list[TextModel] = []
+    cached: dict[tuple[str, str], str] = {}
     for m in models:
         key = (m.provider.base_url.rstrip("/"), m.model)
         with _HEALTH_LOCK:
-            state = _HEALTH.get(key)
-        if state is None:
-            if probed < max_probe and len(good) < stop_after_ok:
-                state = m.health()
+            st = _HEALTH.get(key)
+        if st is None:
+            if len(to_probe) < max_probe:
+                to_probe.append(m)
+        else:
+            cached[key] = st
+    if len(to_probe) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(to_probe))) as ex:
+            futs = {ex.submit(m.health): m for m in to_probe}
+            for fut, m in futs.items():
+                try:
+                    st = fut.result()
+                except Exception:
+                    st = "unknown"
+                key = (m.provider.base_url.rstrip("/"), m.model)
                 with _HEALTH_LOCK:
-                    _HEALTH[key] = state
-                probed += 1
-            else:
-                unknown.append(m)
-                continue
-        (good if state == "ok" else unknown if state == "unknown" else bad).append(m)
+                    _HEALTH[key] = st
+                cached[key] = st
+    elif len(to_probe) == 1:
+        m = to_probe[0]
+        st = m.health()
+        key = (m.provider.base_url.rstrip("/"), m.model)
+        with _HEALTH_LOCK:
+            _HEALTH[key] = st
+        cached[key] = st
+
+    good: list[TextModel] = []
+    unknown: list[TextModel] = []
+    bad: list[TextModel] = []
+    for m in models:
+        key = (m.provider.base_url.rstrip("/"), m.model)
+        state = cached.get(key)
+        if state is None:
+            unknown.append(m)
+        elif state == "ok":
+            good.append(m)
+        elif state == "unknown":
+            unknown.append(m)
+        else:
+            bad.append(m)
     return good + unknown + bad
 
 def smoke_test_quick_model(models: list[TextModel], *, timeout: int = 20,

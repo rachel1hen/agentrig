@@ -141,12 +141,13 @@ def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
     script = Path(base_recipe) / manifest.get("script", fallback)
     if not script.exists():
         script = Path(base_recipe) / fallback
-    if not script.exists():
+    direct_mode = str(manifest.get("pipeline_mode") or "").strip().lower() == "direct_mesh"
+    if not script.exists() and not (direct_mode or mesh_rewrites):
         raise FileNotFoundError(f"no pack script in {base_recipe}")
     base_text = (
         base_text_override
         if base_text_override is not None
-        else script.read_text(encoding="utf-8")
+        else (script.read_text(encoding="utf-8") if script.exists() else "")
     )
     skip = skip or set()
 
@@ -177,7 +178,8 @@ def build_variants(base_recipe: Path, outdir: Path, *, max_variants: int = 8,
             shutil.rmtree(dest, ignore_errors=True)
         shutil.copytree(base_recipe, dest,
                         ignore=shutil.ignore_patterns(AXES_FILE, "__pycache__", "*.pyc"))
-        (dest / script.name).write_text(text, encoding="utf-8")
+        if text or script.exists():
+            (dest / script.name).write_text(text, encoding="utf-8")
         if mesh_text is not None and mesh_rel:
             mpath = dest / mesh_rel
             mpath.parent.mkdir(parents=True, exist_ok=True)
@@ -206,7 +208,7 @@ def resolve_mesh_source(manifest: dict, rdir: Path) -> tuple[str | None, bool]:
 def read_variant_script(variant: Variant, manifest: dict) -> str:
     """The variant's current pack source, for feeding back to a rewriter."""
     script = variant.recipe_dir / manifest.get("script", "pack.bd")
-    return script.read_text(encoding="utf-8")
+    return script.read_text(encoding="utf-8") if script.exists() else ""
 
 
 def read_variant_mesh_script(variant: Variant, manifest: dict) -> str:

@@ -10,6 +10,7 @@ pub struct BakedPbr {
     pub mr_png: Vec<u8>,
     pub normal_png: Vec<u8>,
     pub emissive: Option<[f32; 3]>,
+    pub double_sided: bool,
 }
 
 struct PresetDef {
@@ -33,9 +34,10 @@ fn preset_def(name: &str) -> PresetDef {
         "woven_cloth" => PresetDef { base: [0.64, 0.16, 0.14], roughness: 0.92, metallic: 0.0, bump_scale: 1.6, pattern: 4, seed: 808 },
         "cream_tabard" => PresetDef { base: [0.84, 0.80, 0.72], roughness: 0.90, metallic: 0.0, bump_scale: 1.4, pattern: 4, seed: 909 },
         "polished_wood" => PresetDef { base: [0.45, 0.28, 0.16], roughness: 0.55, metallic: 0.0, bump_scale: 1.3, pattern: 5, seed: 1010 },
+        "tree_bark" => PresetDef { base: [0.34, 0.24, 0.16], roughness: 0.91, metallic: 0.0, bump_scale: 2.5, pattern: 16, seed: 2222 },
         "carved_stone" => PresetDef { base: [0.56, 0.54, 0.50], roughness: 0.88, metallic: 0.0, bump_scale: 2.2, pattern: 6, seed: 1111 },
-        "ceramic_gloss" => PresetDef { base: [0.82, 0.84, 0.88], roughness: 0.20, metallic: 0.05, bump_scale: 0.3, pattern: 7, seed: 1212 },
-        "skin_warm" => PresetDef { base: [0.76, 0.58, 0.46], roughness: 0.68, metallic: 0.0, bump_scale: 0.45, pattern: 7, seed: 1313 },
+        "ceramic_gloss" => PresetDef { base: [0.82, 0.84, 0.88], roughness: 0.14, metallic: 0.35, bump_scale: 0.02, pattern: 7, seed: 1212 },
+        "skin_warm" => PresetDef { base: [0.76, 0.58, 0.46], roughness: 0.68, metallic: 0.0, bump_scale: 0.45, pattern: 15, seed: 1313 },
         "emissive_accent" => PresetDef { base: [0.20, 0.85, 0.95], roughness: 0.25, metallic: 0.1, bump_scale: 0.2, pattern: 7, seed: 1414 },
         "fur_coat" => PresetDef { base: [0.58, 0.42, 0.28], roughness: 0.88, metallic: 0.0, bump_scale: 1.9, pattern: 9, seed: 1616 },
         "scales_chitin" => PresetDef { base: [0.22, 0.36, 0.26], roughness: 0.42, metallic: 0.18, bump_scale: 2.3, pattern: 10, seed: 1717 },
@@ -155,6 +157,10 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
                     let mortar = if bx < 0.04 || by < 0.05 { 0.12 } else { 0.65 };
                     (mortar * 0.6 + 0.4 * n_fine).clamp(0.0, 1.0)
                 }
+                7 => {
+                    // Flat automotive clearcoat / polished ceramic lacquer (zero skin/clay pores)
+                    0.5
+                }
                 8 => {
                     // Matte technical rubber tread micro-grain
                     (0.35 * n_fine + 0.65 * n_hi).clamp(0.0, 1.0)
@@ -175,10 +181,13 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
                     (0.76 * (scale * scale) + 0.14 * n_fine + 0.10 * n_hi).clamp(0.0, 1.0)
                 }
                 11 => {
-                    // Organic foliage / moss mottled vein texture
-                    let vein = ((uf * 8.0 + n_fine * 1.8) * std::f32::consts::TAU).sin().abs();
-                    let mottle = tile_noise(uf, vf, 14, def.seed + 41);
-                    (0.45 * mottle + 0.30 * vein + 0.25 * n_hi).clamp(0.0, 1.0)
+                    // Botanical leaf midrib + lateral herringbone veins + chlorophyll variation
+                    let uc = (uf - 0.5).abs();
+                    let midrib = (1.0 - (uc * 26.0).min(1.0)).max(0.0);
+                    let vein_phase = (vf * 9.0 - uc * 14.0) * std::f32::consts::TAU;
+                    let lat_vein = (vein_phase.sin() * 0.5 + 0.5).powf(3.0) * (1.0 - uc * 1.4).max(0.0);
+                    let mottle = tile_noise(uf, vf, 18, def.seed + 41);
+                    (0.42 * mottle + 0.26 * midrib + 0.20 * lat_vein + 0.12 * n_hi).clamp(0.0, 1.0)
                 }
                 12 => {
                     // Striated keratin / bone / horn ridges
@@ -201,6 +210,13 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
                     let sy = (vf * 10.0).fract();
                     let edge = if sx < 0.04 || sy < 0.06 { 0.16 } else { 0.45 + 0.35 * sy };
                     (0.68 * edge + 0.32 * n_fine).clamp(0.0, 1.0)
+                }
+                16 => {
+                    // Deep longitudinal furrowed tree bark plates + fibrous crevices
+                    let warp = n_fine * 2.4 + tile_noise(uf * 2.0, vf * 0.5, 10, def.seed + 19) * 0.8;
+                    let furrow = ((uf * 14.0 + warp) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                    let cross_crack = tile_noise(uf * 6.0, vf * 1.5, 22, def.seed + 61);
+                    (furrow * 0.62 + cross_crack * 0.26 + n_hi * 0.12).powf(1.25).clamp(0.0, 1.0)
                 }
                 _ => (0.5 + (n_fine - 0.5) * 0.25).clamp(0.0, 1.0),
             };
@@ -269,6 +285,7 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
         mr_png: encode_png_rgb(sz as u32, sz as u32, &mr),
         normal_png: encode_png_rgb(sz as u32, sz as u32, &normal),
         emissive,
+        double_sided: spec.preset == "foliage_leaf",
     }
 }
 

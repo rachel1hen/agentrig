@@ -2127,6 +2127,275 @@ def test_baby_mud_8k_anti_cube_and_seated_assembly() -> None:
     assert by_n["mud_puddle"].get("subdiv_levels") == 1, by_n["mud_puddle"]
 
 
+
+
+def test_direct_mesh_export_and_glb_validate_zero_bonedry():
+    """direct_mesh pipeline exports GLB + engine targets + contact PNG without invoking BoneDry."""
+    import struct
+    import tempfile
+    import run_pipeline as rp
+    import glb_validate as gv
+
+    def _make_watertight_box_glb() -> bytes:
+        verts = [
+            (-0.9, 0.0, -2.1), (0.9, 0.0, -2.1), (0.9, 1.1, -2.1), (-0.9, 1.1, -2.1),
+            (-0.9, 0.0,  2.1), (0.9, 0.0,  2.1), (0.9, 1.1,  2.1), (-0.9, 1.1,  2.1),
+        ]
+        tris = [
+            (0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7),
+            (0, 1, 5), (0, 5, 4), (2, 3, 7), (2, 7, 6),
+            (0, 4, 7), (0, 7, 3), (1, 2, 6), (1, 6, 5),
+        ]
+        pos_b = b"".join(struct.pack("<3f", *v) for v in verts)
+        nrm_b = b"".join(struct.pack("<3f", 0.0, 1.0, 0.0) for _ in verts)
+        uv_b = b"".join(struct.pack("<2f", 0.25, 0.25) for _ in verts)
+        idx_b = b"".join(struct.pack("<3H", *t) for t in tris)
+        bin_chunk = bytearray(pos_b + nrm_b + uv_b + idx_b)
+        while len(bin_chunk) % 4 != 0:
+            bin_chunk.append(0)
+        gltf = {
+            "asset": {"version": "2.0", "generator": "direct_mesh_test"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "body", "mesh": 0}],
+            "meshes": [{"name": "body", "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3}]}],
+            "buffers": [{"byteLength": len(bin_chunk)}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_b), "target": 34962},
+                {"buffer": 0, "byteOffset": len(pos_b), "byteLength": len(nrm_b), "target": 34962},
+                {"buffer": 0, "byteOffset": len(pos_b) + len(nrm_b), "byteLength": len(uv_b), "target": 34962},
+                {"buffer": 0, "byteOffset": len(pos_b) + len(nrm_b) + len(uv_b), "byteLength": len(idx_b), "target": 34963},
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": len(verts), "type": "VEC3", "min": [-0.9, 0.0, -2.1], "max": [0.9, 1.1, 2.1]},
+                {"bufferView": 1, "componentType": 5126, "count": len(verts), "type": "VEC3"},
+                {"bufferView": 2, "componentType": 5126, "count": len(verts), "type": "VEC2"},
+                {"bufferView": 3, "componentType": 5123, "count": len(tris) * 3, "type": "SCALAR"},
+            ],
+        }
+        js = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+        while len(js) % 4 != 0:
+            js += b" "
+        total_len = 12 + 8 + len(js) + 8 + len(bin_chunk)
+        return (
+            struct.pack("<III", 0x46546C67, 2, total_len)
+            + struct.pack("<II", len(js), 0x4E4F534A) + js
+            + struct.pack("<II", len(bin_chunk), 0x004E4942) + bytes(bin_chunk)
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        build_dir = tmp / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        mesh_p = build_dir / "car_mesh.glb"
+        mesh_p.write_bytes(_make_watertight_box_glb())
+
+        manifest_p = tmp / "manifest.yaml"
+        manifest_p.write_text(
+            "id: direct_car\n"
+            "pipeline_mode: direct_mesh\n"
+            "neural_full_glb: build/car_mesh.glb\n"
+            "clips: [idle]\n"
+            "exports:\n"
+            "  - build/car.glb\n"
+            "  - build/car.godot.glb\n"
+            "  - build/car.unity.glb\n"
+            "  - build/car.ue.glb\n"
+            "  - build/car.godot.tscn\n"
+            "  - build/car.ue.usda\n"
+            "  - build/car.contact.png\n",
+            encoding="utf-8",
+        )
+        outdir = tmp / "out"
+        rep_p = tmp / "report.json"
+
+        orig_find_engine = rp.find_engine
+        def _forbid_bonedry():
+            raise AssertionError("BoneDry find_engine must not run when pipeline_mode == direct_mesh")
+        rp.find_engine = _forbid_bonedry
+        try:
+            rc = rp.main([
+                "--manifest", str(manifest_p),
+                "--outdir", str(outdir),
+                "--no-judge",
+                "--no-renders",
+                "--report", str(rep_p),
+            ])
+        finally:
+            rp.find_engine = orig_find_engine
+
+        rep = json.loads(rep_p.read_text(encoding="utf-8"))
+        assert rc == 0, f"expected rc=0, got {rc}: {rep}"
+        assert rep.get("engine") == "direct_mesh", rep
+        assert (rep.get("direct_mesh") or {}).get("bonedry_skipped") is True, rep
+        for ext in ("car.glb", "car.godot.glb", "car.unity.glb", "car.ue.glb", "car.godot.tscn", "car.ue.usda", "car.contact.png"):
+            out_f = outdir / ext
+            assert out_f.is_file() and out_f.stat().st_size > 0, f"missing {out_f}"
+        # Verify exported GLB has animation motion clip and passes glb_validate
+        problems, summary = gv.validate(outdir / "car.glb")
+        assert not problems, problems
+        assert summary.get("animations", 0) >= 1, summary
+
+
+def test_reasoning_skeleton_and_vision_critic_improve():
+    """Largest reasoning model ranks first for skeleton coordinates; vision + critic loop refines blueprint."""
+    import tempfile
+    import providers
+
+    small_fast = providers.Provider(id="small-fast", kind="nvidia", base_url="http://x", model="nvidia/nemotron-nano-8b", api_key_env="K")
+    mid_chat = providers.Provider(id="mid-chat", kind="nvidia", base_url="http://x", model="meta/llama-3.3-70b-instruct", api_key_env="K")
+    large_reasoner = providers.Provider(id="big-reasoner", kind="nvidia", base_url="http://x", model="deepseek-ai/deepseek-r1-0528", api_key_env="K")
+
+    ranked = bs._rank_reasoning_models([small_fast, mid_chat, large_reasoner])
+    assert ranked[0].model == "deepseek-ai/deepseek-r1-0528", [m.model for m in ranked]
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        render_png = tmp / "turnaround.png"
+        render_png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x01" * 64)
+
+        initial_bp = {
+            "version": 1,
+            "asset": {"name": "lamborghini", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+            "materials": {"paint": {"preset": "ceramic_gloss", "tint": [0.95, 0.72, 0.06], "roughness": 0.14}},
+            "parts": [
+                {"name": "body_shell", "primitive": "loft", "material": "paint", "at": [0.0, 0.0, 0.35],
+                 "stations": [{"z": 0.0, "rx": 0.9, "ry": 1.8}, {"z": 0.35, "rx": 0.85, "ry": 1.2}]},
+            ],
+        }
+        improved_payload = {
+            "version": 1,
+            "asset": {"name": "lamborghini", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+            "materials": {"paint": {"preset": "ceramic_gloss", "tint": [0.95, 0.72, 0.06], "roughness": 0.12}},
+            "parts": [
+                {"name": "body_shell", "primitive": "loft", "material": "paint", "at": [0.0, 0.0, 0.14], "segments": 32, "subdiv_levels": 2, "smooth_passes": 2,
+                 "stations": [{"z": 0.0, "rx": 0.95, "ry": 2.1}, {"z": 0.45, "rx": 0.88, "ry": 1.3}]},
+                {"name": "cabin_canopy", "primitive": "loft", "material": "paint", "at": [-0.1, 0.0, 0.58], "segments": 32,
+                 "stations": [{"z": 0.0, "rx": 0.72, "ry": 0.95}, {"z": 0.36, "rx": 0.55, "ry": 0.75}]},
+                {"name": "wheel_FL", "primitive": "lathe", "material": "paint", "at": [1.35, 0.88, 0.34], "rot": [90.0, 0.0, 0.0], "mirror_y": True,
+                 "profile": [[0.34, -0.14], [0.34, 0.14], [0.22, 0.14], [0.22, -0.14]]},
+                {"name": "wheel_RL", "primitive": "lathe", "material": "paint", "at": [-1.35, 0.90, 0.35], "rot": [90.0, 0.0, 0.0], "mirror_y": True,
+                 "profile": [[0.35, -0.15], [0.35, 0.15], [0.22, 0.15], [0.22, -0.15]]},
+                {"name": "rear_spoiler", "primitive": "beveled_box", "material": "paint", "at": [-2.05, 0.0, 0.88], "size": [0.24, 1.80, 0.08]},
+            ],
+        }
+
+        seen_prompts: list[str] = []
+        orig_vision = providers.vision_complete_with_images
+        def _fake_vision(prov, sys_p, user_p, imgs, **kwargs):
+            seen_prompts.append(user_p)
+            assert len(imgs) == 1
+            return json.dumps(improved_payload)
+        providers.vision_complete_with_images = _fake_vision
+        try:
+            judge = providers.Provider(id="vlm", kind="nvidia", base_url="http://x", model="qwen/qwen3.5-122b-a10b", api_key_env="K")
+            new_bp, status = bs.vision_improve_blueprint_with_critic(
+                initial_bp,
+                [render_png],
+                name="lamborghini",
+                archetype="vehicle",
+                judge_provider=judge,
+                critic_rep={"findings": [{"severity": "major", "code": "CHASSIS_HEIGHT", "part": "body_shell", "message": "too high", "suggestion": "lower to 0.14m"}]},
+                audit_findings=[{"severity": "major", "code": "MISSING_WHEELS", "part": "wheel_FL", "issue": "no wheels", "fix_hint": "add 4 wheels"}],
+                feedback_text="wheels missing and ride height too tall",
+                tri_budget=8000,
+            )
+        finally:
+            providers.vision_complete_with_images = orig_vision
+
+        assert new_bp is not None, status
+        assert len(new_bp["parts"]) >= 4, new_bp
+        assert "CHASSIS_HEIGHT" in seen_prompts[0] and "MISSING_WHEELS" in seen_prompts[0], seen_prompts[0]
+
+
+def test_supercar_8k_smoothness_clearcoat_and_clearance():
+    """8k supercar boost enforces smooth subdivision, removes harsh crease splits, and keeps clearcoat non-bumpy."""
+    import rig_styles as rs
+    from meshkit import textures as tx
+
+    style = rs.select_look_dev_style("lamborghini", "vehicle", "sleek 8k ceramic_gloss supercar")
+    assert style.get("id") == "brushed_chassis_anodized" or "ceramic_gloss" in json.dumps(style), style
+
+    _gloss_tint, flat_h = tx._pattern_fields("gloss", 64, seed=7)
+    # ceramic_gloss / flat height map must have zero orange-peel/clay noise ripples
+    assert float(flat_h.max() - flat_h.min()) == 0.0, f"expected flat clearcoat height, got ptp={float(flat_h.max() - flat_h.min())}"
+
+    car_bp = {
+        "version": 1,
+        "asset": {"name": "lamborghini", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"paint": {"preset": "ceramic_gloss", "tint": [0.95, 0.72, 0.05], "roughness": 0.14}},
+        "parts": [
+            {"name": "body_shell", "primitive": "loft", "material": "paint", "at": [0.0, 0.0, 0.14], "segments": 12, "crease_deg": 25,
+             "stations": [{"z": 0.0, "rx": 0.96, "ry": 2.15}, {"z": 0.48, "rx": 0.84, "ry": 1.15}]},
+            {"name": "rear_spoiler", "primitive": "beveled_box", "material": "paint", "at": [-2.05, 0.0, 0.92], "size": [0.24, 1.85, 0.08], "crease_deg": 20},
+            {"name": "wheel_FL", "primitive": "lathe", "material": "paint", "at": [1.35, 0.88, 0.34], "rot": [90.0, 0.0, 0.0], "mirror_y": True,
+             "profile": [[0.34, -0.14], [0.34, 0.14], [0.22, 0.14], [0.22, -0.14]]},
+        ],
+    }
+    boosted = bs._boost_organic_8k_smoothness(car_bp, name="lamborghini", brief="8k sleek clearcoat supercar", tri_budget=8000)
+    by_n = {p["name"]: p for p in boosted["parts"]}
+    assert by_n["body_shell"].get("segments", 0) >= 32, by_n["body_shell"]
+    assert by_n["body_shell"].get("subdiv_levels", 0) >= 2, by_n["body_shell"]
+    assert by_n["body_shell"].get("smooth_passes", 0) >= 2, by_n["body_shell"]
+    assert "crease_deg" not in by_n["body_shell"], by_n["body_shell"]
+    assert by_n["wheel_FL"].get("segments", 0) >= 32, by_n["wheel_FL"]
+    assert by_n["rear_spoiler"].get("subdiv_levels", 0) >= 1, by_n["rear_spoiler"]
+
+
+def test_botanical_tree_branches_leaves_no_boxes_no_cylinders():
+    """Botanical tree uses organic branches & individual 3D leaves, flags boxes/blobs, and excludes minecraft/clipart refs."""
+    import rig_styles as rs
+    import ref_image as ri
+    import assembly_line as al
+    import copy
+    import surgical_repair as sr
+
+    assert bs._is_botanical_tree_subject("oak_tree", "real world oak tree with bark and leaves") is True
+    assert bs._is_botanical_tree_subject("christmas_sword", "blade") is False
+
+    style = rs.select_look_dev_style("oak_tree", "prop", "real world oak tree")
+    assert style["id"] == "botanical_bark_foliage", style
+
+    assert ri._title_has_extra_subject("minecraft oak tree voxel", ["oak", "tree"]) is True
+    assert ri._title_has_extra_subject("clipart tree vector silhouette", ["oak", "tree"]) is True
+    assert ri._title_has_extra_subject("spiderman fighting goblin pixel art", ["goblin"]) is True
+    assert ri._title_has_extra_subject("real oak tree photograph", ["oak", "tree"]) is False
+    queries = ri._build_search_queries("oak_tree", "real world tree")
+    assert any("branches leaves" in q or "botanical photograph" in q for q in queries), queries
+
+    stations = al.plan_assembly_stations("oak_tree", "prop", "real world oak tree")
+    assert [s["id"] for s in stations] == ["roots_and_trunk", "primary_boughs_and_twigs", "foliage_leaf_sprays"], stations
+
+    bad_tree = {
+        "version": 1,
+        "asset": {"name": "oak_tree", "category": "prop", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"wood": {"preset": "polished_wood", "tint": [0.35, 0.24, 0.16]}},
+        "parts": [
+            {"name": "trunk_box", "primitive": "box", "material": "wood", "at": [0.0, 0.0, 1.2], "size": [0.45, 0.45, 2.4]},
+            {"name": "canopy_blob", "primitive": "sphere", "material": "wood", "at": [0.0, 0.0, 3.0], "r": 1.3},
+        ],
+    }
+    audit = bs.audit_blueprint_structure(bad_tree)
+    codes = {f["code"] for f in audit}
+    assert "TREE_BOX_PRIMITIVE" in codes and "TREE_BLOB_CANOPY" in codes, audit
+
+    # Surgical repair swaps boxy trunk / sphere canopy cleanly
+    repaired_tree, _actions, _rstatus = sr.repair_blueprint(bad_tree)
+    r_prims = {p["name"]: p["primitive"] for p in repaired_tree["parts"]}
+    assert r_prims["trunk_box"] == "botanical_branch", r_prims
+    assert r_prims["canopy_blob"] == "leaf_spray", r_prims
+
+    # 8k boost upgrades entire tree to botanical_branch + leaf_spray with bark/foliage PBR and zero bare boxes/spheres
+    boosted = bs._boost_organic_8k_smoothness(bad_tree, name="oak_tree", brief="real world oak tree with bark and leaves", tri_budget=8000)
+    prims = {p["primitive"] for p in boosted["parts"]}
+    assert prims <= {"botanical_branch", "leaf_spray"}, prims
+    assert "botanical_branch" in prims and "leaf_spray" in prims, prims
+    presets = {m.get("preset") for m in (boosted.get("materials") or {}).values()}
+    assert "tree_bark" in presets and "foliage_leaf" in presets, presets
+    for p in boosted["parts"]:
+        if p["primitive"] == "leaf_spray":
+            assert "subdiv_levels" not in p and "smooth_passes" not in p, p
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -2158,6 +2427,10 @@ if __name__ == "__main__":
         test_run303_cm_scale_explosion_and_cpu_thinking_timeout_fixes,
         test_coordinate_architect_audit_and_flagship_ranking,
         test_baby_mud_8k_anti_cube_and_seated_assembly,
+        test_direct_mesh_export_and_glb_validate_zero_bonedry,
+        test_reasoning_skeleton_and_vision_critic_improve,
+        test_supercar_8k_smoothness_clearcoat_and_clearance,
+        test_botanical_tree_branches_leaves_no_boxes_no_cylinders,
     ]
     for test in tests:
         test()

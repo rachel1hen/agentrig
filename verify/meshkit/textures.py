@@ -97,6 +97,14 @@ _PRESETS: dict[str, dict] = {
         "bump": 2.0,
         "rough_var": 0.09,
     },
+    "tree_bark": {
+        "base": (0.34, 0.24, 0.16),
+        "rough": 0.91,
+        "metal": 0.0,
+        "bump": 2.4,
+        "rough_var": 0.08,
+        "pattern": "bark",
+    },
     "polished_wood": {
         "color": (0.38, 0.24, 0.14),
         "metallic": 0.0,
@@ -171,11 +179,11 @@ _PRESETS: dict[str, dict] = {
     },
     "ceramic_gloss": {
         "color": (0.84, 0.86, 0.90),
-        "metallic": 0.06,
-        "roughness": 0.16,
-        "pattern": "pores",
-        "bump": 0.5,
-        "rough_var": 0.04,
+        "metallic": 0.35,
+        "roughness": 0.14,
+        "pattern": "gloss",
+        "bump": 0.02,
+        "rough_var": 0.01,
     },
     "emissive_accent": {
         "color": (0.22, 0.85, 0.95),
@@ -356,11 +364,21 @@ def _pattern_fields(pattern: str, size: int, seed: int) -> tuple[np.ndarray, np.
         tint = 0.64 + 0.48 * height
         return np.clip(tint, 0.54, 1.16), height
 
+    if pattern == "bark":
+        warp = 2.2 * noise + 0.7 * micro
+        furrow = 0.5 + 0.5 * np.sin((u * 14.0 + warp) * 2.0 * np.pi)
+        crack = 0.5 + 0.5 * np.cos((v * 5.0 + micro * 2.0) * 2.0 * np.pi)
+        height = np.clip(0.62 * (furrow ** 1.2) + 0.24 * crack + 0.14 * micro, 0.0, 1.0)
+        tint = 0.62 + 0.48 * height
+        return np.clip(tint, 0.48, 1.14), height
+
     if pattern == "foliage":
-        leaf_d = np.sin(u * 2.0 * np.pi * 16.0 + noise * 4.2) * np.cos(v * 2.0 * np.pi * 16.0 + micro * 2.5)
+        uc = np.abs(u - 0.5)
+        midrib = np.clip(1.0 - uc * 26.0, 0.0, 1.0)
+        lat_vein = np.power(0.5 + 0.5 * np.sin((v * 9.0 - uc * 14.0) * 2.0 * np.pi), 3.0) * np.clip(1.0 - uc * 1.4, 0.0, 1.0)
         clump = _value_noise(size, size, max(2, size // 24), seed + 41)
-        height = np.clip(0.42 * clump + 0.34 * (0.5 + 0.5 * leaf_d) + 0.24 * micro, 0.0, 1.0)
-        tint = 0.70 + 0.44 * (height - 0.45)
+        height = np.clip(0.42 * clump + 0.26 * midrib + 0.20 * lat_vein + 0.12 * micro, 0.0, 1.0)
+        tint = 0.72 + 0.42 * (height - 0.45)
         return np.clip(tint, 0.56, 1.18), height
 
     if pattern == "horn":
@@ -377,7 +395,12 @@ def _pattern_fields(pattern: str, size: int, seed: int) -> tuple[np.ndarray, np.
         tint = 0.88 + 0.18 * (height - 0.5)
         return np.clip(tint, 0.78, 1.12), height
 
-    # Subtle skin / glossy ceramic micro-detail
+    if pattern == "gloss":
+        height = np.full((size, size), 0.5, dtype=np.float32)
+        tint = np.ones((size, size), dtype=np.float32)
+        return tint, height
+
+    # Subtle skin / matte clay micro-detail
     height = 0.75 * noise + 0.25 * micro
     tint = 0.94 + 0.10 * (height - 0.5)
     return np.clip(tint, 0.86, 1.08), height

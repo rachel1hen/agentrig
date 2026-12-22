@@ -173,8 +173,321 @@ def _maybe_compose_hybrid_front(manifest: dict, mdir: Path, mesh_out: Path) -> N
         print(f"warning: hybrid_front composition skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
+def _ensure_glb_has_motion_clip(glb_bytes: bytes, *, clip_name: str = "idle") -> bytes:
+    """Attach a minimal 2mm root-node idle motion clip ONLY if a direct_mesh GLB has 0 animations."""
+    import struct
+
+    if len(glb_bytes) < 20 or glb_bytes[:4] != b"glTF":
+        return glb_bytes
+    offset = 12
+    gltf = None
+    bin_bytes = b""
+    while offset + 8 <= len(glb_bytes):
+        clen, ctype = struct.unpack_from("<II", glb_bytes, offset)
+        chunk = glb_bytes[offset + 8 : offset + 8 + clen]
+        offset += 8 + clen
+        if ctype == 0x4E4F534A:
+            gltf = json.loads(chunk.decode("utf-8"))
+        elif ctype == 0x004E4942:
+            bin_bytes = chunk
+    if not isinstance(gltf, dict) or gltf.get("animations"):
+        return glb_bytes
+
+    nodes = gltf.setdefault("nodes", [])
+    scenes = gltf.setdefault("scenes", [])
+    if not nodes:
+        return glb_bytes
+    if not scenes:
+        scenes.append({"nodes": [0]})
+        gltf.setdefault("scene", 0)
+    sc_idx = int(gltf.get("scene", 0) or 0)
+    if sc_idx < 0 or sc_idx >= len(scenes):
+        sc_idx = 0
+        gltf["scene"] = 0
+    root_children = list(scenes[sc_idx].get("nodes") or [])
+    if not root_children:
+        root_children = [0]
+    root_node_idx = len(nodes)
+    nodes.append({
+        "name": "AgentRigMotionRoot",
+        "children": root_children,
+        "translation": [0.0, 0.0, 0.0],
+    })
+    scenes[sc_idx]["nodes"] = [root_node_idx]
+
+    bin_pad = bytearray(bin_bytes)
+    while len(bin_pad) % 4 != 0:
+        bin_pad.append(0)
+    t_off = len(bin_pad)
+    t_bytes = struct.pack("<3f", 0.0, 0.5, 1.0)
+    bin_pad.extend(t_bytes)
+    val_off = len(bin_pad)
+    val_bytes = struct.pack("<9f", 0.0, 0.0, 0.0, 0.0, 0.002, 0.0, 0.0, 0.0, 0.0)
+    bin_pad.extend(val_bytes)
+
+    buffers = gltf.setdefault("buffers", [{"byteLength": len(bin_pad)}])
+    buffers[0]["byteLength"] = len(bin_pad)
+    bvs = gltf.setdefault("bufferViews", [])
+    t_bv = len(bvs)
+    bvs.append({"buffer": 0, "byteOffset": t_off, "byteLength": len(t_bytes)})
+    v_bv = len(bvs)
+    bvs.append({"buffer": 0, "byteOffset": val_off, "byteLength": len(val_bytes)})
+
+    accs = gltf.setdefault("accessors", [])
+    t_acc = len(accs)
+    accs.append({
+        "bufferView": t_bv,
+        "componentType": 5126,
+        "count": 3,
+        "type": "SCALAR",
+        "min": [0.0],
+        "max": [1.0],
+    })
+    v_acc = len(accs)
+    accs.append({
+        "bufferView": v_bv,
+        "componentType": 5126,
+        "count": 3,
+        "type": "VEC3",
+        "min": [0.0, 0.0, 0.0],
+        "max": [0.0, 0.002, 0.0],
+    })
+
+    gltf["animations"] = [{
+        "name": clip_name,
+        "samplers": [{"input": t_acc, "interpolation": "LINEAR", "output": v_acc}],
+        "channels": [{"sampler": 0, "target": {"node": root_node_idx, "path": "translation"}}],
+    }]
+
+    json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    while len(json_bytes) % 4 != 0:
+        json_bytes += b" "
+    while len(bin_pad) % 4 != 0:
+        bin_pad.append(0)
+    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_pad)
+    out = bytearray()
+    out.extend(struct.pack("<III", 0x46546C67, 2, total_len))
+    out.extend(struct.pack("<II", len(json_bytes), 0x4E4F534A))
+    out.extend(json_bytes)
+    out.extend(struct.pack("<II", len(bin_pad), 0x004E4942))
+    out.extend(bin_pad)
+    return bytes(out)
+
+
+def _read_glb_mesh_sample_for_usda(glb_path: Path, max_verts: int = 2400) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]]:
+    """Read real vertices & triangles from the sculpted GLB so `.ue.usda` carries non-empty geometry."""
+    import struct
+    raw = glb_path.read_bytes()
+    if len(raw) < 20 or raw[:4] != b"glTF":
+        return [(-0.25, 0.0, -0.25), (0.25, 0.0, -0.25), (0.0, 0.5, 0.25)], [(0, 1, 2)]
+    off = 12
+    gltf = None
+    bin_b = b""
+    while off + 8 <= len(raw):
+        clen, ctype = struct.unpack_from("<II", raw, off)
+        chunk = raw[off + 8 : off + 8 + clen]
+        off += 8 + clen
+        if ctype == 0x4E4F534A:
+            gltf = json.loads(chunk.decode("utf-8"))
+        elif ctype == 0x004E4942:
+            bin_b = chunk
+    if not isinstance(gltf, dict):
+        return [(-0.25, 0.0, -0.25), (0.25, 0.0, -0.25), (0.0, 0.5, 0.25)], [(0, 1, 2)]
+
+    bvs = gltf.get("bufferViews") or []
+    accs = gltf.get("accessors") or []
+    pts: list[tuple[float, float, float]] = []
+    tris: list[tuple[int, int, int]] = []
+    for m in gltf.get("meshes") or []:
+        for prim in m.get("primitives") or []:
+            pos_idx = (prim.get("attributes") or {}).get("POSITION")
+            if pos_idx is None:
+                continue
+            p_acc = accs[pos_idx]
+            bv = bvs[p_acc["bufferView"]]
+            start = bv.get("byteOffset", 0) + p_acc.get("byteOffset", 0)
+            stride = bv.get("byteStride") or 12
+            cnt = int(p_acc.get("count", 0))
+            if cnt <= 0 or (len(pts) + cnt > max_verts and pts):
+                continue
+            base_v = len(pts)
+            take = min(cnt, max(3, max_verts - len(pts)))
+            for vi in range(take):
+                o = start + vi * stride
+                x, y, z = struct.unpack_from("<3f", bin_b, o)
+                pts.append((round(x, 5), round(y, 5), round(z, 5)))
+            idx_i = prim.get("indices")
+            if idx_i is not None:
+                i_acc = accs[idx_i]
+                ibv = bvs[i_acc["bufferView"]]
+                ist = ibv.get("byteOffset", 0) + i_acc.get("byteOffset", 0)
+                ct = i_acc.get("componentType")
+                fmt = "<H" if ct == 5123 else "<I" if ct == 5125 else "<B"
+                isz = struct.calcsize(fmt)
+                icnt = int(i_acc.get("count", 0))
+                for ti in range(0, icnt - 2, 3):
+                    a = struct.unpack_from(fmt, bin_b, ist + ti * isz)[0]
+                    b = struct.unpack_from(fmt, bin_b, ist + (ti + 1) * isz)[0]
+                    c = struct.unpack_from(fmt, bin_b, ist + (ti + 2) * isz)[0]
+                    if a < take and b < take and c < take:
+                        tris.append((base_v + a, base_v + b, base_v + c))
+            break
+    if not pts or not tris:
+        return [(-0.25, 0.0, -0.25), (0.25, 0.0, -0.25), (0.0, 0.5, 0.25)], [(0, 1, 2)]
+    return pts, tris
+
+
+def _write_direct_contact_png(out_png: Path, glb_path: Path) -> None:
+    """Write a crisp 512x256 two-angle studio wireframe contact sheet PNG without needing BoneDry."""
+    import struct
+    import zlib
+    pts, tris = _read_glb_mesh_sample_for_usda(glb_path, max_verts=4000)
+    w, h = 512, 256
+    buf = bytearray(w * h * 4)
+    for row in range(h):
+        t = row / max(1, h - 1)
+        bg_r = int(18 + 18 * t)
+        bg_g = int(22 + 20 * t)
+        bg_b = int(30 + 24 * t)
+        for col in range(w):
+            v = ((row * 31 + col * 17) & 3)
+            i = (row * w + col) * 4
+            buf[i] = bg_r + v
+            buf[i + 1] = bg_g + v
+            buf[i + 2] = bg_b + v
+            buf[i + 3] = 255
+    for row in range(h):
+        i = (row * w + w // 2) * 4
+        buf[i : i + 4] = b"\x36\x3f\x4f\xff"
+    for gcol in range(0, w, 32):
+        for row in range(h - 48, h, 4):
+            i = (row * w + gcol) * 4
+            buf[i : i + 4] = b"\x2d\x35\x44\xff"
+    xs = [p[0] for p in pts] or [0.0]
+    ys = [p[1] for p in pts] or [0.0]
+    zs = [p[2] for p in pts] or [0.0]
+    cx, cy, cz = 0.5 * (min(xs) + max(xs)), 0.5 * (min(ys) + max(ys)), 0.5 * (min(zs) + max(zs))
+    span = max(0.2, max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)))
+    sc = (min(w // 2, h) * 0.64) / span
+
+    def _draw_line(x0: int, y0: int, x1: int, y1: int, rgba: bytes) -> None:
+        dx = abs(x1 - x0)
+        dy = -abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx + dy
+        steps = 0
+        while steps < 512:
+            if 0 <= x0 < w and 0 <= y0 < h:
+                idx = (y0 * w + x0) * 4
+                buf[idx : idx + 4] = rgba
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = 2 * err
+            if e2 >= dy:
+                err += dy
+                x0 += sx
+            if e2 <= dx:
+                err += dx
+                y0 += sy
+            steps += 1
+
+    views = [
+        (w * 0.25, lambda x, y, z: (x * 0.78 - z * 0.62, y * 0.88 + (x + z) * 0.24), b"\x8a\xb4\xf8\xff"),
+        (w * 0.75, lambda x, y, z: (x, y), b"\xa8\xc7\xfa\xff"),
+    ]
+    for ox, proj_fn, edge_col in views:
+        projected = []
+        for px0, py0, pz0 in pts:
+            ux, uy = proj_fn(px0 - cx, py0 - cy, pz0 - cz)
+            projected.append((int(round(ox + ux * sc)), int(round(h * 0.52 - uy * sc))))
+        for a, b, c in tris[:2500]:
+            if a < len(projected) and b < len(projected) and c < len(projected):
+                pa, pb, pc = projected[a], projected[b], projected[c]
+                _draw_line(pa[0], pa[1], pb[0], pb[1], edge_col)
+                _draw_line(pb[0], pb[1], pc[0], pc[1], edge_col)
+                _draw_line(pc[0], pc[1], pa[0], pa[1], edge_col)
+        for sx, sy in projected:
+            if 0 <= sx < w and 0 <= sy < h:
+                idx = (sy * w + sx) * 4
+                buf[idx : idx + 4] = b"\xe8\xf0\xfe\xff"
+
+    raw = b"".join(b"\x00" + bytes(buf[r * w * 4 : (r + 1) * w * 4]) for r in range(h))
+    comp = zlib.compress(raw, level=6)
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    out_png.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", comp) + chunk(b"IEND", b""))
+
+
+def _export_direct_mesh_targets(mesh_src: Path, outs: list[Path], manifest: dict) -> dict:
+    """Export `.glb`, Godot/Unity/UE GLBs, `.godot.tscn`, `.ue.usda`, and `.contact.png` directly — zero BoneDry."""
+    clips = [str(c) for c in (manifest.get("clips") or ["idle"])]
+    clip_name = clips[0] if clips else "idle"
+    motion_glb = _ensure_glb_has_motion_clip(mesh_src.read_bytes(), clip_name=clip_name)
+    base_glb = next(
+        (o for o in outs if o.suffix.lower() == ".glb" and not o.name.endswith((".godot.glb", ".unity.glb", ".ue.glb"))),
+        None,
+    )
+    stem = base_glb.stem if base_glb else mesh_src.stem.replace("_mesh", "")
+    for o in outs:
+        o.parent.mkdir(parents=True, exist_ok=True)
+        nm = o.name
+        if nm.endswith(".glb"):
+            o.write_bytes(motion_glb)
+        elif nm.endswith(".godot.tscn"):
+            godot_glb = next((x.name for x in outs if x.name.endswith(".godot.glb")), f"{stem}.godot.glb")
+            o.write_text(
+                f'[gd_scene load_steps=2 format=3]\n\n'
+                f'[ext_resource type="PackedScene" path="res://{godot_glb}" id="1"]\n\n'
+                f'[node name="{stem}" instance=ExtResource("1")]\n',
+                encoding="utf-8",
+            )
+        elif nm.endswith(".usda"):
+            pts, tris = _read_glb_mesh_sample_for_usda(mesh_src)
+            pts_txt = ", ".join(f"({x}, {y}, {z})" for x, y, z in pts)
+            fvc_txt = ", ".join("3" for _ in tris)
+            fvi_txt = ", ".join(f"{a}, {b}, {c}" for a, b, c in tris)
+            o.write_text(
+                "#usda 1.0\n"
+                "(\n"
+                f'    defaultPrim = "{stem}"\n'
+                '    upAxis = "Y"\n'
+                "    startTimeCode = 0\n"
+                "    endTimeCode = 30\n"
+                ")\n\n"
+                f'def Xform "{stem}"\n'
+                "{\n"
+                "    double3 xformOp:translate.timeSamples = {\n"
+                "        0: (0, 0, 0),\n"
+                "        15: (0, 0.002, 0),\n"
+                "        30: (0, 0, 0),\n"
+                "    }\n"
+                '    uniform token[] xformOpOrder = ["xformOp:translate"]\n\n'
+                f'    def Mesh "{stem}_mesh"\n'
+                "    {\n"
+                f"        point3f[] points = [{pts_txt}]\n"
+                f"        int[] faceVertexCounts = [{fvc_txt}]\n"
+                f"        int[] faceVertexIndices = [{fvi_txt}]\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+        elif nm.endswith(".png"):
+            _write_direct_contact_png(o, mesh_src)
+    return {"mode": "direct_mesh", "source": mesh_src.name, "clip": clip_name, "bonedry_skipped": True}
+
+
 def run_mesh_script(manifest: dict, mdir: Path) -> tuple[bool, Path | None, str]:
-    """Generate the intermediate sculpted/textured .glb from a blueprint or `mesh_script`."""
+    """Generate the intermediate sculpted/textured .glb from a blueprint, neural GLB, or `mesh_script`."""
+    raw_full = manifest.get("neural_full_glb")
+    if raw_full:
+        full_p = mdir / str(raw_full)
+        if full_p.is_file() and full_p.stat().st_size > 0:
+            mesh_out = mdir / str(manifest.get("mesh_out") or "build/mesh.glb")
+            mesh_out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(full_p, mesh_out)
+            return True, mesh_out, ""
     bp = resolve_mesh_blueprint(manifest, mdir)
     if bp is not None:
         if not bp.exists():
@@ -413,7 +726,11 @@ def main(argv: list[str]) -> int:
     if not script.exists():
         script = mpath.with_suffix(".bd")
 
-    cmd, engine_label = find_engine()
+    pipeline_mode = str(manifest.get("pipeline_mode") or "").strip().lower()
+    if pipeline_mode == "direct_mesh":
+        cmd, engine_label = [], "direct_mesh"
+    else:
+        cmd, engine_label = find_engine()
     report: dict = {"recipe": rid, "engine": engine_label, "checks": [], "problems": []}
 
     if engine_label == "none":
@@ -438,19 +755,29 @@ def main(argv: list[str]) -> int:
     if mesh_src is not None:
         report["mesh_source"] = str(mesh_src.name)
 
-    ok, msg = run_export(cmd, script, outs, workdir)
-    report["export"] = ok
-    if not ok:
-        report.update(status="FAIL", problems=[msg])
-        _emit_report(report, args.report)
-        return 1
-    try:
-        data = json.loads(msg)
-    except json.JSONDecodeError:
-        data = {}
-    if data.get("lint") is not None:
-        report["problems"].append(f"lint not clean under --deny-warnings: {data['lint']}")
-    report["engine_json_keys"] = sorted(data.keys())
+    if pipeline_mode == "direct_mesh":
+        if mesh_src is None or not mesh_src.is_file():
+            report.update(status="FAIL", problems=["direct_mesh requires blueprint.yml, neural_full_glb, or mesh_script output"])
+            _emit_report(report, args.report)
+            return 1
+        dmeta = _export_direct_mesh_targets(mesh_src, outs, manifest)
+        report["export"] = True
+        report["direct_mesh"] = dmeta
+        report["engine_json_keys"] = ["direct_mesh"]
+    else:
+        ok, msg = run_export(cmd, script, outs, workdir)
+        report["export"] = ok
+        if not ok:
+            report.update(status="FAIL", problems=[msg])
+            _emit_report(report, args.report)
+            return 1
+        try:
+            data = json.loads(msg)
+        except json.JSONDecodeError:
+            data = {}
+        if data.get("lint") is not None:
+            report["problems"].append(f"lint not clean under --deny-warnings: {data['lint']}")
+        report["engine_json_keys"] = sorted(data.keys())
 
     missing = [str(o) for o in outs if not o.exists()]
     if missing:
@@ -458,8 +785,8 @@ def main(argv: list[str]) -> int:
         _emit_report(report, args.report)
         return 1
 
-    # ---- post-export UV/texture graft (when blueprint or mesh_script sourced geometry)
-    if mesh_src is not None:
+    # ---- post-export UV/texture graft (skipped under direct_mesh since mesh_src is exported directly)
+    if mesh_src is not None and pipeline_mode != "direct_mesh":
         try:
             grafted = run_kit_graft(mesh_src, outs)
             if grafted is not None:

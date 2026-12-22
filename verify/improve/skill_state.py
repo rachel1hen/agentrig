@@ -160,8 +160,62 @@ def load(path: Path, *, strict: bool = False) -> dict[str, Any]:
     return merged
 
 
-def lessons_text(state: dict[str, Any], limit: int = 40) -> str:
-    lines = [f"- {l}" for l in (state.get("lessons") or [])[-limit:]]
+def _canon_domain(archetype: str = "", subject: str = "") -> str:
+    blob = f"{archetype} {subject}".lower()
+    if any(w in blob for w in ("vehicle", "car", "lamborghini", "ferrari", "porsche", "supercar", "bus", "truck", "tank", "train", "ship", "plane", "mech")):
+        return "vehicle"
+    if any(w in blob for w in ("tree", "oak", "pine", "maple", "birch", "willow", "sakura", "redwood", "bonsai", "banyan", "cedar", "spruce")) and "house" not in blob:
+        return "botanical"
+    if "architecture" in blob or any(w in blob for w in ("castle", "tower", "building", "house", "bridge", "temple")):
+        return "architecture"
+    if "quadruped" in blob:
+        return "quadruped"
+    if "biped" in blob or "human" in blob:
+        return "biped"
+    return (archetype or "").strip().lower()
+
+
+def _lesson_matches_domain(text: str, domain: str, subject: str = "") -> bool:
+    if not domain:
+        return True
+    s = str(text or "").lower()
+    # Filter out irrelevant character/costume cross-contamination when building vehicles or different archetypes
+    if domain == "vehicle":
+        if re.search(r"\b(?:hat_brim|broom|witch|wizard|knight|cuirass|greave|tabard|cape|cloak|goblin|dragon|biped|quadruped|paw|muzzle|tail|diaper)\b", s):
+            return False
+    elif domain == "botanical":
+        if re.search(r"\b(?:hat_brim|broom|witch|cuirass|greave|lamborghini|windshield|bumper|wheelbase|paw|muzzle|diaper|biped|quadruped)\b", s):
+            return False
+    elif domain in ("quadruped", "architecture"):
+        if re.search(r"\b(?:hat_brim|broom|witch|cuirass|greave|lamborghini|windshield|bumper)\b", s) and not any(w in subject.lower() for w in ("witch", "knight", "car")):
+            return False
+    elif domain == "biped":
+        low_subj = subject.lower()
+        if ("hat_brim" in s or "broom" in s) and not any(w in low_subj for w in ("witch", "wizard", "mage")):
+            return False
+        if ("cuirass" in s or "chainmail" in s) and not any(w in low_subj for w in ("knight", "warrior", "paladin", "soldier", "samurai", "viking")):
+            return False
+        if any(w in s for w in ("bumper", "windshield", "headlight", "wheelbase")) and "car" not in low_subj:
+            return False
+    m = re.match(r"^\[([a-z0-9_/-]+)\]", s)
+    if m:
+        tag = m.group(1)
+        if tag in ("biped", "quadruped", "architecture", "vehicle", "botanical") and tag != domain:
+            return False
+    return True
+
+
+def lessons_text(
+    state: dict[str, Any],
+    limit: int = 40,
+    *,
+    archetype: str = "",
+    subject: str = "",
+) -> str:
+    dom = _canon_domain(archetype, subject)
+    raw = [str(l) for l in (state.get("lessons") or [])]
+    filtered = [l for l in raw if _lesson_matches_domain(l, dom, subject)] if dom else raw
+    lines = [f"- {l}" for l in filtered[-limit:]]
     return "\n".join(lines)
 
 
@@ -619,12 +673,13 @@ def extract_evolved_section(skill_doc_text: str) -> str:
     return ""
 
 
-def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "") -> str:
-    """Compact cross-asset prompt block for rewrite.py / castle.py filtered by skeleton family."""
+def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "", subject: str = "") -> str:
+    """Compact cross-asset prompt block filtered by skeleton family and subject domain."""
+    dom = _canon_domain(rig_family, subject)
     chunks: list[str] = []
     arches = state.get("skeleton_archetypes") or {}
     fam = (rig_family or "").strip().lower()
-    if fam and fam in arches:
+    if fam and fam in arches and _lesson_matches_domain(f"[{fam}]", dom, subject):
         a = arches[fam]
         rules = "; ".join((a.get("skeleton_rules") or [])[:3])
         chunks.append(
@@ -634,7 +689,9 @@ def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "") -> s
     part_rules = state.get("part_craft_rules") or {}
     rule_lines: list[str] = []
     for zone, label in ZONE_LABELS.items():
-        zrules = (part_rules.get(zone) or [])[-2:]
+        if dom == "vehicle" and zone in ("head_and_crown", "limbs_and_footwear", "held_props_and_attachments"):
+            continue
+        zrules = [r for r in (part_rules.get(zone) or []) if _lesson_matches_domain(str(r), dom, subject)][-2:]
         for r in zrules:
             rule_lines.append(f"- [{label}] {r}")
     if rule_lines:
