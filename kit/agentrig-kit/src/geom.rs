@@ -1339,7 +1339,11 @@ fn append_swept_branch(
         let a = if si == 0 { spine[0] } else { spine[si - 1] };
         let b = if si + 1 == n_st { spine[n_st - 1] } else { spine[si + 1] };
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        tangents.push(v3_norm(d));
+        let mut tvec = v3_norm(d);
+        if is_root_base && si == 0 && tvec[2] > 0.4 {
+            tvec = [0.0, 0.0, 1.0];
+        }
+        tangents.push(tvec);
     }
 
     let (mut cur_u, mut cur_v) = perp_basis(tangents[0]);
@@ -1515,6 +1519,14 @@ fn build_botanical_branch(
         fork_count.min(8),
         seed,
     );
+    if let Some(first) = points.first() {
+        let min_ctrl_z = points.iter().map(|q| q[2]).fold(first[2], f32::min);
+        for pos in &mut mesh.positions {
+            if pos[2] < min_ctrl_z {
+                pos[2] = min_ctrl_z;
+            }
+        }
+    }
     mesh
 }
 
