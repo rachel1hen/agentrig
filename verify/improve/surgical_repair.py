@@ -460,6 +460,37 @@ def _op_detached(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -> RepairActi
                     f"scaled grounded wheel(s) upward to weld cleanly into '{nearest}'",
                     f"expanded tire radius while keeping Z=ground_z contact ({grew} wheel(s))",
                 )
+        elif world[2] > limit + 0.01 and (
+            gap > limit + 0.002
+            or any(
+                str(mp.get("primitive") or "") == "botanical_branch"
+                or re.search(r"(?:^|_)(?:trunk|root|plinth|foundation)(?:_|$|\d)", _name(mp), re.I)
+                for mp in member_parts
+            )
+        ):
+            nearest_part = ctx.by_name.get(nearest)
+            nearest_idx = ctx.index_of(nearest_part) if nearest_part is not None else -1
+            groups_all, _tol = bs.blueprint_part_groups(bp)
+            nearest_grp = next((g for g in groups_all if nearest_idx in g), None)
+            if nearest_grp and bs.blueprint_max_lift(bp, nearest_grp) == math.inf:
+                moved_upper = 0
+                for ui in nearest_grp:
+                    up = ctx.parts[ui] if 0 <= ui < len(ctx.parts) else None
+                    if up is None:
+                        continue
+                    local_u = [-world[k] / ctx.scale for k in range(3)]
+                    at_u = up.get("at")
+                    if (not up.get("mirror_y")) and isinstance(at_u, list) and abs(_as_float(at_u[1], 0.0)) < 0.015:
+                        local_u[1] = 0.0
+                    if _shift(up, *local_u):
+                        moved_upper += 1
+                if moved_upper > 0:
+                    return RepairAction(
+                        "DETACHED_PRIMARY_PART", f.get("part", ""),
+                        f"lowered detached upper group ({moved_upper} part(s)) onto grounded '{f.get('part', '')}'",
+                        f"upper cluster at += [{-world[0]:+.3f}, {-world[1]:+.3f}, {-world[2]:+.3f}]m "
+                        f"(gap {gap:.3f}m -> 0.000m, {OVERLAP_M * 1000:.0f}mm overlap)",
+                    )
         world[2] = min(world[2], limit)
     moved = 0
     for i in target["members"]:
@@ -1298,8 +1329,8 @@ def _op_vehicle_ground_scrape(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) 
     wheel_h = max(0.12, wheel_max_z - wheel_min_z)
     is_sport = bs._is_sports_car_subject(str((bp.get("asset") or {}).get("name") or ""), "")
     if is_sport:
-        frame_clear = min(0.09, max(0.055, 0.16 * wheel_h))
-        cabin_clear = min(0.12, max(0.07, frame_clear + 0.02))
+        frame_clear = min(0.065, max(0.04, 0.12 * wheel_h))
+        cabin_clear = min(0.085, max(0.055, frame_clear + 0.015))
     else:
         frame_clear = min(max(0.20, 0.48 * wheel_h), max(0.14, wheel_max_z - 0.08))
     frame_lo_z = wheel_min_z + frame_clear
@@ -1669,6 +1700,39 @@ def _op_vehicle_wheel_at_tip(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -
     ]
     w_diam = max(0.18, max(b[1][2] for b in wheel_boxes) - min(b[0][2] for b in wheel_boxes)) if wheel_boxes else (wb[1][2] - wb[0][2])
 
+    wheel_cxs = [
+        0.5 * (pbs[0][0][0] + pbs[0][1][0])
+        for p, pbs in zip(ctx.parts, ctx.boxes)
+        if bs._WHEEL_NAME_RE.search(_name(p)) and pbs
+    ]
+    centered_any: list[str] = []
+    wheels_straddle_x = len(wheel_cxs) >= 2 and min(wheel_cxs) < -0.35 and max(wheel_cxs) > 0.35
+    if wheels_straddle_x:
+        wheel_mid_x = 0.5 * (min(wheel_cxs) + max(wheel_cxs))
+        for p, pbs in zip(ctx.parts, ctx.boxes):
+            nm = _name(p)
+            if not re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage|chassis|undertray|frame|roof)", nm, re.I):
+                continue
+            if re.search(r"(?:hood|bonnet|bumper|grille|spoiler|wing|diffuser|splitter|mirror|headlight|taillight|window)", nm, re.I):
+                continue
+            lo_x, hi_x = pbs[0][0][0], pbs[0][1][0]
+            if (hi_x - lo_x) >= 1.5 and (lo_x > -0.15 or hi_x < 0.15):
+                dx_w = wheel_mid_x - 0.5 * (lo_x + hi_x)
+                if _shift(p, dx=dx_w / ctx.scale):
+                    centered_any.append(nm)
+        if centered_any:
+            ctx = _build_ctx(bp)
+            target = ctx.by_name.get(pname)
+            tbs = ctx.boxes_of(target) if target is not None else []
+            if not tbs:
+                return RepairAction(
+                    "VEHICLE_WHEEL_AT_TIP", pname,
+                    "centered off-axis main vehicle body/chassis loft around wheel midline X=0",
+                    f"shifted {', '.join(centered_any)} toward X={wheel_mid_x:.2f}m",
+                )
+            wb = tbs[0]
+            wx = 0.5 * (wb[0][0] + wb[1][0])
+
     cab_items = [
         (p, pbs[0]) for p, pbs in zip(ctx.parts, ctx.boxes)
         if re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage)", _name(p), re.I)
@@ -1695,11 +1759,21 @@ def _op_vehicle_wheel_at_tip(bp: dict[str, Any], f: dict[str, str], ctx: _Ctx) -
             target_x = max(h_lo + 0.28 * w_diam, min(h_hi - max(0.58 * w_diam, 0.055 * sh_len), 0.55 * h_hi + 0.45 * h_lo))
         else:
             target_x = sh_hi_x - max(0.88 * w_diam, 0.11 * sh_len)
+        if wheels_straddle_x:
+            target_x = max(0.25, target_x)
     else:
         target_x = sh_lo_x + max(1.10 * w_diam, 0.14 * sh_len)
+        if wheels_straddle_x:
+            target_x = min(-0.25, target_x)
 
     dx = target_x - wx
     if abs(dx) < 0.05:
+        if wheels_straddle_x and centered_any:
+            return RepairAction(
+                "VEHICLE_WHEEL_AT_TIP", pname,
+                "centered off-axis main vehicle body/chassis loft around wheel midline X=0",
+                f"shifted {', '.join(centered_any)} toward wheel midline",
+            )
         return None
 
     moved = [pname]

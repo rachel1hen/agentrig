@@ -241,14 +241,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - name: Install musl toolchain
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools && exit 0
+            sleep 5
+          done
+          exit 1
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
         with:
+          key: musl
           workspaces: "kit -> target"
-      - name: Test and build agentrig-kit (release)
+      - name: Test and build static musl agentrig-kit (release)
         run: |
           cargo test --manifest-path kit/Cargo.toml --release
-          cargo build --manifest-path kit/Cargo.toml --release
+          cargo build --manifest-path kit/Cargo.toml --release --target x86_64-unknown-linux-musl
+          mkdir -p kit/target/release
+          cp kit/target/x86_64-unknown-linux-musl/release/agentrig-kit kit/target/release/agentrig-kit
+          file kit/target/release/agentrig-kit
           kit/target/release/agentrig-kit --version
           ls -lh kit/target/release/agentrig-kit
       - uses: actions/upload-artifact@v6

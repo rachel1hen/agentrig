@@ -894,6 +894,29 @@ def normalize_blueprint_dict(
         "materials": mats_out,
         "parts": parts_out,
     }
+    if parts_out and _is_vehicle_subject(asset_out["name"], ""):
+        scale_g = max(0.05, asset_out["scale"])
+        wheel_cxs = [
+            0.5 * (b[0][0] + b[1][0])
+            for p in parts_out
+            if _WHEEL_NAME_RE.search(str(p.get("name") or ""))
+            for b in part_world_boxes(p, scale_g)[:1]
+        ]
+        if len(wheel_cxs) >= 2 and min(wheel_cxs) < -0.35 and max(wheel_cxs) > 0.35:
+            wheel_mid_x = 0.5 * (min(wheel_cxs) + max(wheel_cxs))
+            for p in parts_out:
+                nm = str(p.get("name") or "")
+                if not re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage|fuselage|chassis|undertray|frame|roof)", nm, re.I):
+                    continue
+                if re.search(r"(?:hood|bonnet|bumper|grille|spoiler|wing|diffuser|splitter|mirror|headlight|taillight|window)", nm, re.I):
+                    continue
+                pbs = part_world_boxes(p, scale_g)
+                if not pbs:
+                    continue
+                lo_x, hi_x = pbs[0][0][0], pbs[0][1][0]
+                if (hi_x - lo_x) >= 1.5 and (lo_x > -0.15 or hi_x < 0.15):
+                    dx_world = wheel_mid_x - 0.5 * (lo_x + hi_x)
+                    p["at"][0] = round(p["at"][0] + dx_world / scale_g, 5)
     if parts_out:
         lo, _hi = estimate_blueprint_bounds(result)
         dz = asset_out["ground_z"] - lo[2]
@@ -2100,7 +2123,7 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
             clearance = body_min_z - wheel_min_z
             is_sport = _is_sports_car_subject(str((bp.get("asset") or {}).get("name") or ""), "")
             min_required = (
-                min(0.09, max(0.05, 0.18 * wheel_h))
+                min(0.055, max(0.03, 0.14 * wheel_h))
                 if is_sport
                 else min(max(0.20, 0.45 * wheel_h), max(0.14, wheel_max_z - 0.06))
             )
@@ -2113,7 +2136,7 @@ def audit_blueprint_structure(bp: dict[str, Any]) -> list[dict[str, str]]:
                 if re.search(r"(?:body|shell|cabin|cab|hull|coach|carriage)", str(p.get("name") or ""), re.I)
             ]
             hidden_chassis = False
-            if chassis_items and cabin_items:
+            if (not is_sport) and chassis_items and cabin_items:
                 ch_lo = min(x[1] for x in chassis_items)
                 ch_hi = max(x[2] for x in chassis_items)
                 cab_part, cab_lo, cab_hi = min(cabin_items, key=lambda kv: kv[1])

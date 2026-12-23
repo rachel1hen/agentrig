@@ -639,6 +639,9 @@ _STATION_FOREIGN_PART_TOKENS: dict[str, set[str]] = {
     "rear_legs": {"head", "neck", "muzzle", "snout", "jaw", "ear", "ears", "eye", "eyes", "torso", "chest", "wing", "wings", "front_leg", "foreleg"},
     "torso_and_tail": {"head", "neck", "muzzle", "snout", "jaw", "ear", "ears", "eye", "eyes", "paw", "paws", "hoof", "shin", "thigh", "forearm"},
     "head_and_neck": {"paw", "paws", "hoof", "shin", "thigh", "tail", "torso", "belly", "wing", "wings"},
+    "roots_and_trunk": {"leaf", "leaves", "foliage", "canopy", "crown", "needle", "blossom", "petal", "flower", "bough", "head", "torso", "wheel"},
+    "primary_boughs_and_twigs": {"leaf", "leaves", "foliage", "canopy", "crown", "needle", "blossom", "petal", "flower", "root", "roots", "buttress", "head", "torso", "wheel"},
+    "foliage_leaf_sprays": {"trunk", "root", "roots", "buttress", "bough", "head", "torso", "wheel"},
 }
 
 

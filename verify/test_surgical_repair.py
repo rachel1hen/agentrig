@@ -941,6 +941,51 @@ def test_vehicle_repairs() -> None:
     check(f265_boxes["wheel_FL"][1][0] < f265_boxes["front_bumper"][0][0] and f265_boxes["wheel_RL"][0][0] > f265_boxes["rear_bumper"][1][0], "wheels inset inside front/rear bumper span", f"FL={f265_boxes['wheel_FL']}, RL={f265_boxes['wheel_RL']}")
     check(f265_boxes["chassis_frame"][1][0] < f265_boxes["front_bumper"][1][0] and f265_boxes["chassis_frame"][0][0] > f265_boxes["rear_bumper"][0][0], "chassis trimmed cleanly inside bumpers", f"ch={f265_boxes['chassis_frame']}")
 
+    # Supercar (Lamborghini) regression: low aero sills beside flat undertray must not false-trigger hidden_chassis,
+    # and one-sided +X horizontal body_shell_loft with symmetric straddling wheels must center around X=0.
+    lambo_bp = {
+        "version": 1,
+        "asset": {"name": "lamborghini", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"paint": {"preset": "ceramic_gloss", "tint": [0.95, 0.72, 0.05]}},
+        "parts": [
+            {"name": "chassis_undertray", "primitive": "beveled_box", "material": "paint", "at": [0.0, 0.0, 0.23], "size": [4.2, 1.85, 0.10], "mirror_y": False},
+            {"name": "body_shell_loft", "primitive": "loft", "material": "paint", "at": [0.08, 0.0, 0.72], "rot": [0.0, 90.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.35, "ry": 0.96}, {"z": 2.1, "rx": 0.52, "ry": 0.98}, {"z": 4.2, "rx": 0.24, "ry": 0.92}]},
+            {"name": "wheel_FL", "primitive": "lathe", "material": "paint", "at": [1.35, 0.92, 0.34], "rot": [-90.0, 0.0, 0.0], "mirror_y": True,
+             "profile": [[0.14, -0.14], [0.34, -0.14], [0.34, 0.14], [0.14, 0.14]]},
+            {"name": "wheel_RL", "primitive": "lathe", "material": "paint", "at": [-1.35, 0.92, 0.34], "rot": [-90.0, 0.0, 0.0], "mirror_y": True,
+             "profile": [[0.14, -0.14], [0.34, -0.14], [0.34, 0.14], [0.14, 0.14]]},
+        ],
+    }
+    norm_lambo = bs.normalize_blueprint_dict(lambo_bp, name="lamborghini", archetype="prop_creature")
+    lambo_codes = {f["code"] for f in bs.audit_blueprint_structure(norm_lambo)}
+    check("VEHICLE_GROUND_SCRAPE" not in lambo_codes, "supercar aero sills beside undertray do not false-trigger VEHICLE_GROUND_SCRAPE", f"{sorted(lambo_codes)}")
+    check("VEHICLE_WHEEL_AT_TIP" not in lambo_codes, "one-sided supercar body_shell_loft auto-centers onto wheel midline", f"{sorted(lambo_codes)}")
+    # Also verify surgical_repair handles un-normalized one-sided loft directly:
+    fixed_lambo, _ll, st_lambo = sr.repair_blueprint(lambo_bp, max_rounds=4)
+    check(st_lambo == "clean", "un-normalized one-sided supercar converges cleanly via surgical repair", f"status={st_lambo}, rem={bs.audit_blueprint_structure(fixed_lambo)}")
+
+    # Botanical tree regression: floating upper crown/bough cluster pulls DOWN onto grounded trunk_and_roots
+    oak_detached = {
+        "version": 1,
+        "asset": {"name": "oak_tree", "category": "prop", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"bark": {"preset": "tree_bark", "tint": [0.34, 0.24, 0.16]}},
+        "parts": [
+            {"name": "trunk_and_roots", "primitive": "botanical_branch", "material": "bark", "at": [0.0, 0.0, 0.0],
+             "points": [[0.0, 0.0, 0.0, 0.34], [0.0, 0.0, 2.2, 0.12]]},
+            {"name": "bough_left", "primitive": "botanical_branch", "material": "bark", "at": [0.0, 0.0, 0.0],
+             "points": [[0.0, 0.0, 2.55, 0.10], [0.6, 0.7, 3.3, 0.04]]},
+            {"name": "bough_right", "primitive": "botanical_branch", "material": "bark", "at": [0.0, 0.0, 0.0],
+             "points": [[0.0, 0.0, 2.60, 0.10], [-0.5, -0.7, 3.4, 0.04]]},
+            {"name": "leaf_canopy_1", "primitive": "leaf_spray", "material": "bark", "at": [0.5, 0.6, 3.35],
+             "spread": [0.6, 0.6, 0.4], "leaf_count": 180},
+        ],
+    }
+    fixed_oak, _loak, st_oak = sr.repair_blueprint(oak_detached, max_rounds=4)
+    check(st_oak == "clean", "floating botanical bough+canopy cluster lowers cleanly onto grounded trunk_and_roots", f"status={st_oak}, rem={bs.audit_blueprint_structure(fixed_oak)}")
+    oak_boxes = {p["name"]: bs.part_world_boxes(p)[0] for p in fixed_oak["parts"]}
+    check(abs(oak_boxes["trunk_and_roots"][0][2]) < 1e-4, "trunk_and_roots stays anchored at ground_z=0", f"{oak_boxes['trunk_and_roots']}")
+
 
 def test_witch_run280_repairs() -> None:
     """Run #280/#279 Witch regression: broom_head is NOT midline, unmirrored plural biped limbs

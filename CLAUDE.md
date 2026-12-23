@@ -36,8 +36,9 @@ recipes/
   biped/v3/             81-part pure-.bd plate knight (committed e71564b)
   biped/v4/             Sovereign Knight: sculpted via verify/meshkit + PBR texture graft
 verify/
-  run_pipeline.py       one recipe in, one verdict out; mesh_script -> export -> glb_graft ->
-                        material treatment -> structural gate -> import oracle -> beauty shots -> judge
+  run_pipeline.py       one recipe in, one verdict out; supports `pipeline_mode: direct_mesh`
+                        (direct `agentrig-kit sculpt` -> GLB without BoneDry) or skinned
+                        `rig.bd -> export -> agentrig-kit graft -> material treatment -> structural gate -> beauty shots -> judge`
   meshkit/              pure-Python+NumPy 3D sculptor (lathe, loft, box_beveled, extrude_poly) + PBR textures
   glb_graft.py          restores TEXCOORD_0, TANGENT, and PBR PNG textures across exported GLBs
   glb_validate.py       numpy-only structural gate (vectorized + JOINTS_0/anim/TEXCOORD_0 checks)
@@ -363,3 +364,19 @@ so it is retried in-process before rotation spends a different model.
 ### Parallel Latest-Per-Kind CI Gates
 - `verify/improve/run_improve.py` (`discover_recipes(..., latest_only=True, gate_mode=...)`) defaults to **latest version per asset kind** (currently `["biped/v4", "quadruped/v2"]`), automatically skipping superseded `v1`/`v2`/`v3` recipes unless `--all-versions` or an explicit `--recipe <kind>/<ver>` is passed.
 - `.github/workflows/agentrig.yml` runs `discover-recipes` on every event and fans out `recipe-gate` in parallel (`1 VM per active recipe` with aggregate `<40 req/min` NVIDIA NIM pacing) while restricting `blender-import`, `godot-import`, and `three-js-import` to active latest-per-kind recipes.
+
+### Direct-Mesh Mode, 8k Smoothness, Reasoning+Vision-Critic Loop & Botanical Trees (2026-12)
+- **`pipeline_mode: direct_mesh` (Skipping BoneDry for Pure Sculpted Assets):**
+  - `verify/run_pipeline.py`, `verify/improve/sweep.py`, and `verify/improve/run_improve.py` support `pipeline_mode: direct_mesh` alongside skinned `.bd` grafting. When `direct_mesh` is active (auto-selected for sculpted vehicles, props, architecture, and botanical trees), `agentrig-kit sculpt` generates high-poly GLBs (`<kind>.glb`, `.godot.glb`, `.unity.glb`, `.ue.glb`, minimal `idle` node clip) directly without BoneDry primitive simplification or grafting.
+- **8k Organic & Supercar Smoothness (`_boost_organic_8k_smoothness`, `ceramic_gloss` clearcoat):**
+  - High-detail budgets (`>=4k–8k` tris) upgrade `loft`/`lathe`/`sphere`/`capsule`/`torus` to high density (`segments >= 24..32`, Loop `subdiv_levels: 1..2`, Taubin `smooth_passes: 2..3`) and **strip low `crease_deg` (`< 110°`)** on curved hulls, vehicles, and organic limbs so surfaces are mirror-smooth without sharp faceted ridges (reserving `crease_deg: 35–55` strictly for hard armor plates/architecture).
+  - `kit/agentrig-kit/src/tex.rs` & `verify/meshkit/tex.py`: `ceramic_gloss` (`flat` pattern) generates a zero-ripple heightmap (`max - min == 0`) with smooth clearcoat sheen for supercars (`roughness ~0.14`) and glass glazing.
+- **Reasoning-First Skeleton + Vision-Critic Coordinate Improvement Loop:**
+  - `verify/improve/blueprint_scaffold.py` routes Stage 1 (`design_spec.yml`) and Stage 2 (`skeleton_blueprint.yml`) coordinate authoring through `_rank_reasoning_models` (preferring largest flagship reasoning models).
+  - `vision_improve_blueprint_with_critic()` renders turnaround shots and pairs a Vision model with `agentrig-kit critic` + `audit_blueprint_structure` to refine blueprint coordinates visually before Stage 3/4 promotion.
+- **Procedural Botanical Trees (`botanical_branch` + `leaf_spray`, zero boxes/cylinders/blobs):**
+  - `kit/agentrig-kit/src/geom.rs`, `verify/meshkit/geom.py`, `verify/improve/blueprint_scaffold.py`, and `verify/improve/assembly_line.py`: Botanical trees use flared fluted `botanical_branch` splines (root collar flush at `ground_z`, recursive organic forks) and dense curved 3D `leaf_spray` clusters (`twig_branches` + veined `doubleSided` `foliage_leaf` PBR + `tree_bark` PBR). Audits flag raw boxes/blobs (`TREE_BOX_PRIMITIVE`, `TREE_BLOB_CANOPY`); `ref_image.py` filters out `minecraft`/`voxel`/`clipart`/`pixel art` decoys.
+  - `assembly_line.py` adds botanical foreign-token filters (`roots_and_trunk`, `primary_boughs_and_twigs`, `foliage_leaf_sprays`); `surgical_repair._op_detached` pulls floating upper tree clusters down onto grounded trunks (`Z=0` preserved).
+- **Static `agentrig-kit` musl build & Supercar Vehicle Repair Fixes:**
+  - `.github/workflows/agentrig.yml` compiles `agentrig-kit` statically (`musl-tools` + `--target x86_64-unknown-linux-musl`) so container jobs never hit host `GLIBC_2.43` mismatches.
+  - `blueprint_scaffold.py` & `surgical_repair.py` exempt sports/supercars from truck-chassis `hidden_chassis` false positives and auto-center one-sided horizontal `+X` body lofts when symmetric wheels straddle `X=0`.

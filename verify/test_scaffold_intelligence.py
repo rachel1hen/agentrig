@@ -2365,6 +2365,14 @@ def test_botanical_tree_branches_leaves_no_boxes_no_cylinders():
 
     stations = al.plan_assembly_stations("oak_tree", "prop", "real world oak tree")
     assert [s["id"] for s in stations] == ["roots_and_trunk", "primary_boughs_and_twigs", "foliage_leaf_sprays"], stations
+    bough_bp = {
+        "parts": [
+            {"name": "bough_left", "primitive": "botanical_branch"},
+            {"name": "foliage_stray", "primitive": "beveled_box"},
+        ]
+    }
+    dropped = al._filter_station_foreign_parts(stations[1], bough_bp, archetype="prop")
+    assert dropped == ["foliage_stray"] and [p["name"] for p in bough_bp["parts"]] == ["bough_left"], (dropped, bough_bp)
 
     bad_tree = {
         "version": 1,
