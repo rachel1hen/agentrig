@@ -1,36 +1,44 @@
-{
-  "schema_version": 1,
-  "skill_name": "agentrig-video",
-  "runs_analyzed": 0,
-  "delivery_passes": 0,
-  "avg_vlm_score": null,
-  "lessons": [
-    {
-      "id": "causal_arc_frame_one",
-      "rule": "Anchor every short to a 2-sentence causal arc ('this happens, so that happens') and establish visible motion in frame one.",
-      "support": 2,
-      "source": "make-the-film"
-    },
-    {
-      "id": "aac_true_peak_headroom",
-      "rule": "Keep intermediate WAV peaks <= -1.5 dBTP and verify EBU R128 true peak on the delivered AAC MP4 (AAC overshoots WAV peaks).",
-      "support": 2,
-      "source": "make-the-film"
-    },
-    {
-      "id": "workprint_breakpoint_check",
-      "rule": "Inspect first frame, last frame, every shot join, and peak motion frames on a fast workprint before rendering the master.",
-      "support": 2,
-      "source": "make-the-film"
-    },
-    {
-      "id": "forward_strike_verify",
-      "rule": "Verify character attack/slash clips sweep forward (+X) across camera on decoded motion frames, never backward behind the shoulder.",
-      "support": 2,
-      "source": "agentrig-live"
-    }
-  ],
-  "recent_runs": [],
-  "eval_history": [],
-  "pareto_frontier": []
-}
+schema_version: 1
+skill_name: agentrig-video
+runs_analyzed: 0
+delivery_passes: 0
+avg_vlm_score: null
+lessons:
+- id: causal_arc_frame_one
+  rule: Anchor every short to a 2-sentence causal arc ('this happens, so that happens') and establish visible motion
+    in frame one.
+  support: 2
+  source: make-the-film
+- id: aac_true_peak_headroom
+  rule: Keep intermediate WAV peaks <= -1.5 dBTP and verify EBU R128 true peak on the delivered AAC MP4 (AAC overshoots
+    WAV peaks).
+  support: 2
+  source: make-the-film
+- id: workprint_breakpoint_check
+  rule: Inspect first frame, last frame, every shot join, and peak motion frames on a fast workprint before rendering
+    the master.
+  support: 2
+  source: make-the-film
+- id: forward_strike_verify
+  rule: Verify character attack/slash clips sweep forward (+X) across camera on decoded motion frames, never backward
+    behind the shoulder.
+  support: 2
+  source: agentrig-live
+recent_runs: []
+eval_history:
+- verdict: NEUTRAL
+  regression_detected: false
+  pass_rate_delta: 0.0
+  mean_score_delta: 0.0
+  regressed_cases: []
+  baseline_hash: c620ae7df6d9
+  candidate_hash: c620ae7df6d9
+  retracted: false
+pareto_frontier:
+- skill_hash: c620ae7df6d9
+  label: SKILL_candidate.md
+  pass_rate: 1.0
+  behavioral_pass_rate: 1.0
+  mean_score: 100.0
+  defect_count: 0
+  token_estimate: 1663
