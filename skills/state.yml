@@ -1,10 +1,21 @@
 axes_proven: []
 castle:
-  attempts: 0
+  attempts: 1
   best_score: 0
-  history: []
+  history:
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip
+      ''idle'' not found'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 2
+    score: 0
+    target: castle
 eval_history: []
-lessons: []
+lessons:
+- 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
+  not found'
+- godot measurement produced nothing — check the glb exports
 pareto_frontier: []
 part_craft_rules: {}
 promotion_log: []
@@ -14,7 +25,7 @@ recipes:
     judge_model: qwen3-vl-local
     score: 12
     winner: base
-run: 1
+run: 2
 skeleton_archetypes:
   creature:
     best_score: 91.0
@@ -35,5 +46,5 @@ skeleton_archetypes:
     total_parts: 17
     verified_recipes:
     - oak_tree/v1
-stage: promote
+stage: castle
 version: 2
