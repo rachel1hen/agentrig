@@ -361,6 +361,7 @@ def normalize_blueprint_dict(
     *,
     name: str,
     archetype: str = "prop_creature",
+    ground_to_floor: bool = True,
 ) -> dict[str, Any]:
     """Deterministically normalize an LLM-authored Blueprint YAML dict so agentrig-kit accepts it cleanly."""
     if isinstance(doc, dict):
@@ -917,7 +918,7 @@ def normalize_blueprint_dict(
                 if (hi_x - lo_x) >= 1.5 and (lo_x > -0.15 or hi_x < 0.15):
                     dx_world = wheel_mid_x - 0.5 * (lo_x + hi_x)
                     p["at"][0] = round(p["at"][0] + dx_world / scale_g, 5)
-    if parts_out:
+    if parts_out and ground_to_floor:
         lo, _hi = estimate_blueprint_bounds(result)
         dz = asset_out["ground_z"] - lo[2]
         if math.isfinite(dz) and abs(dz) > 0.015:
@@ -934,6 +935,7 @@ def parse_blueprint_yaml(
     name: str,
     archetype: str = "prop_creature",
     min_parts: int = 4,
+    ground_to_floor: bool = True,
 ) -> tuple[dict[str, Any] | None, str]:
     """Extract, parse, and deterministically normalize an LLM YAML/JSON blueprint reply."""
     raw = rewrite.parse_blueprint(reply)
@@ -946,7 +948,7 @@ def parse_blueprint_yaml(
         return None, f"invalid YAML/JSON blueprint: {e}"
     if not isinstance(parsed, dict) or not isinstance(parsed.get("parts"), list):
         return None, "blueprint must be a mapping containing a `parts` list"
-    norm = normalize_blueprint_dict(parsed, name=name, archetype=archetype)
+    norm = normalize_blueprint_dict(parsed, name=name, archetype=archetype, ground_to_floor=ground_to_floor)
     if len(norm["parts"]) < min_parts:
         return None, f"blueprint has only {len(norm['parts'])} valid part(s) (need at least {min_parts})"
     return norm, "ok"
@@ -3487,6 +3489,7 @@ def _invoke_blueprint_with_rescue(
     context_label: str,
     is_local_cpu: bool = False,
     min_parts: int = 4,
+    ground_to_floor: bool = True,
 ) -> tuple[dict[str, Any] | None, str, str]:
     """Call an LLM for a JSON blueprint; if it times out with partial streamed content OR
     emits invalid/truncated JSON/YAML, send that raw data to a fast text formatter model
@@ -3494,6 +3497,12 @@ def _invoke_blueprint_with_rescue(
 
     Returns `(normalized_bp_or_None, status_message, raw_reply_for_repair)`.
     """
+    if is_local_cpu and len(system_prompt) + len(user_prompt) > 8200:
+        keep_budget = max(2000, 8200 - len(system_prompt))
+        if len(user_prompt) > keep_budget:
+            head_k = int(keep_budget * 0.62)
+            tail_k = keep_budget - head_k
+            user_prompt = user_prompt[:head_k].rstrip() + "\n...[trimmed for 4k ctx]...\n" + user_prompt[-tail_k:].lstrip()
     raw_reply = ""
     call_err = ""
     try:
@@ -3514,17 +3523,19 @@ def _invoke_blueprint_with_rescue(
                 context_label=f"{context_label}:timeout_rescue",
             )
             if rescued_txt:
-                bp_r, st_r = parse_blueprint_yaml(rescued_txt, name=name, archetype=archetype, min_parts=min_parts)
+                bp_r, st_r = parse_blueprint_yaml(rescued_txt, name=name, archetype=archetype, min_parts=min_parts, ground_to_floor=ground_to_floor)
                 if bp_r is not None:
-                    snap_slightly_floating_parts(bp_r, max_gap_m=0.08)
+                    if ground_to_floor:
+                        snap_slightly_floating_parts(bp_r, max_gap_m=0.08)
                     return bp_r, f"ok (rescued partial timeout via {rescue_src})", rescued_txt
         return None, f"model unreachable: {call_err}", ""
     except Exception as e:  # noqa: BLE001
         return None, f"model unreachable: {e}", ""
 
-    bp, status = parse_blueprint_yaml(raw_reply, name=name, archetype=archetype, min_parts=min_parts)
+    bp, status = parse_blueprint_yaml(raw_reply, name=name, archetype=archetype, min_parts=min_parts, ground_to_floor=ground_to_floor)
     if bp is not None:
-        snap_slightly_floating_parts(bp, max_gap_m=0.08)
+        if ground_to_floor:
+            snap_slightly_floating_parts(bp, max_gap_m=0.08)
         return bp, "ok", raw_reply
 
     if len((raw_reply or "").strip()) >= 40:
@@ -3540,9 +3551,10 @@ def _invoke_blueprint_with_rescue(
             context_label=f"{context_label}:format_rescue",
         )
         if rescued_txt:
-            bp_r, st_r = parse_blueprint_yaml(rescued_txt, name=name, archetype=archetype, min_parts=min_parts)
+            bp_r, st_r = parse_blueprint_yaml(rescued_txt, name=name, archetype=archetype, min_parts=min_parts, ground_to_floor=ground_to_floor)
             if bp_r is not None:
-                snap_slightly_floating_parts(bp_r, max_gap_m=0.08)
+                if ground_to_floor:
+                    snap_slightly_floating_parts(bp_r, max_gap_m=0.08)
                 return bp_r, f"ok (formatted & completed via {rescue_src})", rescued_txt
             status = f"{status}; rescue re-parse failed: {st_r}"
 
@@ -6195,7 +6207,7 @@ def _run_five_stage_once(
             )
             if _ca_bp is not None:
                 import surgical_repair as _sr_ca
-                _ca_bp = _sr_ca.repair_blueprint(normalize_blueprint_dict(_ca_bp, name=name, archetype=archetype), max_rounds=4)[0]
+                _ca_bp = _sr_ca.repair_blueprint(normalize_blueprint_dict(_ca_bp, name=name, archetype=archetype), max_rounds=6)[0]
                 _ca_bp = apply_skin_tone_with_geometry_guard(_ca_bp, stage4_bp, name=name, archetype=archetype, preserve_geometry=True)[0]
                 write_scaffold_files(
                     out_dir, name=name, slug=slug, archetype=archetype, blueprint=_ca_bp,

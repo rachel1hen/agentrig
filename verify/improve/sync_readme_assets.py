@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SHOWCASE_RECIPES = ("biped/v7", "quadruped/v4", "cat/v2", "dragon/v3")
+SHOWCASE_RECIPES = ("oak_tree/v1",)
 DEFAULT_KEEP_VERSIONS = 3
 MIN_PROMOTION_QUALITY = 70.0
 MIN_PROMOTION_VISION_RATIO = 0.75

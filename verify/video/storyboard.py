@@ -52,6 +52,9 @@ def latest_model_glb(kind: str = "biped", repo_root: Path | None = None) -> str:
         if cands:
             cands.sort(key=lambda t: t[0])
             return cands[-1][1].relative_to(root).as_posix()
+        any_glbs = sorted(fp for fp in mdir.iterdir() if fp.is_file() and fp.suffix == ".glb")
+        if any_glbs:
+            return any_glbs[-1].relative_to(root).as_posix()
     return f"docs/assets/models/{kind}_v12.glb"
 
 

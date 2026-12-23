@@ -64,8 +64,8 @@ Follow the 5-stage contract below; see [references/five_stage_workflow.md](refer
 ## Running Verification
 
 ```bash
-python3 verify/run_pipeline.py --recipe biped/v8 --out out/biped_v8
-python3 verify/scene_precheck.py docs/assets/models/biped_v8.glb
+python3 verify/run_pipeline.py --recipe oak_tree/v1 --out out/oak_tree_v1
+python3 verify/scene_precheck.py docs/assets/models/oak_tree_v1.glb
 python3 verify/improve/skill_eval.py --self-test
 python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --evals docs/agentrig/evals/evals.json
 ```
@@ -75,45 +75,19 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **31** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **1** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `architecture` | rigid | 1 | 85.0/100 | 0/10 | `castle/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `biped` | skinned | 8 | 95.0/100 | 0/51 | `biped/v10`, `biped/v11`, `biped/v12` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
-| `prop_creature` | skinned | 1 | 95.0/100 | 0/63 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `quadruped` | skinned | 5 | 95.0/100 | 0/80 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 5 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `creature` | skinned/rigid | — | 91.0 | — | — | Z=0 grounded, +X forward, positive +Z limb sockets |
+| `prop_creature` | rigid | 1 | 63.0/100 | 0/17 | `oak_tree/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
-- **Head, Headwear & Crown:**
-  - (horn_brow_L-type part) Proactively include: better integration with head
-  - (neck_loft-type part) Proactively include: smoother transition to head
-- **Torso, Outerwear & Layering:**
-  - (torso_body-type part) Proactively include: subtle waist taper and feline muscle definition; slightly elongated and blocky torso reduces feline grace -> taper torso slightly
-  - (torso_body-type part) Avoid slightly elongated and blocky proportions — taper torso slightly and refine waistline
-- **Limbs, Joints & Footwear:**
-  - (hind_thigh_L-type part) Proactively include: length and muscle volume; hind legs are stubby and blocky, reducing clearance -> lengthen and refine hind leg segments to lift body
-  - (front_paw_L-type part) Proactively include: toe separation and paw pad detail
-- **Held Props, Sockets & Attachments:**
-  - (helmet_nasal-type part) Proactively include: Defined nasal guard protrusion
-  - (hip_scabbard_chape-type part) Proactively include: metal tip geometry; scabbard tip is blunt and lacks a metal chape -> add tapered metal tip geometry
-- **Materials, PBR Contrast & Surface Detail:**
-  - (eye_emerald_L-type part) Proactively include: subtle iris texture variation
-  - (horn_main_L-type part) Proactively include: surface texture and base blending
-- **Rigging, Grounding & Silhouette Hygiene:**
-  - (castle_main-type part) Proactively include: crisp crenellation geometry and stone wear details; tower crenellations read as soft rounded bumps rather than sharp battlements in
-  - (front_leg_upper_L-type part) Avoid legs appear somewhat stiff and cylindrical — add subtle muscle definition and joint articulation
-- **General Multi-Part Geometry:**
-  - (wing_finger_4_L-type part) Proactively include: segment detail
-  - Mesh 'hoof_BR' has 40/160 (25.0%) zero-area triangles. -> Avoid duplicate loft/lathe rings at the same Z or zero radii
-
-### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [cat/v6 head_cranium] missing for 100/100: cheekbone definition and less spherical top; cranium is somewhat rounded and lacks distinct cheekbone structure -> refine zygomatic arch
-- [cat/v6 ear_inner_L] missing for 100/100: pink inner ear coloration and depth
-- [cat/v6 torso_body] slightly elongated and blocky proportions -> taper torso slightly and refine waistline
-- [cat/v6 front_leg_upper_L] legs appear somewhat stiff and cylindrical -> add subtle muscle definition and joint articulation
-- [cat/v6 head_cranium] head shape is slightly too rounded -> refine cranium to better match feline anatomy
+- **Head, Headwear & Crown:** Seat helmets/hats/hoods cleanly over cranium with an inner rim or brim; zero skull clipping.
+- **Torso, Outerwear & Layering:** Give coats, vests, cuirasses, capes, and belts real shell thickness and a clear waist break.
+- **Limbs, Joints & Footwear:** Taper limbs organically around joints, keep flat grounded soles at `Z = 0`, and add crisp cuff/boot collars.
+- **Held Props, Sockets & Attachments:** Mount handheld gear at positive `+Z_local` limb tail sockets with distinct grip/guard/barrel silhouettes.
+- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

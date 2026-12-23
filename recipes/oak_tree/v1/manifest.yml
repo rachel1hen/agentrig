@@ -1,0 +1,104 @@
+id: oak_tree/v1
+pipeline_mode: direct_mesh
+rig: direct_mesh_rigid
+mesh_blueprint: blueprint.yml
+mesh_out: build/oak_tree_mesh.glb
+mesh_tex_size: 1024
+script: oak_tree_pack.bd
+render_mode: character
+fps: 30
+clips:
+- idle
+expect:
+  clips_count: 1
+  animations_min: 1
+  rig_mode: rigid
+exports:
+- out/oak_tree.glb
+- out/oak_tree.godot.tscn
+- out/oak_tree.godot.glb
+- out/oak_tree.unity.glb
+- out/oak_tree.ue.glb
+- out/oak_tree.ue.usda
+- out/oak_tree.usda
+- out/oak_tree.contact.png
+judge_canary:
+  id: canary_not_a_plate
+  q: Is this a flat rectangular mechanical plate with circular holes?
+  want: 'no'
+judge_questions:
+- id: subject_identity
+  view: three_quarter
+  q: 'Looking strictly at the 3D silhouette, is this unmistakably a recognizable Oak
+    Tree (Real world mature oak tree with gnarled bark trunk, flared roots, branching
+    boughs, twigs, and thousands of 3D oak leaves — no boxes, no bare cylinders [Reference
+    guidance (openverse): front swatches #0b0b0b, #717173, #4f4f52; front width/height
+    ~1.0]) rather than an unrelated creature, round egg/blob, or primitive block?'
+  want: 'yes'
+- id: subject_identity_spec
+  view: three_quarter
+  q: Looking strictly at the 3D silhouette, is this unmistakably a recognizable Oak
+    Tree (Real world mature oak tree with gnarled bark trunk, flared roots, branching
+    boughs, twigs, and thousands of 3D oak leaves — no boxes, no bare cylinders [Reference
+    guidance (op
+  want: 'yes'
+- id: side_profile_layout_spec
+  view: side_profile
+  q: In side profile, does the Oak Tree show accurate front-to-back structural proportions
+    (distinct front/head separated from the main body, and any rear/tail extending
+    cleanly backward rather than truncated or folded inside)?
+  want: 'yes'
+- id: appendage_orientation_spec
+  view: three_quarter
+  q: Are the Oak Tree's major appendages or structural modules (such as limbs, wings,
+    arms, fins, turrets, or spars) clearly extended, properly oriented, and well-proportioned
+    rather than stubby, buried inside the body, or pointing in the wrong direction?
+  want: 'yes'
+- id: ground_and_clearance_spec
+  view: side_profile
+  q: Is the Oak Tree grounded cleanly on the floor with realistic under-body leg/support
+    clearance (not a fat belly scraping the ground with tiny stub feet)?
+  want: 'yes'
+- id: sculpted_silhouette_spec
+  view: front
+  q: Does the Oak Tree show accurate sculpted primary focal geometry (head/snout/facade)
+    plus contrasting PBR materials rather than mismatched cones or noisy blobs?
+  want: 'yes'
+- id: side_profile_layout
+  view: side_profile
+  q: In side profile, does the Oak Tree show accurate front-to-back structural proportions
+    (distinct front/head separated from the main body, and any rear/tail extending
+    cleanly backward rather than truncated or folded inside)?
+  want: 'yes'
+- id: appendage_orientation
+  view: three_quarter
+  q: Are the Oak Tree's major appendages or structural modules (such as limbs, wings,
+    arms, fins, turrets, or spars) clearly extended, properly oriented, and well-proportioned
+    rather than stubby, buried inside the body, or pointing in the wrong direction?
+  want: 'yes'
+- id: ground_and_clearance
+  view: side_profile
+  q: Is the Oak Tree grounded cleanly on the floor with realistic under-body leg/support
+    clearance (not a fat belly scraping the ground with tiny stub feet)?
+  want: 'yes'
+- id: sculpted_silhouette
+  view: front
+  q: Does the Oak Tree show accurate sculpted primary focal geometry (head/snout/facade)
+    plus contrasting PBR materials rather than mismatched cones or noisy blobs?
+  want: 'yes'
+- id: coherent_body
+  view: beauty
+  q: Does the Oak Tree form one cohesive connected 3D asset with zero detached floating
+    necks, heads, or stray pieces across all angles?
+  want: 'yes'
+- id: not_a_mechanical_part
+  view: beauty
+  q: Is the subject an unrelated flat rectangular plate with circular holes?
+  want: 'no'
+brief: 'Real world mature oak tree with gnarled bark trunk, flared roots, branching
+  boughs, twigs, and thousands of 3D oak leaves — no boxes, no bare cylinders [Reference
+  guidance (openverse): front swatches #0b0b0b, #717173, #4f4f52; front width/height
+  ~1.0]'
+design_spec: design_spec.yml
+stage_comparison: stage_comparison.json
+reference_image: ref_front.png

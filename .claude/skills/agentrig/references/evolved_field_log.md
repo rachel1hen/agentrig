@@ -1,51 +1,5 @@
 # AgentRig Evolved Field Log (Full Archive)
 
-- Run: `29`
+- Run: `1`
 
 ## All Distilled Lessons
-- [biped/v4 cloth_cape] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
-- [biped/v2 socket] PROP_shield on forearm_L has negative limb-axis offset y=-0.220m (extends backward toward torso instead of positive wrist/tail; use positive socket at.z) -> set positive limb-tail socket at.z (e.g. +0.2
-- [quadruped/v2 pelvis] missing for 100/100: Run agentrig-kit graft or generate UVs in blueprint/mesh script.
-- [biped/v6 gorget_ring] missing for 100/100: Thickness variation and neck-contact deformation
-- [biped/v6 helmet_crest] missing for 100/100: Defined mount socket and base plate geometry; Crest base attachment looks like a simple cylinder without a defined mount or socket detail. -> Model a small crest holder or riv
-- [biped/v6 helmet_visor] missing for 100/100: Clean flush contact with helmet shell and slit depth; Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment
-- [biped/v5 helmet_visor] Visor edge appears slightly detached from helmet shell in side profile, creating a micro-gap. -> Tighten vertex alignment or add a thin connecting flange to seal the seam.
-- [biped/v5 tabard_front] Tabard hem floats slightly above the leg armor in several views rather than resting on the thigh plates. -> Lower the tabard bottom edge or add a contact fold/deformation at the thigh interface.
-- [biped/v5 cuirass_shell] Shoulder pauldrons clip slightly into the upper arm geometry during arm-raised poses. -> Add corrective blendshapes or reduce pauldron inner radius to prevent interpenetration.
-- [cat/v1 haunch_loft] missing for 100/100: Floating/disconnected part 'haunch_loft' is 0.050m away from nearest body part 'torso_loft'. -> Translate 'haunch_loft' by [+0.050, +0.000,
-- [biped/v7 helmet_plume] missing for 100/100: feathery tuft shape instead of block; plume is a simple red block rather than feathery tuft -> replace block with layered feather cards or tapered cone
-- [biped/v7 helmet_visor] missing for 100/100: recessed eye slit depth; visor reads as flat slab lacking eye slit depth -> carve recessed slit geometry into visor
-- [biped/v7 cuirass_keel] missing for 100/100: sharper raised ridge; center keel ridge is too soft to read from distance -> sharpen keel edge and increase ridge height
-- [biped/v6 tabard_back] back tabard hangs flat without fold or hem detail -> add bottom hem edge and subtle drape folds
-- [cat/v6 back_claw] missing for 100/100: Floating/disconnected part 'back_claw_L' is 0.082m away from nearest body part 'belly_fluff'. -> Translate 'back_claw_L' by [+0.064, -0.051,; Floating/disconnected part 'back_claw_
-- [cat/v6 back_leg_lower] missing for 100/100: Mesh 'back_leg_lower_L_L' has 464 degenerate triangles. -> Check bevel or cap rings for collapsed vertices.; Mesh 'back_leg_lower_L_R' has 464 degenerate triangles. -> Check b
-- [biped/v8 helmet_plume] missing for 100/100: Feather/hair strands and flow direction
-- [biped/v8 helmet_crest] missing for 100/100: Volume and swept-back plume shape; Crest/plume is a small red stub with no volume or flow. -> Extrude into a tapered feather or horsehair plume with backward sweep.
-- [biped/v8 cuirass_keel] missing for 100/100: Stronger central ridge definition; Center keel ridge is too subtle to read as structural armor. -> Strengthen the vertical ridge line on the chest plate.
-- [biped/v7 helmet_visor] Visor reads as a flat dark band rather than a sculpted slit or grill. -> Add recessed slit geometry or alpha-masked grill detail.
-- [biped/v7 tabard_front] Cross emblem is a flat decal with no embroidery or relief. -> Add slight bevel or normal-map detail to the cross.
-- [dragon/v8 nostril_L] missing for 100/100: defined nostril openings
-- [dragon/v8 tail_spade] missing for 100/100: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
-- [dragon/v8 eye_L] missing for 100/100: pupil and reflection
-- [biped/v10 helmet_visor] missing for 100/100: extruded depth and dark eye cavity; visor reads as a flat slit with no depth or eye recess -> extrude visor plate and add dark eye cavity
-- [biped/v13 tabard_back] missing for 100/100: hem fold, side split, and cloth drape; back tabard hangs as a flat pink rectangle with no hem fold or side split -> add bottom hem edge and slight side split for cloth drape
-- [biped/v10 cuirass_keel] missing for 100/100: sharp center ridge and flanking plate seams; center keel is a subtle ridge lacking defined plate separation -> sharpen keel edge and add flanking plate seams
-- [biped/v9 helmet_visor] visor reads as a flat slit with no depth or articulation -> extrude visor plate and add hinge detail
-- [biped/v9 tabard_front] tabard hangs as a flat rectangular plane with no fold or hem weight -> add vertical center fold and bottom hem thickness
-- [biped/v9 cuirass_shell] breastplate is a smooth block lacking defined plate edges or rivet seams -> add plate border loops and subtle bevels
-- [biped/v9 helmet_crest] red crest is a thin spike rather than a volumetric plume -> replace with layered feather/plume geometry
-- [biped/v13 helmet_visor] missing for 100/100: The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face. ->
-- [biped/v13 cuirass_shell] missing for 100/100: The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armo
-- [biped/v13 belt_buckle] missing for 100/100: tongue and frame depth
-- [biped/v11 helmet_visor] The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face. -> Add a curved, recessed visor with a slight lip to creat
-- [biped/v11 helmet_crest] The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker. -> Model the crest with a tapered base and attach it to the helmet with a visible band or
-- [biped/v11 cuirass_shell] The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor. -> Add a curved, segmented cuirass with visible riv
-- [biped/v11 waist_belt] The belt is a thin, flat band with no buckle detail or texture, appearing as a simple line. -> Add a textured belt with a visible buckle and slight thickness to define the waistline.
-- [biped/v13 tabard_front] missing for 100/100: The front tabard is a flat pink rectangle with a simple cross, lacking folds or fabric texture. -> Add fabric folds, creases, and a slightly
-- [biped/v13 helmet_visor] Visor reads as a flat dark band rather than a recessed slit with depth. -> Add beveled inset geometry or normal depth to the visor slit.
-- [biped/v13 cuirass_keel] Center keel is a subtle ridge lacking strong definition. -> Extrude or sharpen the center keel edge for clearer armor plate separation.
-- [biped/v13 helmet_crest] Crest base attachment looks slightly soft where it meets the helmet crown. -> Tighten the junction geometry between crest and helmet.
-- [castle/v1 trees] missing for 100/100: trunk geometry and defined canopy structure; low-poly blob foliage lacks branch definition and casts flat appearance -> add trunk geometry and layered canopy cards or volumetric fol
-- [castle/v1 base_platform] missing for 100/100: irregular terrain outline and shoreline detail; perfectly circular flat disc reads as generic stand rather than natural terrain -> replace disc with irregular rocky island o
-- [castle/v1 walls_gatehouse] missing for 100/100: deeper gate recess and weathered surface variation; crenellations are uniform and slightly soft, reducing read at distance -> sharpen battlement edges and vary tower heigh
-- [castle/v1 walls] crenellations are uniform and slightly soft, reducing read at distance -> sharpen battlement edges and vary tower heights for stronger skyline

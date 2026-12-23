@@ -881,7 +881,7 @@ def _repair_station_ant_mistakes(
                 hd["axis"] = "z"
             hb = bs.part_world_boxes(hd, scale_g)
             if hb:
-                if necks and abs(hb[0][0][2] - neck_top) > 0.025:
+                if necks and (hb[0][0][2] > neck_top - 0.015 or hb[0][0][2] < neck_top - 0.06):
                     _shift_part_by(hd, dz=(neck_top - 0.025) - hb[0][0][2], scale_g=scale_g)
                 head_box = bs.part_world_boxes(hd, scale_g)[0]
 
@@ -1177,10 +1177,12 @@ def _validate_station_blueprint(
     tri_budget: int | None = None,
 ) -> tuple[bool, str, dict[str, Any], dict[str, Any]]:
     """Normalize + run isolated structural checks + run isolated `agentrig-kit critic` on one station."""
-    norm = bs.normalize_blueprint_dict(raw_bp, name=name, archetype=archetype)
+    _tz = station.get("target_z") or [0.0, 1.0]
+    _ground_station = bs._as_float(_tz[0], 0.0) <= 0.05
+    norm = bs.normalize_blueprint_dict(raw_bp, name=name, archetype=archetype, ground_to_floor=_ground_station)
     _filter_station_foreign_parts(station, norm, archetype=archetype)
     _repair_station_ant_mistakes(station, norm, name=name, archetype=archetype)
-    norm = bs.normalize_blueprint_dict(norm, name=name, archetype=archetype)
+    norm = bs.normalize_blueprint_dict(norm, name=name, archetype=archetype, ground_to_floor=_ground_station)
     parts = [p for p in (norm.get("parts") or []) if isinstance(p, dict)]
     if not parts:
         return False, f"station '{station['id']}' produced 0 parts", norm, {}
@@ -1411,6 +1413,8 @@ def _run_station_worker(
             tri_budget=tri_budget,
             compact=is_local,
         )
+        _st_tz = station.get("target_z") or [0.0, 1.0]
+        _st_ground = bs._as_float(_st_tz[0], 0.0) <= 0.05
         sbp, status, raw_fb = bs._invoke_blueprint_with_rescue(
             model,
             ASSEMBLY_STATION_SYSTEM,
@@ -1421,6 +1425,7 @@ def _run_station_worker(
             context_label=f"assembly:{slug}:{station['id']}",
             is_local_cpu=is_local,
             min_parts=2,
+            ground_to_floor=_st_ground,
         )
         if sbp is None:
             last_err = status
@@ -1703,19 +1708,25 @@ def assemble_stations(
                 tb2 = _station_bounds(tr_bp)
                 if tb2 is not None:
                     trunk_top_z = tb2[5]
-        bough_top_z = trunk_top_z + 1.0
+        bough_top_z = trunk_top_z + 1.15
         if bg_bp:
             bb = _station_bounds(bg_bp)
             if bb is not None:
                 if bb[2] > trunk_top_z - 0.15:
                     _shift_bp_parts(bg_bp, dz=(trunk_top_z - 0.35) - bb[2])
+                elif bb[2] < trunk_top_z - 0.70:
+                    _shift_bp_parts(bg_bp, dz=(trunk_top_z - 0.50) - bb[2])
                 bb2 = _station_bounds(bg_bp)
                 if bb2 is not None:
                     bough_top_z = bb2[5]
         if lf_bp:
             lb = _station_bounds(lf_bp)
-            if lb is not None and lb[2] > bough_top_z - 0.10:
-                _shift_bp_parts(lf_bp, dz=(bough_top_z - 0.30) - lb[2])
+            if lb is not None:
+                min_crown_z = max(trunk_top_z - 0.10, bough_top_z - 1.15)
+                if lb[2] > bough_top_z - 0.10:
+                    _shift_bp_parts(lf_bp, dz=(bough_top_z - 0.30) - lb[2])
+                elif lb[2] < min_crown_z:
+                    _shift_bp_parts(lf_bp, dz=min_crown_z - lb[2])
 
     elif bs._is_vehicle_subject(name, name) or bs._is_vehicle_subject(name, archetype):
         if "hull_and_keel" in by_id or "cockpit_and_superstructure" in by_id:
@@ -1884,7 +1895,7 @@ def assemble_stations(
         "parts": merged_parts,
     }
     norm = bs.normalize_blueprint_dict(joined, name=name, archetype=archetype)
-    repaired, repair_log, _status = sr.repair_blueprint(norm, max_rounds=6)
+    repaired, repair_log, _status = sr.repair_blueprint(norm, max_rounds=8, max_actions_per_round=32)
     bs.enforce_character_readability_and_contrast(repaired, name=name, archetype=archetype)
     return repaired, repair_log
 

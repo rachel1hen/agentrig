@@ -1,0 +1,15 @@
+// Auto-scaffolded AgentRig wrapper for oak_tree (archetype: prop_creature)
+asset_body = load("build/oak_tree_mesh.glb")
+rig = asset_body
+  | skeleton("oak_tree")
+  | bone("pelvis", head=(0.056, -0.005, 0.057), tail=(0.056, -0.005, 0.997), tag="pelvis")
+  | bone("spine", parent="pelvis", head=(0.056, -0.005, 0.997), tail=(0.056, -0.005, 2.052), tag="spine")
+  | bone("chest", parent="spine", head=(0.056, -0.005, 2.052), tail=(0.056, -0.005, 2.736), tag="chest")
+  | bind_skin(mesh="asset_body", res=24, mode="cor")
+
+idle = rig
+  | animate(name="idle", duration=2.0, fps=30, loop=true)
+  | idle_breathe(amp=0.35)
+
+pack = pack_clips([idle])
+  | lint(swept_collision=false)

@@ -1,114 +1,19 @@
-# AgentRig recipe registry.
-#
-# One place an agent can read to know what this repo can produce. Order matters
-# for `agentrig run <id>`: recipes are matched top to bottom.
-
-version: 1
-
-engines:
-  rigging:
-    repo: wrong-nebula/bonedry
-    license: MIT OR Apache-2.0
-    binary: target/release/bonedry
-    mcp: target/release/bonedry mcp
-    mcp_tools: [eval, inspect, tx, export]
-    note: >-
-      Build in CI (`agentrig.yml`) or use the downloaded Windows or Linux
-      artifact. WASM/npm path is `node npm/bin/bonedry.mjs`.
+# Canonical list of shipped recipes and verified constraints on the engine.
+# Reset to clean single-asset baseline (oak_tree/v1) so skill memory starts fresh.
 
 recipes:
-  - id: biped/v6
-    kind: skinned humanoid, Sovereign Knight (sculpted + PBR textured)
-    rig: meshkit sculptor + skeleton + bind_skin + UV/texture graft
-    mesh_script: mesh.py
-    clips: [idle, walk, run, slash, hit_react, walk_guard, sprint, slash_heavy]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: skinned
-    notes: >-
-      Previous promoted Sovereign Knight version preserved as rollback baseline.
-
-  - id: biped/v7
-    kind: skinned humanoid, Sovereign Knight (latest promoted, sculpted + PBR textured)
-    rig: meshkit sculptor + skeleton + bind_skin + UV/texture graft
-    mesh_script: mesh.py
-    clips: [idle, walk, run, slash, hit_react, walk_guard, sprint, slash_heavy]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: skinned
-    notes: >-
-      Active flagship Sovereign Knight pack: smooth beveled/lathed/lofted armor
-      + baked PBR textures grafted across GLB variants via agentrig-kit / glb_graft.py.
-
-  - id: quadruped/v3
-    kind: rigid quadruped, horse
-    rig: rig_from_parts over an authored assembly
-    clips: [idle, trot, gallop, trot_alert, gallop_alert]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
+  - id: oak_tree/v1
+    kind: botanical oak tree (direct sculpted 3D foliage & trunk)
+    rig: direct_mesh_rigid over blueprint.yml + oak_tree_pack.bd
+    mesh_blueprint: blueprint.yml
+    clips: [idle]
+    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, contact.png]
     status: passing
     rig_mode: rigid
     notes: >-
-      Previous promoted horse version preserved as rollback baseline.
+      Verified Oak Tree asset with fluted bark trunk, root flares, 4 primary boughs,
+      and 10 branching 3D leaf_spray canopy clusters (12/12 vision judge, 91.0 5-stage).
 
-  - id: quadruped/v4
-    kind: rigid quadruped, horse (latest promoted)
-    rig: rig_from_parts over an authored assembly
-    clips: [idle, trot, gallop, trot_alert, gallop_alert]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: rigid
-    notes: >-
-      Active authored horse pack with 17 gait-named links, saddle, cloth mane
-      and tail tuft, passing strict BoneDry lint and Blender/Godot/Three.js import.
-
-  - id: cat/v1
-    kind: skinned quadruped, domestic cat
-    rig: blueprint.yml + skeleton + bind_skin + UV/texture graft
-    mesh_blueprint: blueprint.yml
-    clips: [idle, trot, gallop]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: skinned
-    notes: >-
-      Initial blueprint-sculpted skinned cat pack preserved as rollback baseline.
-
-  - id: cat/v2
-    kind: skinned quadruped, domestic cat (latest promoted)
-    rig: blueprint.yml + skeleton + bind_skin + UV/texture graft
-    mesh_blueprint: blueprint.yml
-    clips: [idle, trot, gallop]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: skinned
-    notes: >-
-      Active blueprint-sculpted skinned cat pack with multi-clip quadruped gait.
-
-  - id: dragon/v2
-    kind: skinned winged creature, dragon
-    rig: blueprint.yml + skeleton + bind_skin + UV/texture graft
-    mesh_blueprint: blueprint.yml
-    clips: [idle]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: skinned
-    notes: >-
-      Previous promoted blueprint-sculpted skinned dragon pack.
-
-  - id: dragon/v3
-    kind: skinned winged creature, dragon (latest promoted)
-    rig: blueprint.yml + skeleton + bind_skin + UV/texture graft
-    mesh_blueprint: blueprint.yml
-    clips: [idle]
-    exports: [glb, godot.tscn, godot.glb, unity.glb, ue.glb, ue.usda, usda, png]
-    status: passing
-    rig_mode: skinned
-    notes: >-
-      Active blueprint-sculpted skinned dragon pack.
-
-# Verified constraints on the engine, learned by running it. Read before
-# authoring a new recipe; every one of these cost a failed run.
-# The v2 probes (verify/probes/, run against the local engine artifact on
-# 2026-12-09) added everything below this line.
 constraints:
   - strict_lint_is_fatal: >-
       Use --strict --deny-warnings always. FLOOR_PENETRATION is an error, not a

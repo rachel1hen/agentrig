@@ -1147,11 +1147,12 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
             )
     except Exception:  # noqa: BLE001
         pass
-    pack_snippet = pack_text[:1800] if compact else pack_text
+    pack_snippet = pack_text[:500] if compact else pack_text
+    schema_ctx = kit_schema_context()[:1400] if compact else kit_schema_context()
     parts = [
         f"Recipe: {manifest.get('id')} (`agentrig-kit` strict JSON blueprint).",
         "Compact blueprint schema reference:",
-        kit_schema_context(),
+        schema_ctx,
         "",
         "Current blueprint (strict JSON — reply with ONLY the updated raw JSON object, no markdown fences or prose):",
         bp_display,
@@ -1169,9 +1170,9 @@ def build_blueprint_prompt(blueprint_text: str, pack_text: str, manifest: dict,
     if part_directive:
         parts += ["", part_directive]
     if notes:
-        parts += ["", "Decision model observations:"] + [f"- {n}" for n in (notes[:4] if compact else notes)]
+        parts += ["", "Decision model observations:"] + [f"- {n}" for n in (notes[:2] if compact else notes)]
     if repair_error:
-        parts += ["", "Previous blueprint failed with this error — fix it cleanly:", repair_error[:1200] if compact else repair_error]
+        parts += ["", "Previous blueprint failed with this error — fix it cleanly:", repair_error[:500] if compact else repair_error]
     craft = skill_craft_context(
         extra_lessons=skill_lessons,
         rig_family=str(manifest.get("rig") or str(manifest.get("id") or "").split("/")[0]),
@@ -1209,11 +1210,17 @@ def propose_blueprint(blueprint_text: str, pack_text: str, manifest: dict, failu
         blueprint_text, pack_text, manifest, failures,
         defects=defects, notes=notes, repair_error=repair_error,
         skill_lessons=skill_lessons, part_directive=part_directive,
-        coordinate_guidance=(coordinate_guidance[:2200] if is_local_cpu else coordinate_guidance),
+        coordinate_guidance=(coordinate_guidance[:900] if is_local_cpu else coordinate_guidance),
         compact=is_local_cpu,
     )
     if is_local_cpu:
         user_prompt = user_prompt + "\n\n" + LOCAL_CPU_COMPACT_NOTE
+        # Keep local 4k-context llama.cpp prompts well under n_ctx=4096 leaving room for completion tokens
+        max_chars = max(2400, 7400 - len(BLUEPRINT_SYSTEM))
+        if len(user_prompt) > max_chars:
+            head_k = int(max_chars * 0.65)
+            tail_k = max_chars - head_k
+            user_prompt = user_prompt[:head_k].rstrip() + "\n...[trimmed for 4k ctx]...\n" + user_prompt[-tail_k:].lstrip()
     eff_tokens = 3072 if is_local_cpu else 12288
     msgs = [
         {"role": "system", "content": BLUEPRINT_SYSTEM},

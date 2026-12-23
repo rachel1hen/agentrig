@@ -1479,21 +1479,44 @@ def _op_vehicle_facing_backwards(bp: dict[str, Any], f: dict[str, str], ctx: _Ct
 
 
 def _set_world_box_x(p: dict[str, Any], target_lo_x: float, target_hi_x: float, global_scale: float) -> bool:
-    """Resize/reposition an axis-aligned beveled_box along world X without rotating it."""
+    """Resize/reposition a chassis part along world X (`beveled_box`, `loft` along X, `capsule` along X)."""
     prim = bs._PRIMITIVE_ALIASES.get(str(p.get("primitive") or "").strip().lower(), str(p.get("primitive") or "").strip().lower())
     sz = p.get("size")
     rot = _vec3(p.get("rot"))
+    if target_hi_x - target_lo_x < 0.05:
+        return False
+    sc = _vec3(p.get("scale"), (1.0, 1.0, 1.0))
+    new_span_x = target_hi_x - target_lo_x
+    new_cx = 0.5 * (target_lo_x + target_hi_x) / global_scale
     if (
         prim == "beveled_box"
         and isinstance(sz, (list, tuple)) and len(sz) >= 3
         and abs(rot[0]) < 5.0 and abs(rot[1]) < 5.0 and abs(rot[2]) < 5.0
-        and target_hi_x - target_lo_x >= 0.05
     ):
-        sc = _vec3(p.get("scale"), (1.0, 1.0, 1.0))
-        new_sx = (target_hi_x - target_lo_x) / (global_scale * max(sc[0], 0.01))
-        new_cx = 0.5 * (target_lo_x + target_hi_x) / global_scale
+        new_sx = new_span_x / (global_scale * max(sc[0], 0.01))
         p["size"] = [round(new_sx, 5), sz[1], sz[2]]
         return _set_at(p, 0, new_cx)
+    if prim == "capsule":
+        ax = str(p.get("axis") or "z").strip().lower()
+        is_x_aligned = (ax == "x") or (ax == "z" and abs(abs(rot[1]) - 90.0) < 10.0 and abs(rot[0]) < 10.0)
+        if is_x_aligned:
+            r_val = _as_float(p.get("r"), 0.04)
+            new_len = max(0.05, new_span_x / global_scale - 2.0 * r_val)
+            p["len"] = round(new_len, 5)
+            return _set_at(p, 0, new_cx)
+    if prim == "loft" and isinstance(p.get("stations"), list) and len(p["stations"]) >= 2:
+        if abs(abs(rot[1]) - 90.0) < 10.0 and abs(rot[0]) < 10.0:
+            sts = p["stations"]
+            zs = [_as_float(s.get("z"), 0.0) for s in sts if isinstance(s, dict)]
+            if zs and (max(zs) - min(zs)) > 0.05:
+                half = 0.5 * new_span_x / (global_scale * max(sc[2], 0.01))
+                z0, z1 = min(zs), max(zs)
+                z_span = z1 - z0
+                for s in sts:
+                    if isinstance(s, dict):
+                        t = (_as_float(s.get("z"), 0.0) - z0) / z_span
+                        s["z"] = round(-half + 2.0 * half * t, 5)
+                return _set_at(p, 0, new_cx)
     return False
 
 
@@ -1865,7 +1888,7 @@ def apply_audit_repairs(
     bp: dict[str, Any],
     findings: list[dict[str, str]],
     *,
-    max_actions: int = 12,
+    max_actions: int = 32,
 ) -> list[RepairAction]:
     """Apply every deterministic repair the given audit findings allow. Mutates `bp`.
 
@@ -1923,7 +1946,7 @@ def repair_blueprint(
     bp: dict[str, Any],
     *,
     max_rounds: int = 4,
-    max_actions_per_round: int = 24,
+    max_actions_per_round: int = 32,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], str]:
     """Run the surgical repair loop on a blueprint.
 

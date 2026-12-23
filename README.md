@@ -35,32 +35,17 @@ AgentRig turns procedural 3D character and prop authoring into a closed, automat
 Every image and animated `.glb` below was generated, verified, and rendered in headless Chromium ([`verify/web/render_shots.mjs`](verify/web/render_shots.mjs)) by CI — never exported by hand.
 
 <p align="center">
-  <img src="docs/assets/biped_v15.png" alt="biped/v14 Sovereign Knight — sculpted 512px PBR, rigged & rendered" width="45%" />
-  <img src="docs/assets/biped_v2_knight.png" alt="biped/v2 Armored Knight — baseline reference" width="45%" />
+  <img src="docs/assets/oak_tree_v1.png" alt="oak_tree/v1 Mature Oak Tree — botanical bark trunk, boughs & layered leaf_spray foliage" width="48%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/biped_v15_turnaround.png" alt="biped/v14 eight-view studio turnaround" width="90%" />
-</p>
-
-<p align="center">
-  <img src="docs/assets/quadruped_v10.png" alt="quadruped/v10 Armored Warhorse — 512px PBR sculpted & rigged" width="45%" />
-  <img src="docs/assets/castle_v1.png" alt="castle/v1 Medieval Castle with Water Moat & Trees — TRELLIS.2 hybrid" width="45%" />
-</p>
-
-<p align="center">
-  <img src="docs/assets/cat_v6.png" alt="cat/v6 Orange Tabby Cat — 512px PBR, upright articulated rig" width="45%" />
-  <img src="docs/assets/dragon_v8.png" alt="dragon/v8 Crimson Drake — 512px PBR scales & leather wings" width="45%" />
+  <img src="docs/assets/oak_tree_v1_turnaround.png" alt="oak_tree/v1 eight-view studio turnaround" width="90%" />
 </p>
 
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `biped/v15 -> biped/v16` | `idle_breathe-1.35` | **promoted** | 7/7 | 95.0 | 10/10 |
-| `castle/v1` | `base` | shipped (`base`) | 5/6 | 75.9 | 7/10 |
-| `cat/v6 -> cat/v7` | `llm_r2_nemotron-3.5-bolt-e4b_2` | **promoted** | 7/7 | 95.0 | 10/10 |
-| `dragon/v9` | `base` | shipped (`base`) | 5/5 | 95.0 | 10/10 |
-| `quadruped/v10` | `base` | shipped (`base`) | 6/7 | 81.0 | 8/10 |
+| `oak_tree/v1` | `base` | shipped (`base`) | 12/12 | 63.0 | 6/10 |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`docs/assets/models/`](docs/assets/models/) and are updated automatically whenever `improve-promote` promotes a stronger variant.
@@ -82,7 +67,7 @@ Committed skinned `.glb` exports (5 clips + embedded PBR materials) live in [`do
 
 ### 2. Multi-Engine Verification Gate
 
-Every versioned recipe in [`recipes/`](recipes/) (dynamically discovered by CI — keeping a rolling 3-version buffer such as `biped/v13`, `cat/v6`, `dragon/v8`, `quadruped/v9`) declares its own manifest, checks, and visual judge questions (including a **canary question** whose expected answer is `no`, catching rubber-stamping vision models as `INCONCLUSIVE`):
+Every versioned recipe in [`recipes/`](recipes/) (dynamically discovered by CI — keeping a rolling 3-version buffer starting from `oak_tree/v1`) declares its own manifest, checks, and visual judge questions (including a **canary question** whose expected answer is `no`, catching rubber-stamping vision models as `INCONCLUSIVE`):
 
 - **Zero-LLM Pre-Check & Spec Gate:** `verify/scene_precheck.py` (bounds, grounding, UV coverage, triangle budgets, before/after scene diffs), official **Khronos `glTF-Validator`**, `verify/glb_validate.py`, and `<10 ms` `agentrig-kit critic`
 - **Engine Import & Pixel Regression Oracles:** Headless **Blender 4/5** (`verify/run_local_import.py`), **Godot 4** (`verify/godot/`), and **Three.js** (`verify/web/run_web_import.mjs`) plus deterministic SSIM / PSNR / CIE Lab ΔE / silhouette IoU regression checks (`verify/image_metrics.py`)
@@ -182,7 +167,7 @@ kit/target/release/agentrig-kit schema --compact
 ### Run the Verification Pipeline on a Recipe
 
 ```bash
-python3 verify/run_pipeline.py   --manifest recipes/biped/v13/manifest.yml   --outdir out/biped_v13   --report out/biped_v13.verdict.json
+python3 verify/run_pipeline.py   --manifest recipes/oak_tree/v1/manifest.yml   --outdir out/oak_tree_v1   --report out/oak_tree_v1.verdict.json
 ```
 
 ### Run the Self-Improvement Loop Locally

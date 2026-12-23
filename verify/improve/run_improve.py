@@ -1930,6 +1930,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                 "must be an object",
                 "empty content",
                 "still reasoning",
+                "exceed_context",
             ))
             if not retriable_decline:
                 break
