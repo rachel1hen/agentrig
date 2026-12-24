@@ -1,6 +1,6 @@
 ---
 name: agentrig
-description: 100% local GPU/CPU 3D asset authoring, rigging, PBR/LOD baking, auto-rigging, and multi-metric verification skill (Direct-Mesh / Rust `agentrig-kit` + BoneDry + headless Blender + Open Agent Skills behavioral evals).
+description: 100% local GPU/CPU 3D asset authoring, rigging, PBR/LOD baking, auto-rigging, and multi-metric verification skill (`direct_mesh` + Rust `agentrig-kit` + headless Blender + Open Agent Skills behavioral evals).
 ---
 
 # AgentRig — 3D Asset Creation, Rigging & Verification Skill
@@ -33,8 +33,8 @@ Assets ship into a game engine. The acceptance bar: **survive a 2m close-up (cam
 Follow the 5-stage contract below; see [references/five_stage_workflow.md](references/five_stage_workflow.md) for full details:
 
 1. **Stage 1 — Reasoning Vision & Spec (`design_spec.yml`):** Route to the largest reasoning model (`_rank_reasoning_models`) to lock silhouette cues, real-world `bounds_target`, coordinate proportions, `structural_parts`, `skin_and_tone` PBR contrast, and 4+ multi-view `saved_points`.
-2. **Stage 2 — Micro-Zone Spatial Assembly & Vision-Critic Loop (`skeleton_blueprint.yml`):** Decompose **any asset archetype** (characters, quadrupeds, trees, cars/craft, architecture, props) into parallel spatial micro-zones (`verify/improve/assembly_line.py`), injecting Stage-1 `bounds_m` + Z-band/keyword `skeleton_landmarks` into each small worker before socket welding, `surgical_repair.py`, `agentrig-kit critic`, and **`vision_improve_blueprint_with_critic`** (`pipeline_mode: direct_mesh` skips BoneDry for vehicles/props/architecture/trees).
-3. **Stage 3 — Default High-Poly 8k Sculpting (`blueprint.yml` -> `mesh.glb`):** Default every new asset to **8k smooth detail (`tri_budget: 8000`; `lowpoly` only when requested)** using sculpted `loft`, `lathe`, `extrude_poly`, `beveled_box`, `botanical_branch`, and `leaf_spray` with Loop `subdiv_levels: 1..2` + Taubin `smooth_passes: 2..3`. Export smooth high-detail meshes directly via `direct_mesh` or graft onto skinned rigs via `agentrig-kit graft`.
+2. **Stage 2 — Micro-Zone Spatial Assembly & Vision-Critic Loop (`skeleton_blueprint.yml`):** Decompose **any asset archetype** (characters, quadrupeds, trees, cars/craft, architecture, props) into parallel spatial micro-zones (`verify/improve/assembly_line.py`), injecting Stage-1 `bounds_m` + Z-band/keyword `skeleton_landmarks` into each small worker before socket welding, `surgical_repair.py`, `agentrig-kit critic`, and **`vision_improve_blueprint_with_critic`** (`pipeline_mode: direct_mesh` exports directly via `agentrig-kit` with zero BoneDry).
+3. **Stage 3 — Default High-Poly 8k Sculpting (`blueprint.yml` -> `mesh.glb`):** Default every new asset to **8k smooth detail (`tri_budget: 8000`; `lowpoly` only when requested)** using sculpted `loft`, `lathe`, `extrude_poly`, `beveled_box`, `botanical_branch`, and `leaf_spray` with Loop `subdiv_levels: 1..2` + Taubin `smooth_passes: 2..3`, exported directly via `direct_mesh`.
 4. **Stage 4 — Smooth Clearcoat, Veined Foliage & PBR Contrast:** Combine `>= 3` PBR classes with `TEXCOORD_0` UVs. Use smooth zero-ripple `ceramic_gloss` clearcoat on vehicles, fluted `tree_bark` + double-sided veined `foliage_leaf` on trees, and `stitched_leather` / `scales_chitin` on creature wings (NEVER `woven_cloth` plaid).
 5. **Stage 5 — Multi-View Comparison (`stage_comparison.json`):** Gate with `verify/scene_precheck.py` (Khronos `glTF-Validator`) and `verify/image_metrics.py` (`SSIM`, `PSNR`, `Lab ΔE`, `IoU`), then score with `verify/improve/reward_models.py` (Cosmos Reason + optional local GPU `HPSv2`).
 
@@ -51,13 +51,13 @@ Follow the 5-stage contract below; see [references/five_stage_workflow.md](refer
    - Up (`+Z`): `[0.0, 0.0, 0.0]` | Down (`-Z`): `[0.0, 180.0, 0.0]` | Vertical legs **LOCK** at `[0.0, 0.0, 0.0]` (`±15°`, NEVER `[0.0, 90.0, 0.0]`)
    - Forward (`+X`): `[0.0, 90.0, 0.0]` (up-forward neck: `[0.0, 55.0, 0.0]`) | Backward tail (`-X`): `[0.0, -90.0, 0.0]`
    - Left (`+Y`, `_L` + `mirror_y: true`): `[-90.0, 0.0, 0.0]` | Right asymmetric (`-Y`): `[90.0, 0.0, 0.0]`
-   - See [references/sculpting_and_euler_laws.md](references/sculpting_and_euler_laws.md) for primitive params, sockets, and `.bd` ops.
+   - See [references/sculpting_and_euler_laws.md](references/sculpting_and_euler_laws.md) for blueprint primitive params and socket rules.
 
 ---
 
 ## Rust Companion (`agentrig-kit`) & Local GPU/CPU Pipeline
 
-- **Local Compute Routing (`verify/improve/local_gen3d.py`):** Probes CUDA/MPS/CPU, Blender, Khronos `gltf-validator`, and local open-weight 3D generators (`TRELLIS.2`, `Hunyuan3D 2.1`, `Step1X-3D`, `InstantMesh`, `TripoSR`, `MeshAnything`); falls back cleanly to local CPU Blender + `agentrig-kit` (+ BoneDry when skinning is required).
+- **Local Compute Routing (`verify/improve/local_gen3d.py`):** Probes CUDA/MPS/CPU, Blender, Khronos `gltf-validator`, and local open-weight 3D generators (`TRELLIS.2`, `Hunyuan3D 2.1`, `Step1X-3D`, `InstantMesh`, `TripoSR`, `MeshAnything`); falls back cleanly to local CPU `agentrig-kit` + headless Blender (`direct_mesh`).
 - **Headless Blender PBR/LOD/Auto-Rig (`verify/blender_asset_pipeline.py`) & MCP (`verify/blender_mcp_bridge.py`):** Enforces explicit **triangle budget** decimation (`LOD0`, `LOD1`, `LOD2`), Smart-UV unwrapping, Cycles PBR baking, and **local auto-rigging (`--auto-rig`)** via GPU **UniRig** or morphology-aware medial-axis skeleton fitting (`Mixamo` humanoid, `quadruped`, `winged_biped`, `mechanical_prop`).
 - **Deterministic Pre-Check, Visual Rewards & `/hillclimb`:** Gate with `verify/scene_precheck.py` (Khronos **glTF-Validator**) and `verify/image_metrics.py`, score with `verify/improve/reward_models.py` (**Cosmos Reason** + **HPSv2**), and keep `SKILL.md` regressions blocked via `verify/improve/skill_eval.py` against `docs/agentrig/evals/evals.json` and `references/`.
 
