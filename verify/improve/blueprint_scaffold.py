@@ -3579,7 +3579,10 @@ def _inspect_reference_image_with_vlm(
         prov = pick_scaffold_vision_judge(name, archetype, ref_path, providers_path=providers_path, timeout=20)
     if prov is None:
         return "", None
-    is_local_vlm = not providers.judge_vision.is_remote_endpoint(getattr(getattr(prov, "provider", None), "base_url", ""))
+    raw_prov = getattr(prov, "provider", None) or prov
+    base_url = str(getattr(raw_prov, "base_url", "") or "")
+    endpoint = str(getattr(raw_prov, "endpoint", "") or (base_url.rstrip("/") + "/chat/completions" if base_url else ""))
+    is_local_vlm = not providers.judge_vision.is_remote_endpoint(base_url)
     prompt = (
         f"You are inspecting the reference image for 3D asset modeling of **{name}** (archetype: {archetype}). "
         + (f"Brief: {brief.strip()[:180]}. " if brief.strip() else "")
@@ -3590,16 +3593,21 @@ def _inspect_reference_image_with_vlm(
         "Do NOT guess parts that are not visible."
     )
     try:
-        key = providers.resolve_provider_key(prov.provider)
+        key = raw_prov.api_key() if hasattr(raw_prov, "api_key") else "local"
+        model_id = (
+            providers.resolve_judge_model(raw_prov)
+            if isinstance(raw_prov, providers.Provider)
+            else str(getattr(prov, "model", None) or getattr(raw_prov, "model", "") or "")
+        )
         ans = providers.judge_vision.ask_image(
             ref_path,
             prompt,
             key,
-            model=prov.model,
+            model=model_id,
             want="describe",
             timeout=90 if is_local_vlm else 30,
-            endpoint=prov.provider.base_url,
-            extra_body=getattr(prov, "extra_body", None),
+            endpoint=endpoint,
+            extra_body=getattr(raw_prov, "extra_body", None),
             retries=0 if is_local_vlm else 1,
             max_tokens=220,
         )

@@ -2473,9 +2473,8 @@ def test_google_images_query_stage1_vlm_read_and_single_view_canary() -> None:
 
             # Stage-1 VLM inspection reads ref_front.png directly
             fake_prov = prov.Provider(id="local", kind="openai", base_url="http://127.0.0.1:8080/v1", model="qwen3-vl-local")
-            fake_j = prov.JudgeModel(provider=fake_prov, model="qwen3-vl-local", id="local")
             jv.ask_image = lambda _p, *_a, **_kw: "Low angular wedge coupe, ~4.5m long x 2.0m wide x 1.1m tall, bright red gloss paint, black matte wheels."
-            reading, _p2 = bs._inspect_reference_image_with_vlm("Lamborghini", "vehicle", out_ref, brief="coupe", judge_provider=fake_j)
+            reading, _p2 = bs._inspect_reference_image_with_vlm("Lamborghini", "vehicle", out_ref, brief="coupe", judge_provider=fake_prov)
             assert "wedge coupe" in reading and "1.1m" in reading, reading
 
             # Stage-5 composite canary cross-check: if batched composite says canary=no but three_quarter.png says yes, verdict trusts three_quarter
