@@ -3561,12 +3561,61 @@ def _invoke_blueprint_with_rescue(
     return None, status, rewrite.parse_blueprint(raw_reply)
 
 
+
+def _inspect_reference_image_with_vlm(
+    name: str,
+    archetype: str,
+    ref_path: Path,
+    *,
+    brief: str = "",
+    providers_path: Path | None = None,
+    judge_provider: Any | None = None,
+) -> tuple[str, Any | None]:
+    """Use a live multimodal VLM to read exact visual silhouette, proportions, and parts from `ref_front.png`."""
+    if not ref_path.is_file():
+        return "", judge_provider
+    prov = judge_provider
+    if prov is None:
+        prov = pick_scaffold_vision_judge(name, archetype, ref_path, providers_path=providers_path, timeout=20)
+    if prov is None:
+        return "", None
+    is_local_vlm = not providers.judge_vision.is_remote_endpoint(getattr(getattr(prov, "provider", None), "base_url", ""))
+    prompt = (
+        f"You are inspecting the reference image for 3D asset modeling of **{name}** (archetype: {archetype}). "
+        + (f"Brief: {brief.strip()[:180]}. " if brief.strip() else "")
+        + "Describe concretely what is ACTUALLY visible in this exact image in <= 90 words: "
+        "(1) overall silhouette, pose/view angle, and approximate width:length:height proportions; "
+        "(2) main structural sub-parts and how they attach cleanly; "
+        "(3) exact body/foliage/trim colors and contrasting surface materials (matte vs metallic/glossy). "
+        "Do NOT guess parts that are not visible."
+    )
+    try:
+        key = providers.resolve_provider_key(prov.provider)
+        ans = providers.judge_vision.ask_image(
+            ref_path,
+            prompt,
+            key,
+            model=prov.model,
+            want="describe",
+            timeout=90 if is_local_vlm else 30,
+            endpoint=prov.provider.base_url,
+            extra_body=getattr(prov, "extra_body", None),
+            retries=0 if is_local_vlm else 1,
+            max_tokens=220,
+        )
+        cleaned = re.sub(r"\s+", " ", str(ans or "")).strip()[:520]
+        return cleaned, prov
+    except Exception:  # noqa: BLE001
+        return "", prov
+
+
 def plan_asset_skeleton(
     name: str,
     archetype: str,
     model: Any,
     *,
     brief: str = "",
+    reference_visual_reading: str = "",
     formatter_models: list[Any] | None = None,
 ) -> dict[str, Any] | None:
     """Stage-1 Thinking Pass: design a clean structural skeleton, axis table, anti-patterns,
@@ -3577,6 +3626,8 @@ def plan_asset_skeleton(
     ]
     if brief.strip():
         user_lines.append(f"Design brief: {brief.strip()}")
+    if reference_visual_reading.strip():
+        user_lines.append(f"Reference image VLM visual inspection (match this closely): {reference_visual_reading.strip()}")
     if archetype in ("quadruped", "biped", "architecture") or _is_vehicle_subject(name, brief) or _is_botanical_tree_subject(name, brief):
         user_lines += ["", _archetype_guidance(name, archetype, brief)]
     user_lines += [
@@ -5668,6 +5719,18 @@ def _run_five_stage_once(
     assembly_station_results: list[dict[str, Any]] = []
 
     # STAGE 1: Visual Understanding & Saved Design Spec
+    ref_visual_reading = ""
+    has_real_provider_s1 = any(getattr(m, "provider", None) is not None for m in ordered_attempts)
+    active_brief_s1 = brief
+    if reference_image is not None and Path(reference_image).is_file() and (has_real_provider_s1 or judge_provider is not None):
+        ref_visual_reading, judge_provider = _inspect_reference_image_with_vlm(
+            name, archetype, Path(reference_image),
+            brief=brief, providers_path=providers_path, judge_provider=judge_provider,
+        )
+        if ref_visual_reading:
+            print(f"[scaffold:{slug}] stage-1 VLM read reference image: {ref_visual_reading[:160]}")
+            active_brief_s1 = f"{brief.strip()} [Reference visual reading: {ref_visual_reading}]".strip() if brief.strip() else f"[Reference visual reading: {ref_visual_reading}]"
+
     def _is_plan_complete(p: dict[str, Any] | None) -> bool:
         if not isinstance(p, dict):
             return False
@@ -5686,7 +5749,7 @@ def _run_five_stage_once(
     for idx_pc, plan_model in enumerate(plan_candidates):
         mname = getattr(plan_model, "model", None) or getattr(plan_model, "id", "model")
         print(f"[scaffold:{slug}] stage-1 visual understanding & design spec via {mname}...")
-        cand_plan = plan_asset_skeleton(name, archetype, plan_model, brief=brief, formatter_models=ordered_attempts)
+        cand_plan = plan_asset_skeleton(name, archetype, plan_model, brief=active_brief_s1, reference_visual_reading=ref_visual_reading, formatter_models=ordered_attempts)
         if cand_plan is None:
             continue
         if _is_plan_complete(cand_plan) or idx_pc == len(plan_candidates) - 1:
@@ -5697,7 +5760,9 @@ def _run_five_stage_once(
             fallback_plan = cand_plan
     if skeleton_plan is None:
         skeleton_plan = fallback_plan
-    design_spec = build_design_spec(name, slug, archetype, skeleton_plan, brief=brief)
+    design_spec = build_design_spec(name, slug, archetype, skeleton_plan, brief=active_brief_s1)
+    if ref_visual_reading:
+        design_spec.setdefault("visual_understanding", {})["reference_visual_reading"] = ref_visual_reading
     spec_path = save_design_spec(out_dir, design_spec)
     print(
         f"[scaffold:{slug}] stage-1 design_spec.yml saved: "
@@ -5734,7 +5799,7 @@ def _run_five_stage_once(
                 name=name,
                 slug=slug,
                 archetype=archetype,
-                brief=brief,
+                brief=active_brief_s1,
                 design_spec=design_spec,
                 skill_lessons=skill_lessons,
                 ordered_attempts=ordered_attempts,

@@ -167,7 +167,8 @@ loader.load(glbUrl, (gltf) => {
   const actClip = findClip(['slash', 'gallop', 'attack', 'run']);
 
   const fovDeg = 36;
-  const camera = new THREE.PerspectiveCamera(fovDeg, W / H, 0.04, maxDim * 30);
+  const near = Math.max(0.02, maxDim * 0.001);
+  const camera = new THREE.PerspectiveCamera(fovDeg, W / H, near, maxDim * 30);
   const d = (radius / Math.tan((fovDeg * Math.PI) / 360)) * 1.12;
   const cx = centre.x;
   const cy = yFloor + size.y * 0.50;

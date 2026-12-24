@@ -245,6 +245,37 @@ def _title_has_extra_subject(title: str, subject_tokens: list[str]) -> bool:
     return False
 
 
+_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+_BRIEF_STOPWORDS = _SEARCH_STOPWORDS | frozenset({
+    "sleek", "detailed", "high", "ultra", "realistic", "pbr", "texture", "textured",
+    "model", "mesh", "asset", "game", "render", "view", "angle", "poly", "tris",
+    "material", "metallic", "glossy", "matte", "clearcoat", "finish", "style",
+})
+
+
+def _is_localhost_url(url: str) -> bool:
+    u = str(url or "").lower()
+    return "127.0.0.1" in u or "localhost" in u or "::1" in u
+
+
+def _extract_brief_keywords(brief: str, exclude: set[str], limit: int = 3) -> list[str]:
+    clean_b = re.sub(r"\[[^\]]*\]", " ", str(brief or ""))
+    clean_b = re.sub(r"[^A-Za-z0-9\s-]+", " ", clean_b)
+    out: list[str] = []
+    for tok in clean_b.split():
+        low = tok.lower().strip("-")
+        if len(low) <= 2 or low in exclude or low in _BRIEF_STOPWORDS or low.isdigit():
+            continue
+        if low not in out:
+            out.append(low)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _build_search_queries(name: str, brief: str = "") -> list[str]:
     clean = re.sub(r"[^A-Za-z0-9\s-]+", " ", name).strip()
     raw_tokens = [t.lower() for t in clean.split() if len(t) > 1]
@@ -253,27 +284,30 @@ def _build_search_queries(name: str, brief: str = "") -> list[str]:
         core = raw_tokens[:3] or ["character"]
     phrase = " ".join(core)
     lead = core[0]
+    brief_kw = _extract_brief_keywords(brief, set(core), limit=3)
+    focused = f"{phrase} {' '.join(brief_kw)}".strip() if brief_kw else phrase
     _car_toks = {"lamborghini", "ferrari", "porsche", "car", "supercar", "hypercar", "bus", "truck", "sedan", "suv", "vehicle"}
+    _tree_toks = {"tree", "oak", "pine", "maple", "birch", "willow", "redwood", "bonsai", "banyan", "cherry", "spruce", "cedar", "palm"}
     if any(t in _car_toks for t in core):
         queries = [
-            f"{phrase} car photo {_QUERY_NEGATIVES}",
-            f"{phrase} side studio",
-            f"{phrase} exterior",
+            f"{focused} three quarter studio photo {_QUERY_NEGATIVES}",
+            f"{phrase} studio isolated background photo {_QUERY_NEGATIVES}",
+            f"{phrase} side profile exterior",
             phrase,
         ]
-    elif any(t in {"tree", "oak", "pine", "maple", "birch", "willow", "redwood", "bonsai", "banyan", "cherry", "spruce", "cedar", "palm"} for t in core):
+    elif any(t in _tree_toks for t in core):
         queries = [
-            f"{phrase} full tree branches leaves",
-            f"{phrase} botanical photograph",
+            f"{focused} full isolated white background",
+            f"{phrase} full tree branches leaves botanical photo",
             phrase,
             lead,
         ]
     else:
         queries = [
-            f"{phrase} isolated studio",
+            f"{focused} studio three quarter view {_QUERY_NEGATIVES}",
+            f"{phrase} isolated studio reference",
+            f"{phrase} 3d model render",
             phrase,
-            f"{phrase} sculpture",
-            lead,
         ]
     seen: set[str] = set()
     out: list[str] = []
@@ -283,6 +317,200 @@ def _build_search_queries(name: str, brief: str = "") -> list[str]:
             seen.add(k)
             out.append(q)
     return out[:4]
+
+
+def _candidate_url_ok(u: str, title: str = "") -> bool:
+    low_u = str(u or "").strip().lower().split("?")[0]
+    if not low_u.startswith(("http://", "https://")):
+        return False
+    if low_u.endswith((".svg", ".gif", ".ico", ".pdf")):
+        return False
+    low_t = str(title or "").lower()
+    if any(tok in low_t for tok in _BAD_IMAGE_TOKENS):
+        return False
+    bad_hosts = ("gstatic.com", "google.com", "googleapis.com", "favicon", "shutterstock.com", "gettyimages.", "alamy.com", "dreamstime.com")
+    if any(h in low_u for h in bad_hosts):
+        return False
+    return True
+
+
+def _search_google_images(
+    query: str,
+    *,
+    api_url: str | None = None,
+    timeout: float = 10.0,
+) -> list[dict[str, Any]]:
+    """Search Google Images via Custom Search JSON / Serper / SerpAPI if configured, else Google udm=2."""
+    out: list[dict[str, Any]] = []
+    cse_key = (os.environ.get("GOOGLE_CSE_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    cse_cx = (os.environ.get("GOOGLE_CSE_CX") or "").strip()
+    if cse_key and cse_cx and not api_url:
+        ep = "https://www.googleapis.com/customsearch/v1?" + urllib.parse.urlencode({
+            "key": cse_key, "cx": cse_cx, "q": query,
+            "searchType": "image", "num": "8", "safe": "active", "imgSize": "large",
+        })
+        try:
+            with urllib.request.urlopen(urllib.request.Request(ep, headers={"User-Agent": USER_AGENT}), timeout=timeout) as resp:
+                doc = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for item in (doc.get("items") or []):
+                if not isinstance(item, dict):
+                    continue
+                u = str(item.get("link") or "").strip()
+                t = str(item.get("title") or "")
+                img_info = item.get("image") or {}
+                w = int(img_info.get("width") or 768)
+                h = int(img_info.get("height") or 768)
+                if _candidate_url_ok(u, t) and w >= 256 and h >= 256 and (max(w, h) / max(1, min(w, h))) <= 2.6:
+                    out.append({"source": "google_images", "url": u, "title": t, "width": w, "height": h})
+            if out:
+                return out
+        except Exception:  # noqa: BLE001
+            pass
+
+    serper_key = (os.environ.get("SERPER_API_KEY") or "").strip()
+    if serper_key and not api_url:
+        try:
+            body = json.dumps({"q": query, "num": 8}).encode("utf-8")
+            req = urllib.request.Request(
+                "https://google.serper.dev/images",
+                data=body,
+                headers={"X-API-KEY": serper_key, "Content-Type": "application/json", "User-Agent": USER_AGENT},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                doc = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for item in (doc.get("images") or []):
+                if not isinstance(item, dict):
+                    continue
+                u = str(item.get("imageUrl") or "").strip()
+                t = str(item.get("title") or "")
+                w = int(item.get("imageWidth") or 768)
+                h = int(item.get("imageHeight") or 768)
+                if _candidate_url_ok(u, t) and w >= 256 and h >= 256 and (max(w, h) / max(1, min(w, h))) <= 2.6:
+                    out.append({"source": "google_images", "url": u, "title": t, "width": w, "height": h})
+            if out:
+                return out
+        except Exception:  # noqa: BLE001
+            pass
+
+    base_url = api_url or os.environ.get("AGENTRIG_GOOGLE_IMAGES_API", "https://www.google.com/search")
+    params = urllib.parse.urlencode({
+        "q": query, "tbm": "isch", "udm": "2", "hl": "en", "gl": "us", "safe": "active",
+    })
+    sep = "&" if "?" in base_url else "?"
+    req = urllib.request.Request(
+        f"{base_url}{sep}{params}",
+        headers={"User-Agent": _BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return []
+    seen_u: set[str] = set()
+    # Accept optional JSON format for mock tests OR HTML script image payloads from Google udm=2
+    if raw.lstrip().startswith("{"):
+        try:
+            doc = json.loads(raw)
+            for item in (doc.get("images") or doc.get("items") or doc.get("results") or []):
+                if not isinstance(item, dict):
+                    continue
+                u = str(item.get("url") or item.get("link") or item.get("imageUrl") or "").strip()
+                t = str(item.get("title") or "")
+                w = int(item.get("width") or 768)
+                h = int(item.get("height") or 768)
+                if _candidate_url_ok(u, t) and w >= 256 and h >= 256 and u not in seen_u:
+                    seen_u.add(u)
+                    out.append({"source": "google_images", "url": u, "title": t, "width": w, "height": h})
+            return out[:8]
+        except Exception:  # noqa: BLE001
+            pass
+    for pat in (
+        r"\"(https?://[^\"\\]+?\.(?:jpg|jpeg|png|webp)(?:\?[^\"\\]*)?)\"\s*,\s*(\d{3,4})\s*,\s*(\d{3,4})",
+        r"\"(https?://[^\"\\]+?\.(?:jpg|jpeg|png|webp)(?:\?[^\"\\]*)?)\"",
+    ):
+        for m in re.finditer(pat, raw, re.I):
+            u = m.group(1).replace("\\u003d", "=").replace("\\u0026", "&")
+            if u in seen_u or not _candidate_url_ok(u):
+                continue
+            seen_u.add(u)
+            w = int(m.group(2)) if m.lastindex and m.lastindex >= 2 else 768
+            h = int(m.group(3)) if m.lastindex and m.lastindex >= 3 else 768
+            if w < 256 or h < 256 or (max(w, h) / max(1, min(w, h))) > 2.6:
+                continue
+            out.append({"source": "google_images", "url": u, "title": "", "width": w, "height": h})
+            if len(out) >= 8:
+                return out
+    return out
+
+
+def _search_bing_images(
+    query: str,
+    *,
+    api_url: str | None = None,
+    timeout: float = 10.0,
+) -> list[dict[str, Any]]:
+    base_url = api_url or os.environ.get("AGENTRIG_BING_IMAGES_API", "https://www.bing.com/images/async")
+    params = urllib.parse.urlencode({"q": query, "first": "1", "count": "12", "adlt": "strict"})
+    sep = "&" if "?" in base_url else "?"
+    req = urllib.request.Request(
+        f"{base_url}{sep}{params}",
+        headers={"User-Agent": _BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return []
+    out: list[dict[str, Any]] = []
+    seen_u: set[str] = set()
+    for m in re.finditer(r"murl&quot;:&quot;(https?://[^&]+?)&quot;", html):
+        u = m.group(1).strip()
+        if u in seen_u or not _candidate_url_ok(u):
+            continue
+        seen_u.add(u)
+        out.append({"source": "bing_images", "url": u, "title": "", "width": 768, "height": 768})
+        if len(out) >= 8:
+            break
+    return out
+
+
+def _search_wikipedia_pageimages(
+    query: str,
+    *,
+    api_url: str | None = None,
+    timeout: float = 10.0,
+) -> list[dict[str, Any]]:
+    base_url = api_url or os.environ.get("AGENTRIG_WIKIPEDIA_API", "https://en.wikipedia.org/w/api.php")
+    clean_q = re.sub(r"-[A-Za-z0-9_-]+", " ", query).strip()
+    params = urllib.parse.urlencode({
+        "action": "query", "generator": "search", "gsrsearch": clean_q,
+        "gsrlimit": "5", "prop": "pageimages", "piprop": "thumbnail",
+        "pithumbsize": "1024", "format": "json",
+    })
+    sep = "&" if "?" in base_url else "?"
+    req = urllib.request.Request(f"{base_url}{sep}{params}", headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            doc = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:  # noqa: BLE001
+        return []
+    pages = ((doc.get("query") or {}).get("pages") or {}) if isinstance(doc, dict) else {}
+    out: list[dict[str, Any]] = []
+    for _pid, pg in pages.items():
+        if not isinstance(pg, dict):
+            continue
+        title = str(pg.get("title") or "")
+        th = pg.get("thumbnail") or {}
+        u = str(th.get("source") or "").strip()
+        w = int(th.get("width") or 0)
+        h = int(th.get("height") or 0)
+        if not u or w < 256 or h < 256 or not _candidate_url_ok(u, title):
+            continue
+        if (max(w, h) / max(1, min(w, h))) > 2.6:
+            continue
+        out.append({"source": "wikipedia", "url": u, "title": title, "width": w, "height": h})
+    return out
 
 
 def _search_wikimedia_commons(
@@ -503,11 +731,8 @@ def _vlm_score_candidate(
                     p for p in loaded
                     if providers.judge_vision.is_remote_endpoint(getattr(p, "base_url", ""))
                 ]
-                if not remote_judges:
-                    if judge_cache is not None:
-                        judge_cache[:] = [False]
-                    return 0.0
-                choose_kw["providers"] = remote_judges
+                if remote_judges:
+                    choose_kw["providers"] = remote_judges
             prov, _ = providers.choose_judge(manifest, img_path, **choose_kw)
             if judge_cache is not None:
                 judge_cache[:] = [prov if prov is not None else False]
@@ -591,12 +816,27 @@ def resolve_or_fetch_reference(
             "note": nim_msg,
         }
 
-    # 2. Free Openverse + Wikimedia Commons search (zero API key)
+    # 2. Google Images + Bing Images + Wikipedia + Openverse + Wikimedia search
     queries = _build_search_queries(name, brief)
+    ov_env = os.environ.get("AGENTRIG_OPENVERSE_API", "")
+    wm_env = os.environ.get("AGENTRIG_WIKIMEDIA_API", "")
+    gg_env = os.environ.get("AGENTRIG_GOOGLE_IMAGES_API", "")
+    bg_env = os.environ.get("AGENTRIG_BING_IMAGES_API", "")
+    mock_ov_wm_only = (
+        (_is_localhost_url(ov_env) or _is_localhost_url(wm_env))
+        and not gg_env and not bg_env
+    )
     candidates: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     for q in queries:
-        for c in _search_openverse(q, timeout=min(12.0, timeout)) + _search_wikimedia_commons(q, timeout=min(12.0, timeout)):
+        batch: list[dict[str, Any]] = []
+        if not mock_ov_wm_only:
+            batch.extend(_search_google_images(q, timeout=min(10.0, timeout)))
+            batch.extend(_search_bing_images(q, timeout=min(10.0, timeout)))
+            batch.extend(_search_wikipedia_pageimages(q, timeout=min(10.0, timeout)))
+        batch.extend(_search_openverse(q, timeout=min(10.0, timeout)))
+        batch.extend(_search_wikimedia_commons(q, timeout=min(10.0, timeout)))
+        for c in batch:
             u = c["url"]
             if u not in seen_urls:
                 seen_urls.add(u)
