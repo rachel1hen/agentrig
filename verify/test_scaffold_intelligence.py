@@ -2412,6 +2412,8 @@ def test_botanical_tree_branches_leaves_no_boxes_no_cylinders():
 def test_google_images_query_stage1_vlm_read_and_single_view_canary() -> None:
     """Verify Google Images search + brief queries, Stage-1 VLM reading of ref_front.png, and single-view canary fallback."""
     import io
+    import os
+    import threading
     import judge_vision as jv
     import providers as prov
     import ref_image
