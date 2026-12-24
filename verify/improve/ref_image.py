@@ -306,8 +306,8 @@ def _build_search_queries(name: str, brief: str = "") -> list[str]:
         queries = [
             f"{focused} studio three quarter view {_QUERY_NEGATIVES}",
             f"{phrase} isolated studio reference",
-            f"{phrase} 3d model render",
             phrase,
+            lead,
         ]
     seen: set[str] = set()
     out: list[str] = []
