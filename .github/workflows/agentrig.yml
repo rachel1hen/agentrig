@@ -39,9 +39,9 @@ on:
         default: "6"
         type: string
       poly_budget:
-        description: "Optional target triangle/poly budget for new assets (e.g. 8k, lowpoly, hero)"
+        description: "Target triangle/poly budget for new assets (default: 8k high-detail; pass lowpoly only when low-poly is requested)"
         required: false
-        default: ""
+        default: "8k"
         type: string
       target_platform:
         description: "Optional target engine/platform (e.g. mobile, unity, ue5, godot, web)"
@@ -1042,7 +1042,7 @@ jobs:
           SCAFFOLD_RECIPE: ${{ needs.discover-recipes.outputs.scaffold_recipe }}
           SCAFFOLD_NAME: ${{ needs.discover-recipes.outputs.scaffold_name }}
           ASSET_BRIEF: ${{ inputs.asset_brief || '' }}
-          POLY_BUDGET: ${{ inputs.poly_budget || '' }}
+          POLY_BUDGET: ${{ inputs.poly_budget || '8k' }}
           TARGET_PLATFORM: ${{ inputs.target_platform || '' }}
           REFERENCE_IMAGE: ${{ inputs.reference_image || '' }}
           USE_TRIPOSR_FRONT: ${{ inputs.use_triposr_front != false && 'true' || 'false' }}

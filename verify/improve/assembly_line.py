@@ -144,33 +144,79 @@ def plan_assembly_stations(
                     "id": "wheels_and_brakes",
                     "label": "Low Supercar Wheels & Brake Discs",
                     "target_z": [0.0, 0.70],
+                    "target_x": [-1.75, 1.80],
                     "guidance": (
-                        "Build wide front & rear supercar wheels (`wheel_FL`, `wheel_RL`) with `mirror_y: true` resting on Z=0.0 (`r ~ 0.34m`), "
-                        "using smooth 32-segment `lathe(rot=[-90,0,0])` (NEVER `beveled_box`), inset at wheelbase (`X ~ +1.40m` / `-1.35m`), "
-                        "with metallic brake rotor & rim hub (`wheel_hub_FL`/`RL`)."
+                        "Build ONLY 4 wheels & brake hubs via `mirror_y: true`: `wheel_FL` at `at: [1.40, 0.85, 0.0]` (`+X` front) and "
+                        "`wheel_RL` at `at: [-1.35, 0.88, 0.0]` (`-X` rear), BOTH using 32-segment `lathe` with `rot: [-90, 0, 0]` "
+                        "(tire radius `0.34m`, width `0.28m`, `profile` `[[0.22,-0.14],[0.34,-0.14],[0.34,0.14],[0.22,0.14]]` — NEVER `rot: [0,0,0]` or `beveled_box`), "
+                        "plus `brake_caliper_FL` (`[1.40, 0.82, 0.34]`) and `brake_caliper_RL` (`[-1.35, 0.85, 0.34]`) with `mirror_y: true`."
                     ),
                     "required_keywords": ("wheel",),
                 },
                 {
-                    "id": "aero_chassis_and_body",
-                    "label": "Low Wedge Chassis, Fenders & Fastback Cabin",
-                    "target_z": [0.06, 1.14],
+                    "id": "undertray_and_nose",
+                    "label": "Chassis Undertray & Forward Wedge Nose",
+                    "target_z": [0.07, 0.54],
+                    "target_x": [-2.15, 2.30],
                     "guidance": (
-                        "Build an aggressive low-slung wedge body (`aero_undertray` bottom Z~0.08m, sweeping `hood` + `fender_FL` + `fender_RL` + "
-                        "`door_side_L` + tapered fastback `roof_canopy` + `windshield_raked`) using contoured multi-station `loft` (`segments: 32, subdiv_levels: 1-2, smooth_passes: 2`, NO harsh low `crease_deg`) "
-                        "and filleted panels in smooth `ceramic_gloss` paint + smoked glass."
+                        "Build ONLY 2 midline parts (`at[1] = 0.0`, `mirror_y: false`): flat `chassis_undertray` (`beveled_box`, `at: [0.0, 0.0, 0.11]`, `size: [4.2, 1.76, 0.08]`) "
+                        "and low forward-diving `front_nose` (`loft` with `rot: [0, 90, 0]` sweeping along `+X` from `X=+1.25` to `X=+2.30`, half-width `ry <= 0.86m`, half-height `rx <= 0.22m`, bottom Z~0.14m)."
                     ),
-                    "required_keywords": ("body", "hood", "roof", "canopy", "chassis"),
+                    "required_keywords": ("undertray", "chassis", "nose"),
+                },
+                {
+                    "id": "main_body_and_hood",
+                    "label": "Main Sculpted Body Shell & Sloping Hood",
+                    "target_z": [0.14, 0.78],
+                    "target_x": [-2.15, 2.05],
+                    "guidance": (
+                        "Build ONLY 2 midline sculpted body parts (`at[1] = 0.0`, `mirror_y: false`) in glossy `ceramic_gloss` paint: "
+                        "`body_shell` (`loft` with `rot: [0, 90, 0]` sweeping from `X=-2.15` to `X=+1.85`, half-width `ry: 0.78..0.94m`, half-height `rx: 0.24..0.34m`) "
+                        "and sloping raked `hood_panel` (`loft` with `rot: [0, 90, 0]` or tilted `beveled_box` spanning `X=+0.55..+2.05`, `Y=-0.84..+0.84`, `Z=0.40..0.72`). "
+                        "ALL `rx`/`ry` MUST stay in METERS (<= 0.96m)!"
+                    ),
+                    "required_keywords": ("body", "hood", "shell"),
+                },
+                {
+                    "id": "fenders_and_doors",
+                    "label": "Flared Fenders, Doors & Side Intakes",
+                    "target_z": [0.14, 0.80],
+                    "target_x": [-1.85, 1.85],
+                    "guidance": (
+                        "Build ONLY paired side body panels (`mirror_y: true`, `at[1] ~ 0.82..0.92`): "
+                        "sculpted `front_fender_L` over `+X` wheel arch (`X=+0.80..+1.85, Z=0.22..0.68`), "
+                        "muscular flared `rear_fender_L` over `-X` wheel arch (`X=-1.85..-0.55, Z=0.22..0.78`), "
+                        "clean `door_side_L` (`X=-0.55..+0.75, Z=0.16..0.70`, half-thickness `<= 0.14m`), and recessed `side_intake_L` (`X=-0.55..-0.05`). "
+                        "NEVER set any `rx`/`ry` > 0.95m!"
+                    ),
+                    "required_keywords": ("fender", "door", "intake"),
+                },
+                {
+                    "id": "cabin_and_glass",
+                    "label": "Fastback Canopy, Windshield & Engine Deck",
+                    "target_z": [0.64, 1.16],
+                    "target_x": [-1.55, 1.05],
+                    "guidance": (
+                        "Build ONLY upper cabin parts centered on midline (`at[1] = 0.0`, `mirror_y: false`): "
+                        "low tapered fastback `cabin_canopy` (`loft` with `rot: [0, 90, 0]` spanning `X=-1.15..+0.65`, `Z=0.70..1.14`, half-width `ry: 0.55..0.74m`, half-height `rx: 0.12..0.22m`, sloping cleanly down toward rear `-X`), "
+                        "raked `windshield_raked` in `smoked_glass` (`X=+0.25..+1.05, Z=0.66..1.10`), and slotted `engine_deck` louvers (`X=-1.65..-0.75, Z=0.66..0.82`)."
+                    ),
+                    "required_keywords": ("cabin", "canopy", "roof", "windshield"),
                 },
                 {
                     "id": "aero_trim_and_lights",
-                    "label": "Front Splitter, Side Intakes, Wing & LED Lights",
-                    "target_z": [0.08, 1.05],
+                    "label": "Front Splitter, Wing, Diffuser & LED Lights",
+                    "target_z": [0.07, 0.98],
+                    "target_x": [-2.35, 2.38],
                     "guidance": (
-                        "Build aggressive front `splitter` (`+X`), angular side `intake_L` (`mirror_y: true`), rear `diffuser`, rear `wing_spoiler` (`-X`), "
-                        "emissive LED `headlight_L` (`+X`, `mirror_y: true`), `taillight_L` (`-X`, `mirror_y: true`), and twin `exhaust_L` pipes."
+                        "Build ONLY crisp aero trim & lights at exact fore/aft ends: "
+                        "`front_splitter` (`beveled_box` at `[2.18, 0.0, 0.09]`, `size: [0.36, 1.88, 0.06]`), "
+                        "`rear_diffuser` (`beveled_box` at `[-2.15, 0.0, 0.14]`, `size: [0.32, 1.78, 0.16]`), "
+                        "`rear_spoiler` (`beveled_box` at `[-1.98, 0.0, 0.88]`, `size: [0.28, 1.72, 0.06]`), "
+                        "emissive `headlight_L` (`at: [2.12, 0.64, 0.42]`, `mirror_y: true`), and "
+                        "`taillight_L` (`at: [-2.16, 0.62, 0.54]`, `mirror_y: true`)."
                     ),
-                    "required_keywords": ("splitter", "spoiler", "wing", "light"),
+                    "required_keywords": ("splitter", "spoiler", "diffuser", "light"),
                 },
             ]
         return [
@@ -512,6 +558,51 @@ def plan_assembly_stations(
     ]
 
 
+_STATION_LANDMARK_HINTS: dict[str, tuple[str, ...]] = {
+    "wheels_and_brakes": ("wheel", "tire", "brake", "caliper", "hub", "rim"),
+    "undertray_and_nose": ("undertray", "chassis", "nose", "front_bumper"),
+    "main_body_and_hood": ("body_shell", "body", "hood", "bonnet"),
+    "fenders_and_doors": ("fender", "door", "intake", "side_skirt", "quarter"),
+    "cabin_and_glass": ("cabin", "canopy", "roof", "windshield", "glass", "engine_deck", "louver"),
+    "aero_trim_and_lights": ("splitter", "spoiler", "wing", "diffuser", "headlight", "taillight", "exhaust"),
+}
+
+
+def _station_landmark_guidance(station: dict[str, Any], design_spec: dict[str, Any]) -> list[str]:
+    """Select exact Stage-1 spatial landmarks (`world_span`, `rot_deg`) belonging to this worker's micro-zone."""
+    landmarks = design_spec.get("skeleton_landmarks") if isinstance(design_spec, dict) else None
+    if not isinstance(landmarks, list) or not landmarks:
+        return []
+    sid = str(station.get("id") or "")
+    kws = set(_STATION_LANDMARK_HINTS.get(sid, ()))
+    kws.update(str(k).lower() for k in (station.get("required_keywords") or ()) if k)
+    kws.update(w for w in sid.split("_") if len(w) >= 3 and w not in ("and", "the"))
+    matched: list[str] = []
+    for lm in landmarks:
+        if not isinstance(lm, dict):
+            continue
+        pname = str(lm.get("part") or "").strip()
+        pnorm = pname.lower()
+        if kws and not any(k in pnorm for k in kws):
+            continue
+        prim = str(lm.get("primitive") or "loft")
+        rot_d = lm.get("rot_deg")
+        mir = lm.get("mirror_y")
+        span = str(lm.get("world_span") or "").strip()
+        bits = [f"{pname} ({prim}"]
+        if isinstance(rot_d, list) and len(rot_d) >= 3:
+            bits.append(f"rot={rot_d[:3]}")
+        if mir is not None:
+            bits.append(f"mirror_y={str(bool(mir)).lower()}")
+        line = "- " + ", ".join(bits) + ")"
+        if span:
+            line += f": {span}"
+        matched.append(line)
+        if len(matched) >= 6:
+            break
+    return matched
+
+
 def _build_station_prompt(
     station: dict[str, Any],
     *,
@@ -530,19 +621,34 @@ def _build_station_prompt(
     label = str(station.get("label") or sid.replace("_", " ").title())
     guidance_txt = str(station.get("guidance") or f"Build clean geometry for {sid}.")
     tz = station.get("target_z") or [0.0, 1.0]
+    tx = station.get("target_x")
+    is_veh_subj = bs._is_vehicle_subject(name, brief) or bs._is_sports_car_subject(name, brief) or archetype == "vehicle"
+    zone_band = f"Z = {tz[0]:.2f}m .. {tz[1]:.2f}m"
+    if isinstance(tx, (list, tuple)) and len(tx) >= 2:
+        zone_band = f"X = {tx[0]:.2f}m .. {tx[1]:.2f}m, " + zone_band
     parts = [
-        f"Build sub-assembly station **{label}** (`{sid}`) for: **{name}** ({archetype}).",
+        f"Build sub-assembly micro-zone **{label}** (`{sid}`) for: **{name}** ({archetype}).",
     ]
     if brief.strip():
         parts.append(f"Design brief: {brief.strip()[:300]}")
+    scale_rule = (
+        "- ALL coordinates, sizes, and `loft` `rx`/`ry` MUST be in METERS fitting this vehicle zone (`rx`/`ry` = half-width/half-height `0.04..0.95m`, NEVER > 1.2m; horizontal X-sweeping `loft`s MUST use `rot: [0, 90, 0]`)."
+        if is_veh_subj
+        else "- ALL coordinates, sizes, and `loft` `rx`/`ry` MUST be in METERS (0.02..0.35m for limbs/head/ears/hat), NEVER centimeters like 6.0 or 25.0."
+    )
+    prop_rule = (
+        "- Keep proportions strictly inside this micro-zone's Stage-1 landmark bounds (~4.4m car length, ~1.9m width, ~1.15m height for supercars) so all 6 zones weld cleanly."
+        if is_veh_subj
+        else "- Follow realistic proportions matching the subject scale (standing adult torso ~0.26x0.36m; baby/child proportionally compact), limbs connected with >=0.03m joint overlap)."
+    )
     parts += [
-        f"Target world height band: Z = {tz[0]:.2f}m .. {tz[1]:.2f}m (+X forward, +Y left, +Z up).",
+        f"Target spatial zone: {zone_band} (+X forward, +Y left, +Z up).",
         "",
         "Station requirements:",
         f"- {guidance_txt}",
-        "- Follow realistic proportions matching the subject scale (standing adult torso ~0.26x0.36m; baby/child proportionally compact), limbs connected with >=0.03m joint overlap).",
-        "- ALL coordinates, sizes, and `loft` `rx`/`ry` MUST be in METERS (0.02..0.35m for limbs/head/ears/hat), NEVER centimeters like 6.0 or 25.0.",
-        "- Output ONLY 2 to 5 rich, well-joined parts belonging strictly to THIS station.",
+        prop_rule,
+        scale_rule,
+        "- Output ONLY 2 to 5 rich, well-joined parts belonging strictly to THIS micro-zone.",
         "- Keep all `loft` `stations` ([{\"z\":0.0,\"rx\":...,\"ry\":...}]) and `lathe` `profile` ([[r, z], ...] 2-number pairs, e.g. [[0.08, 0.0], [0.28, 0.01]]) in LOCAL coordinates starting at `z=0.0`.",
         "- On `lathe` profiles, NEVER repeat identical consecutive `[r, z]` points, and keep `r >= 0.005`.",
         "- Keep paired left/right parts on `+Y` with `mirror_y: true`; keep central midline parts strictly at `at[1] = 0.0`.",
@@ -558,6 +664,13 @@ def _build_station_prompt(
                 f"- HIGH-DETAIL ~{int(tri_budget)} TRIS TARGET (NO CUBES OR BOXES): NEVER use `beveled_box` or `box` on organic anatomy (head, torso, limbs, hands, feet) or mud/terrain! "
                 "Use contoured multi-station `loft` (5-7 stations, `segments: 28-32`), `sdf_blend` (`resolution: 36-42`), `sphere`/`capsule`/`lathe` (`segments: 28-32`), and `subdiv_levels: 1-2, smooth_passes: 2-3` on focal shapes (OMIT `crease_deg`!)."
             )
+    zone_lms = _station_landmark_guidance(station, design_spec)
+    if zone_lms:
+        parts += [
+            "",
+            "Stage-1 spatial anchor bounds for THIS micro-zone (stay strictly inside these X/Y/Z spans!):",
+            *zone_lms,
+        ]
     parts += [
         "",
         "Suggested palette from visual plan:",
@@ -642,6 +755,12 @@ _STATION_FOREIGN_PART_TOKENS: dict[str, set[str]] = {
     "roots_and_trunk": {"leaf", "leaves", "foliage", "canopy", "crown", "needle", "blossom", "petal", "flower", "bough", "head", "torso", "wheel"},
     "primary_boughs_and_twigs": {"leaf", "leaves", "foliage", "canopy", "crown", "needle", "blossom", "petal", "flower", "root", "roots", "buttress", "head", "torso", "wheel"},
     "foliage_leaf_sprays": {"trunk", "root", "roots", "buttress", "bough", "head", "torso", "wheel"},
+    "wheels_and_brakes": {"roof", "canopy", "windshield", "hood", "splitter", "spoiler", "diffuser", "undertray", "body_shell", "door"},
+    "undertray_and_nose": {"wheel", "tire", "brake", "roof", "canopy", "windshield", "spoiler", "wing", "taillight", "exhaust"},
+    "main_body_and_hood": {"wheel", "tire", "brake", "spoiler", "wing", "diffuser", "taillight", "exhaust", "windshield"},
+    "fenders_and_doors": {"wheel", "tire", "brake", "roof", "canopy", "windshield", "splitter", "spoiler", "diffuser", "headlight", "taillight"},
+    "cabin_and_glass": {"wheel", "tire", "brake", "splitter", "diffuser", "undertray", "fender", "exhaust"},
+    "aero_trim_and_lights": {"wheel", "tire", "brake", "cabin", "canopy", "roof_canopy", "windshield", "undertray", "hood", "body_shell", "fender", "door"},
 }
 
 
@@ -1111,13 +1230,15 @@ def _repair_station_ant_mistakes(
                             if abs(cx) > 0.05:
                                 _shift_part_by(p, dx=-cx, scale_g=scale_g)
 
-    # 8. Wheeled vehicles: convert beveled_box wheels to round lathe, enforce mirror_y & track width
-    if sid == "wheels_and_axles":
+    # 8. Wheeled vehicles: convert boxy wheels to round upright lathe, enforce mirror_y, track width, & front/rear separation
+    if sid in ("wheels_and_axles", "wheels_and_brakes"):
         names_low = {str(p.get("name") or "").lower() for p in parts}
+        is_supercar = bs._is_sports_car_subject(name, name)
+        wheel_x_by_end: dict[str, tuple[float, float, float]] = {}
         for p in parts:
             nm = str(p.get("name") or "")
-            if re.search(r"(?:wheel|tire)", nm, re.I):
-                nml = nm.lower()
+            nml = nm.lower()
+            if re.search(r"(?:wheel|tire)", nml) and not re.search(r"(?:hub|caliper|brake|disc|rotor|rim)", nml):
                 has_r = (nml.endswith("_fl") and (nml[:-3] + "_fr") in names_low) or (nml.endswith("_rl") and (nml[:-3] + "_rr") in names_low) or (nml.endswith("_l") and (nml[:-2] + "_r") in names_low)
                 if not p.get("mirror_y") and not has_r:
                     p["mirror_y"] = True
@@ -1130,17 +1251,75 @@ def _repair_station_ant_mistakes(
                     p["primitive"] = "lathe"
                     p["rot"] = [-90.0, 0.0, 0.0]
                     p["profile"] = [[round(r_w * 0.45, 4), -round(0.5 * w_w, 4)], [r_w, -round(0.35 * w_w, 4)], [r_w, round(0.35 * w_w, 4)], [round(r_w * 0.45, 4), round(0.5 * w_w, 4)]]
-                    p["segments"] = 24
+                    p["segments"] = 32 if is_supercar else 24
+                elif p.get("primitive") == "lathe":
+                    rv = [bs._as_float(v, 0.0) for v in (p.get("rot") or [0.0, 0.0, 0.0])[:3]]
+                    if abs(rv[0]) < 45.0 and abs(rv[2]) < 45.0:
+                        p["rot"] = [-90.0, 0.0, 0.0]
+                at_v = p.get("at") or [0.0, 0.0, 0.34]
+                ax = bs._as_float(at_v[0], 0.0)
+                ay = bs._as_float(at_v[1], 0.85 if is_supercar else 0.75)
+                az = bs._as_float(at_v[2], 0.34)
+                is_front_w = bool(re.search(r"(?:_fl|_fr|front)", nml))
+                is_rear_w = bool(re.search(r"(?:_rl|_rr|rear|back)", nml))
+                if is_supercar:
+                    if is_front_w and ax < 0.70:
+                        ax = 1.40
+                    elif is_rear_w and ax > -0.70:
+                        ax = -1.35
                 if p.get("mirror_y"):
-                    at_v = p.get("at") or [0.0, 0.0, 0.35]
-                    if abs(bs._as_float(at_v[1], 0.0)) < 0.35:
-                        p["at"] = [bs._as_float(at_v[0], 0.0), 0.75, bs._as_float(at_v[2], 0.35)]
+                    if abs(ay) < 0.45 or abs(ay) > 1.35:
+                        ay = 0.85 if is_supercar else 0.75
+                    else:
+                        ay = abs(ay)
+                p["at"] = [round(ax, 4), round(ay, 4), round(az, 4)]
+                wb = bs.part_world_boxes(p, scale_g)
+                if wb:
+                    w_cz = 0.5 * (wb[0][0][2] + wb[0][1][2])
+                    if abs(wb[0][0][2]) > 1e-4:
+                        _shift_part_by(p, dz=-wb[0][0][2], scale_g=scale_g)
+                        wb2 = bs.part_world_boxes(p, scale_g)
+                        if wb2:
+                            w_cz = 0.5 * (wb2[0][0][2] + wb2[0][1][2])
+                    tag = "f" if p["at"][0] >= 0.0 else "r"
+                    wheel_x_by_end[tag] = (p["at"][0], p["at"][1], w_cz)
+        for p in parts:
+            nml = str(p.get("name") or "").lower()
+            if re.search(r"(?:caliper|brake|disc|rotor|hub)", nml):
+                if not p.get("mirror_y") and not (nml.endswith("_fr") or nml.endswith("_rr") or nml.endswith("_r")):
+                    p["mirror_y"] = True
+                tag = "f" if re.search(r"(?:_fl|_fr|front)", nml) else ("r" if re.search(r"(?:_rl|_rr|rear)", nml) else "")
+                if tag in wheel_x_by_end:
+                    wx, wy, wz = wheel_x_by_end[tag]
+                    at_v = p.get("at") or [wx, wy, wz]
+                    ax = bs._as_float(at_v[0], wx)
+                    if abs(ax - wx) > 0.35:
+                        p["at"] = [round(wx, 4), round(wy - 0.03, 4), round(wz, 4)]
+    # 8b. Midline symmetry & horizontal loft axis guard for vehicle body/chassis/cabin stations
+    if sid in (
+        "undertray_and_nose", "main_body_and_hood", "cabin_and_glass",
+        "aero_chassis_and_body", "chassis_and_bumpers", "cabin_and_roof", "front_hood_and_lights",
+    ):
+        for p in parts:
+            nm = str(p.get("name") or "")
+            if not p.get("mirror_y"):
+                at_v = p.get("at") or [0.0, 0.0, 0.25]
+                if abs(bs._as_float(at_v[1], 0.0)) > 1e-4:
+                    p["at"] = [round(bs._as_float(at_v[0], 0.0), 5), 0.0, round(bs._as_float(at_v[2], 0.25), 5)]
+            if p.get("primitive") == "loft" and re.search(r"(?:body_shell|chassis|undertray|front_nose|hood|canopy|roof)", nm, re.I):
+                pb = bs.part_world_boxes(p, scale_g)
+                if pb:
+                    sx = pb[0][1][0] - pb[0][0][0]
+                    sy = pb[0][1][1] - pb[0][0][1]
+                    sz = pb[0][1][2] - pb[0][0][2]
+                    if sz > 1.35 * max(sx, sy, 0.15) and sz > 0.55:
+                        p["rot"] = [0.0, 90.0, 0.0]
 
     # 9. Universal intra-station snap for cohesive single-cluster stations (architecture, props, vehicle chassis/cabin, quadruped head/torso)
     if sid in (
         "torso_and_tail", "head_and_neck",
         "chassis_and_bumpers", "cabin_and_roof", "front_hood_and_lights",
-        "aero_chassis_and_body", "aero_trim_and_lights",
+        "aero_chassis_and_body", "undertray_and_nose", "main_body_and_hood", "cabin_and_glass",
         "hull_and_keel", "cockpit_and_superstructure",
         "foundation_and_plinth", "walls_and_gate", "central_keep",
         "base_support", "main_body", "upper_details",
@@ -1207,6 +1386,59 @@ def _validate_station_blueprint(
                     norm,
                     {},
                 )
+    is_veh = archetype == "vehicle" or bs._is_vehicle_subject(name, brief)
+    if is_veh and not _is_nonwheeled_craft(name, brief):
+        for nm, (p, b) in by_name.items():
+            sx, sy, sz = b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]
+            is_hull_part = bool(re.search(r"(?:undertray|chassis|body_shell|frame|hull)", nm, re.I))
+            max_veh_m = 5.8 if is_hull_part else 3.4
+            if max(sx, sy, sz) > max_veh_m:
+                return (
+                    False,
+                    f"vehicle part '{nm}' world bbox ({sx:.2f}x{sy:.2f}x{sz:.2f}m) exceeds {max_veh_m:.1f}m — "
+                    "keep ALL coordinates/sizes/loft rx/ry in METERS (half-widths 0.04..0.95m), NEVER 5.0 or 10.0",
+                    norm,
+                    {},
+                )
+            if str(p.get("primitive") or "").lower() == "loft" and isinstance(p.get("stations"), list):
+                max_r = max(
+                    (max(abs(bs._as_float(st.get("rx"), 0.0)), abs(bs._as_float(st.get("ry"), 0.0)))
+                     for st in p["stations"] if isinstance(st, dict)),
+                    default=0.0,
+                )
+                if max_r > 1.45:
+                    return (
+                        False,
+                        f"vehicle loft '{nm}' has oversized station radius ({max_r:.2f}m > 1.45m) — "
+                        "rx/ry MUST be half-widths in METERS (0.04..0.95m), NEVER centimeters or 5.0/10.0",
+                        norm,
+                        {},
+                    )
+        if sid in ("wheels_and_axles", "wheels_and_brakes"):
+            w_boxes = [
+                (nm, p, b) for nm, (p, b) in by_name.items()
+                if re.search(r"(?:wheel|tire)", nm, re.I) and not re.search(r"(?:hub|caliper|brake|disc|rotor|rim)", nm, re.I)
+            ]
+            if len(w_boxes) >= 2:
+                xs = [0.5 * (b[0][0] + b[1][0]) for _nm, _p, b in w_boxes]
+                if max(xs) - min(xs) < 1.0:
+                    return (
+                        False,
+                        f"front and rear wheels in '{sid}' overlap in X ({min(xs):.2f}..{max(xs):.2f}m); "
+                        "separate front wheels (+1.35..+1.55m) from rear wheels (-1.25..-1.55m)",
+                        norm,
+                        {},
+                    )
+            for nm, p, b in w_boxes:
+                sx, sy, sz = b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]
+                if max(sx, sz) > 1.35 or max(sx, sz) < 0.35 or sz < 0.45 * max(sx, sy):
+                    return (
+                        False,
+                        f"wheel '{nm}' has bad size/orientation ({sx:.2f}x{sy:.2f}x{sz:.2f}m); "
+                        "use upright 32-segment lathe with rot: [-90, 0, 0] and diameter 0.55..0.85m",
+                        norm,
+                        {},
+                    )
     if not is_arch_or_veh:
         for nm, (p, b) in by_name.items():
             sx, sy, sz = b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]
@@ -1297,7 +1529,7 @@ def _validate_station_blueprint(
     # so verify intra-chain connectivity on the single +Y side directly and allow cross-side L/R spacing.
     chained_bilateral = sid in ("legs_and_feet", "arms_and_hands", "front_legs", "rear_legs")
     wide_bilateral = sid in (
-        "wheels_and_axles", "wheels_and_brakes", "aero_trim_and_lights",
+        "wheels_and_axles", "wheels_and_brakes", "fenders_and_doors", "aero_trim_and_lights",
         "corner_towers", "upper_details", "wings_and_thrusters", "wings_and_crest",
     )
     has_mirrored = any(p.get("mirror_y") for p in parts)
@@ -1754,9 +1986,12 @@ def assemble_stations(
                 wb = _station_bounds(wing_bp)
                 if wb is not None:
                     _shift_bp_parts(wing_bp, dz=hull_cz - 0.5 * (wb[2] + wb[5]))
-        elif by_id.get("aero_chassis_and_body") or by_id.get("wheels_and_brakes"):
+        elif any(by_id.get(k) for k in ("aero_chassis_and_body", "undertray_and_nose", "main_body_and_hood", "wheels_and_brakes")):
             w_bp = by_id.get("wheels_and_brakes") or by_id.get("wheels_and_axles")
-            body_bp = by_id.get("aero_chassis_and_body")
+            ut_bp = by_id.get("undertray_and_nose")
+            body_bp = by_id.get("main_body_and_hood") or by_id.get("aero_chassis_and_body")
+            fend_bp = by_id.get("fenders_and_doors")
+            cab_bp = by_id.get("cabin_and_glass")
             trim_bp = by_id.get("aero_trim_and_lights")
             wheel_top_z = 0.68
             if w_bp:
@@ -1767,10 +2002,34 @@ def assemble_stations(
                     if wb2 is not None:
                         wheel_top_z = wb2[5]
             low_clear = round(min(0.09, max(0.055, 0.16 * wheel_top_z)), 3)
+            ut_top_z = low_clear + 0.07
+            if ut_bp:
+                ub = _station_bounds(ut_bp)
+                if ub is not None:
+                    _shift_bp_parts(ut_bp, dz=low_clear - ub[2])
+                    ub2 = _station_bounds(ut_bp)
+                    if ub2 is not None:
+                        ut_top_z = ub2[5]
+            body_top_z = max(wheel_top_z * 1.05, ut_top_z + 0.25)
             if body_bp:
                 bb = _station_bounds(body_bp)
-                if bb is not None and bb[2] < low_clear - 0.01:
-                    _shift_bp_parts(body_bp, dz=low_clear - bb[2])
+                if bb is not None:
+                    if bb[2] < low_clear - 0.01 or bb[2] > wheel_top_z * 0.55:
+                        _shift_bp_parts(body_bp, dz=(low_clear + 0.05) - bb[2])
+                    bb2 = _station_bounds(body_bp)
+                    if bb2 is not None:
+                        body_top_z = bb2[5]
+            if fend_bp:
+                fb = _station_bounds(fend_bp)
+                if fb is not None:
+                    if fb[2] < low_clear or fb[2] > wheel_top_z * 0.60:
+                        _shift_bp_parts(fend_bp, dz=(low_clear + 0.06) - fb[2])
+            if cab_bp:
+                cb = _station_bounds(cab_bp)
+                if cb is not None:
+                    target_cab_lo = max(wheel_top_z * 0.85, body_top_z - 0.14)
+                    if cb[2] < wheel_top_z * 0.65 or cb[2] > body_top_z + 0.04:
+                        _shift_bp_parts(cab_bp, dz=target_cab_lo - cb[2])
             if trim_bp:
                 tb = _station_bounds(trim_bp)
                 if tb is not None and tb[2] < low_clear - 0.01:
@@ -1929,7 +2188,7 @@ def run_assembly_line(
         and providers.judge_vision.is_remote_endpoint(m.provider.base_url)
         for m in active_pool
     )
-    max_workers = min(4, len(stations)) if has_healthy_cloud else 1
+    max_workers = min(6, len(stations)) if has_healthy_cloud else 1
     station_names = [s["id"] for s in stations]
     print(
         f"[assembly:{slug}] dispatching {len(stations)} station(s) "
@@ -1994,8 +2253,10 @@ def run_assembly_line(
 
     assembled_bp, repair_log = assemble_stations(name, archetype, ordered_results)
     remaining_audit = bs.audit_blueprint_structure(assembled_bp)
-    core_failed = [sid for sid in failed_stations if sid not in ("props_and_accessories", "wings_and_crest")]
+    optional_sids = ("props_and_accessories", "wings_and_crest", "aero_trim_and_lights", "fenders_and_doors")
+    core_failed = [sid for sid in failed_stations if sid not in optional_sids]
     all_ok = (passed_count == len(stations)) and not remaining_audit
+    min_usable = max(2, len(stations) - 2) if len(stations) >= 5 else max(1, len(stations) - 1)
     print(
         f"[assembly:{slug}] joined {passed_count}/{len(stations)} station(s) -> "
         f"{len(assembled_bp.get('parts') or [])} part(s), {len(assembled_bp.get('materials') or {})} material(s), "
@@ -2003,7 +2264,7 @@ def run_assembly_line(
     )
     return {
         "ok": all_ok,
-        "partial_usable": (passed_count >= max(1, len(stations) - 1)) and not core_failed and not remaining_audit,
+        "partial_usable": (passed_count >= min_usable) and not core_failed and not remaining_audit,
         "blueprint": assembled_bp,
         "passed": passed_count,
         "total": len(stations),
@@ -2032,6 +2293,12 @@ _STATION_FEEDBACK_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
     ("torso_and_tail", ("torso", "body", "belly", "back", "tail", "saddle")),
     ("head_and_neck", ("head", "snout", "muzzle", "jaw", "ear", "neck", "mane", "antler", "horn")),
     ("wings_and_crest", ("wing", "crest", "fin", "feather")),
+    ("wheels_and_brakes", ("wheel", "tire", "brake", "caliper", "rim")),
+    ("undertray_and_nose", ("undertray", "chassis", "nose", "wedge", "stance", "clearance")),
+    ("main_body_and_hood", ("body", "hood", "bonnet", "paint", "clearcoat", "silhouette")),
+    ("fenders_and_doors", ("fender", "haunch", "door", "intake", "flared")),
+    ("cabin_and_glass", ("cabin", "canopy", "roof", "fastback", "windshield", "glass")),
+    ("aero_trim_and_lights", ("splitter", "spoiler", "wing", "diffuser", "headlight", "taillight", "grille", "light")),
     ("wheels_and_axles", ("wheel", "tire", "axle", "rim")),
     ("chassis_and_bumpers", ("chassis", "frame", "bumper", "body", "bed")),
     ("cabin_and_roof", ("cabin", "roof", "windshield", "window", "door")),
@@ -2075,7 +2342,7 @@ def _pick_stations_from_feedback(
         defaults = {
             "biped": ("head_and_headwear", "torso_and_skirt", "props_and_accessories"),
             "quadruped": ("head_and_neck", "torso_and_tail", "wings_and_crest"),
-            "vehicle": ("aero_chassis_and_body", "aero_trim_and_lights", "cabin_and_roof", "chassis_and_bumpers", "hull_and_keel", "wings_and_thrusters"),
+            "vehicle": ("main_body_and_hood", "cabin_and_glass", "fenders_and_doors", "undertray_and_nose", "aero_trim_and_lights", "aero_chassis_and_body", "cabin_and_roof", "chassis_and_bumpers", "hull_and_keel", "wings_and_thrusters"),
             "architecture": ("central_keep", "corner_towers", "walls_and_gate"),
         }.get(archetype, ("upper_details", "main_body"))
         for sid in defaults:

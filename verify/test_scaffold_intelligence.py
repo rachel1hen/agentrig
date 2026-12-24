@@ -2572,6 +2572,88 @@ def test_small_models_strip_thinking_and_emit_strict_json() -> None:
     assert "wheels_and_brakes" in val_src and "aero_trim_and_lights" in val_src
 
 
+def test_supercar_micro_zone_stations_reject_10m_explosions_and_fix_wheels_8k() -> None:
+    """Supercars decompose into 6 tight spatial micro-zones, inject Stage-1 landmark spans,
+    reject 10m/20m station-radius explosions, fix flat/overlapping wheels, and default to 8k."""
+    import assembly_line as asm
+    import inspect
+
+    stations = asm.plan_assembly_stations("Lamborghini", "vehicle", "sleek dark green supercar")
+    ids = [s["id"] for s in stations]
+    assert ids == [
+        "wheels_and_brakes",
+        "undertray_and_nose",
+        "main_body_and_hood",
+        "fenders_and_doors",
+        "cabin_and_glass",
+        "aero_trim_and_lights",
+    ], ids
+
+    # 1. Stage-1 landmark bounds flow directly into each worker's micro-zone prompt
+    spec = {
+        "skeleton_landmarks": [
+            {"part": "hood_panel", "primitive": "loft", "rot_deg": [0, 90, 0], "mirror_y": False, "world_span": "x=+0.6..+1.9 y=-0.88..+0.88 z=0.52..0.72"},
+            {"part": "wheel_FL", "primitive": "lathe", "rot_deg": [-90, 0, 0], "mirror_y": True, "world_span": "x=+1.2..+1.54 y=+0.70..+1.00 z=0.0..0.68"},
+        ],
+        "skin_and_tone": {"primary_skin": {"preset": "ceramic_gloss", "rgb": [0.09, 0.22, 0.14]}},
+    }
+    hood_prompt = asm._build_station_prompt(
+        stations[2], name="Lamborghini", archetype="vehicle", brief="dark green supercar",
+        design_spec=spec, skin_palette=spec["skin_and_tone"], tri_budget=8000, compact=True,
+    )
+    assert "hood_panel" in hood_prompt and "x=+0.6..+1.9" in hood_prompt and "0.04..0.95m" in hood_prompt, hood_prompt
+
+    # 2. Reject 10m/20m loft explosion from run 51561478309 (door_side_L ry=10.0) on Attempt 1
+    exploded_door_bp = {
+        "materials": {"paint": {"preset": "ceramic_gloss", "tint": [0.1, 0.25, 0.15]}},
+        "parts": [
+            {
+                "name": "door_side_L", "primitive": "loft", "material": "paint",
+                "at": [0.1, 0.85, 0.35], "mirror_y": True,
+                "stations": [{"z": 0.0, "rx": 0.06, "ry": 0.06}, {"z": 0.35, "rx": 0.3, "ry": 10.0}],
+            },
+            {
+                "name": "front_fender_L", "primitive": "loft", "material": "paint",
+                "at": [1.3, 0.85, 0.35], "mirror_y": True,
+                "stations": [{"z": 0.0, "rx": 0.2, "ry": 0.15}, {"z": 0.4, "rx": 0.3, "ry": 0.2}],
+            },
+        ],
+    }
+    ok_exp, msg_exp, _, _ = asm._validate_station_blueprint(
+        stations[3], exploded_door_bp, name="Lamborghini", archetype="vehicle", kit_bin=None, tri_budget=8000,
+    )
+    assert not ok_exp and ("exceeds" in msg_exp or "oversized station radius" in msg_exp), (ok_exp, msg_exp)
+
+    # 3. Auto-upright flat lathe wheels & separate overlapping front/rear wheels at [0.35, 0.6, 0.09]
+    flat_wheels_bp = {
+        "materials": {"rubber": {"preset": "matte_rubber", "tint": [0.16, 0.17, 0.19]}},
+        "parts": [
+            {
+                "name": "wheel_FL", "primitive": "lathe", "material": "rubber",
+                "at": [0.35, 0.60, 0.09], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+                "profile": [[0.22, -0.14], [0.34, -0.14], [0.34, 0.14], [0.22, 0.14]],
+            },
+            {
+                "name": "wheel_RL", "primitive": "lathe", "material": "rubber",
+                "at": [0.35, 0.60, 0.09], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+                "profile": [[0.22, -0.14], [0.34, -0.14], [0.34, 0.14], [0.22, 0.14]],
+            },
+        ],
+    }
+    ok_w, msg_w, fixed_w, _ = asm._validate_station_blueprint(
+        stations[0], flat_wheels_bp, name="Lamborghini", archetype="vehicle", kit_bin=None, tri_budget=8000,
+    )
+    assert ok_w, f"fixed wheels should pass validation: {msg_w}"
+    wfl = next(p for p in fixed_w["parts"] if p["name"] == "wheel_FL")
+    wrl = next(p for p in fixed_w["parts"] if p["name"] == "wheel_RL")
+    assert wfl["at"][0] >= 1.20 and wrl["at"][0] <= -1.20, (wfl["at"], wrl["at"])
+    assert abs(wfl["rot"][0]) >= 60.0 and abs(wrl["rot"][0]) >= 60.0, (wfl["rot"], wrl["rot"])
+
+    # 4. Default tri_budget=8000 unless lowpoly explicitly requested
+    scaf_src = inspect.getsource(bs.scaffold_new_recipe)
+    assert "8000" in scaf_src and "low" in scaf_src, scaf_src
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -2609,6 +2691,7 @@ if __name__ == "__main__":
         test_botanical_tree_branches_leaves_no_boxes_no_cylinders,
         test_google_images_query_stage1_vlm_read_and_single_view_canary,
         test_small_models_strip_thinking_and_emit_strict_json,
+        test_supercar_micro_zone_stations_reject_10m_explosions_and_fix_wheels_8k,
     ]
     for test in tests:
         test()
