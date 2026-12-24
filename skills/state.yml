@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 3
+  attempts: 4
   best_score: 0
   history:
   - lessons:
@@ -26,6 +26,11 @@ castle:
     run: 4
     score: 0
     target: castle
+  - lessons: []
+    parts: []
+    run: 5
+    score: 0
+    target: castle
 eval_history: []
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
@@ -43,7 +48,7 @@ recipes:
     judge_model: qwen3-vl-local
     score: 12
     winner: base
-run: 4
+run: 5
 skeleton_archetypes:
   creature:
     best_score: 91.0
