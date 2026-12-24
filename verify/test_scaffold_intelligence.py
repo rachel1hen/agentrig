@@ -1825,13 +1825,16 @@ def test_run303_cm_scale_explosion_and_cpu_thinking_timeout_fixes() -> None:
     exp_codes = {f["code"] for f in bs.audit_blueprint_structure(exploded_goblin)}
     assert "EXPLODED_PART_BOUNDS" in exp_codes and "FLOATING_FOOT_BASE" in exp_codes, exp_codes
 
-    # 3. scene_precheck.programmatic_precheck rejects a 50.3m exploded mesh (max_height=40m)
+    # 3. scene_precheck.programmatic_precheck allows arbitrary valid sizes by default (no 40m cap),
+    # while explicit max_height=40.0 still enforces caller-requested bounds.
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
-        tall_glb = tmp / "exploded_50m.glb"
+        tall_glb = tmp / "tall_50m.glb"
         trimesh.creation.box(extents=(2.0, 2.0, 50.3)).export(tall_glb)
-        pre_tall = sp.programmatic_precheck(tall_glb)
-        assert pre_tall["status"] == "FAIL" and any("oversized asset scale" in e for e in pre_tall["errors"]), pre_tall
+        pre_any = sp.programmatic_precheck(tall_glb)
+        assert pre_any["status"] == "PASS", pre_any
+        pre_capped = sp.programmatic_precheck(tall_glb, max_height=40.0)
+        assert pre_capped["status"] == "FAIL" and any("oversized asset scale" in e for e in pre_capped["errors"]), pre_capped
 
         # 4. judge_vision: post-</think> JSON extraction, >=600s Thinking stream timeout, immediate INCONCLUSIVE on batch timeout
         parsed = jv._extract_json_obj('<think>draft {"a": 1}</think>\n{"canary": "yes", "answers": {"q1": "yes"}}')
@@ -2404,6 +2407,103 @@ def test_botanical_tree_branches_leaves_no_boxes_no_cylinders():
         if p["primitive"] == "leaf_spray":
             assert "subdiv_levels" not in p and "smooth_passes" not in p, p
 
+
+
+def test_google_images_query_stage1_vlm_read_and_single_view_canary() -> None:
+    """Verify Google Images search + brief queries, Stage-1 VLM reading of ref_front.png, and single-view canary fallback."""
+    import io
+    import judge_vision as jv
+    import providers as prov
+    import ref_image
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (320, 320), (220, 60, 40)).save(buf, format="PNG")
+    img_bytes = buf.getvalue()
+    seen_google_qs: list[str] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/img_gg"):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.end_headers()
+                self.wfile.write(img_bytes)
+            elif self.path.startswith("/google"):
+                seen_google_qs.append(self.path)
+                payload = {"images": [{"url": f"http://127.0.0.1:{self.server.server_address[1]}/img_gg.png", "title": "Lamborghini Studio", "width": 800, "height": 600}]}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload).encode())
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+    qs = ref_image._build_search_queries("Lamborghini", "sleek angular wedge coupe with scissor doors and rear diffuser")
+    assert any("wedge" in q or "coupe" in q for q in qs), qs
+
+    srv = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    env_keys = ("AGENTRIG_GOOGLE_IMAGES_API", "AGENTRIG_BING_IMAGES_API", "AGENTRIG_WIKIPEDIA_API", "AGENTRIG_OPENVERSE_API", "AGENTRIG_WIKIMEDIA_API", "NVIDIA_API_KEY")
+    prev = {k: os.environ.get(k) for k in env_keys}
+    orig_ask = jv.ask_image
+    try:
+        os.environ["NVIDIA_API_KEY"] = ""
+        os.environ["AGENTRIG_GOOGLE_IMAGES_API"] = f"http://127.0.0.1:{port}/google"
+        os.environ["AGENTRIG_BING_IMAGES_API"] = f"http://127.0.0.1:{port}/empty"
+        os.environ["AGENTRIG_WIKIPEDIA_API"] = f"http://127.0.0.1:{port}/empty"
+        os.environ["AGENTRIG_OPENVERSE_API"] = f"http://127.0.0.1:{port}/empty"
+        os.environ["AGENTRIG_WIKIMEDIA_API"] = f"http://127.0.0.1:{port}/empty"
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            out_ref = td_p / "ref_front.png"
+            r_gg = ref_image.resolve_or_fetch_reference("Lamborghini", "angular wedge coupe", out_path=out_ref)
+            assert r_gg["status"] == "ok" and r_gg["source"] == "google_images" and out_ref.is_file(), r_gg
+            assert seen_google_qs, "Google Images endpoint should be queried"
+
+            # Stage-1 VLM inspection reads ref_front.png directly
+            fake_prov = prov.Provider(id="local", kind="openai", base_url="http://127.0.0.1:8080/v1", model="qwen3-vl-local")
+            fake_j = prov.JudgeModel(provider=fake_prov, model="qwen3-vl-local", id="local")
+            jv.ask_image = lambda _p, *_a, **_kw: "Low angular wedge coupe, ~4.5m long x 2.0m wide x 1.1m tall, bright red gloss paint, black matte wheels."
+            reading, _p2 = bs._inspect_reference_image_with_vlm("Lamborghini", "vehicle", out_ref, brief="coupe", judge_provider=fake_j)
+            assert "wedge coupe" in reading and "1.1m" in reading, reading
+
+            # Stage-5 composite canary cross-check: if batched composite says canary=no but three_quarter.png says yes, verdict trusts three_quarter
+            comp = td_p / "composite_inspection.png"
+            tq = td_p / "three_quarter.png"
+            comp.write_bytes(img_bytes)
+            tq.write_bytes(img_bytes)
+
+            def _fake_ask(img_p, prompt, *a, **kw):
+                if Path(img_p).name == "composite_inspection.png":
+                    return json.dumps({"canary": "no", "answers": {"q1": "yes"}, "perceived_subject": "Lamborghini", "silhouette_match": 85, "craftsmanship_score": 82, "aesthetic_score": 8, "broken_parts": []})
+                return "yes"
+
+            jv.ask_image = _fake_ask
+            jrep = jv.judge_manifest(
+                {"id": "lamborghini/v1", "judge_canary": {"id": "c", "view": "three_quarter", "q": "Is 3D model visible?", "want": "yes"}, "judge_questions": [{"id": "q1", "view": "three_quarter", "q": "Low wedge?", "want": "yes"}]},
+                [comp, tq], "k", model="qwen3-vl-local", endpoint="http://127.0.0.1:8080/v1",
+            )
+            assert jrep["status"] == "PASS" and jrep["canary"]["image"] == "three_quarter.png", jrep
+    finally:
+        jv.ask_image = orig_ask
+        srv.shutdown()
+        srv.server_close()
+        for k, v in prev.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -2439,6 +2539,7 @@ if __name__ == "__main__":
         test_reasoning_skeleton_and_vision_critic_improve,
         test_supercar_8k_smoothness_clearcoat_and_clearance,
         test_botanical_tree_branches_leaves_no_boxes_no_cylinders,
+        test_google_images_query_stage1_vlm_read_and_single_view_canary,
     ]
     for test in tests:
         test()

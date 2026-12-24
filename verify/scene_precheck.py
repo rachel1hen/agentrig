@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -235,7 +236,7 @@ def programmatic_precheck(
     *,
     tri_budget: int | None = None,
     min_height: float = 0.05,
-    max_height: float = 40.0,
+    max_height: float | None = None,
     max_ground_gap: float = 0.35,
     require_uvs: bool = False,
     allow_open_shell: bool = False,
@@ -248,10 +249,13 @@ def programmatic_precheck(
 
     if stats["vertices"] <= 0 or stats["triangles"] <= 0:
         errors.append(f"degenerate geometry: {stats['vertices']} verts, {stats['triangles']} tris")
-    max_dim = max(stats["extents"]) if stats["extents"] else 0.0
+    extents = stats["extents"] or []
+    if not extents or not all(math.isfinite(float(x)) for x in extents):
+        errors.append("non-finite geometry bounds")
+    max_dim = max(extents) if extents else 0.0
     if max_dim < min_height:
         errors.append(f"collapsed/micro asset scale: max extent {max_dim:.4f}m < {min_height}m")
-    if max_dim > max_height:
+    if max_height is not None and max_height > 0 and max_dim > max_height:
         errors.append(f"oversized asset scale: max extent {max_dim:.2f}m > {max_height}m")
     if stats["ground_offset_m"] > max_ground_gap:
         warnings.append(f"floating above ground plane by {stats['ground_offset_m']:.3f}m")

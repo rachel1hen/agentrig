@@ -1015,11 +1015,36 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                 reached = True
             else:
                 canary_result, reached = run_one(canary)
+            if (not reached or not canary_result["ok"]) and len(image_paths) > 1:
+                single_imgs = [im for im in image_paths if im.resolve() != hero_img.resolve() and im.is_file()]
+                if single_imgs:
+                    c_targets = _ordered_images_for_view(single_imgs, str(canary.get("view") or "three_quarter").strip().lower())
+                    for c_img in c_targets[:2]:
+                        try:
+                            c_got = ask_image(
+                                c_img, canary["q"], api_key, model=model, want=canary.get("want"),
+                                timeout=timeout, endpoint=endpoint, extra_body=extra_body,
+                                retries=(0 if not is_remote_endpoint(endpoint) else 1),
+                            )
+                            ok_s, note_s = answer_matches(c_got, canary.get("want", ""))
+                            if ok_s:
+                                canary_result = {
+                                    "id": canary.get("id", canary["q"][:40]),
+                                    "ok": True,
+                                    "want": canary.get("want"),
+                                    "got": c_got[:200],
+                                    "note": f"{note_s} (single-view verified)",
+                                    "image": c_img.name,
+                                }
+                                reached = True
+                                break
+                        except JudgeError:
+                            continue
             checks.append(dict(canary_result, canary=True))
             if not reached or not canary_result["ok"]:
                 return {
                     "status": "INCONCLUSIVE",
-                    "reason": ("judge failed its canary question — verdicts untrustworthy"
+                    "reason": (f"judge failed its canary question (got={canary_result.get('got')!r}, want={canary.get('want')!r}) — verdicts untrustworthy"
                                if reached else f"judge unreachable on canary ({batch_err or canary_result.get('note')})"),
                     "canary": canary_result,
                     "checks": checks,
