@@ -696,7 +696,7 @@ def _build_station_prompt(
     if isinstance(tx, (list, tuple)) and len(tx) >= 2:
         zone_band = f"X = {tx[0]:.2f}m .. {tx[1]:.2f}m, " + zone_band
     parts = [
-        f"Build sub-assembly micro-zone **{label}** (`{sid}`) for: **{name}** ({archetype}).",
+        f"Build sub-assembly station (focused micro-zone) **{label}** (`{sid}`) for: **{name}** ({archetype}).",
     ]
     if brief.strip():
         parts.append(f"Design brief: {brief.strip()[:300]}")
@@ -1475,10 +1475,14 @@ def _validate_station_blueprint(
     is_arch_or_veh = archetype in ("architecture", "vehicle") or bs._is_vehicle_subject(name, brief)
     is_organic_subj = (not is_arch_or_veh) and not _HARD_SURFACE_SUBJ_RE.search(f"{name} {brief}")
     if is_organic_subj and tri_budget and int(tri_budget) >= 4000:
+        is_baby_play = _is_grounded_play_or_baby(name, brief)
         for nm, (p, _b) in by_name.items():
             prim_l = str(p.get("primitive") or "").strip().lower()
-            if prim_l in ("beveled_box", "box", "cube") and (
-                _ORGANIC_MESH_PART_RE.search(nm) or not re.search(r"crate|bucket|plank|board|step|brick", nm, re.I)
+            clothed_gear_ok = (not is_baby_play) and bool(
+                re.search(r"^(?:foot|boot|pelvis|belt|hand|gauntlet|glove)(?:_[lr]|_left|_right|\d+)?$", nm, re.I)
+            )
+            if prim_l in ("beveled_box", "box", "cube") and not clothed_gear_ok and (
+                _ORGANIC_MESH_PART_RE.search(nm) or not re.search(r"crate|bucket|plank|board|step|brick|pelvis", nm, re.I)
             ):
                 return (
                     False,
