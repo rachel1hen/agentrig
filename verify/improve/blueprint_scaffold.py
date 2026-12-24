@@ -3032,7 +3032,7 @@ STRUCTURAL-FIRST DISCIPLINE:
 
 PLANNER_SYSTEM = """You are a Senior 3D Technical Director and Look-Dev Supervisor executing Stage 1 (Visual Understanding & Saved Design Spec) for AgentRig.
 Before a single 3D vertex is authored, deeply understand what the requested asset looks like and save concrete, measurable checkpoints so Stages 2-5 can build and verify against them.
-Output ONLY a raw valid JSON object (no markdown fences, no prose) with this exact structure:
+NEVER emit <think> tags or chain-of-thought prose. Output ONLY ONE raw valid JSON object (no markdown fences, no commentary) with this exact structure:
 {
   "skeleton_summary": "1-2 sentences explaining the unmistakable silhouette, posture, spine orientation, and iconic visual cues across 3/4, side, and front views.",
   "visual_understanding": {
@@ -3579,7 +3579,10 @@ def _inspect_reference_image_with_vlm(
         prov = pick_scaffold_vision_judge(name, archetype, ref_path, providers_path=providers_path, timeout=20)
     if prov is None:
         return "", None
-    is_local_vlm = not providers.judge_vision.is_remote_endpoint(getattr(getattr(prov, "provider", None), "base_url", ""))
+    raw_prov = getattr(prov, "provider", None) or prov
+    base_url = str(getattr(raw_prov, "base_url", "") or "")
+    endpoint = str(getattr(raw_prov, "endpoint", "") or (base_url.rstrip("/") + "/chat/completions" if base_url else ""))
+    is_local_vlm = not providers.judge_vision.is_remote_endpoint(base_url)
     prompt = (
         f"You are inspecting the reference image for 3D asset modeling of **{name}** (archetype: {archetype}). "
         + (f"Brief: {brief.strip()[:180]}. " if brief.strip() else "")
@@ -3590,16 +3593,21 @@ def _inspect_reference_image_with_vlm(
         "Do NOT guess parts that are not visible."
     )
     try:
-        key = providers.resolve_provider_key(prov.provider)
+        key = raw_prov.api_key() if hasattr(raw_prov, "api_key") else "local"
+        model_id = (
+            providers.resolve_judge_model(raw_prov)
+            if isinstance(raw_prov, providers.Provider)
+            else str(getattr(prov, "model", None) or getattr(raw_prov, "model", "") or "")
+        )
         ans = providers.judge_vision.ask_image(
             ref_path,
             prompt,
             key,
-            model=prov.model,
+            model=model_id,
             want="describe",
             timeout=90 if is_local_vlm else 30,
-            endpoint=prov.provider.base_url,
-            extra_body=getattr(prov, "extra_body", None),
+            endpoint=endpoint,
+            extra_body=getattr(raw_prov, "extra_body", None),
             retries=0 if is_local_vlm else 1,
             max_tokens=220,
         )
@@ -4101,7 +4109,7 @@ def write_scaffold_files(
 # ---------------------------------------------------------------------------
 
 SKELETON_SYSTEM = """You are a Senior 3D Structural Blocking Artist executing Stage 2 (Bare Skeleton Structure) for AgentRig.
-Build ONLY a clean, lightweight structural blockout in strict raw JSON (`agentrig-kit` Blueprint schema, no markdown fences, no prose).
+NEVER emit <think> tags or chain-of-thought prose. Build ONLY a clean structural blockout in strict raw JSON (`agentrig-kit` Blueprint schema, no markdown fences, no prose).
 Hard rules:
 1. Treat the Stage-1 structural landmarks and the archetype constraints in the user prompt as the specification. Represent every mandatory landmark with a distinct, correctly named structural part or a clearly justified shared assembly. Do not omit required structure, invent unrelated parts, or impose a fixed part-count quota.
 2. Keep this pass structural: use simple neutral materials and primary volumes, supports, joints, frames, and major silhouette masses. Do not add small decorative props, surface trim, skin textures, or final PBR look-dev; those belong to later stages unless a feature is itself a defining structural landmark.
@@ -4112,7 +4120,7 @@ Hard rules:
 
 MESH_COVER_SYSTEM = """You are a Lead 3D Character & Prop Sculptor executing Stage 3 (Mesh Covering Pass) for AgentRig.
 You are given the APPROVED Stage-2 skeleton blueprint and its exact world anchors. Wrap rich, cohesive sculpted anatomical/armored mesh volumes directly around that approved skeleton.
-Output ONLY a complete valid raw JSON blueprint object (no markdown fences, no prose).
+NEVER emit <think> tags or chain-of-thought prose. Output ONLY a complete valid raw JSON blueprint object (no markdown fences, no prose).
 Hard rules:
 1. LOCK TO THE APPROVED SKELETON: Keep the exact stance height, grounded paws/feet at Z=0.0, clear underbelly height, upright stacked limbs (`rot: [0,0,0]` or +/-15 deg — NEVER `rot: [0, 90, 0]` or `[0, 180, 0]` on vertical legs!), and directional Euler axes proven in Stage 2.
 2. LOFT LOCAL-ZERO LAW (CRITICAL): Every `loft` part's `stations[].z` MUST be LOCAL coordinates starting at `z = 0.0` up to segment length `L`! Remember `world = at + rot * [ox, oy, z]`. NEVER put world X/Z offsets in BOTH `at` AND `stations[].z` (double-offsetting launches `chest_fluff`, `muzzle`, or limbs into mid-air!).
@@ -4121,7 +4129,7 @@ Hard rules:
 
 SKIN_TONE_SYSTEM = """You are a Lead 3D Look-Dev & Surface Artist executing Stage 4 (Skin, Tone & PBR Material Polish) for AgentRig.
 You are given the verified Stage-3 sculpted mesh blueprint and the Stage-1 Skin & Tone palette plan.
-Output ONLY the complete updated raw JSON blueprint object (no markdown fences, no prose) focused exclusively on elevating skin tone, material contrast, surface finish, and smooth/subdiv polish.
+NEVER emit <think> tags or chain-of-thought prose. Output ONLY the complete updated raw JSON blueprint object (no markdown fences, no prose) focused exclusively on elevating skin tone, material contrast, surface finish, and smooth/subdiv polish.
 Hard rules:
 1. PRESERVE GEOMETRY: Keep EVERY part name, primitive type, coordinates (`at`), rotations (`rot`), and proportions intact — do NOT drop parts or shift limbs!
 2. Upgrade `materials` to 4-6 distinct, richly contrasting PBR materials matching the Stage-1 skin & tone plan (accurate RGB `tint`, realistic `roughness`/`metallic`/`wear` separation between organic skin/fur/scales, matte leather/cloth, burnished metal, bone/tusks, and subtle emissive/glossy eye focal accents).
@@ -4139,7 +4147,7 @@ Hard rules:
    - For `WOVEN_CLOTH_WING_MEMBRANE`: switch creature/dragon/bat wing membranes off `woven_cloth` onto `stitched_leather` or `scales_chitin`.
    - Require `attach_to: <parent>` + `gap <= 0.004m` on child parts while keeping curved surfaces smooth (`subdiv_levels`/`smooth_passes`, no low `crease_deg` facets).
    - NEVER duplicate `_L`/`_R` suffixes on mirrored parts (`mirror_y: true` automatically mirrors `<name>` into `<name>_L` and `<name>_R` in critic output — always edit the original blueprint part `<name>` directly!).
-3. Output ONLY one complete, valid raw JSON blueprint object (no markdown fences, no prose)."""
+3. NEVER emit <think> tags or chain-of-thought prose. Output ONLY one complete, valid raw JSON blueprint object (no markdown fences, no prose)."""
 
 
 def _format_critic_floating_hints(critic_rep: dict[str, Any] | None) -> str:

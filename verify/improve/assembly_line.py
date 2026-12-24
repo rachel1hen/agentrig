@@ -31,7 +31,7 @@ ASSEMBLY_STATION_SYSTEM = (
     "Generate ONLY the parts for this single sub-assembly with rich multi-station `loft` contours, "
     "clean `lathe` profiles (NO duplicate consecutive points, radii >= 0.005), crisp `beveled_box` / "
     "`capsule` / `extrude_poly` geometry, and realistic PBR materials (`max(rgb) >= 0.24` on dark cloth/hats). "
-    "Output ONLY raw valid JSON: {\"materials\": {...}, \"parts\": [...]} (no markdown fences, no prose)."
+    "NEVER emit <think> tags or reasoning prose. Output ONLY raw valid JSON: {\"materials\": {...}, \"parts\": [...]} (no markdown fences, no prose)."
 )
 
 
@@ -1296,7 +1296,10 @@ def _validate_station_blueprint(
     # Bilateral pair stations lack the central spine/chassis bridge until assemble_stations(),
     # so verify intra-chain connectivity on the single +Y side directly and allow cross-side L/R spacing.
     chained_bilateral = sid in ("legs_and_feet", "arms_and_hands", "front_legs", "rear_legs")
-    wide_bilateral = sid in ("wheels_and_axles", "corner_towers", "upper_details", "wings_and_thrusters", "wings_and_crest")
+    wide_bilateral = sid in (
+        "wheels_and_axles", "wheels_and_brakes", "aero_trim_and_lights",
+        "corner_towers", "upper_details", "wings_and_thrusters", "wings_and_crest",
+    )
     has_mirrored = any(p.get("mirror_y") for p in parts)
     if chained_bilateral and len(boxes) >= 2:
         # Check single-side (+Y) connectivity via AABB gap <= 0.04m
@@ -1348,7 +1351,7 @@ def _validate_station_blueprint(
                 critic_meta = json.loads(cr_run.stdout or "{}")
             except json.JSONDecodeError:
                 critic_meta = {}
-            allow_bilateral_float = (chained_bilateral or wide_bilateral) and has_mirrored
+            allow_bilateral_float = (chained_bilateral and has_mirrored) or wide_bilateral
             blocking = [
                 f for f in (critic_meta.get("findings") or [])
                 if isinstance(f, dict)

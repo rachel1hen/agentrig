@@ -62,15 +62,65 @@ def _model_param_billions(slug: str) -> float:
         low = str(slug or "").lower()
         if any(tok in low for tok in ("deepseek-v3", "deepseek-r1", "mistral-large", "kimi-k", "step-5", "glm-5", "nemotron-ultra")):
             return 200.0
-    if best < 65.0 and "maverick" in str(slug or "").lower():
-        return 400.0
         if re.search(r"(?:^|[-_/:])(?:xs|nano|tiny|micro)(?:$|[-_/:0-9.])", low):
             return 4.0
         if re.search(r"(?:^|[-_/:])mini(?:$|[-_/:0-9.])", low):
             return 8.0
         if re.search(r"(?:^|[-_/:])(?:small|lite)(?:$|[-_/:0-9.])", low):
             return 12.0
+    if best < 65.0 and "maverick" in str(slug or "").lower():
+        return 400.0
     return best
+
+
+def _is_small_text_model(slug: str, is_local: bool = False) -> bool:
+    """Return True for small/fast/local models (<65B) that must never waste tokens on <think> monologues."""
+    low = str(slug or "").lower()
+    pb = _model_param_billions(slug)
+    if pb >= 65.0:
+        return False
+    if 0.0 < pb < 65.0:
+        return True
+    if re.search(r"(?:^|[-_/:])(?:mini|small|xs|nano|tiny|lite|flash|lightning|bolt)(?:$|[-_/:0-9.])", low):
+        return True
+    return bool(is_local)
+
+
+def _strip_thinking_prose(text: str) -> str:
+    """Strip <think>...</think> / <thought> blocks and unclosed thinking headers."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    cleaned = judge_vision._strip_think_tags(raw)
+    if not cleaned:
+        return ""
+    cleaned = re.sub(r"\[MODEL_REASONING_DRAFT\].*?\[/MODEL_REASONING_DRAFT\]", " ", cleaned, flags=re.S | re.I)
+    cleaned = re.sub(r"\[PARTIAL_OUTPUT\]", " ", cleaned, flags=re.I)
+    return cleaned.strip()
+
+
+def _extract_strict_json(text: str) -> str | None:
+    """Extract ONE valid raw JSON object (`dict`) with zero thinking tags or surrounding prose."""
+    cleaned = _strip_thinking_prose(text)
+    if not cleaned:
+        return None
+    cand = _strip_json_fences(cleaned)
+    try:
+        obj = json.loads(cand)
+        if isinstance(obj, dict):
+            return cand
+    except Exception:
+        pass
+    i = cand.find("{")
+    if i >= 0:
+        dec = json.JSONDecoder()
+        try:
+            obj, end = dec.raw_decode(cand[i:])
+            if isinstance(obj, dict):
+                return cand[i : i + end].strip()
+        except Exception:
+            pass
+    return None
 
 # Names that are provably not generative text: calibration probes, embedders,
 # rerankers, reward models, OCR/parsers, safety/guard classifiers, audio/diffusion/3d.
@@ -508,7 +558,7 @@ class TextModel:
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
                  max_tokens: int = 4096, timeout: int = 120,
                  retries: int = 2, response_format: dict | None = None,
-                 stream: bool = True) -> str:
+                 stream: bool = True, thinking: bool | None = None) -> str:
         """One chat completion through curl, body to a file.
 
         Every transport failure becomes a ProviderError, including the ones this
@@ -521,8 +571,8 @@ class TextModel:
         different model on the same prompt.
         """
         extra = dict(self.provider.extra_body or {})
-        # Only forward Nemotron-specific `chat_template_kwargs` if explicitly configured
-        # on the text/decider role OR the target slug is actually a Nemotron model.
+        # Only forward inherited `chat_template_kwargs` from a judge hub to Nemotron models,
+        # while still allowing explicit `thinking=False` / small-model / JSON thinking suppression below.
         if (
             "chat_template_kwargs" in extra
             and not self.provider.id.endswith("_hub")
@@ -530,12 +580,22 @@ class TextModel:
         ):
             extra.pop("chat_template_kwargs", None)
         local_ep = not judge_vision.is_remote_endpoint(self.provider.base_url)
+        wants_json = isinstance(response_format, dict) and str(response_format.get("type") or "") == "json_object"
+        disable_thinking = (
+            thinking is False
+            or (thinking is None and (_is_small_text_model(self.model, local_ep) or wants_json))
+        )
         # Give CPU-only local GGUF models ample generation time (10 min) & room for full JSON blueprints.
         eff_timeout = max(timeout, 600) if local_ep else timeout
         eff_max_tokens = min(max_tokens, 8192) if local_ep else max_tokens
         payload = extra
         payload.update(model=self.model, messages=messages,
                        temperature=temperature, max_tokens=eff_max_tokens)
+        if disable_thinking:
+            ctk = dict(payload.get("chat_template_kwargs") or {}) if isinstance(payload.get("chat_template_kwargs"), dict) else {}
+            ctk.setdefault("enable_thinking", False)
+            ctk.setdefault("thinking", False)
+            payload["chat_template_kwargs"] = ctk
         if response_format:
             payload["response_format"] = response_format
         if stream:
@@ -543,7 +603,8 @@ class TextModel:
         if local_ep:
             payload.setdefault("cache_prompt", True)
         resp: dict | None = None
-        for attempt in range(retries + 1):
+        ctk_stripped = False
+        for attempt in range(retries + 2):
             try:
                 resp = self._post(payload, eff_timeout)
                 if isinstance(resp, dict) and (
@@ -566,6 +627,15 @@ class TextModel:
                 if not local_ep and ("timed out" in low_e or "curl exited 28" in low_e):
                     with _HEALTH_LOCK:
                         _CLOUD_TIMEOUTS += 1
+                if (
+                    not ctk_stripped
+                    and "chat_template_kwargs" in payload
+                    and any(k in low_e for k in ("chat_template_kwargs", "enable_thinking", "thinking"))
+                    and any(k in low_e for k in ("extra_forbidden", "unknown field", "not supported", "unsupported", "invalid", "400", "422"))
+                ):
+                    payload.pop("chat_template_kwargs", None)
+                    ctk_stripped = True
+                    continue
                 if (
                     attempt < retries
                     and "response_format" in payload
@@ -605,19 +675,28 @@ class TextModel:
             msg = resp["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as e:
             raise ProviderError(f"unexpected response shape: {str(resp)[:300]}") from e
-        # Reasoners may put output in reasoning_content if they hit max_tokens.
-        # In strict JSON mode, never return pure English reasoning prose with no JSON object.
-        content = (msg.get("content") or "").strip()
-        if not content:
+        # Strip <think>...</think> blocks always; in JSON mode emit ONLY strict valid JSON (no prose/thinking garbage).
+        raw_content = (msg.get("content") or "").strip()
+        content = _strip_thinking_prose(raw_content)
+        if wants_json:
+            strict = _extract_strict_json(content) if content else None
+            if strict:
+                return strict
+            if content and "{" in content:
+                return content[content.find("{") :].strip()
             rc = (msg.get("reasoning_content") or "").strip()
-            wants_json = isinstance(response_format, dict) and str(response_format.get("type") or "") == "json_object"
-            if rc and (not wants_json or ("{" in rc and "}" in rc)):
+            rc_strict = _extract_strict_json(rc) if rc else None
+            if rc_strict:
+                return rc_strict
+            rc_partial = rc[rc.find("{") :].strip() if "{" in rc else ""
+            raise ProviderError(
+                "empty content (model spent token budget in reasoning_content without emitting valid JSON)",
+                partial_text=rc_partial,
+            )
+        if not content:
+            rc = _strip_thinking_prose(msg.get("reasoning_content") or "")
+            if rc:
                 content = rc
-            elif rc and wants_json:
-                raise ProviderError(
-                    "empty content (model spent token budget in reasoning_content without emitting JSON)",
-                    partial_text=rc,
-                )
         if not content:
             raise ProviderError("empty content (model still reasoning?)")
         return content
@@ -1207,9 +1286,20 @@ def rescue_and_format_json(
 
     Returns `(valid_json_str, source_label)` or `(None, reason)`.
     """
-    snippet = (raw_text or "").strip()
+    raw_stripped = judge_vision._strip_think_tags(raw_text or "")
+    raw_stripped = re.sub(r"\[PARTIAL_OUTPUT\]", " ", raw_stripped, flags=re.I).strip()
+    snippet = raw_stripped
+    if "{" in snippet and not snippet.lstrip().startswith("{"):
+        tail_json = snippet[snippet.find("{") :].strip()
+        if len(tail_json) >= 20:
+            snippet = tail_json
     if len(snippet) < 20:
-        return None, "partial/raw text too short to rescue"
+        return None, "partial/raw text too short (or thinking-only) to rescue"
+    is_blueprint_ctx = str(context_label or "").lower().startswith(
+        ("stage", "station:", "assembly", "blueprint", "scaffold", "vision_improve")
+    )
+    if is_blueprint_ctx and "{" not in snippet and not re.search(r"^(?:asset|parts|materials):", snippet, re.M):
+        return None, "no JSON object or blueprint YAML started in raw/partial text"
     if len(snippet) > max_chars:
         head = snippet[: int(max_chars * 0.30)]
         tail = snippet[-int(max_chars * 0.68) :]
@@ -1238,9 +1328,12 @@ def rescue_and_format_json(
         print(f"[rescue:{context_label}] formatting & completing {len(snippet)} chars of raw/partial output via {mname}...")
         try:
             try:
-                reply = fmt_model.complete(msgs, max_tokens=eff_tokens, temperature=0.1, response_format={"type": "json_object"})
+                reply = fmt_model.complete(msgs, max_tokens=eff_tokens, temperature=0.1, response_format={"type": "json_object"}, thinking=False)
             except TypeError:
-                reply = fmt_model.complete(msgs, max_tokens=min(eff_tokens, 8192))
+                try:
+                    reply = fmt_model.complete(msgs, max_tokens=eff_tokens, temperature=0.1, response_format={"type": "json_object"})
+                except TypeError:
+                    reply = fmt_model.complete(msgs, max_tokens=min(eff_tokens, 8192))
         except Exception as e:  # noqa: BLE001
             last_err = f"formatter {mname} failed: {e}"
             continue

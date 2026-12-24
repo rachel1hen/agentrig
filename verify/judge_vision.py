@@ -486,13 +486,29 @@ _SINGLE_PASS_CRITIQUE_CACHE: dict[tuple[str, str], dict] = {}
 _SINGLE_PASS_CRITIQUE_LOCK = threading.Lock()
 
 
+_THOUGHT_PIPE_RE = re.compile(r"<\|?thought\|?>.*?<\|?/?thought\|?>|<thought>.*?</thought>", re.S | re.I)
+
+
+_ORPHAN_THINK_END_RE = re.compile(r"</(?:think|thought)>|<thought\|>", re.I)
+
+
 def _strip_think_tags(text: str) -> str:
-    """Remove `<think>...</think>` blocks so downstream matchers read the final verdict."""
+    """Remove `<think>...</think>` blocks (and orphan/unclosed thinking headers) so downstream readers get clean output."""
     raw = (text or "").strip()
     if not raw:
         return ""
     cleaned = _THINK_BLOCK_RE.sub("", raw).strip()
-    return cleaned or raw
+    cleaned = _THOUGHT_PIPE_RE.sub("", cleaned).strip()
+    if _ORPHAN_THINK_END_RE.search(cleaned):
+        cleaned = _ORPHAN_THINK_END_RE.split(cleaned)[-1].strip()
+    if not cleaned:
+        return ""
+    if re.match(r"^<(?:think|thought|\|?thought\|?)>", cleaned, re.I):
+        j = cleaned.find("{")
+        if j >= 0:
+            return cleaned[j:].strip()
+        return ""
+    return cleaned
 
 
 def _is_thinking_enabled(endpoint: str, model: str, extra_body: dict | None) -> bool:
