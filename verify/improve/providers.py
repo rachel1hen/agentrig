@@ -75,13 +75,15 @@ def _model_param_billions(slug: str) -> float:
 
 def _is_small_text_model(slug: str, is_local: bool = False) -> bool:
     """Return True for small/fast/local models (<65B) that must never waste tokens on <think> monologues."""
-    if is_local:
-        return True
     low = str(slug or "").lower()
     pb = _model_param_billions(slug)
+    if pb >= 65.0:
+        return False
     if 0.0 < pb < 65.0:
         return True
-    return bool(re.search(r"(?:^|[-_/:])(?:mini|small|xs|nano|tiny|lite|flash|lightning|bolt)(?:$|[-_/:0-9.])", low))
+    if re.search(r"(?:^|[-_/:])(?:mini|small|xs|nano|tiny|lite|flash|lightning|bolt)(?:$|[-_/:0-9.])", low):
+        return True
+    return bool(is_local)
 
 
 def _strip_thinking_prose(text: str) -> str:
@@ -688,7 +690,7 @@ class TextModel:
                 return rc_strict
             rc_partial = rc[rc.find("{") :].strip() if "{" in rc else ""
             raise ProviderError(
-                "empty content (model emitted thinking/prose without valid JSON)",
+                "empty content (model spent token budget in reasoning_content without emitting valid JSON)",
                 partial_text=rc_partial,
             )
         if not content:
@@ -1284,11 +1286,20 @@ def rescue_and_format_json(
 
     Returns `(valid_json_str, source_label)` or `(None, reason)`.
     """
-    snippet = _strip_thinking_prose(raw_text or "")
+    raw_stripped = judge_vision._strip_think_tags(raw_text or "")
+    raw_stripped = re.sub(r"\[PARTIAL_OUTPUT\]", " ", raw_stripped, flags=re.I).strip()
+    snippet = raw_stripped
     if "{" in snippet and not snippet.lstrip().startswith("{"):
-        snippet = snippet[snippet.find("{") :].strip()
-    if len(snippet) < 20 or "{" not in snippet:
-        return None, "no JSON object started in raw/partial text"
+        tail_json = snippet[snippet.find("{") :].strip()
+        if len(tail_json) >= 20:
+            snippet = tail_json
+    if len(snippet) < 20:
+        return None, "partial/raw text too short (or thinking-only) to rescue"
+    is_blueprint_ctx = str(context_label or "").lower().startswith(
+        ("stage", "station:", "assembly", "blueprint", "scaffold", "vision_improve")
+    )
+    if is_blueprint_ctx and "{" not in snippet and not re.search(r"^(?:asset|parts|materials):", snippet, re.M):
+        return None, "no JSON object or blueprint YAML started in raw/partial text"
     if len(snippet) > max_chars:
         head = snippet[: int(max_chars * 0.30)]
         tail = snippet[-int(max_chars * 0.68) :]
