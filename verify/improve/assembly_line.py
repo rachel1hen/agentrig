@@ -103,12 +103,15 @@ def plan_assembly_stations(
         or bs._is_vehicle_subject(name, "")
     )
 
+    bounds_m = spec.get("bounds_m") if isinstance(spec.get("bounds_m"), dict) else {}
+    spec_hz = bs._as_float(bounds_m.get("height_z"), 0.0)
     if allow_vehicle_stations and bs._is_vehicle_subject(name, clean_brief) and _is_nonwheeled_craft(name, clean_brief):
+        cz = max(1.4, min(14.0, spec_hz)) if spec_hz > 0.2 else 1.80
         return [
             {
                 "id": "hull_and_keel",
                 "label": "Main Hull / Fuselage & Keel",
-                "target_z": [0.0, 1.10],
+                "target_z": [0.0, round(cz * 0.62, 2)],
                 "guidance": (
                     f"Build the primary central hull/fuselage body of {name} centered at `at[1]=0.0`, facing `+X` forward "
                     "(nose at `+X`, stern/tail at `-X`) using contoured `loft` (with `rot: [0, 90, 0]`) or `beveled_box`."
@@ -118,22 +121,22 @@ def plan_assembly_stations(
             {
                 "id": "cockpit_and_superstructure",
                 "label": "Cockpit, Cabin & Bridge",
-                "target_z": [0.90, 1.80],
+                "target_z": [round(cz * 0.50, 2), round(cz * 1.05, 2)],
                 "guidance": (
                     f"Build the upper cockpit canopy / bridge / superstructure of {name} centered at `at[1]=0.0` with "
                     "forward `+X` windshield/windows and cleanly overlapped base onto hull."
                 ),
-                "required_keywords": (),
+                "required_keywords": ("cockpit", "canopy", "bridge", "cabin", "superstructure"),
             },
             {
                 "id": "wings_and_thrusters",
                 "label": "Wings, Stabilizers & Engines",
-                "target_z": [0.35, 1.40],
+                "target_z": [round(cz * 0.18, 2), round(cz * 0.85, 2)],
                 "guidance": (
                     "Build paired lateral wings/fins/outriggers (`mirror_y: true` on `+Y` side) plus rear `-X` thruster nozzles / rudder/mast "
                     "cleanly overlapped with the hull."
                 ),
-                "required_keywords": (),
+                "required_keywords": ("wing", "thruster", "engine", "fin", "mast", "sail", "rudder"),
             },
         ]
 
@@ -532,44 +535,87 @@ def plan_assembly_stations(
             },
         ]
 
-    # Generic fallback: 3 clean vertical/functional tiers
+    # Generic fallback: 3 clean vertical/functional tiers scaled dynamically to Stage-1 height
+    gz = max(0.25, min(12.0, spec_hz)) if spec_hz > 0.1 else 1.70
     return [
         {
             "id": "base_support",
             "label": "Grounded Base & Support",
-            "target_z": [0.0, 0.40],
-            "guidance": f"Build the grounded base/stand/footing of {name} resting cleanly on `Z=0.0`.",
+            "target_z": [0.0, round(gz * 0.28, 2)],
+            "guidance": f"Build ONLY the grounded base/stand/footing of {name} resting cleanly on `Z=0.0`.",
             "required_keywords": (),
         },
         {
             "id": "main_body",
             "label": "Primary Sculpted Body",
-            "target_z": [0.35, 1.15],
-            "guidance": f"Build the central sculpted core body and main structural silhouettes of {name} above the base.",
+            "target_z": [round(gz * 0.23, 2), round(gz * 0.72, 2)],
+            "guidance": f"Build ONLY the central sculpted core body, torso/chassis/frame, and main structural silhouettes of {name} above the base.",
             "required_keywords": (),
         },
         {
             "id": "upper_details",
             "label": "Upper Crown & Fine Details",
-            "target_z": [1.05, 1.75],
-            "guidance": f"Build the top crown, trim, hardware, and signature details of {name}.",
+            "target_z": [round(gz * 0.65, 2), round(gz * 1.05, 2)],
+            "guidance": f"Build ONLY the top crown, head/cap/rim, trim, hardware, and signature silhouette details of {name}.",
             "required_keywords": (),
         },
     ]
 
 
 _STATION_LANDMARK_HINTS: dict[str, tuple[str, ...]] = {
+    # Sports cars & supercars
     "wheels_and_brakes": ("wheel", "tire", "brake", "caliper", "hub", "rim"),
     "undertray_and_nose": ("undertray", "chassis", "nose", "front_bumper"),
     "main_body_and_hood": ("body_shell", "body", "hood", "bonnet"),
     "fenders_and_doors": ("fender", "door", "intake", "side_skirt", "quarter"),
     "cabin_and_glass": ("cabin", "canopy", "roof", "windshield", "glass", "engine_deck", "louver"),
     "aero_trim_and_lights": ("splitter", "spoiler", "wing", "diffuser", "headlight", "taillight", "exhaust"),
+    # Utility vehicles (trucks, buses, trains, motorcycles)
+    "wheels_and_axles": ("wheel", "tire", "axle", "hub", "rim"),
+    "chassis_and_bumpers": ("chassis", "frame", "bumper", "bed", "undertray"),
+    "cabin_and_roof": ("cabin", "body", "shell", "roof", "window", "windshield", "door"),
+    "front_hood_and_lights": ("hood", "grille", "headlight", "taillight", "nose", "light"),
+    # Watercraft, aircraft, spacecraft
+    "hull_and_keel": ("hull", "fuselage", "keel", "body", "bow", "stern", "deck"),
+    "cockpit_and_superstructure": ("cockpit", "canopy", "bridge", "cabin", "superstructure", "tower", "windshield"),
+    "wings_and_thrusters": ("wing", "thruster", "engine", "nacelle", "fin", "stabilizer", "mast", "sail", "rudder"),
+    # Bipeds & seated characters
+    "legs_and_feet": ("foot", "feet", "boot", "shoe", "shin", "calf", "thigh", "leg", "knee"),
+    "torso_and_skirt": ("pelvis", "hip", "waist", "torso", "chest", "bodice", "skirt", "robe", "coat", "belt"),
+    "head_and_headwear": ("neck", "head", "skull", "face", "eye", "nose", "jaw", "ear", "hat", "helmet", "crown", "hair"),
+    "arms_and_hands": ("shoulder", "upper_arm", "arm", "elbow", "forearm", "wrist", "hand", "glove"),
+    "props_and_accessories": ("broom", "staff", "wand", "sword", "axe", "shield", "lantern", "cape", "cloak", "wing", "pack", "guitar"),
+    "mud_and_ground": ("mud", "puddle", "mound", "dirt", "soil", "sand", "splash", "ground"),
+    "seated_legs_and_pelvis": ("pelvis", "diaper", "hip", "thigh", "shin", "foot", "leg", "knee"),
+    "baby_torso_and_arms": ("torso", "belly", "chest", "upper_arm", "forearm", "arm", "hand"),
+    "baby_head_and_face": ("neck", "head", "cheek", "ear", "nose", "eye", "hair", "face"),
+    # Quadrupeds
+    "front_legs": ("paw_fl", "hoof_fl", "foreleg", "forearm", "upper_arm", "front_leg", "shoulder"),
+    "rear_legs": ("paw_rl", "hoof_rl", "hind", "rear_leg", "thigh", "shin", "hock"),
+    "torso_and_tail": ("torso", "body", "belly", "ribcage", "chest", "spine", "tail", "saddle"),
+    "head_and_neck": ("neck", "head", "skull", "snout", "muzzle", "jaw", "ear", "horn", "antler", "mane"),
+    "wings_and_crest": ("wing", "crest", "fin", "feather", "ridge"),
+    # Botanical trees
+    "roots_and_trunk": ("trunk", "root", "buttress", "collar", "bark"),
+    "primary_boughs_and_twigs": ("bough", "branch", "limb", "twig", "leader", "fork"),
+    "foliage_leaf_sprays": ("leaf", "foliage", "canopy", "crown", "blossom", "needle"),
+    # Architecture
+    "foundation_and_plinth": ("foundation", "plinth", "base", "terrace", "step"),
+    "walls_and_gate": ("wall", "gate", "arch", "door", "battlement", "curtain"),
+    "corner_towers": ("tower", "turret", "spire", "bastion"),
+    "central_keep": ("keep", "roof", "dome", "hall", "banner", "chimney"),
+    # Generic props / machines / objects
+    "base_support": ("base", "plinth", "pedestal", "stand", "foot", "legs", "wheel"),
+    "main_body": ("body", "housing", "frame", "core", "shaft", "stem", "trunk", "barrel", "chamber"),
+    "upper_details": ("top", "crown", "head", "cap", "lid", "rim", "finial", "handle", "sight", "knob"),
 }
 
 
+_SPAN_Z_RANGE_RE = re.compile(r"z\s*=\s*([+-]?\d*\.?\d+)\s*\.\.\s*([+-]?\d*\.?\d+)", re.I)
+
+
 def _station_landmark_guidance(station: dict[str, Any], design_spec: dict[str, Any]) -> list[str]:
-    """Select exact Stage-1 spatial landmarks (`world_span`, `rot_deg`) belonging to this worker's micro-zone."""
+    """Select exact Stage-1 spatial landmarks matching this worker's zone keywords OR Z-band."""
     landmarks = design_spec.get("skeleton_landmarks") if isinstance(design_spec, dict) else None
     if not isinstance(landmarks, list) or not landmarks:
         return []
@@ -577,14 +623,12 @@ def _station_landmark_guidance(station: dict[str, Any], design_spec: dict[str, A
     kws = set(_STATION_LANDMARK_HINTS.get(sid, ()))
     kws.update(str(k).lower() for k in (station.get("required_keywords") or ()) if k)
     kws.update(w for w in sid.split("_") if len(w) >= 3 and w not in ("and", "the"))
-    matched: list[str] = []
-    for lm in landmarks:
-        if not isinstance(lm, dict):
-            continue
+    tz = station.get("target_z")
+    tz_lo = bs._as_float(tz[0], -999.0) if isinstance(tz, (list, tuple)) and len(tz) >= 2 else -999.0
+    tz_hi = bs._as_float(tz[1], 999.0) if isinstance(tz, (list, tuple)) and len(tz) >= 2 else 999.0
+
+    def _fmt_lm(lm: dict[str, Any]) -> str:
         pname = str(lm.get("part") or "").strip()
-        pnorm = pname.lower()
-        if kws and not any(k in pnorm for k in kws):
-            continue
         prim = str(lm.get("primitive") or "loft")
         rot_d = lm.get("rot_deg")
         mir = lm.get("mirror_y")
@@ -597,10 +641,25 @@ def _station_landmark_guidance(station: dict[str, Any], design_spec: dict[str, A
         line = "- " + ", ".join(bits) + ")"
         if span:
             line += f": {span}"
-        matched.append(line)
-        if len(matched) >= 6:
-            break
-    return matched
+        return line
+
+    kw_matches: list[str] = []
+    z_matches: list[str] = []
+    for lm in landmarks:
+        if not isinstance(lm, dict):
+            continue
+        pname = str(lm.get("part") or "").strip()
+        pnorm = pname.lower()
+        span = str(lm.get("world_span") or "").strip()
+        if kws and any(k in pnorm for k in kws):
+            kw_matches.append(_fmt_lm(lm))
+            continue
+        zm = _SPAN_Z_RANGE_RE.search(span)
+        if zm and tz_lo > -900.0 and tz_hi < 900.0:
+            zlo, zhi = sorted((float(zm.group(1)), float(zm.group(2))))
+            if zhi >= tz_lo - 0.08 and zlo <= tz_hi + 0.08:
+                z_matches.append(_fmt_lm(lm))
+    return (kw_matches + z_matches)[:6]
 
 
 def _build_station_prompt(
@@ -623,6 +682,16 @@ def _build_station_prompt(
     tz = station.get("target_z") or [0.0, 1.0]
     tx = station.get("target_x")
     is_veh_subj = bs._is_vehicle_subject(name, brief) or bs._is_sports_car_subject(name, brief) or archetype == "vehicle"
+    is_tree_subj = bs._is_botanical_tree_subject(name, brief)
+    bounds_m = design_spec.get("bounds_m") if isinstance(design_spec, dict) and isinstance(design_spec.get("bounds_m"), dict) else {}
+    bx = bs._as_float(bounds_m.get("length_x"), 0.0)
+    by = bs._as_float(bounds_m.get("width_y"), 0.0)
+    bz = bs._as_float(bounds_m.get("height_z"), 0.0)
+    bounds_tag = (
+        f"Stage-1 overall bounds (X~{bx:.2f}m, Y~{by:.2f}m, Z~{bz:.2f}m)"
+        if (bx > 0.05 and by > 0.05 and bz > 0.05)
+        else ""
+    )
     zone_band = f"Z = {tz[0]:.2f}m .. {tz[1]:.2f}m"
     if isinstance(tx, (list, tuple)) and len(tx) >= 2:
         zone_band = f"X = {tx[0]:.2f}m .. {tx[1]:.2f}m, " + zone_band
@@ -631,16 +700,41 @@ def _build_station_prompt(
     ]
     if brief.strip():
         parts.append(f"Design brief: {brief.strip()[:300]}")
-    scale_rule = (
-        "- ALL coordinates, sizes, and `loft` `rx`/`ry` MUST be in METERS fitting this vehicle zone (`rx`/`ry` = half-width/half-height `0.04..0.95m`, NEVER > 1.2m; horizontal X-sweeping `loft`s MUST use `rot: [0, 90, 0]`)."
-        if is_veh_subj
-        else "- ALL coordinates, sizes, and `loft` `rx`/`ry` MUST be in METERS (0.02..0.35m for limbs/head/ears/hat), NEVER centimeters like 6.0 or 25.0."
-    )
-    prop_rule = (
-        "- Keep proportions strictly inside this micro-zone's Stage-1 landmark bounds (~4.4m car length, ~1.9m width, ~1.15m height for supercars) so all 6 zones weld cleanly."
-        if is_veh_subj
-        else "- Follow realistic proportions matching the subject scale (standing adult torso ~0.26x0.36m; baby/child proportionally compact), limbs connected with >=0.03m joint overlap)."
-    )
+    if is_veh_subj:
+        scale_rule = (
+            "- ALL coordinates, sizes, and `loft` `rx`/`ry` MUST be in METERS fitting this vehicle zone (`rx`/`ry` = half-width/half-height `0.04..0.95m`, NEVER > 1.2m; horizontal X-sweeping `loft`s MUST use `rot: [0, 90, 0]`)."
+        )
+        prop_rule = (
+            f"- Keep proportions strictly inside this micro-zone's {bounds_tag or 'Stage-1 landmark bounds (~4.4m car length, ~1.9m width, ~1.15m height for supercars)'} so all zones weld cleanly."
+        )
+    elif is_tree_subj:
+        scale_rule = (
+            "- ALL coordinates, radii, and spreads MUST be in METERS matching a real multi-meter botanical tree (trunk `r=0.11..0.34m`, boughs tapering down to `r=0.025m`)."
+        )
+        prop_rule = (
+            f"- Keep trunk, boughs, and leaf sprays strictly inside {bounds_tag or 'the Stage-1 tree crown envelope'} with >=0.08m parent branch overlap."
+        )
+    elif archetype == "architecture":
+        scale_rule = (
+            "- ALL coordinates and dimensions MUST be in METERS fitting the structure's architectural tier, grounded cleanly on plinth/slab."
+        )
+        prop_rule = (
+            f"- Keep walls, towers, arches, and roofs strictly inside {bounds_tag or 'the Stage-1 architectural footprint'} with >=0.05m seam overlap."
+        )
+    elif archetype in ("biped", "quadruped"):
+        scale_rule = (
+            "- ALL coordinates, sizes, and `loft` `rx`/`ry` MUST be in METERS (0.02..0.35m for limbs/head/ears/hat), NEVER centimeters like 6.0 or 25.0."
+        )
+        prop_rule = (
+            f"- Follow realistic proportions matching {bounds_tag or 'the subject scale (standing adult torso ~0.26x0.36m; quadruped/baby proportionally scaled)'} with >=0.03m joint overlap."
+        )
+    else:
+        scale_rule = (
+            "- ALL coordinates, sizes, and `loft` `rx`/`ry` MUST be in METERS matching real-world object scale (NEVER centimeters like 6.0 or 25.0)."
+        )
+        prop_rule = (
+            f"- Keep all parts inside {bounds_tag or 'the Stage-1 silhouette envelope'} and anchored with >=0.02m parent overlap so micro-zones club cleanly."
+        )
     parts += [
         f"Target spatial zone: {zone_band} (+X forward, +Y left, +Z up).",
         "",
@@ -755,6 +849,13 @@ _STATION_FOREIGN_PART_TOKENS: dict[str, set[str]] = {
     "roots_and_trunk": {"leaf", "leaves", "foliage", "canopy", "crown", "needle", "blossom", "petal", "flower", "bough", "head", "torso", "wheel"},
     "primary_boughs_and_twigs": {"leaf", "leaves", "foliage", "canopy", "crown", "needle", "blossom", "petal", "flower", "root", "roots", "buttress", "head", "torso", "wheel"},
     "foliage_leaf_sprays": {"trunk", "root", "roots", "buttress", "bough", "head", "torso", "wheel"},
+    "hull_and_keel": {"wheel", "tire", "torso", "head"},
+    "cockpit_and_superstructure": {"keel", "wheel", "tire", "thruster"},
+    "wings_and_thrusters": {"keel", "cockpit", "bridge", "wheel", "tire"},
+    "foundation_and_plinth": {"spire", "battlement", "tower", "banner"},
+    "walls_and_gate": {"foundation", "plinth", "spire"},
+    "corner_towers": {"foundation", "plinth", "gate"},
+    "central_keep": {"foundation", "plinth", "gate"},
     "wheels_and_brakes": {"roof", "canopy", "windshield", "hood", "splitter", "spoiler", "diffuser", "undertray", "body_shell", "door"},
     "undertray_and_nose": {"wheel", "tire", "brake", "roof", "canopy", "windshield", "spoiler", "wing", "taillight", "exhaust"},
     "main_body_and_hood": {"wheel", "tire", "brake", "spoiler", "wing", "diffuser", "taillight", "exhaust", "windshield"},
@@ -1440,10 +1541,11 @@ def _validate_station_blueprint(
                         {},
                     )
     if not is_arch_or_veh:
+        is_tree = bs._is_botanical_tree_subject(name, brief)
         for nm, (p, b) in by_name.items():
             sx, sy, sz = b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]
             is_wing = any(tok in nm.lower() for tok in ("wing", "dragon"))
-            max_part_m = 5.5 if is_wing else 2.8
+            max_part_m = 5.5 if (is_wing or is_tree) else 2.8
             if max(sx, sy, sz) > max_part_m:
                 return (
                     False,
@@ -2369,6 +2471,7 @@ def repair_stations_for_feedback(
     active_pool: list[Any],
     local_pool: list[Any],
     repo_root: Path,
+    tri_budget: int | None = None,
     max_station_tries: int = 2,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[str]]:
     """Surgically re-run only Stage-5 missed stations and re-weld with passing stations."""
@@ -2403,6 +2506,7 @@ def repair_stations_for_feedback(
             active_pool=active_pool,
             local_pool=local_pool,
             kit_bin=kit_bin,
+            tri_budget=tri_budget,
             max_station_tries=max_station_tries,
         )
         if res.get("ok") and isinstance(res.get("blueprint"), dict) and res["blueprint"].get("parts"):

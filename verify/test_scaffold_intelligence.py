@@ -2654,6 +2654,49 @@ def test_supercar_micro_zone_stations_reject_10m_explosions_and_fix_wheels_8k() 
     assert "8000" in scaf_src and "low" in scaf_src, scaf_src
 
 
+def test_universal_micro_zone_landmark_routing_across_archetypes() -> None:
+    """Verify ANY asset (props, ships, trees, architecture, bipeds) gets Stage-1 Z-band/keyword landmarks & dynamic bounds."""
+    import assembly_line as asm
+
+    # 1. Arbitrary unknown prop ("Vintage Brass Microscope") scales generic tiers to Stage-1 bounds_m
+    micro_spec = {
+        "bounds_m": {"length_x": 0.24, "width_y": 0.20, "height_z": 0.42},
+        "skeleton_landmarks": [
+            {"part": "horseshoe_foot", "primitive": "loft", "rot_deg": [0, 0, 0], "mirror_y": False, "world_span": "x=-0.1..+0.1 y=-0.08..+0.08 z=0.0..0.06"},
+            {"part": "optical_tube", "primitive": "lathe", "rot_deg": [0, 25, 0], "mirror_y": False, "world_span": "x=0.0..+0.08 y=-0.03..+0.03 z=0.22..0.38"},
+        ],
+        "skin_and_tone": {"primary_skin": {"material": "brass", "preset": "polished_brass"}},
+    }
+    m_stations = asm.plan_assembly_stations("Vintage Brass Microscope", "prop", "antique brass microscope", micro_spec)
+    assert [s["id"] for s in m_stations] == ["base_support", "main_body", "upper_details"], m_stations
+    # Compact 0.42m height must scale target_z proportionally instead of hardcoding 1.75m human height
+    assert m_stations[0]["target_z"][1] <= 0.15 and m_stations[2]["target_z"][1] <= 0.50, m_stations
+    p_base = asm._build_station_prompt(
+        m_stations[0], name="Vintage Brass Microscope", archetype="prop",
+        brief="antique brass microscope", design_spec=micro_spec,
+        skin_palette=micro_spec["skin_and_tone"], tri_budget=8000, compact=True,
+    )
+    assert "horseshoe_foot" in p_base and "z=0.0..0.06" in p_base, p_base
+    assert "Stage-1 overall bounds (X~0.24m, Y~0.20m, Z~0.42m)" in p_base, p_base
+    assert "standing adult torso" not in p_base, p_base
+
+    p_top = asm._build_station_prompt(
+        m_stations[2], name="Vintage Brass Microscope", archetype="prop",
+        brief="antique brass microscope", design_spec=micro_spec,
+        skin_palette=micro_spec["skin_and_tone"], tri_budget=8000, compact=True,
+    )
+    assert "optical_tube" in p_top and "z=0.22..0.38" in p_top, p_top
+
+    # 2. Botanical oak tree worker keeps Stage-1 bark/bough hints without false vehicle/human leakage or 2.8m cap blocking
+    tree_spec = {"bounds_m": {"length_x": 3.4, "width_y": 3.4, "height_z": 4.4}}
+    t_stations = asm.plan_assembly_stations("Oak Tree", "prop", "mature oak tree with rough bark", tree_spec)
+    p_tree = asm._build_station_prompt(
+        t_stations[0], name="Oak Tree", archetype="prop",
+        brief="mature oak tree", design_spec=tree_spec, skin_palette={}, tri_budget=8000, compact=True,
+    )
+    assert "botanical tree" in p_tree.lower() and "standing adult torso" not in p_tree.lower(), p_tree
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -2692,6 +2735,7 @@ if __name__ == "__main__":
         test_google_images_query_stage1_vlm_read_and_single_view_canary,
         test_small_models_strip_thinking_and_emit_strict_json,
         test_supercar_micro_zone_stations_reject_10m_explosions_and_fix_wheels_8k,
+        test_universal_micro_zone_landmark_routing_across_archetypes,
     ]
     for test in tests:
         test()
