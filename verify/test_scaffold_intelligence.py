@@ -2505,6 +2505,73 @@ def test_google_images_query_stage1_vlm_read_and_single_view_canary() -> None:
                 os.environ[k] = v
 
 
+def test_small_models_strip_thinking_and_emit_strict_json() -> None:
+    """Disable <think> on small/JSON models, strip thinking/prose so only clean JSON returns, and exempt corner stations."""
+    import inspect
+    import assembly_line as asm
+    import judge_vision as jv
+    import providers as prov
+
+    assert prov._model_param_billions("poolside/laguna-xs-2.1") == 4.0
+    assert prov._model_param_billions("thinkingmachines/inkling-2-mini") == 8.0
+    assert prov._model_param_billions("thinkingmachines/inkling-2-small") == 12.0
+    assert prov._is_small_text_model("thinkingmachines/inkling-2-mini", False)
+    assert prov._is_small_text_model("qwen/qwen4-35b-a3b", False)
+    assert prov._is_small_text_model("nvidia/nemotron-3.5-lightning-30b-a3b", False)
+    assert not prov._is_small_text_model("stepfun-ai/step-5-preview", False)
+
+    seen_payloads: list[dict] = []
+    orig_curl = jv._curl_json
+    try:
+        hub = prov.Provider(id="nim", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="auto", api_key_env="K")
+        os_env_prev = prov.os.environ.get("K")
+        prov.os.environ["K"] = "k"
+        try:
+            # 1. Small model sends thinking=false & strips <think> + prose leaving ONLY clean JSON
+            def _mock_small(payload, _key, _to, _ep):
+                seen_payloads.append(payload)
+                return {"choices": [{"message": {"content": "<think>long reasoning</think>\nHere is JSON:\n{\"asset\":{\"name\":\"car\"},\"parts\":[]} trailing text"}}]}
+            jv._curl_json = _mock_small
+            m_mini = prov.TextModel(hub, "thinkingmachines/inkling-2-mini")
+            out = m_mini.complete([{"role": "user", "content": "json"}], response_format={"type": "json_object"}, stream=False)
+            assert seen_payloads[-1]["chat_template_kwargs"] == {"enable_thinking": False, "thinking": False}, seen_payloads[-1]
+            assert out == '{"asset":{"name":"car"},"parts":[]}', out
+
+            # 2. Pure unclosed <think> prose without JSON raises cleanly with empty partial_text
+            def _mock_unclosed(_payload, _key, _to, _ep):
+                return {"choices": [{"message": {"content": "<think>endless monologue with zero json"}}]}
+            jv._curl_json = _mock_unclosed
+            raised = False
+            try:
+                m_mini.complete([{"role": "user", "content": "json"}], response_format={"type": "json_object"}, stream=False)
+            except prov.ProviderError as pe:
+                raised = True
+                assert pe.partial_text == "", pe.partial_text
+            assert raised
+
+            # 3. Auto-fallback strips chat_template_kwargs if endpoint rejects unknown field
+            calls = {"n": 0}
+            def _mock_reject_ctk(payload, _key, _to, _ep):
+                calls["n"] += 1
+                if calls["n"] == 1 and "chat_template_kwargs" in payload:
+                    raise jv.JudgeError("HTTP 422: extra_forbidden chat_template_kwargs")
+                return {"choices": [{"message": {"content": "{\"ok\":true}"}}]}
+            jv._curl_json = _mock_reject_ctk
+            out2 = m_mini.complete([{"role": "user", "content": "json"}], response_format={"type": "json_object"}, stream=False)
+            assert out2 == '{"ok":true}' and calls["n"] == 2, (out2, calls)
+        finally:
+            if os_env_prev is None:
+                prov.os.environ.pop("K", None)
+            else:
+                prov.os.environ["K"] = os_env_prev
+    finally:
+        jv._curl_json = orig_curl
+
+    # 4. Corner vehicle stations (wheels_and_brakes / aero_trim_and_lights) exempt from false intra-station floating_part
+    val_src = inspect.getsource(asm._validate_station_blueprint)
+    assert "wheels_and_brakes" in val_src and "aero_trim_and_lights" in val_src
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -2541,6 +2608,7 @@ if __name__ == "__main__":
         test_supercar_8k_smoothness_clearcoat_and_clearance,
         test_botanical_tree_branches_leaves_no_boxes_no_cylinders,
         test_google_images_query_stage1_vlm_read_and_single_view_canary,
+        test_small_models_strip_thinking_and_emit_strict_json,
     ]
     for test in tests:
         test()
