@@ -2572,6 +2572,131 @@ def test_small_models_strip_thinking_and_emit_strict_json() -> None:
     assert "wheels_and_brakes" in val_src and "aero_trim_and_lights" in val_src
 
 
+def test_supercar_micro_zone_stations_reject_10m_explosions_and_fix_wheels_8k() -> None:
+    """Supercars decompose into 6 tight spatial micro-zones, inject Stage-1 landmark spans,
+    reject 10m/20m station-radius explosions, fix flat/overlapping wheels, and default to 8k."""
+    import assembly_line as asm
+    import inspect
+
+    stations = asm.plan_assembly_stations("Lamborghini", "vehicle", "sleek dark green supercar")
+    ids = [s["id"] for s in stations]
+    assert ids == [
+        "wheels_and_brakes",
+        "undertray_and_nose",
+        "main_body_and_hood",
+        "fenders_and_doors",
+        "cabin_and_glass",
+        "aero_trim_and_lights",
+    ], ids
+
+    # 1. Stage-1 landmark bounds flow directly into each worker's micro-zone prompt
+    spec = {
+        "skeleton_landmarks": [
+            {"part": "hood_panel", "primitive": "loft", "rot_deg": [0, 90, 0], "mirror_y": False, "world_span": "x=+0.6..+1.9 y=-0.88..+0.88 z=0.52..0.72"},
+            {"part": "wheel_FL", "primitive": "lathe", "rot_deg": [-90, 0, 0], "mirror_y": True, "world_span": "x=+1.2..+1.54 y=+0.70..+1.00 z=0.0..0.68"},
+        ],
+        "skin_and_tone": {"primary_skin": {"preset": "ceramic_gloss", "rgb": [0.09, 0.22, 0.14]}},
+    }
+    hood_prompt = asm._build_station_prompt(
+        stations[2], name="Lamborghini", archetype="vehicle", brief="dark green supercar",
+        design_spec=spec, skin_palette=spec["skin_and_tone"], tri_budget=8000, compact=True,
+    )
+    assert "hood_panel" in hood_prompt and "x=+0.6..+1.9" in hood_prompt and "0.04..0.95m" in hood_prompt, hood_prompt
+
+    # 2. Reject 10m/20m loft explosion from run 51561478309 (door_side_L ry=10.0) on Attempt 1
+    exploded_door_bp = {
+        "materials": {"paint": {"preset": "ceramic_gloss", "tint": [0.1, 0.25, 0.15]}},
+        "parts": [
+            {
+                "name": "door_side_L", "primitive": "loft", "material": "paint",
+                "at": [0.1, 0.85, 0.35], "mirror_y": True,
+                "stations": [{"z": 0.0, "rx": 0.06, "ry": 0.06}, {"z": 0.35, "rx": 0.3, "ry": 10.0}],
+            },
+            {
+                "name": "front_fender_L", "primitive": "loft", "material": "paint",
+                "at": [1.3, 0.85, 0.35], "mirror_y": True,
+                "stations": [{"z": 0.0, "rx": 0.2, "ry": 0.15}, {"z": 0.4, "rx": 0.3, "ry": 0.2}],
+            },
+        ],
+    }
+    ok_exp, msg_exp, _, _ = asm._validate_station_blueprint(
+        stations[3], exploded_door_bp, name="Lamborghini", archetype="vehicle", kit_bin=None, tri_budget=8000,
+    )
+    assert not ok_exp and ("exceeds" in msg_exp or "oversized station radius" in msg_exp), (ok_exp, msg_exp)
+
+    # 3. Auto-upright flat lathe wheels & separate overlapping front/rear wheels at [0.35, 0.6, 0.09]
+    flat_wheels_bp = {
+        "materials": {"rubber": {"preset": "matte_rubber", "tint": [0.16, 0.17, 0.19]}},
+        "parts": [
+            {
+                "name": "wheel_FL", "primitive": "lathe", "material": "rubber",
+                "at": [0.35, 0.60, 0.09], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+                "profile": [[0.22, -0.14], [0.34, -0.14], [0.34, 0.14], [0.22, 0.14]],
+            },
+            {
+                "name": "wheel_RL", "primitive": "lathe", "material": "rubber",
+                "at": [0.35, 0.60, 0.09], "rot": [0.0, 0.0, 0.0], "mirror_y": True,
+                "profile": [[0.22, -0.14], [0.34, -0.14], [0.34, 0.14], [0.22, 0.14]],
+            },
+        ],
+    }
+    ok_w, msg_w, fixed_w, _ = asm._validate_station_blueprint(
+        stations[0], flat_wheels_bp, name="Lamborghini", archetype="vehicle", kit_bin=None, tri_budget=8000,
+    )
+    assert ok_w, f"fixed wheels should pass validation: {msg_w}"
+    wfl = next(p for p in fixed_w["parts"] if p["name"] == "wheel_FL")
+    wrl = next(p for p in fixed_w["parts"] if p["name"] == "wheel_RL")
+    assert wfl["at"][0] >= 1.20 and wrl["at"][0] <= -1.20, (wfl["at"], wrl["at"])
+    assert abs(wfl["rot"][0]) >= 60.0 and abs(wrl["rot"][0]) >= 60.0, (wfl["rot"], wrl["rot"])
+
+    # 4. Default tri_budget=8000 unless lowpoly explicitly requested
+    scaf_src = inspect.getsource(bs.scaffold_new_recipe)
+    assert "8000" in scaf_src and "low" in scaf_src, scaf_src
+
+
+def test_universal_micro_zone_landmark_routing_across_archetypes() -> None:
+    """Verify ANY asset (props, ships, trees, architecture, bipeds) gets Stage-1 Z-band/keyword landmarks & dynamic bounds."""
+    import assembly_line as asm
+
+    # 1. Arbitrary unknown prop ("Vintage Brass Microscope") scales generic tiers to Stage-1 bounds_m
+    micro_spec = {
+        "bounds_m": {"length_x": 0.24, "width_y": 0.20, "height_z": 0.42},
+        "skeleton_landmarks": [
+            {"part": "horseshoe_foot", "primitive": "loft", "rot_deg": [0, 0, 0], "mirror_y": False, "world_span": "x=-0.1..+0.1 y=-0.08..+0.08 z=0.0..0.06"},
+            {"part": "optical_tube", "primitive": "lathe", "rot_deg": [0, 25, 0], "mirror_y": False, "world_span": "x=0.0..+0.08 y=-0.03..+0.03 z=0.22..0.38"},
+        ],
+        "skin_and_tone": {"primary_skin": {"material": "brass", "preset": "polished_brass"}},
+    }
+    m_stations = asm.plan_assembly_stations("Vintage Brass Microscope", "prop", "antique brass microscope", micro_spec)
+    assert [s["id"] for s in m_stations] == ["base_support", "main_body", "upper_details"], m_stations
+    # Compact 0.42m height must scale target_z proportionally instead of hardcoding 1.75m human height
+    assert m_stations[0]["target_z"][1] <= 0.15 and m_stations[2]["target_z"][1] <= 0.50, m_stations
+    p_base = asm._build_station_prompt(
+        m_stations[0], name="Vintage Brass Microscope", archetype="prop",
+        brief="antique brass microscope", design_spec=micro_spec,
+        skin_palette=micro_spec["skin_and_tone"], tri_budget=8000, compact=True,
+    )
+    assert "horseshoe_foot" in p_base and "z=0.0..0.06" in p_base, p_base
+    assert "Stage-1 overall bounds (X~0.24m, Y~0.20m, Z~0.42m)" in p_base, p_base
+    assert "standing adult torso" not in p_base, p_base
+
+    p_top = asm._build_station_prompt(
+        m_stations[2], name="Vintage Brass Microscope", archetype="prop",
+        brief="antique brass microscope", design_spec=micro_spec,
+        skin_palette=micro_spec["skin_and_tone"], tri_budget=8000, compact=True,
+    )
+    assert "optical_tube" in p_top and "z=0.22..0.38" in p_top, p_top
+
+    # 2. Botanical oak tree worker keeps Stage-1 bark/bough hints without false vehicle/human leakage or 2.8m cap blocking
+    tree_spec = {"bounds_m": {"length_x": 3.4, "width_y": 3.4, "height_z": 4.4}}
+    t_stations = asm.plan_assembly_stations("Oak Tree", "prop", "mature oak tree with rough bark", tree_spec)
+    p_tree = asm._build_station_prompt(
+        t_stations[0], name="Oak Tree", archetype="prop",
+        brief="mature oak tree", design_spec=tree_spec, skin_palette={}, tri_budget=8000, compact=True,
+    )
+    assert "botanical tree" in p_tree.lower() and "standing adult torso" not in p_tree.lower(), p_tree
+
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -2609,6 +2734,8 @@ if __name__ == "__main__":
         test_botanical_tree_branches_leaves_no_boxes_no_cylinders,
         test_google_images_query_stage1_vlm_read_and_single_view_canary,
         test_small_models_strip_thinking_and_emit_strict_json,
+        test_supercar_micro_zone_stations_reject_10m_explosions_and_fix_wheels_8k,
+        test_universal_micro_zone_landmark_routing_across_archetypes,
     ]
     for test in tests:
         test()

@@ -6380,6 +6380,7 @@ def _run_five_stage_once(
                     miss_summary=miss_txt, skill_lessons=skill_lessons,
                     ordered_attempts=ordered_attempts, active_pool=active_pool,
                     local_pool=local_pool, repo_root=repo_root,
+                    tri_budget=tri_budget,
                 )
                 if asm_rbp is not None:
                     rbp = apply_skin_tone_with_geometry_guard(
@@ -6745,6 +6746,8 @@ def scaffold_new_recipe(
     """End-to-end LLM Blueprint authoring + normalization + gate verification with self-repair retries."""
     slug = slugify_asset(name)
     archetype = classify_archetype(name, brief)
+    if tri_budget is None:
+        tri_budget = 2500 if re.search(r"\blow[\s_-]*poly\b", f"{name} {brief or ''}", re.I) else 8000
     ref_img_path: Path | None = None
     ref_meta: dict[str, Any] = {"status": "skipped", "source": "none"}
     hybrid_meta: dict[str, Any] | None = None

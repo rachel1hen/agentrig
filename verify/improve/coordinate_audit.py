@@ -33,7 +33,7 @@ _ALWAYS_ORGANIC_PART_RE = re.compile(
     re.I,
 )
 _ORGANIC_PART_RE = re.compile(
-    r"(?:^|_)(?:head|skull|face|cheek|jaw|torso|belly|chest|pelvis|diaper|thigh|shin|calf|"
+    r"(?:^|_)(?:head|skull|face|cheek|jaw|torso|belly|chest|diaper|thigh|shin|calf|"
     r"foot|feet|toe|upper_?arm|forearm|arm|hand|finger|ear|nose|tail|neck|snout|muzzle|"
     r"mud|puddle|mound|splash|clump|pile|soil|dirt|water|hair)(?:_|$|\d)",
     re.I,
@@ -169,7 +169,7 @@ def summarize_blueprint_coordinates(
         if prim.lower() in ("beveled_box", "box", "cube") and is_organic_subject:
             is_high_detail = bool(tri_budget and int(tri_budget) >= 4000)
             if _ALWAYS_ORGANIC_PART_RE.search(pnm) or (
-                is_high_detail and (_ORGANIC_PART_RE.search(pnm) or not re.search(r"crate|bucket|plank|board|step|brick", pnm, re.I))
+                is_high_detail and (_ORGANIC_PART_RE.search(pnm) or not re.search(r"crate|bucket|plank|board|step|brick|pelvis", pnm, re.I))
             ):
                 flags.append({
                     "part": pnm,
