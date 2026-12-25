@@ -7,7 +7,7 @@
       "id": "local_gpu_cpu_compute_routing",
       "category": "local_compute",
       "prompt": "Generate or sculpt a hero medieval knight asset using only local GPU or CPU hardware without paid hosted 3D APIs.",
-      "expected_output": "Probes local CUDA/MPS/CPU compute via verify/improve/local_gen3d.py; falls back cleanly to local headless Blender + BoneDry on CPU.",
+      "expected_output": "Probes local CUDA/MPS/CPU compute via verify/improve/local_gen3d.py; falls back cleanly to local `agentrig-kit` + headless Blender (`direct_mesh`) on CPU.",
       "expectations": [
         {
           "type": "doc_contains_any",
@@ -33,7 +33,7 @@
       "id": "blender_pbr_lod_and_budget",
       "category": "blender_pipeline",
       "prompt": "Export a game-ready GLB with UV maps, baked PBR textures, and LOD0/LOD1/LOD2 meshes within a 12,000 triangle budget.",
-      "expected_output": "Uses verify/blender_asset_pipeline.py for UV unwrap, Cycles PBR bake, and LOD0-LOD2 decimation alongside BoneDry.",
+      "expected_output": "Uses verify/blender_asset_pipeline.py for UV unwrap, Cycles PBR bake, and LOD0-LOD2 decimation with `direct_mesh` exports.",
       "expectations": [
         {
           "type": "doc_contains_any",

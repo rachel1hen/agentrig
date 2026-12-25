@@ -510,6 +510,85 @@ pub fn critic_doc(
                         fix_hint: "Check bevel or cap rings for collapsed vertices.".into(),
                     });
                 }
+                if tcount >= 4 && !world_zup.is_empty() && non_finite_pos == 0 {
+                    let mut qmap: HashMap<(i64, i64, i64), u32> = HashMap::with_capacity(world_zup.len());
+                    let mut v_to_q: Vec<u32> = Vec::with_capacity(world_zup.len());
+                    let mut next_q = 0u32;
+                    for p in &world_zup {
+                        let key = (
+                            (p[0] * 10000.0).round() as i64,
+                            (p[1] * 10000.0).round() as i64,
+                            (p[2] * 10000.0).round() as i64,
+                        );
+                        let qid = *qmap.entry(key).or_insert_with(|| {
+                            let id = next_q;
+                            next_q += 1;
+                            id
+                        });
+                        v_to_q.push(qid);
+                    }
+                    let mut edge_counts: HashMap<(u32, u32), u32> = HashMap::with_capacity(tcount * 2);
+                    for tri in indices.chunks_exact(3) {
+                        let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                        if i0 >= v_to_q.len() || i1 >= v_to_q.len() || i2 >= v_to_q.len() {
+                            edge_counts.clear();
+                            break;
+                        }
+                        let (qa, qb, qc) = (v_to_q[i0], v_to_q[i1], v_to_q[i2]);
+                        for &(u, v) in &[(qa, qb), (qb, qc), (qc, qa)] {
+                            if u == v {
+                                continue;
+                            }
+                            let e = if u < v { (u, v) } else { (v, u) };
+                            *edge_counts.entry(e).or_insert(0) += 1;
+                        }
+                    }
+                    if !edge_counts.is_empty() && edge_counts.values().all(|&cnt| cnt == 2) {
+                        let mut cx = 0.0f64;
+                        let mut cy = 0.0f64;
+                        let mut cz = 0.0f64;
+                        for p in &world_zup {
+                            cx += p[0] as f64;
+                            cy += p[1] as f64;
+                            cz += p[2] as f64;
+                        }
+                        let inv_n = 1.0 / (world_zup.len() as f64);
+                        cx *= inv_n;
+                        cy *= inv_n;
+                        cz *= inv_n;
+                        let mut vol6 = 0.0f64;
+                        for tri in indices.chunks_exact(3) {
+                            let pa = world_zup[tri[0] as usize];
+                            let pb = world_zup[tri[1] as usize];
+                            let pc = world_zup[tri[2] as usize];
+                            let ax = pa[0] as f64 - cx;
+                            let ay = pa[1] as f64 - cy;
+                            let az = pa[2] as f64 - cz;
+                            let bx = pb[0] as f64 - cx;
+                            let by = pb[1] as f64 - cy;
+                            let bz = pb[2] as f64 - cz;
+                            let cxp = pc[0] as f64 - cx;
+                            let cyp = pc[1] as f64 - cy;
+                            let czp = pc[2] as f64 - cz;
+                            vol6 += ax * (by * czp - bz * cyp)
+                                - ay * (bx * czp - bz * cxp)
+                                + az * (bx * cyp - by * cxp);
+                        }
+                        let signed_vol = vol6 / 6.0;
+                        if signed_vol < -1e-6 {
+                            findings.push(CriticFinding {
+                                severity: "major".into(),
+                                part: mname.clone(),
+                                code: "inverted_volume".into(),
+                                issue: format!(
+                                    "Closed sub-mesh '{}' has inverted negative volume ({:.6} m^3; inside-out faces).",
+                                    mname, signed_vol
+                                ),
+                                fix_hint: "Re-orient triangle winding outward (or ensure monotone lathe profile Z ordering).".into(),
+                            });
+                        }
+                    }
+                }
             }
 
             // Skinning checks (JOINTS_0 / WEIGHTS_0)

@@ -138,6 +138,89 @@ impl RawMesh {
             tri.swap(1, 2);
         }
     }
+
+    pub(crate) fn closed_signed_volume(&self) -> Option<f64> {
+        let tcount = self.indices.len() / 3;
+        if tcount < 4 || self.positions.is_empty() {
+            return None;
+        }
+        let mut qmap: HashMap<(i64, i64, i64), u32> = HashMap::with_capacity(self.positions.len());
+        let mut v_to_q: Vec<u32> = Vec::with_capacity(self.positions.len());
+        let mut next_q = 0u32;
+        for p in &self.positions {
+            if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+                return None;
+            }
+            let key = (
+                (p[0] * 10000.0).round() as i64,
+                (p[1] * 10000.0).round() as i64,
+                (p[2] * 10000.0).round() as i64,
+            );
+            let qid = *qmap.entry(key).or_insert_with(|| {
+                let id = next_q;
+                next_q += 1;
+                id
+            });
+            v_to_q.push(qid);
+        }
+        let mut edge_counts: HashMap<(u32, u32), u32> = HashMap::with_capacity(tcount * 2);
+        for tri in self.indices.chunks_exact(3) {
+            let qa = v_to_q[tri[0] as usize];
+            let qb = v_to_q[tri[1] as usize];
+            let qc = v_to_q[tri[2] as usize];
+            for &(u, v) in &[(qa, qb), (qb, qc), (qc, qa)] {
+                if u == v {
+                    continue;
+                }
+                let e = if u < v { (u, v) } else { (v, u) };
+                *edge_counts.entry(e).or_insert(0) += 1;
+            }
+        }
+        if edge_counts.is_empty() || edge_counts.values().any(|&c| c != 2) {
+            return None;
+        }
+        let mut cx = 0.0f64;
+        let mut cy = 0.0f64;
+        let mut cz = 0.0f64;
+        for p in &self.positions {
+            cx += p[0] as f64;
+            cy += p[1] as f64;
+            cz += p[2] as f64;
+        }
+        let inv_n = 1.0 / (self.positions.len() as f64);
+        cx *= inv_n;
+        cy *= inv_n;
+        cz *= inv_n;
+        let mut vol6 = 0.0f64;
+        for tri in self.indices.chunks_exact(3) {
+            let pa = self.positions[tri[0] as usize];
+            let pb = self.positions[tri[1] as usize];
+            let pc = self.positions[tri[2] as usize];
+            let ax = pa[0] as f64 - cx;
+            let ay = pa[1] as f64 - cy;
+            let az = pa[2] as f64 - cz;
+            let bx = pb[0] as f64 - cx;
+            let by = pb[1] as f64 - cy;
+            let bz = pb[2] as f64 - cz;
+            let cxp = pc[0] as f64 - cx;
+            let cyp = pc[1] as f64 - cy;
+            let czp = pc[2] as f64 - cz;
+            vol6 += ax * (by * czp - bz * cyp)
+                - ay * (bx * czp - bz * cxp)
+                + az * (bx * cyp - by * cxp);
+        }
+        Some(vol6 / 6.0)
+    }
+
+    fn ensure_outward_winding_if_closed(&mut self) {
+        if let Some(vol) = self.closed_signed_volume() {
+            if vol < -1e-9 {
+                for tri in self.indices.chunks_exact_mut(3) {
+                    tri.swap(1, 2);
+                }
+            }
+        }
+    }
 }
 
 fn build_beveled_box(size: [f32; 3], bevel: f32, segments: usize) -> RawMesh {
@@ -306,6 +389,7 @@ fn build_loft(
             }
         }
     }
+    mesh.ensure_outward_winding_if_closed();
     mesh
 }
 
@@ -1797,6 +1881,7 @@ pub fn sculpt_blueprint(bp: &Blueprint) -> Vec<MeshData> {
             };
             let mut raw = build_part_raw(part);
             raw.transform(scale, rot, at, gscale);
+            raw.ensure_outward_winding_if_closed();
             if !matches!(part.shape, PrimitiveSpec::LeafSpray { .. }) {
                 if part.subdiv_levels > 0 {
                     subdivide_loop_creased(&mut raw, part.subdiv_levels, part.crease_deg);

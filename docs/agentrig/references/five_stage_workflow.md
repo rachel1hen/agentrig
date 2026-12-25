@@ -17,10 +17,10 @@ Use this deep reference when authoring or debugging any new 3D asset end-to-end.
   - Midline parts stay at `y = 0` with `mirror_y: false`; paired `_L` parts use `+Y` with `mirror_y: true`.
 - Run **`vision_improve_blueprint_with_critic`**: renders turnaround views and invokes a Vision model alongside `agentrig-kit critic` to refine coordinate placement iteratively before Stage 3/4 promotion.
 
-## Stage 3 — Covering Mesh, 8k Smoothing & Export Modes (`pipeline_mode: direct_mesh` vs Skinned Graft)
+## Stage 3 — Covering Mesh, 8k Smoothing & Direct-Mesh Export (`pipeline_mode: direct_mesh`)
 - Layer high-detail geometry using `loft`, `lathe`, `extrude_poly`, `beveled_box`, `botanical_branch`, `leaf_spray`, `capsule`, `sphere`, `cone`, and `torus`.
 - **Default `8k` Smooth Quality (`tri_budget: 8000`):** Every new scaffolded asset defaults to `8000` triangles (`poly_budget: 8k`) unless `lowpoly`/`low-poly` is explicitly requested in the name or brief. `_boost_organic_8k_smoothness` enforces `segments: 24..36`, Loop subdivision (`subdiv_levels: 1..2`), and volume-preserving Taubin smoothing (`smooth_passes: 2..3`) with zero harsh low-angle faceting.
-- **Direct-Mesh Mode (`pipeline_mode: direct_mesh`):** For static props, vehicles, architecture, and botanical trees, `run_pipeline.py` exports `mesh.glb` (plus `.godot.glb`, `.unity.glb`, `.ue.glb`, minimal `idle` node clip) straight from `agentrig-kit sculpt` without invoking BoneDry, eliminating BoneDry box/cylinder simplification. Reserve BoneDry + `agentrig-kit graft` for skinned articulated character/creature rigs.
+- **Direct-Mesh Mode (`pipeline_mode: direct_mesh`):** `run_pipeline.py` exports `mesh.glb` (plus `.godot.glb`, `.unity.glb`, `.ue.glb`, `.godot.tscn`, `.ue.usda`, `.contact.png`, and minimal `idle` node clip) straight from `agentrig-kit sculpt` without invoking BoneDry, preserving smooth 8k sculpted topology and PBR materials.
 
 ## Stage 4 — Skin, Tone & PBR Material Contrast
 - Use at least 3 contrasting PBR material classes with crisp `>= 512px` procedural maps and clean `TEXCOORD_0` UVs:

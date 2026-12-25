@@ -5469,14 +5469,27 @@ def compute_stage5_overall_score(
     aesthetic_score: Any = None,
     silhouette_match: Any = None,
     critic_score: float = 100.0,
+    reference_match: Any = None,
+    same_subject_and_style: bool | None = None,
 ) -> float:
     """Compute a 0..100 overall quality score for the Stage-5 visual comparison gate."""
     pass_rate = (float(passed) / float(total)) if total > 0 else 0.0
     c_score = max(0.0, min(100.0, float(critic_score)))
     aes_val: float | None = None
-    if isinstance(aesthetic_score, (int, float)):
+    if isinstance(aesthetic_score, (int, float)) and not isinstance(aesthetic_score, bool):
         aes_val = max(0.0, min(10.0, float(aesthetic_score)))
-    if aes_val is not None:
+    ref_val: float | None = None
+    if isinstance(reference_match, (int, float)) and not isinstance(reference_match, bool):
+        ref_val = max(0.0, min(100.0, float(reference_match)))
+    if ref_val is not None:
+        if aes_val is not None:
+            raw = pass_rate * 35.0 + (aes_val / 10.0) * 20.0 + (c_score / 100.0) * 15.0 + (ref_val / 100.0) * 30.0
+        else:
+            raw = pass_rate * 50.0 + (c_score / 100.0) * 20.0 + (ref_val / 100.0) * 30.0
+        raw = min(raw, ref_val + 22.0)
+        if ref_val < 40.0 or same_subject_and_style is False:
+            raw = min(raw, 45.0)
+    elif aes_val is not None:
         raw = pass_rate * 50.0 + (aes_val / 10.0) * 30.0 + (c_score / 100.0) * 20.0
     else:
         raw = pass_rate * 80.0 + (c_score / 100.0) * 20.0
@@ -5500,6 +5513,7 @@ def compare_final_against_spec(
     critic_score: float = 100.0,
     min_overall_score: float = 50.0,
     reference_image: Path | None = None,
+    explicit_reference: bool = False,
 ) -> tuple[dict[str, Any], Any | None]:
     """Stage-5 Final Comparison Gate: render final GLB and compare against every Stage-1 saved_point."""
     slug = slugify_asset(name)
@@ -5545,6 +5559,17 @@ def compare_final_against_spec(
 
             front_img = next((im for im in imgs if im.name.lower() == "front.png"), imgs[0])
             report["reference_metrics"] = image_metrics.compare_images(front_img, Path(reference_image))
+            cand_views = [im for im in imgs if im.name.lower() in ("three_quarter.png", "front.png")]
+            if not cand_views:
+                cand_views = [front_img]
+            fg_best = None
+            for cv in cand_views:
+                fg_cur = image_metrics.compare_foreground_to_reference(cv, Path(reference_image))
+                if fg_best is None or float(fg_cur.get("fg_similarity_score_0_100") or 0.0) > float(fg_best.get("fg_similarity_score_0_100") or 0.0):
+                    fg_best = fg_cur
+                    fg_best["matched_view"] = cv.name
+            if fg_best is not None:
+                report["fg_reference_metrics"] = fg_best
         except Exception as e:  # noqa: BLE001
             report["reference_metrics_note"] = f"skipped: {type(e).__name__}: {e}"[:160]
     if judge_provider is None:
@@ -5631,6 +5656,44 @@ def compare_final_against_spec(
     report["pass_rate"] = round(passed / total, 3) if total else 1.0
     report["checkpoints"] = cp_rows
     report["missed_points"] = missed
+    ref_cmp: dict[str, Any] = {}
+    if reference_image is not None and Path(reference_image).is_file() and judge_provider is not None and jrep.get("status") != "INCONCLUSIVE":
+        try:
+            ref_cmp = providers.compare_reference_with(
+                judge_provider,
+                Path(reference_image),
+                imgs,
+                name,
+                brief=comp_manifest.get("brief", ""),
+                out_sheet=out_dir / "stage5_renders" / "ref_vs_render.png",
+            )
+            if ref_cmp.get("reference_match_score") is None and providers_path is not None:
+                cur_m = getattr(judge_provider, "model", None)
+                alt_j = pick_scaffold_vision_judge(
+                    name, archetype, _pick_single_judge_image(imgs),
+                    providers_path=providers_path,
+                    exclude_models={cur_m} if cur_m else None,
+                )
+                if alt_j is not None:
+                    alt_cmp = providers.compare_reference_with(
+                        alt_j,
+                        Path(reference_image),
+                        imgs,
+                        name,
+                        brief=comp_manifest.get("brief", ""),
+                        out_sheet=out_dir / "stage5_renders" / "ref_vs_render.png",
+                    )
+                    if alt_cmp.get("reference_match_score") is not None:
+                        ref_cmp = alt_cmp
+                        judge_provider = alt_j
+        except Exception:  # noqa: BLE001
+            ref_cmp = {}
+        if ref_cmp:
+            report["reference_comparison"] = ref_cmp
+
+    ref_match_score = ref_cmp.get("reference_match_score") if isinstance(ref_cmp, dict) else None
+    ref_same_subject = ref_cmp.get("same_subject_and_style") if isinstance(ref_cmp, dict) else None
+
     if jrep.get("status") == "INCONCLUSIVE":
         report["status"] = "advisory_no_judge"
         report["overall_score"] = None
@@ -5642,6 +5705,8 @@ def compare_final_against_spec(
             aesthetic_score=report.get("aesthetic_score"),
             silhouette_match=report.get("silhouette_match"),
             critic_score=critic_score,
+            reference_match=ref_match_score,
+            same_subject_and_style=ref_same_subject,
         )
         report["overall_score"] = ov
         report["threshold_passed"] = ov >= float(min_overall_score)
@@ -5651,6 +5716,9 @@ def compare_final_against_spec(
             report["status"] = "fail_below_threshold"
         else:
             report["status"] = "partial"
+        if explicit_reference and ref_match_score is not None and (float(ref_match_score) < 50.0 or ref_same_subject is False):
+            report["threshold_passed"] = False
+            report["status"] = "fail_reference_mismatch"
     _sil_num = _as_float(report.get("silhouette_match"), 100.0)
     _perc_low = str(report.get("perceived_subject") or "").lower()
     if (
@@ -5667,6 +5735,20 @@ def compare_final_against_spec(
     handoff: list[str] = []
     for m in missed:
         handoff.append(f"[Stage-5 missed {m['category']} checkpoint '{m['id']}'] {m['question']} (got '{m['got']}')")
+    for rm in ((ref_cmp.get("mismatches") or []) if isinstance(ref_cmp, dict) else [])[:4]:
+        msg = f"[Stage-5 reference mismatch] {rm}"
+        if msg not in handoff:
+            handoff.append(msg)
+        missed.append({
+            "id": "reference_fidelity",
+            "category": "silhouette",
+            "view": "three_quarter",
+            "question": f"Match reference image: {rm}",
+            "want": "yes",
+            "got": "no",
+            "ok": False,
+            "why": str(ref_cmp.get("summary") or rm),
+        })
     for g in report["guidance"][:3]:
         if g not in handoff:
             handoff.append(f"[Stage-5 vision guidance] {g}")
@@ -5689,6 +5771,11 @@ def _extract_failure_lessons(name: str, comp_report: dict[str, Any], stage_log: 
         q = str(m.get("question") or "").strip()
         if q:
             lessons.append(f"Fix missed {cat} requirement: {q[:180]}")
+    ref_cmp = comp_report.get("reference_comparison") or {}
+    for rm in (ref_cmp.get("mismatches") or [])[:3]:
+        rms = str(rm).strip()
+        if rms:
+            lessons.append(f"Fix reference image mismatch: {rms[:180]}")
     for g in (comp_report.get("guidance") or [])[:4]:
         gs = str(g).strip()
         if gs:
@@ -5718,6 +5805,7 @@ def _run_five_stage_once(
     min_overall_score: float,
     judge_provider: Any | None = None,
     reference_image: Path | None = None,
+    explicit_reference: bool = False,
     tri_budget: int | None = None,
     assembly_line: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], Any | None]:
@@ -6323,10 +6411,11 @@ def _run_five_stage_once(
         repo_root=repo_root, providers_path=providers_path, judge_provider=judge_provider,
         critic_score=stage3_critic_score, min_overall_score=min_overall_score,
         reference_image=reference_image,
+        explicit_reference=explicit_reference,
     )
     repairs_run: list[dict[str, Any]] = []
 
-    if comp_report.get("status") in ("partial", "fail_below_threshold") and comp_report.get("missed_points"):
+    if comp_report.get("status") in ("partial", "fail_below_threshold", "fail_reference_mismatch") and comp_report.get("missed_points"):
         missed_pts = comp_report["missed_points"]
         print(
             f"[scaffold:{slug}] stage-5 comparison: {comp_report['passed']}/{comp_report['total']} saved points passed, "
@@ -6421,6 +6510,8 @@ def _run_five_stage_once(
                         out_dir, design_spec, name=name, archetype=archetype,
                         repo_root=repo_root, providers_path=providers_path, judge_provider=judge_provider,
                         critic_score=rep_critic, min_overall_score=min_overall_score,
+                        reference_image=reference_image,
+                        explicit_reference=explicit_reference,
                     )
                     ov_old = comp_report.get("overall_score") if comp_report.get("overall_score") is not None else -1.0
                     ov_new = comp2.get("overall_score") if comp2.get("overall_score") is not None else -1.0
@@ -6544,6 +6635,7 @@ def _run_five_stage_scaffold(
     min_overall_score: float = 50.0,
     max_generation_retries: int = 1,
     reference_image: str | Path | None = None,
+    explicit_reference: bool = False,
     tri_budget: int | None = None,
     assembly_line: bool = False,
 ) -> dict[str, Any]:
@@ -6586,6 +6678,7 @@ def _run_five_stage_scaffold(
             min_overall_score=min_overall_score,
             judge_provider=judge_provider,
             reference_image=Path(reference_image) if reference_image else None,
+            explicit_reference=explicit_reference,
             tri_budget=tri_budget,
             assembly_line=assembly_line,
         )
@@ -6602,7 +6695,8 @@ def _run_five_stage_scaffold(
         generation_history.append(gen_rec)
 
         # Always persist design_spec + comparison lessons to skill_state (even on failure!)
-        if ov is not None and ov < float(min_overall_score):
+        ref_mismatch_fail = comp_report.get("threshold_passed") is False and comp_report.get("status") != "advisory_no_judge"
+        if (ov is not None and ov < float(min_overall_score)) or ref_mismatch_fail:
             fail_lessons = _extract_failure_lessons(name, comp_report, stage_log)
             for fl in fail_lessons:
                 if fl not in learned_notes:
@@ -6617,13 +6711,15 @@ def _run_five_stage_scaffold(
                         skill_state.sync_skill_doc(st_obj, repo_root=repo_root)
                 except Exception:  # noqa: BLE001
                     pass
+            ov_disp = f"{ov:.1f}" if ov is not None else "n/a"
+            reason_tag = "REFERENCE MISMATCH" if comp_report.get("status") == "fail_reference_mismatch" else "OVERALL FAIL"
             if gen_idx < total_generations:
                 print(
-                    f"[scaffold:{slug}] OVERALL FAIL (score={ov:.1f} < {min_overall_score:.1f}) on generation "
+                    f"[scaffold:{slug}] {reason_tag} (score={ov_disp} vs min={min_overall_score:.1f}) on generation "
                     f"{gen_idx}/{total_generations} -> learned {len(fail_lessons)} lesson(s); retrying from scratch..."
                 )
                 continue
-            # Still < 50 after retry: save diagnostics + learned lessons, remove broken shippable files, STOP & FAIL!
+            # Still failing after retry: save diagnostics + learned lessons, remove broken shippable files, STOP & FAIL!
             _archive_and_clean_failed_scaffold(
                 out_dir, slug=slug, design_spec=design_spec, comp_report=comp_report,
             )
@@ -6642,11 +6738,11 @@ def _run_five_stage_scaffold(
                 "stages": stage_log,
             }
             print(
-                f"[scaffold:{slug}] STOPPED: overall score {ov:.1f}/100 < {min_overall_score:.1f} after "
+                f"[scaffold:{slug}] STOPPED: {reason_tag} (score={ov_disp}/100, min={min_overall_score:.1f}) after "
                 f"{total_generations} full generation(s); failure lessons saved to skill state."
             )
             raise ScaffoldQualityError(
-                f"asset '{name}' failed quality threshold ({ov:.1f}/100 < {min_overall_score:.1f}) after "
+                f"asset '{name}' failed quality threshold ({ov_disp}/100, min={min_overall_score:.1f}, status={comp_report.get('status')}) after "
                 f"{total_generations} generation(s); stopped after saving {len(learned_notes)} learned lesson(s)",
                 report=fail_report,
             )
@@ -6756,6 +6852,7 @@ def scaffold_new_recipe(
     if str(reference_image or "").strip().lower() in ("none", "off", "false", "disabled"):
         reference_image = None
         auto_reference = False
+    explicit_ref = bool(reference_image and str(reference_image).strip())
 
     try:
         import ref_image
@@ -6782,8 +6879,15 @@ def scaffold_new_recipe(
                 hint_bits.append(f"front width/height ~{pal['foreground_aspect_w_over_h']}")
             if hint_bits:
                 effective_brief = f"{effective_brief} [Reference guidance ({ref_meta.get('source')}): {'; '.join(hint_bits)}]".strip()
+            effective_brief = (
+                f"{effective_brief} [STRICT REFERENCE FIDELITY: Match the exact silhouette, proportions, stance, primary color, and distinctive details visible in the reference image.]"
+            ).strip()
     except Exception as e:  # noqa: BLE001
         ref_meta = {"status": "skipped", "source": "error", "note": f"{type(e).__name__}: {e}"[:160]}
+    if explicit_ref and ref_meta.get("status") != "ok":
+        raise RuntimeError(
+            f"user-provided reference_image could not be loaded ({ref_meta.get('source', 'error')}): {ref_meta.get('note', 'download failed')}"
+        )
 
     _skip_auto_neural = (front_sculpt_mode == "auto" and (_is_vehicle_subject(name, brief) or _is_botanical_tree_subject(name, brief)))
     if hybrid_front and not _skip_auto_neural and ref_img_path is not None and ref_img_path.is_file():
@@ -6926,6 +7030,7 @@ def scaffold_new_recipe(
             min_overall_score=min_overall_score,
             max_generation_retries=max_generation_retries,
             reference_image=ref_img_path,
+            explicit_reference=explicit_ref,
             tri_budget=tri_budget,
             assembly_line=use_asm,
         )

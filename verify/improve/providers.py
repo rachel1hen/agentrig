@@ -457,6 +457,42 @@ def critique_with(provider: Provider, manifest: dict, renders: list[Path],
                 "part_scores": {}, "summary": "", "image": None}
 
 
+def compare_reference_with(
+    provider: Provider,
+    ref_img: Path,
+    render_imgs: list[Path],
+    subject_name: str,
+    *,
+    brief: str = "",
+    out_sheet: Path | None = None,
+    timeout: int = judge_vision.TIMEOUT_S,
+) -> dict:
+    """Compare generated 3D renders side-by-side against `ref_img` via `provider`."""
+    try:
+        return judge_vision.compare_render_to_reference(
+            ref_img,
+            render_imgs,
+            subject_name,
+            provider.api_key(),
+            model=resolve_judge_model(provider),
+            endpoint=provider.endpoint,
+            extra_body=provider.extra_body,
+            timeout=timeout,
+            brief=brief,
+            out_sheet=out_sheet,
+        )
+    except Exception:  # noqa: BLE001
+        return {
+            "reference_match_score": None,
+            "silhouette_match": None,
+            "color_match": None,
+            "same_subject_and_style": None,
+            "mismatches": [],
+            "summary": "",
+            "sheet": None,
+        }
+
+
 def vision_complete_with_images(
     provider: Provider,
     system_prompt: str,

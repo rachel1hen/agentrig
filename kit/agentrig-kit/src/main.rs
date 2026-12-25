@@ -994,4 +994,82 @@ parts:
         assert!(rep.ok, "tree glb failed critic: {:?}", rep.findings);
         let _ = fs::remove_file(&glb_p);
     }
+
+    #[test]
+    fn test_concave_lathe_wheel_hub_outward_volume_and_critic_inverted_check() {
+        // Reproduce the exact concave recessed wheel_hub_FL lathe profile that gave -0.0148 m^3 before outward repair
+        let yaml = r#"version: 1
+asset:
+  name: hub_winding_test
+  category: prop
+  ground_z: 0.0
+materials:
+  alloy:
+    preset: brushed_titanium
+    tint: [0.55, 0.55, 0.58]
+    roughness: 0.28
+    metallic: 0.85
+parts:
+  - name: wheel_hub_FL
+    tier: secondary
+    material: alloy
+    primitive: lathe
+    at: [0.0, 0.85, 0.34]
+    rot: [-90.0, 0.0, 0.0]
+    mirror_y: true
+    segments: 24
+    subdiv_levels: 1
+    smooth_passes: 1
+    profile:
+      - [0.005, -0.10]
+      - [0.08, -0.02]
+      - [0.22, -0.14]
+      - [0.04, -0.04]
+      - [0.22, 0.14]
+      - [0.08, 0.02]
+      - [0.005, 0.10]"#;
+        let bp = blueprint::Blueprint::parse(yaml, Some("yml")).expect("hub parse");
+        let meshes = sculpt_blueprint(&bp);
+        assert_eq!(meshes.len(), 2);
+        let mut baked = std::collections::HashMap::new();
+        baked.insert("alloy".to_string(), pbr::bake_material("alloy", &bp.materials["alloy"], 32));
+        let glb_p = tmp_path("hub_winding_ok.glb");
+        write_sculpted_glb(&glb_p, &bp, &meshes, &baked).expect("write hub glb");
+        let rep = critic::critic_glb(&glb_p, Some(&bp), Some(0.0)).expect("critic hub");
+        assert!(
+            !rep.findings.iter().any(|f| f.code == "inverted_volume"),
+            "concave lathe hub should have positive outward volume: {:?}",
+            rep.findings
+        );
+        let _ = fs::remove_file(&glb_p);
+
+        // Now deliberately invert triangle winding on a closed box and verify critic flags inverted_volume
+        let box_yaml = r#"version: 1
+asset:
+  name: flipped_box_test
+  category: prop
+  ground_z: 0.0
+materials:
+  steel:
+    preset: forged_steel
+parts:
+  - name: hull
+    material: steel
+    primitive: beveled_box
+    at: [0.0, 0.0, 0.25]
+    size: [0.5, 0.5, 0.5]
+    bevel: 0.04"#;
+        let bp2 = blueprint::Blueprint::parse(box_yaml, Some("yml")).expect("box parse");
+        let mut meshes2 = sculpt_blueprint(&bp2);
+        for tri in meshes2[0].indices.chunks_exact_mut(3) {
+            tri.swap(1, 2);
+        }
+        let mut baked2 = std::collections::HashMap::new();
+        baked2.insert("steel".to_string(), pbr::bake_material("steel", &bp2.materials["steel"], 32));
+        let glb_bad = tmp_path("flipped_box_bad.glb");
+        write_sculpted_glb(&glb_bad, &bp2, &meshes2, &baked2).expect("write bad box glb");
+        let rep2 = critic::critic_glb(&glb_bad, Some(&bp2), Some(0.0)).expect("critic bad box");
+        assert!(!rep2.ok && rep2.findings.iter().any(|f| f.code == "inverted_volume"), "expected inverted_volume finding: {:?}", rep2.findings);
+        let _ = fs::remove_file(&glb_bad);
+    }
 }

@@ -4,7 +4,7 @@
 - AgentRig stays **100% local** for 3D generation — no hosted Meshy/Tripo APIs.
 - Auto-detects CUDA / Apple MPS / CPU, Blender, Khronos `gltf-validator`, `hpsv2`, and local open-weight 3D generators:
   - **Local GPU (Colab T4 16 GB or workstation):** `TRELLIS.2`, `Hunyuan3D 2.1 / Mini`, `Step1X-3D`, `InstantMesh`, `TripoSR`, `MeshAnything`.
-  - **Local CPU Fallback:** Headless Blender + BoneDry + `agentrig-kit` procedural sculpting (runs identically in GitHub CI with `--tex-size 512` / `mesh_tex_size: 512`).
+  - **Local CPU Fallback:** `agentrig-kit` procedural sculpting + headless Blender via `direct_mesh` (runs identically in GitHub CI with `--tex-size 512` / `mesh_tex_size: 512`).
 - Pass `--reference-image` into `blueprint_scaffold.py` to seed local image-to-3D generation when GPU models are installed.
 
 ## 2. Headless Blender PBR/LOD/Auto-Rig & MCP Bridge
