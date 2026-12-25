@@ -158,7 +158,7 @@ def _bake_vertex_colors_png(
     img[mask] = (accum[mask] / counts[mask, None]).astype(np.float32)
     filled = mask.copy()
     # Multi-pass 4-neighbor dilation fills interior UV triangles & gutters cleanly
-    for _ in range(10):
+    for _ in range(24):
         empty = ~filled
         if not np.any(empty):
             break

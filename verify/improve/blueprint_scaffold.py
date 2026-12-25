@@ -3009,6 +3009,7 @@ def synthesize_manifest(
         manifest["hybrid_front_glb"] = hybrid_front_glb
     if neural_full_glb:
         manifest["neural_full_glb"] = neural_full_glb
+        manifest["preserve_source_mesh"] = True
         if tri_budget and int(tri_budget) > 0:
             manifest["tri_budget"] = int(tri_budget)
     if reference_image_file:
@@ -6719,6 +6720,12 @@ def _promote_scaffold_output(
             for f_src in out_dir.glob("*"):
                 if f_src.is_file():
                     shutil.copy2(f_src, target_recipe_dir / f_src.name)
+            assets_src = out_dir / "assets"
+            if assets_src.is_dir():
+                (target_recipe_dir / "assets").mkdir(parents=True, exist_ok=True)
+                for a_src in assets_src.glob("*"):
+                    if a_src.is_file():
+                        shutil.copy2(a_src, target_recipe_dir / "assets" / a_src.name)
         pub_models = repo_root / "docs" / "assets" / "models"
         pub_models.mkdir(parents=True, exist_ok=True)
         mesh_src = out_dir / "build" / f"{slug}_mesh.glb"

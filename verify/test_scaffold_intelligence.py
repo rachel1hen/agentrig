@@ -2943,6 +2943,9 @@ def test_neural_full_glb_preserved_and_five_stage_fast_path() -> None:
         files = bs.write_scaffold_files(r1, name="Medussa head", slug="medussa_head", archetype="prop_creature", blueprint=bp)
         man = bs.yaml.safe_load(files["manifest"].read_text(encoding="utf-8"))
         assert man.get("neural_full_glb") == "assets/neural_full.glb", man
+        assert man.get("preserve_source_mesh") is True, man
+        import run_improve as _ri
+        assert _ri._llm_variants(r1, r1 / "_w", man, [], 2, set(), []) == []
         assert int(man.get("tri_budget") or 0) >= 16000, man
 
         orig_kit = bs.find_kit_binary
