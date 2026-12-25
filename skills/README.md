@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 7
+- **Run:** 8
 - **Last stage:** castle
-- **Benchmark attempts:** 6 (best score: 0/100)
+- **Benchmark attempts:** 7 (best score: 0/100)
 
 ## Proven Recipe Winners
 - `oak_tree/v1`: `base` (score `12`)
@@ -12,7 +12,7 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **7** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **8** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -32,5 +32,5 @@
 - engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip 'idle' not found
 - godot measurement produced nothing — check the glb exports
 - engine rejected the script: eval failed rc=1: error: expected 3-tuple (x,y,z), got Str("stone")
-- engine rejected the script: eval failed rc=1: error: part_cyl() requires r
+- engine rejected the script: eval failed rc=1: error: part_box() requires name
 - engine rejected the script: eval failed rc=3: error: failed to read '/__w/agentrig/agentrig/improve-run/castle/castle_mesh.glb': No such file or directory (os error 2)

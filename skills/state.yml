@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 6
+  attempts: 7
   best_score: 0
   history:
   - lessons:
@@ -44,6 +44,13 @@ castle:
     run: 7
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: part_box() requires name'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 8
+    score: 0
+    target: castle
 eval_history: []
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
@@ -51,7 +58,7 @@ lessons:
 - godot measurement produced nothing — check the glb exports
 - 'engine rejected the script: eval failed rc=1: error: expected 3-tuple (x,y,z),
   got Str("stone")'
-- 'engine rejected the script: eval failed rc=1: error: part_cyl() requires r'
+- 'engine rejected the script: eval failed rc=1: error: part_box() requires name'
 - 'engine rejected the script: eval failed rc=3: error: failed to read ''/__w/agentrig/agentrig/improve-run/castle/castle_mesh.glb'':
   No such file or directory (os error 2)'
 pareto_frontier: []
@@ -63,7 +70,7 @@ recipes:
     judge_model: qwen3-vl-local
     score: 12
     winner: base
-run: 7
+run: 8
 skeleton_archetypes:
   creature:
     best_score: 91.0
