@@ -3163,7 +3163,7 @@ def test_reference_sheet_renders_three_panel_strip_with_slate_matte() -> None:
         tmp = Path(td)
         ref_p = tmp / "ref.png"
         front_p = tmp / "front.png"
-        tq_p = tmp / "tq.png"
+        tq_p = tmp / "three_quarter.png"
         out_p = tmp / "sheet.png"
 
         # Transparent RGBA corner with solid center square
@@ -3175,7 +3175,7 @@ def test_reference_sheet_renders_three_panel_strip_with_slate_matte() -> None:
         Image.new("RGB", (200, 200), (45, 50, 60)).save(front_p)
         Image.new("RGB", (200, 200), (50, 55, 65)).save(tq_p)
 
-        res = jv.build_reference_comparison_sheet(ref_p, front_p, out_p, three_quarter_image=tq_p)
+        res = jv.build_reference_comparison_sheet(ref_p, [front_p, tq_p], out_p)
         assert res == out_p and out_p.is_file()
         sheet = Image.open(out_p)
         assert sheet.size == (420 * 3, 420), sheet.size
