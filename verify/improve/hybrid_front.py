@@ -154,9 +154,31 @@ def _bake_vertex_colors_png(
             np.add.at(counts, (yy, xx), w)
 
     mask = counts > 0
-    img = np.empty((size, size, 3), dtype=np.float32)
-    img[:, :] = dom
+    img = np.zeros((size, size, 3), dtype=np.float32)
     img[mask] = (accum[mask] / counts[mask, None]).astype(np.float32)
+    filled = mask.copy()
+    # Multi-pass 4-neighbor dilation fills interior UV triangles & gutters cleanly
+    for _ in range(10):
+        empty = ~filled
+        if not np.any(empty):
+            break
+        nb_sum = np.zeros_like(img)
+        nb_cnt = np.zeros((size, size), dtype=np.int32)
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            ys = slice(max(0, dy), size + min(0, dy))
+            xs = slice(max(0, dx), size + min(0, dx))
+            yd = slice(max(0, -dy), size + min(0, -dy))
+            xd = slice(max(0, -dx), size + min(0, -dx))
+            m = filled[ys, xs]
+            nb_sum[yd, xd][m] += img[ys, xs][m]
+            nb_cnt[yd, xd] += m.astype(np.int32)
+        upd = empty & (nb_cnt > 0)
+        if not np.any(upd):
+            break
+        img[upd] = nb_sum[upd] / nb_cnt[upd, None]
+        filled[upd] = True
+    if np.any(~filled):
+        img[~filled] = dom
     return _encode_rgb_png(np.clip(img * 255.0, 0, 255).astype(np.uint8)), dom_rgb
 
 
@@ -635,4 +657,273 @@ def compose_hybrid_glb(
             "min": [round(float(x), 4) for x in anchor_lo.tolist()],
             "max": [round(float(x), 4) for x in anchor_hi.tolist()],
         },
+    }
+
+
+def _transform_gltf_yup_positions(
+    gltf: dict[str, Any],
+    bin_bytes: bytes,
+    *,
+    min_height: float = 0.65,
+    max_height: float = 2.4,
+) -> tuple[dict[str, Any], bytearray, list[float], list[float]]:
+    """Center X/Z at 0, ground min_y=0.0, and clamp height in-place on a multi-mesh Y-up GLB."""
+    meshes = gltf.get("meshes") or []
+    pts_all: list[np.ndarray] = []
+    for mesh in meshes:
+        for prim in (mesh.get("primitives") or []):
+            pidx = (prim.get("attributes") or {}).get("POSITION")
+            if pidx is not None:
+                pts_all.append(_read_accessor(gltf, bin_bytes, int(pidx)).astype(np.float32))
+    if not pts_all:
+        raise ValueError("GLB contains zero POSITION vertices")
+    stacked = np.vstack(pts_all)
+    lo = stacked.min(axis=0)
+    hi = stacked.max(axis=0)
+    cx = float(0.5 * (lo[0] + hi[0]))
+    cz = float(0.5 * (lo[2] + hi[2]))
+    y_min = float(lo[1])
+    h = max(1e-4, float(hi[1] - lo[1]))
+    scale = 1.0
+    if h < min_height:
+        scale = float(min_height) / h
+    elif h > max_height:
+        scale = float(max_height) / h
+
+    mut = bytearray(bin_bytes)
+    seen: set[int] = set()
+    out_all: list[np.ndarray] = []
+    for mesh in meshes:
+        for prim in (mesh.get("primitives") or []):
+            pidx = (prim.get("attributes") or {}).get("POSITION")
+            if pidx is None or int(pidx) in seen:
+                continue
+            seen.add(int(pidx))
+            acc = gltf["accessors"][int(pidx)]
+            bv = gltf["bufferViews"][acc["bufferView"]]
+            pts = _read_accessor(gltf, bin_bytes, int(pidx)).astype(np.float32)
+            pts[:, 0] = (pts[:, 0] - cx) * scale
+            pts[:, 1] = (pts[:, 1] - y_min) * scale
+            pts[:, 2] = (pts[:, 2] - cz) * scale
+            base = int(bv.get("byteOffset") or 0) + int(acc.get("byteOffset") or 0)
+            stride = int(bv.get("byteStride") or 12)
+            raw_pts = pts.astype(np.float32)
+            if stride == 12:
+                bbytes = raw_pts.tobytes()
+                mut[base:base + len(bbytes)] = bbytes
+            else:
+                for i in range(len(raw_pts)):
+                    mut[base + i * stride: base + i * stride + 12] = raw_pts[i].tobytes()
+            acc["min"] = [float(x) for x in raw_pts.min(axis=0)]
+            acc["max"] = [float(x) for x in raw_pts.max(axis=0)]
+            out_all.append(raw_pts)
+    all_out = np.vstack(out_all)
+    return gltf, mut, [round(float(x), 4) for x in all_out.min(axis=0)], [round(float(x), 4) for x in all_out.max(axis=0)]
+
+
+def prepare_neural_full_glb(
+    raw_glb: Path | str,
+    out_glb: Path | str,
+    *,
+    fallback_rgb: tuple[float, float, float] = (0.68, 0.64, 0.60),
+    bake_size: int = 512,
+    min_height: float = 0.65,
+    max_height: float = 2.4,
+) -> dict[str, Any]:
+    """Normalize a full neural GLB (TripoSR/Hunyuan3D/TRELLIS.2): ground Y=0, keep +X front, bake COLOR_0 -> PBR PNG."""
+    raw_p = Path(raw_glb)
+    out_p = Path(out_glb)
+    gltf, bin_bytes, _ = load_glb_raw(raw_p)
+
+    # If the generator already supplied PBR textures (Hunyuan3D/TRELLIS.2), keep them and just ground/center cleanly.
+    if gltf.get("images") and gltf.get("textures"):
+        gltf_g, mut_bin, nmin, nmax = _transform_gltf_yup_positions(
+            gltf, bin_bytes, min_height=min_height, max_height=max_height,
+        )
+        write_glb_raw(out_p, gltf_g, mut_bin)
+        tri_total = sum(
+            int(gltf_g["accessors"][int(p["indices"])]["count"]) // 3
+            for m in (gltf_g.get("meshes") or [])
+            for p in (m.get("primitives") or [])
+            if "indices" in p
+        )
+        return {
+            "status": "ok",
+            "mode": "full_asset",
+            "out_glb": str(out_p),
+            "triangle_count": int(tri_total),
+            "images": len(gltf_g.get("images") or []),
+            "bounds_yup": {"min": nmin, "max": nmax},
+        }
+
+    # Vertex-colored neural mesh (TripoSR): preserve +X front / +Y up, ground Y=0, bake COLOR_0 -> PBR texture + TANGENT.
+    all_pos: list[np.ndarray] = []
+    all_nrm: list[np.ndarray] = []
+    all_uv: list[np.ndarray] = []
+    all_col: list[np.ndarray] = []
+    all_tris: list[np.ndarray] = []
+    has_any_col = False
+    v_off = 0
+    meshes = gltf.get("meshes") or []
+    for mesh in meshes:
+        for prim in (mesh.get("primitives") or []):
+            attrs = prim.get("attributes") or {}
+            if "POSITION" not in attrs:
+                continue
+            pos_y = _read_accessor(gltf, bin_bytes, int(attrs["POSITION"])).astype(np.float32)
+            n = len(pos_y)
+            if n == 0:
+                continue
+            if "indices" in prim:
+                idx = _read_accessor(gltf, bin_bytes, int(prim["indices"])).reshape(-1).astype(np.uint32)
+            else:
+                idx = np.arange(n, dtype=np.uint32)
+            tris = idx[: (len(idx) // 3) * 3].reshape((-1, 3)) + v_off
+
+            nrm_y = (
+                _read_accessor(gltf, bin_bytes, int(attrs["NORMAL"])).astype(np.float32)
+                if "NORMAL" in attrs
+                else None
+            )
+            uv_y = (
+                _read_accessor(gltf, bin_bytes, int(attrs["TEXCOORD_0"])).astype(np.float32)
+                if "TEXCOORD_0" in attrs
+                else None
+            )
+            col_arr = None
+            if "COLOR_0" in attrs:
+                c = _read_accessor(gltf, bin_bytes, int(attrs["COLOR_0"])).astype(np.float32)
+                if len(c) == n:
+                    col_arr = c[:, :3]
+                    has_any_col = True
+
+            all_pos.append(pos_y)
+            all_tris.append(tris)
+            all_nrm.append(nrm_y if (nrm_y is not None and len(nrm_y) == n) else np.zeros((n, 3), dtype=np.float32))
+            all_uv.append(uv_y if (uv_y is not None and len(uv_y) == n) else np.full((n, 2), -1.0, dtype=np.float32))
+            all_col.append(col_arr if col_arr is not None else np.full((n, 3), fallback_rgb, dtype=np.float32))
+            v_off += n
+
+    if not all_pos or not all_tris:
+        raise ValueError(f"{raw_p}: no triangle primitives found")
+
+    pos = np.vstack(all_pos).astype(np.float32)
+    tris = np.vstack(all_tris).astype(np.uint32)
+    cols = np.vstack(all_col) if has_any_col else None
+    uvs = np.vstack(all_uv).astype(np.float32)
+
+    lo = pos.min(axis=0)
+    hi = pos.max(axis=0)
+    cx = float(0.5 * (lo[0] + hi[0]))
+    cz = float(0.5 * (lo[2] + hi[2]))
+    y_min = float(lo[1])
+    h = max(1e-4, float(hi[1] - lo[1]))
+    scale = 1.0
+    if h < min_height:
+        scale = float(min_height) / h
+    elif h > max_height:
+        scale = float(max_height) / h
+    pos[:, 0] = (pos[:, 0] - cx) * scale
+    pos[:, 1] = (pos[:, 1] - y_min) * scale
+    pos[:, 2] = (pos[:, 2] - cz) * scale
+
+    # Synthesize clean planar/cylindrical UVs only if original TEXCOORD_0 was missing
+    if float(uvs.min()) < 0.0 or float(uvs.max() - uvs.min()) < 0.05:
+        span_yz = max(float(pos[:, 2].max() - pos[:, 2].min()), float(pos[:, 1].max()), 1e-4)
+        u = np.clip(0.5 + (pos[:, 2] / span_yz) * 0.45, 0.02, 0.98)
+        v = np.clip(0.96 - (pos[:, 1] / span_yz) * 0.90, 0.02, 0.98)
+        uvs = np.column_stack([u, v]).astype(np.float32)
+    else:
+        uvs = np.clip(uvs, 0.0, 1.0).astype(np.float32)
+
+    nrm = np.vstack(all_nrm).astype(np.float32)
+    nlens = np.linalg.norm(nrm, axis=1)
+    if float(np.min(nlens)) < 0.5:
+        nrm = _compute_smooth_normals(pos, tris)
+    else:
+        nrm = (nrm / np.maximum(nlens[:, None], 1e-8)).astype(np.float32)
+
+    tan = _compute_tangents(pos, nrm, uvs, tris)
+    png_bytes, dom_rgb = _bake_vertex_colors_png(uvs, cols, fallback_rgb=fallback_rgb, size=bake_size)
+    flat_idx = tris.reshape(-1).astype(np.uint32)
+
+    buf = bytearray()
+    bvs: list[dict[str, Any]] = []
+    accs: list[dict[str, Any]] = []
+
+    def add_arr(arr: np.ndarray, atype: str, ctype: int, target: int | None = None, minmax: bool = False) -> int:
+        _align4_bytes(buf)
+        raw_b = np.ascontiguousarray(arr).tobytes()
+        off = len(buf)
+        buf.extend(raw_b)
+        bv_idx = len(bvs)
+        bv_obj: dict[str, Any] = {"buffer": 0, "byteOffset": off, "byteLength": len(raw_b)}
+        if target is not None:
+            bv_obj["target"] = target
+        bvs.append(bv_obj)
+        acc_idx = len(accs)
+        acc_obj: dict[str, Any] = {"bufferView": bv_idx, "componentType": ctype, "count": int(arr.shape[0]), "type": atype}
+        if minmax and len(arr) > 0:
+            acc_obj["min"] = [float(x) for x in arr.min(axis=0)]
+            acc_obj["max"] = [float(x) for x in arr.max(axis=0)]
+        accs.append(acc_obj)
+        return acc_idx
+
+    def add_bytes(raw_b: bytes) -> int:
+        _align4_bytes(buf)
+        off = len(buf)
+        buf.extend(raw_b)
+        bv_idx = len(bvs)
+        bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw_b)})
+        return bv_idx
+
+    pos_acc = add_arr(pos, "VEC3", 5126, 34962, minmax=True)
+    nrm_acc = add_arr(nrm, "VEC3", 5126, 34962)
+    uv_acc = add_arr(uvs, "VEC2", 5126, 34962)
+    tan_acc = add_arr(tan, "VEC4", 5126, 34962)
+    idx_acc = add_arr(flat_idx, "SCALAR", 5125, 34963)
+    img_bv = add_bytes(png_bytes)
+
+    out_gltf: dict[str, Any] = {
+        "asset": {"version": "2.0", "generator": "agentrig-neural-full"},
+        "scene": 0,
+        "scenes": [{"name": "Scene", "nodes": [0]}],
+        "nodes": [{"name": "neural_sculpt", "mesh": 0}],
+        "meshes": [{
+            "name": "neural_sculpt",
+            "primitives": [{
+                "attributes": {"POSITION": pos_acc, "NORMAL": nrm_acc, "TEXCOORD_0": uv_acc, "TANGENT": tan_acc},
+                "indices": idx_acc,
+                "material": 0,
+            }],
+        }],
+        "materials": [{
+            "name": "neural_sculpt_pbr",
+            "doubleSided": True,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                "baseColorTexture": {"index": 0},
+                "metallicFactor": 0.04,
+                "roughnessFactor": 0.78,
+            },
+        }],
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
+        "images": [{"bufferView": img_bv, "mimeType": "image/png"}],
+        "textures": [{"sampler": 0, "source": 0}],
+        "accessors": accs,
+        "bufferViews": bvs,
+        "buffers": [{"byteLength": len(buf)}],
+    }
+    write_glb_raw(out_p, out_gltf, buf)
+    nmin = [round(float(x), 4) for x in pos.min(axis=0)]
+    nmax = [round(float(x), 4) for x in pos.max(axis=0)]
+    return {
+        "status": "ok",
+        "mode": "full_asset",
+        "out_glb": str(out_p),
+        "triangle_count": int(len(tris)),
+        "vertex_count": int(len(pos)),
+        "front_tint": dom_rgb,
+        "images": 1,
+        "bounds_yup": {"min": nmin, "max": nmax},
     }

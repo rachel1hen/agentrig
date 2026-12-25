@@ -2921,6 +2921,268 @@ def test_reference_fidelity_sheet_scoring_and_explicit_url_enforcement() -> None
             raised = "reference_image could not be loaded" in str(exc)
         assert raised, "expected RuntimeError when explicit reference_image fails to load"
 
+
+def test_neural_full_glb_preserved_and_five_stage_fast_path() -> None:
+    """Ensure full neural GLBs (`assets/neural_full.glb`) are preserved verbatim, never overwritten by YAML `sculpt`, and fast-pathed to Stage 5."""
+    import providers as prov
+
+    with tempfile.TemporaryDirectory(prefix="neural_full_fast_") as td:
+        tmp = Path(td)
+        bp = {
+            "version": 1,
+            "asset": {"name": "medussa_head", "ground_z": 0.0, "scale": 1.0},
+            "materials": {"stone": {"base_color": [0.7, 0.7, 0.7], "roughness": 0.6, "metallic": 0.0}},
+            "parts": [{"name": "body", "kind": "box", "material": "stone", "at": [0.0, 0.0, 0.5], "size": [0.6, 0.6, 1.0]}],
+        }
+
+        # Part A: verify_scaffold_dir copies assets/neural_full.glb -> build/<slug>_mesh.glb without invoking sculpt
+        r1 = tmp / "case_preserve"
+        (r1 / "assets").mkdir(parents=True)
+        sentinel = b"glTF_NEURAL_FULL_PRESERVE_MARKER_BYTES"
+        (r1 / "assets" / "neural_full.glb").write_bytes(sentinel)
+        files = bs.write_scaffold_files(r1, name="Medussa head", slug="medussa_head", archetype="prop_creature", blueprint=bp)
+        man = bs.yaml.safe_load(files["manifest"].read_text(encoding="utf-8"))
+        assert man.get("neural_full_glb") == "assets/neural_full.glb", man
+        assert int(man.get("tri_budget") or 0) >= 16000, man
+
+        orig_kit = bs.find_kit_binary
+        orig_bd = bs.find_bonedry_binary
+        orig_run = bs.subprocess.run
+        seen_cmds: list[list[str]] = []
+        try:
+            bs.find_kit_binary = lambda _r=None: Path("/fake/agentrig-kit")
+            bs.find_bonedry_binary = lambda _r=None: None
+
+            def _fake_run(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+                seen_cmds.append([str(c) for c in cmd])
+                if len(cmd) >= 2 and cmd[1] == "sculpt":
+                    raise AssertionError("verify_scaffold_dir must NOT run sculpt when neural_full_glb is present")
+                if len(cmd) >= 2 and cmd[1] == "critic":
+                    return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"score_0_100": 98.0, "findings": []}), stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+
+            bs.subprocess.run = _fake_run
+            ok1, msg1, det1 = bs.verify_scaffold_dir(r1, verify_gate=False, allow_major_warnings=True)
+            assert ok1 and msg1 == "ok", (ok1, msg1, det1)
+            assert det1.get("neural_full_glb") == "assets/neural_full.glb", det1
+            assert (r1 / "build" / "medussa_head_mesh.glb").read_bytes() == sentinel
+            assert any(len(c) >= 2 and c[1] == "critic" for c in seen_cmds), seen_cmds
+        finally:
+            bs.find_kit_binary = orig_kit
+            bs.find_bonedry_binary = orig_bd
+            bs.subprocess.run = orig_run
+
+        # Part B: _run_five_stage_once(..., neural_full_mode=True) bypasses Stage 2-4 LLM loops and scores neural GLB directly in Stage 5
+        r2 = tmp / "case_stage5"
+        (r2 / "assets").mkdir(parents=True)
+        (r2 / "assets" / "neural_full.glb").write_bytes(sentinel)
+        ref_img = r2 / "ref_front.png"
+        ref_img.write_bytes(b"png")
+
+        dummy_p = prov.Provider(id="mock_p", kind="openai", base_url="http://127.0.0.1:9999/v1", model="mock-llm")
+        dummy_m = prov.TextModel(provider=dummy_p, model="mock-llm")
+
+        orig_plan = bs.plan_asset_skeleton
+        orig_comp = bs.compare_final_against_spec
+        orig_invoke = bs._invoke_blueprint_with_rescue
+        orig_kit = bs.find_kit_binary
+        orig_bd = bs.find_bonedry_binary
+        orig_vlm_read = bs._inspect_reference_image_with_vlm
+        invoke_calls = {"n": 0}
+        comp_calls = {"n": 0}
+        try:
+            bs._inspect_reference_image_with_vlm = lambda *_a, **_kw: ("Stone Medusa bust with snake hair.", dummy_p)
+            bs.plan_asset_skeleton = lambda *_a, **_kw: {
+                "summary": "Medusa bust sculpture with coiled snake hair.",
+                "structural_parts": [{"part": "bust", "role": "primary", "primitive": "sphere"}],
+                "saved_points": [{"id": "snakes", "category": "silhouette", "view": "front", "q": "Snake hair visible?", "want": "yes"}],
+            }
+
+            def _forbidden_invoke(*_a: Any, **_kw: Any) -> Any:
+                invoke_calls["n"] += 1
+                raise AssertionError("Stage 2/3/4/repair YAML LLM calls must be bypassed under neural_full_mode")
+
+            bs._invoke_blueprint_with_rescue = _forbidden_invoke
+            bs.find_kit_binary = lambda _r=None: None
+            bs.find_bonedry_binary = lambda _r=None: None
+
+            def _fake_comp(out_d: Path, *_a: Any, **_kw: Any) -> tuple[dict[str, Any], Any]:
+                comp_calls["n"] += 1
+                assert (out_d / "build" / "medussa_head_mesh.glb").read_bytes() == sentinel
+                return {
+                    "status": "fail_reference_mismatch",
+                    "passed": 1,
+                    "total": 1,
+                    "overall_score": 22.0,
+                    "threshold_passed": False,
+                    "missed_points": [{"id": "reference_fidelity", "category": "reference", "question": "Match ref?", "got": "no"}],
+                    "handoff_directives": ["fix reference mismatch"],
+                    "guidance": [],
+                    "renders": [],
+                }, dummy_p
+
+            bs.compare_final_against_spec = _fake_comp
+            _spec, _skel, _bp, comp, slog, _jp = bs._run_five_stage_once(
+                "Medussa head", "medussa_head", "prop_creature", r2,
+                brief="Stone Medusa bust",
+                ordered_attempts=[dummy_m],
+                remote_ms=[dummy_m],
+                skill_lessons="",
+                providers_path=None,
+                repo_root=ROOT,
+                verify_gate=False,
+                max_repairs=2,
+                min_overall_score=50.0,
+                judge_provider=dummy_p,
+                reference_image=ref_img,
+                explicit_reference=True,
+                neural_full_mode=True,
+            )
+            assert invoke_calls["n"] == 0, invoke_calls
+            assert comp_calls["n"] == 1, comp_calls
+            assert slog.get("stage2_skeleton", {}).get("status") == "bypassed_for_neural_full", slog
+            assert slog.get("neural_full_asset", {}).get("status") == "ok", slog
+            assert comp.get("repairs_run") == [], comp
+
+            # Part C: _run_five_stage_scaffold caps generations to 1 when neural_full_mode fails threshold
+            comp_calls["n"] = 0
+            err_caught: bs.ScaffoldQualityError | None = None
+            try:
+                bs._run_five_stage_scaffold(
+                    "Medussa head", "medussa_head", "prop_creature", r2,
+                    brief="Stone Medusa bust",
+                    ordered_attempts=[dummy_m],
+                    remote_ms=[dummy_m],
+                    skill_lessons="",
+                    skill_state_path=None,
+                    providers_path=None,
+                    repo_root=ROOT,
+                    verify_gate=False,
+                    max_repairs=2,
+                    min_overall_score=50.0,
+                    max_generation_retries=2,
+                    reference_image=ref_img,
+                    explicit_reference=True,
+                    neural_full_mode=True,
+                )
+            except bs.ScaffoldQualityError as exc:
+                err_caught = exc
+            assert err_caught is not None, "expected ScaffoldQualityError"
+            assert comp_calls["n"] == 1, f"expected 1 neural generation attempt, got {comp_calls['n']}"
+            assert len(err_caught.report.get("generations") or []) == 1, err_caught.report
+        finally:
+            bs.plan_asset_skeleton = orig_plan
+            bs.compare_final_against_spec = orig_comp
+            bs._invoke_blueprint_with_rescue = orig_invoke
+            bs.find_kit_binary = orig_kit
+            bs.find_bonedry_binary = orig_bd
+            bs._inspect_reference_image_with_vlm = orig_vlm_read
+
+
+def test_prepare_neural_full_glb_grounds_and_bakes_pbr_texture() -> None:
+    """Validate prepare_neural_full_glb grounds min_y=0, bakes COLOR_0->PNG texture, and emits TANGENT."""
+    try:
+        import numpy as np
+    except Exception:
+        return
+    import hybrid_front as hf
+
+    pos = np.array([
+        [0.0, -0.35, -0.25],
+        [0.0, -0.35,  0.25],
+        [0.0,  0.45,  0.00],
+        [0.3,  0.05,  0.00],
+    ], dtype=np.float32)
+    uv = np.array([[0.1, 0.1], [0.9, 0.1], [0.5, 0.9], [0.5, 0.5]], dtype=np.float32)
+    col = np.array([
+        [0.85, 0.25, 0.20],
+        [0.25, 0.75, 0.30],
+        [0.30, 0.45, 0.85],
+        [0.80, 0.70, 0.20],
+    ], dtype=np.float32)
+    idx = np.array([0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3], dtype=np.uint32)
+
+    buf = bytearray()
+    bvs: list[dict[str, Any]] = []
+    accs: list[dict[str, Any]] = []
+
+    def _add(arr: np.ndarray, atype: str, ctype: int, minmax: bool = False) -> int:
+        raw = np.ascontiguousarray(arr).tobytes()
+        off = len(buf)
+        buf.extend(raw)
+        bv = len(bvs)
+        bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw)})
+        acc = len(accs)
+        obj: dict[str, Any] = {"bufferView": bv, "componentType": ctype, "count": int(arr.shape[0]), "type": atype}
+        if minmax:
+            obj["min"] = [float(x) for x in arr.min(axis=0)]
+            obj["max"] = [float(x) for x in arr.max(axis=0)]
+        accs.append(obj)
+        return acc
+
+    p_i = _add(pos, "VEC3", 5126, minmax=True)
+    u_i = _add(uv, "VEC2", 5126)
+    c_i = _add(col, "VEC3", 5126)
+    idx_i = _add(idx, "SCALAR", 5125)
+    raw_gltf = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": p_i, "TEXCOORD_0": u_i, "COLOR_0": c_i}, "indices": idx_i}]}],
+        "accessors": accs,
+        "bufferViews": bvs,
+        "buffers": [{"byteLength": len(buf)}],
+    }
+
+    with tempfile.TemporaryDirectory(prefix="prep_neural_") as td:
+        tmp = Path(td)
+        raw_p = tmp / "raw.glb"
+        out_p = tmp / "out.glb"
+        hf.write_glb_raw(raw_p, raw_gltf, buf)
+        rep = hf.prepare_neural_full_glb(raw_p, out_p)
+        assert rep["status"] == "ok", rep
+        assert abs(rep["bounds_yup"]["min"][1]) < 1e-3, rep
+        assert rep["bounds_yup"]["max"][1] >= 0.65, rep
+        assert rep["images"] == 1, rep
+        out_gltf, _out_bin, _ = hf.load_glb_raw(out_p)
+        attrs = out_gltf["meshes"][0]["primitives"][0]["attributes"]
+        assert "POSITION" in attrs and "NORMAL" in attrs and "TEXCOORD_0" in attrs and "TANGENT" in attrs, attrs
+        assert "COLOR_0" not in attrs, attrs
+        assert len(out_gltf.get("images") or []) == 1, out_gltf.get("images")
+
+
+def test_reference_sheet_renders_three_panel_strip_with_slate_matte() -> None:
+    """Validate build_reference_comparison_sheet builds a 3-panel strip [REF | FRONT | 3/4] and composites RGBA alpha over slate."""
+    try:
+        from PIL import Image
+    except Exception:
+        return
+
+    with tempfile.TemporaryDirectory(prefix="ref_sheet_") as td:
+        tmp = Path(td)
+        ref_p = tmp / "ref.png"
+        front_p = tmp / "front.png"
+        tq_p = tmp / "tq.png"
+        out_p = tmp / "sheet.png"
+
+        # Transparent RGBA corner with solid center square
+        rgba = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+        for y in range(60, 140):
+            for x in range(60, 140):
+                rgba.putpixel((x, y), (200, 180, 160, 255))
+        rgba.save(ref_p)
+        Image.new("RGB", (200, 200), (45, 50, 60)).save(front_p)
+        Image.new("RGB", (200, 200), (50, 55, 65)).save(tq_p)
+
+        res = jv.build_reference_comparison_sheet(ref_p, front_p, out_p, three_quarter_image=tq_p)
+        assert res == out_p and out_p.is_file()
+        sheet = Image.open(out_p)
+        assert sheet.size == (420 * 3, 420), sheet.size
+        # Check transparent reference region was matted over slate (38, 42, 50), not pitch black (0, 0, 0)
+        px = sheet.getpixel((40, 40))
+        assert px[:3] == (38, 42, 50), px
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -2962,6 +3224,9 @@ if __name__ == "__main__":
         test_universal_micro_zone_landmark_routing_across_archetypes,
         test_supercar_rx_ry_swap_and_undertray_grounding_guards,
         test_reference_fidelity_sheet_scoring_and_explicit_url_enforcement,
+        test_neural_full_glb_preserved_and_five_stage_fast_path,
+        test_prepare_neural_full_glb_grounds_and_bakes_pbr_texture,
+        test_reference_sheet_renders_three_panel_strip_with_slate_matte,
     ]
     for test in tests:
         test()

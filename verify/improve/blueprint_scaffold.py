@@ -3009,6 +3009,8 @@ def synthesize_manifest(
         manifest["hybrid_front_glb"] = hybrid_front_glb
     if neural_full_glb:
         manifest["neural_full_glb"] = neural_full_glb
+        if tri_budget and int(tri_budget) > 0:
+            manifest["tri_budget"] = int(tri_budget)
     if reference_image_file:
         manifest["reference_image"] = reference_image_file
     return manifest
@@ -3896,14 +3898,24 @@ def verify_scaffold_dir(
     verify_gate: bool = True,
     allow_major_warnings: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Verify a scaffolded recipe directory using `agentrig-kit sculpt` + `critic` (+ full pipeline gate if available)."""
+    """Verify a scaffolded recipe directory using `agentrig-kit sculpt` (or `neural_full_glb`) + `critic` (+ full pipeline gate if available)."""
     manifest = yaml.safe_load((recipe_dir / "manifest.yml").read_text(encoding="utf-8")) or {}
     bp_path = recipe_dir / str(manifest.get("mesh_blueprint") or "blueprint.yml")
     mesh_out = recipe_dir / str(manifest.get("mesh_out") or "build/mesh.glb")
     mesh_out.parent.mkdir(parents=True, exist_ok=True)
     details: dict[str, Any] = {}
 
-    if bp_path.is_file():
+    raw_full = manifest.get("neural_full_glb")
+    full_p = (recipe_dir / str(raw_full)) if raw_full else None
+    used_neural_full = bool(
+        raw_full and full_p is not None and full_p.is_file() and full_p.stat().st_size > 0
+    )
+
+    if used_neural_full and full_p is not None:
+        details["neural_full_glb"] = str(raw_full)
+        if full_p.resolve() != mesh_out.resolve():
+            shutil.copy2(full_p, mesh_out)
+    elif bp_path.is_file():
         try:
             bp_doc = yaml.safe_load(bp_path.read_text(encoding="utf-8")) or {}
         except Exception:  # noqa: BLE001
@@ -3917,17 +3929,18 @@ def verify_scaffold_dir(
 
     kit_bin = find_kit_binary(repo_root)
     if kit_bin is not None:
-        sculpt = subprocess.run(
-            [str(kit_bin), "sculpt", "--in", str(bp_path), "--out", str(mesh_out), "--json"],
-            capture_output=True, text=True,
-        )
-        if sculpt.returncode != 0:
-            err = (sculpt.stderr or sculpt.stdout or f"agentrig-kit sculpt exit {sculpt.returncode}").strip()
-            return False, f"agentrig-kit sculpt failed: {err[:400]}", details
-        try:
-            details["sculpt"] = json.loads(sculpt.stdout)
-        except Exception:  # noqa: BLE001
-            details["sculpt_raw"] = sculpt.stdout.strip()[:300]
+        if not used_neural_full:
+            sculpt = subprocess.run(
+                [str(kit_bin), "sculpt", "--in", str(bp_path), "--out", str(mesh_out), "--json"],
+                capture_output=True, text=True,
+            )
+            if sculpt.returncode != 0:
+                err = (sculpt.stderr or sculpt.stdout or f"agentrig-kit sculpt exit {sculpt.returncode}").strip()
+                return False, f"agentrig-kit sculpt failed: {err[:400]}", details
+            try:
+                details["sculpt"] = json.loads(sculpt.stdout)
+            except Exception:  # noqa: BLE001
+                details["sculpt_raw"] = sculpt.stdout.strip()[:300]
 
         def _run_critic() -> dict[str, Any] | None:
             cr = subprocess.run(
@@ -3942,7 +3955,7 @@ def verify_scaffold_dir(
             return None
 
         front_sculpt_p = recipe_dir / "assets" / "front_sculpt.glb"
-        if front_sculpt_p.is_file() and mesh_out.is_file():
+        if not used_neural_full and front_sculpt_p.is_file() and mesh_out.is_file():
             try:
                 import hybrid_front
 
@@ -3953,7 +3966,7 @@ def verify_scaffold_dir(
         cdata = _run_critic()
         # If exact vertex-level GLB min_z differs from ground_z (e.g. due to subdiv/smooth shrinkage or
         # complex loft rotations), deterministically re-snap `at[2]` in blueprint.yml and re-sculpt once.
-        if isinstance(cdata, dict) and bp_path.is_file():
+        if not used_neural_full and isinstance(cdata, dict) and bp_path.is_file():
             bmin = cdata.get("bounds_zup_min")
             target_gz = _as_float(cdata.get("ground_z"), 0.0)
             if isinstance(bmin, list) and len(bmin) >= 3:
@@ -4004,7 +4017,7 @@ def verify_scaffold_dir(
                 msg = "; ".join(str(f.get("issue") or f.get("code")) for f in blocking[:4])
                 return False, f"agentrig-kit critic found geometry error(s): {msg}", details
 
-    if verify_gate and find_bonedry_binary(repo_root) is not None:
+    if verify_gate and (find_bonedry_binary(repo_root) is not None or used_neural_full):
         ok_gate, gate_msg, gate_data = _run_pipeline_gate_once(recipe_dir, repo_root)
         if not ok_gate and allow_major_warnings and "SKIN_COLLAPSE" in gate_msg.upper():
             # Dense procedural sculpted glTFs with fine bristles/strands can fail voxel bind_skin at res=48;
@@ -4068,6 +4081,8 @@ def write_scaffold_files(
         for p in (blueprint.get("parts") or [])
     ):
         eff_budget = 8000
+    if nf_rel:
+        eff_budget = max(int(eff_budget or 16000), 16000)
     manifest = synthesize_manifest(
         name, slug, archetype, clips, sm_name,
         brief=brief,
@@ -5788,6 +5803,69 @@ def _extract_failure_lessons(name: str, comp_report: dict[str, Any], stage_log: 
     return lessons[:8]
 
 
+def _companion_neural_blueprint(name: str, slug: str, out_dir: Path, brief: str = "") -> dict[str, Any]:
+    """Build a minimal Z-up companion `blueprint.yml` matching `assets/neural_full.glb` bounds."""
+    lo, hi = [-0.4, -0.4, 0.0], [0.4, 0.4, 1.1]
+    nf_p = out_dir / "assets" / "neural_full.glb"
+    if nf_p.is_file():
+        try:
+            import hybrid_front as _hf
+            import numpy as _np
+
+            gltf, bin_bytes, _ = _hf.load_glb_raw(nf_p)
+            pts_list = []
+            for m in (gltf.get("meshes") or []):
+                for pr in (m.get("primitives") or []):
+                    pidx = (pr.get("attributes") or {}).get("POSITION")
+                    if pidx is not None:
+                        pts_list.append(_hf._read_accessor(gltf, bin_bytes, int(pidx)))
+            if pts_list:
+                pts = _np.vstack(pts_list)
+                lo = [
+                    round(float(pts[:, 0].min()), 3),
+                    round(float(-pts[:, 2].max()), 3),
+                    round(float(pts[:, 1].min()), 3),
+                ]
+                hi = [
+                    round(float(pts[:, 0].max()), 3),
+                    round(float(-pts[:, 2].min()), 3),
+                    round(float(pts[:, 1].max()), 3),
+                ]
+        except Exception:  # noqa: BLE001
+            pass
+    sx = max(0.15, round(hi[0] - lo[0], 3))
+    sy = max(0.15, round(hi[1] - lo[1], 3))
+    sz = max(0.20, round(hi[2] - lo[2], 3))
+    cx = round(0.5 * (lo[0] + hi[0]), 3)
+    cy = round(0.5 * (lo[1] + hi[1]), 3)
+    cz = round(max(0.0, lo[2]) + 0.5 * sz, 3)
+    return {
+        "version": 1,
+        "asset": {
+            "name": slug,
+            "display_name": name,
+            "ground_z": 0.0,
+            "units": "m",
+            "scale": 1.0,
+            "notes": f"Companion manifest wrapper for neural_full_glb ({brief[:80]})" if brief else "Companion manifest wrapper for neural_full_glb",
+        },
+        "materials": {
+            "neural_pbr": {"base_color": [0.7, 0.68, 0.64], "roughness": 0.72, "metallic": 0.05},
+        },
+        "parts": [
+            {
+                "name": "neural_sculpt_bounds",
+                "kind": "box",
+                "material": "neural_pbr",
+                "at": [cx, cy, cz],
+                "size": [sx, sy, sz],
+                "rot": [0.0, 0.0, 0.0],
+                "subdiv_levels": 0,
+            }
+        ],
+    }
+
+
 def _run_five_stage_once(
     name: str,
     slug: str,
@@ -5808,6 +5886,7 @@ def _run_five_stage_once(
     explicit_reference: bool = False,
     tri_budget: int | None = None,
     assembly_line: bool = False,
+    neural_full_mode: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], Any | None]:
     """Run one complete pass of Stages 1 -> 2 -> 3 -> 4 -> 5 (+ targeted Stage-5 repair)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -5886,523 +5965,562 @@ def _run_five_stage_once(
     approved_skeleton: dict[str, Any] | None = None
     stage3_bp: dict[str, Any] | None = None
     stage3_critic_score = 100.0
-
-    if assembly_line:
+    _active_neural_full = bool(neural_full_mode and (out_dir / "assets" / "neural_full.glb").is_file())
+    if _active_neural_full:
+        companion_bp = _companion_neural_blueprint(name, slug, out_dir, brief=brief)
+        eff_nf_budget = max(int(tri_budget or 16000), 16000)
+        write_scaffold_files(
+            out_dir,
+            name=name,
+            slug=slug,
+            archetype=archetype,
+            blueprint=companion_bp,
+            brief=brief,
+            custom_questions=custom_qs,
+            design_spec_file="design_spec.yml",
+            tri_budget=eff_nf_budget,
+        )
+        ok_nf, vmsg_nf, det_nf = verify_scaffold_dir(
+            out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True,
+        )
+        approved_skeleton = companion_bp
+        stage4_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or companion_bp
         try:
-            import assembly_line as asm_mod
+            stage3_critic_score = float(((det_nf or {}).get("critic") or {}).get("score_0_100", 100.0))
+        except (TypeError, ValueError):
+            stage3_critic_score = 100.0
+        coord_audit_rep: dict[str, Any] = {}
+        stage_log["neural_full_asset"] = {
+            "status": "ok" if ok_nf else "verify_note",
+            "verify_ok": ok_nf,
+            "verify_msg": vmsg_nf,
+            "critic_score": stage3_critic_score,
+            "file": "assets/neural_full.glb",
+        }
+        stage_log["stage2_skeleton"] = {"status": "bypassed_for_neural_full"}
+        stage_log["stage3_mesh_cover"] = {"status": "bypassed_for_neural_full"}
+        stage_log["stage4_skin_tone"] = {"status": "bypassed_for_neural_full"}
+        print(
+            f"[scaffold:{slug}] full neural PBR GLB staged (critic={stage3_critic_score:.1f}, verify={'ok' if ok_nf else vmsg_nf[:120]}) -> entering Stage 5 reference comparison"
+        )
+    else:
+        if assembly_line:
 
-            asm_res = asm_mod.run_assembly_line(
-                name=name,
-                slug=slug,
-                archetype=archetype,
-                brief=active_brief_s1,
-                design_spec=design_spec,
-                skill_lessons=skill_lessons,
-                ordered_attempts=ordered_attempts,
-                active_pool=active_pool,
-                local_pool=local_pool,
-                repo_root=repo_root,
-                tri_budget=tri_budget,
-                max_station_tries=max(2, min(4, 1 + int(max_repairs))),
-            )
-            asm_bp = asm_res.get("blueprint")
-            if isinstance(asm_bp, dict) and (asm_res.get("ok") or asm_res.get("partial_usable")):
-                (out_dir / "skeleton_blueprint.yml").write_text(
-                    yaml.safe_dump(asm_bp, sort_keys=False, allow_unicode=True),
-                    encoding="utf-8",
+            try:
+                import assembly_line as asm_mod
+
+                asm_res = asm_mod.run_assembly_line(
+                    name=name,
+                    slug=slug,
+                    archetype=archetype,
+                    brief=active_brief_s1,
+                    design_spec=design_spec,
+                    skill_lessons=skill_lessons,
+                    ordered_attempts=ordered_attempts,
+                    active_pool=active_pool,
+                    local_pool=local_pool,
+                    repo_root=repo_root,
+                    tri_budget=tri_budget,
+                    max_station_tries=max(2, min(4, 1 + int(max_repairs))),
                 )
-                write_scaffold_files(
-                    out_dir, name=name, slug=slug, archetype=archetype, blueprint=asm_bp,
-                    brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
-                )
-                ok_asm, vmsg_asm, det_asm = verify_scaffold_dir(
-                    out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True,
-                )
-                if ok_asm:
-                    approved_skeleton = asm_bp
-                    stage3_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or asm_bp
-                    try:
-                        stage3_critic_score = float(((det_asm or {}).get("critic") or {}).get("score_0_100", 100.0))
-                    except (TypeError, ValueError):
-                        stage3_critic_score = 100.0
-                    assembly_station_results = list(asm_res.get("station_results") or [])
-                    stage_log["assembly_line"] = {
-                        "passed_stations": asm_res.get("passed"),
-                        "total_stations": asm_res.get("total"),
-                        "failed_stations": asm_res.get("failed_stations") or [],
-                        "repair_log": asm_res.get("repair_log") or [],
-                    }
-                    stage_log["stage2_skeleton"] = {
-                        "status": "assembly_line_approved",
-                        "parts": len(approved_skeleton.get("parts") or []),
-                    }
-                    stage_log["stage3_mesh_cover"] = {
-                        "status": "assembly_line_passed",
-                        "parts": len(stage3_bp.get("parts") or []),
-                    }
-                    print(
-                        f"[scaffold:{slug}] ASSEMBLY LINE PASSED ({asm_res.get('passed')}/{asm_res.get('total')} stations, "
-                        f"{len(stage3_bp.get('parts') or [])} parts, critic={stage3_critic_score:.1f}) -> entering Stage 4/5"
+                asm_bp = asm_res.get("blueprint")
+                if isinstance(asm_bp, dict) and (asm_res.get("ok") or asm_res.get("partial_usable")):
+                    (out_dir / "skeleton_blueprint.yml").write_text(
+                        yaml.safe_dump(asm_bp, sort_keys=False, allow_unicode=True),
+                        encoding="utf-8",
                     )
+                    write_scaffold_files(
+                        out_dir, name=name, slug=slug, archetype=archetype, blueprint=asm_bp,
+                        brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                    )
+                    ok_asm, vmsg_asm, det_asm = verify_scaffold_dir(
+                        out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True,
+                    )
+                    if ok_asm:
+                        approved_skeleton = asm_bp
+                        stage3_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or asm_bp
+                        try:
+                            stage3_critic_score = float(((det_asm or {}).get("critic") or {}).get("score_0_100", 100.0))
+                        except (TypeError, ValueError):
+                            stage3_critic_score = 100.0
+                        assembly_station_results = list(asm_res.get("station_results") or [])
+                        stage_log["assembly_line"] = {
+                            "passed_stations": asm_res.get("passed"),
+                            "total_stations": asm_res.get("total"),
+                            "failed_stations": asm_res.get("failed_stations") or [],
+                            "repair_log": asm_res.get("repair_log") or [],
+                        }
+                        stage_log["stage2_skeleton"] = {
+                            "status": "assembly_line_approved",
+                            "parts": len(approved_skeleton.get("parts") or []),
+                        }
+                        stage_log["stage3_mesh_cover"] = {
+                            "status": "assembly_line_passed",
+                            "parts": len(stage3_bp.get("parts") or []),
+                        }
+                        print(
+                            f"[scaffold:{slug}] ASSEMBLY LINE PASSED ({asm_res.get('passed')}/{asm_res.get('total')} stations, "
+                            f"{len(stage3_bp.get('parts') or [])} parts, critic={stage3_critic_score:.1f}) -> entering Stage 4/5"
+                        )
+                    else:
+                        print(f"[scaffold:{slug}] assembly-line verify note ({vmsg_asm[:180]}); continuing to Stage 2/3")
                 else:
-                    print(f"[scaffold:{slug}] assembly-line verify note ({vmsg_asm[:180]}); continuing to Stage 2/3")
-            else:
-                print(
-                    f"[scaffold:{slug}] assembly-line partial/incomplete "
-                    f"({asm_res.get('passed', 0)}/{asm_res.get('total', 0)}, failed={asm_res.get('failed_stations')}); "
-                    "continuing to classic Stage 2/3"
-                )
-        except Exception as exc:  # noqa: BLE001
-            print(f"[scaffold:{slug}] assembly-line error ({type(exc).__name__}: {str(exc)[:180]}); continuing to Stage 2/3")
+                    print(
+                        f"[scaffold:{slug}] assembly-line partial/incomplete "
+                        f"({asm_res.get('passed', 0)}/{asm_res.get('total', 0)}, failed={asm_res.get('failed_stations')}); "
+                        "continuing to classic Stage 2/3"
+                    )
+            except Exception as exc:  # noqa: BLE001
+                print(f"[scaffold:{slug}] assembly-line error ({type(exc).__name__}: {str(exc)[:180]}); continuing to Stage 2/3")
 
-    # STAGE 2: Bare Skeleton Build & Full End-to-End Review Gate (with immediate Surgical LLM Repair)
-    skel_tries = max(2, min(4, 1 + int(max_repairs)))
-    skel_last_err = ""
-    skel_last_yaml = ""
-    skel_attempts: list[dict[str, Any]] = []
-    repair_history: list[dict[str, Any]] = []
-    consec_unreachable_s2 = 0
-    def _healthy_pool(cands: list[Any], fallback: list[Any] | None = None) -> list[Any]:
-        h_fn = getattr(providers, "is_model_healthy", lambda _m: True)
-        ok = [m for m in cands if h_fn(m)]
-        if ok:
-            return ok
-        if fallback:
-            fb = [m for m in fallback if h_fn(m)]
-            if fb:
-                return fb
-        return list(cands)
-
-    best_structural_skeleton: tuple[int, int, dict[str, Any], dict[str, Any]] | None = None
-
-    def _record_clean_structure(cand_bp: dict[str, Any], det: dict[str, Any] | None) -> None:
-        nonlocal best_structural_skeleton
-        if not isinstance(det, dict) or det.get("skeleton_audit") or not det.get("skeleton_renders"):
-            return
-        critic = det.get("skeleton_critic")
-        if isinstance(critic, dict):
-            bad_c = [
-                f for f in (critic.get("findings") or [])
-                if isinstance(f, dict) and str(f.get("severity") or "").lower() in ("critical", "major")
-            ]
-            if bad_c:
-                return
-        vrep = det.get("skeleton_vision_judge") if isinstance(det.get("skeleton_vision_judge"), dict) else {}
-        vchecks = vrep.get("checks") or []
-        vpass = sum(1 for c in vchecks if isinstance(c, dict) and c.get("ok"))
-        score_key = (vpass, len(cand_bp.get("parts") or []))
-        if best_structural_skeleton is None or score_key > best_structural_skeleton[:2]:
-            best_structural_skeleton = (score_key[0], score_key[1], json.loads(json.dumps(cand_bp)), det)
-
-    reasoning_skel_pool = _rank_reasoning_models(active_pool)
-    for attempt in (range(skel_tries) if approved_skeleton is None else ()):
-        healthy_cloud = _healthy_pool(reasoning_skel_pool)
-        # Only stay on active_pool if at least one cloud model is still healthy
-        cloud_alive = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
-        use_pool = local_pool if ((consec_unreachable_s2 >= len(active_pool) or not cloud_alive) and local_pool) else healthy_cloud
-        model = use_pool[attempt % len(use_pool)]
-        mname = getattr(model, "model", None) or getattr(model, "id", "model")
-        is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
-        print(f"[scaffold:{slug}] stage-2 skeleton attempt {attempt + 1}/{skel_tries} via {mname}{' [local-compact]' if is_local else ''}")
-        sprompt = build_skeleton_prompt(
-            name, archetype, design_spec,
-            previous_yaml=skel_last_yaml, repair_error=skel_last_err, tri_budget=tri_budget, compact=is_local,
-        )
-        sbp, sstatus, sraw_fb = _invoke_blueprint_with_rescue(
-            model, SKELETON_SYSTEM, sprompt,
-            name=f"{name} skeleton", archetype=archetype,
-            formatter_models=ordered_attempts,
-            context_label=f"stage2:{slug}",
-            is_local_cpu=is_local,
-        )
-        if sbp is None:
-            if "model unreachable" in sstatus.lower():
-                consec_unreachable_s2 += 1
-            skel_last_err = sstatus
-            if sraw_fb:
-                skel_last_yaml = sraw_fb
-            skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": skel_last_err})
-            print(f"[scaffold:{slug}] stage-2 rejected: {skel_last_err}")
-            continue
+        # STAGE 2: Bare Skeleton Build & Full End-to-End Review Gate (with immediate Surgical LLM Repair)
+        skel_tries = max(2, min(4, 1 + int(max_repairs)))
+        skel_last_err = ""
+        skel_last_yaml = ""
+        skel_attempts: list[dict[str, Any]] = []
+        repair_history: list[dict[str, Any]] = []
         consec_unreachable_s2 = 0
-        ok, vmsg, sdet, judge_provider = review_skeleton_end_to_end(
-            sbp, out_dir, design_spec,
-            name=name, archetype=archetype, repo_root=repo_root,
-            providers_path=providers_path, judge_provider=judge_provider,
-        )
-        if not ok:
-            _record_clean_structure(sbp, sdet)
-            print(f"[scaffold:{slug}] stage-2 review failed: {vmsg}")
-            audit_findings = list((sdet or {}).get("skeleton_audit") or [])
-            # 1) DETERMINISTIC SURGICAL REPAIR. The audit already computed the exact numeric
-            #    fix for each finding, so apply it to the flagged part and re-audit instead of
-            #    discarding a blueprint that is 99% right. Every approved part survives.
-            if audit_findings:
-                from surgical_repair import repair_blueprint, summarize_repair_log
-                det_bp, det_log, det_status = repair_blueprint(sbp, max_rounds=4)
-                det_log_text = summarize_repair_log(det_log)
-                repair_history.extend(det_log)
-                if det_status == "clean":
-                    ok_det, vmsg_det, sdet_det, judge_provider = review_skeleton_end_to_end(
-                        det_bp, out_dir, design_spec,
+        def _healthy_pool(cands: list[Any], fallback: list[Any] | None = None) -> list[Any]:
+            h_fn = getattr(providers, "is_model_healthy", lambda _m: True)
+            ok = [m for m in cands if h_fn(m)]
+            if ok:
+                return ok
+            if fallback:
+                fb = [m for m in fallback if h_fn(m)]
+                if fb:
+                    return fb
+            return list(cands)
+
+        best_structural_skeleton: tuple[int, int, dict[str, Any], dict[str, Any]] | None = None
+
+        def _record_clean_structure(cand_bp: dict[str, Any], det: dict[str, Any] | None) -> None:
+            nonlocal best_structural_skeleton
+            if not isinstance(det, dict) or det.get("skeleton_audit") or not det.get("skeleton_renders"):
+                return
+            critic = det.get("skeleton_critic")
+            if isinstance(critic, dict):
+                bad_c = [
+                    f for f in (critic.get("findings") or [])
+                    if isinstance(f, dict) and str(f.get("severity") or "").lower() in ("critical", "major")
+                ]
+                if bad_c:
+                    return
+            vrep = det.get("skeleton_vision_judge") if isinstance(det.get("skeleton_vision_judge"), dict) else {}
+            vchecks = vrep.get("checks") or []
+            vpass = sum(1 for c in vchecks if isinstance(c, dict) and c.get("ok"))
+            score_key = (vpass, len(cand_bp.get("parts") or []))
+            if best_structural_skeleton is None or score_key > best_structural_skeleton[:2]:
+                best_structural_skeleton = (score_key[0], score_key[1], json.loads(json.dumps(cand_bp)), det)
+
+        reasoning_skel_pool = _rank_reasoning_models(active_pool)
+        for attempt in (range(skel_tries) if approved_skeleton is None else ()):
+            healthy_cloud = _healthy_pool(reasoning_skel_pool)
+            # Only stay on active_pool if at least one cloud model is still healthy
+            cloud_alive = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
+            use_pool = local_pool if ((consec_unreachable_s2 >= len(active_pool) or not cloud_alive) and local_pool) else healthy_cloud
+            model = use_pool[attempt % len(use_pool)]
+            mname = getattr(model, "model", None) or getattr(model, "id", "model")
+            is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
+            print(f"[scaffold:{slug}] stage-2 skeleton attempt {attempt + 1}/{skel_tries} via {mname}{' [local-compact]' if is_local else ''}")
+            sprompt = build_skeleton_prompt(
+                name, archetype, design_spec,
+                previous_yaml=skel_last_yaml, repair_error=skel_last_err, tri_budget=tri_budget, compact=is_local,
+            )
+            sbp, sstatus, sraw_fb = _invoke_blueprint_with_rescue(
+                model, SKELETON_SYSTEM, sprompt,
+                name=f"{name} skeleton", archetype=archetype,
+                formatter_models=ordered_attempts,
+                context_label=f"stage2:{slug}",
+                is_local_cpu=is_local,
+            )
+            if sbp is None:
+                if "model unreachable" in sstatus.lower():
+                    consec_unreachable_s2 += 1
+                skel_last_err = sstatus
+                if sraw_fb:
+                    skel_last_yaml = sraw_fb
+                skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": skel_last_err})
+                print(f"[scaffold:{slug}] stage-2 rejected: {skel_last_err}")
+                continue
+            consec_unreachable_s2 = 0
+            ok, vmsg, sdet, judge_provider = review_skeleton_end_to_end(
+                sbp, out_dir, design_spec,
+                name=name, archetype=archetype, repo_root=repo_root,
+                providers_path=providers_path, judge_provider=judge_provider,
+            )
+            if not ok:
+                _record_clean_structure(sbp, sdet)
+                print(f"[scaffold:{slug}] stage-2 review failed: {vmsg}")
+                audit_findings = list((sdet or {}).get("skeleton_audit") or [])
+                # 1) DETERMINISTIC SURGICAL REPAIR. The audit already computed the exact numeric
+                #    fix for each finding, so apply it to the flagged part and re-audit instead of
+                #    discarding a blueprint that is 99% right. Every approved part survives.
+                if audit_findings:
+                    from surgical_repair import repair_blueprint, summarize_repair_log
+                    det_bp, det_log, det_status = repair_blueprint(sbp, max_rounds=4)
+                    det_log_text = summarize_repair_log(det_log)
+                    repair_history.extend(det_log)
+                    if det_status == "clean":
+                        ok_det, vmsg_det, sdet_det, judge_provider = review_skeleton_end_to_end(
+                            det_bp, out_dir, design_spec,
+                            name=name, archetype=archetype, repo_root=repo_root,
+                            providers_path=providers_path, judge_provider=judge_provider,
+                        )
+                        if ok_det:
+                            approved_skeleton = det_bp
+                            skel_attempts.append({
+                                "attempt": attempt + 1, "model": f"{mname}+deterministic-repair",
+                                "status": "ok", "details": sdet_det, "repair": det_log,
+                            })
+                            print(
+                                f"[scaffold:{slug}] stage-2 SKELETON APPROVED after deterministic surgical repair: "
+                                f"{len(det_bp.get('parts') or [])} structural block(s) [{det_log_text}]"
+                            )
+                            break
+                        print(
+                            f"[scaffold:{slug}] stage-2 deterministic repair cleared the audit but the full "
+                            f"review still failed: {vmsg_det}"
+                        )
+                        _record_clean_structure(det_bp, sdet_det)
+                        sbp, vmsg, sdet = det_bp, vmsg_det, sdet_det
+                        audit_findings = list((sdet or {}).get("skeleton_audit") or [])
+                    else:
+                        # The deterministic repairs could not clear every finding, but the ones
+                        # that did work are kept: the LLM repair continues from this blueprint.
+                        print(
+                            f"[scaffold:{slug}] stage-2 deterministic surgical repair could not clear the "
+                            f"audit ({det_status}): {det_log_text} -> escalating to LLM repair"
+                        )
+                        sbp = det_bp
+                        audit_findings = list(audit_blueprint_structure(sbp))
+                # 2) VISION MODEL + CRITIC IMPROVEMENT: let VLM inspect rendered skeleton PNGs + critic first.
+                v_sbp, v_snote = vision_improve_blueprint_with_critic(
+                    sbp,
+                    [Path(p) for p in ((sdet or {}).get("skeleton_renders") or []) if p],
+                    name=f"{name} skeleton",
+                    archetype=archetype,
+                    judge_provider=judge_provider,
+                    providers_path=providers_path,
+                    critic_rep=(sdet or {}).get("skeleton_critic"),
+                    audit_findings=audit_findings,
+                    feedback_text=vmsg,
+                    tri_budget=tri_budget,
+                    formatter_models=ordered_attempts,
+                )
+                if v_sbp is not None:
+                    ok_vs, vmsg_vs, sdet_vs, judge_provider = review_skeleton_end_to_end(
+                        v_sbp, out_dir, design_spec,
                         name=name, archetype=archetype, repo_root=repo_root,
                         providers_path=providers_path, judge_provider=judge_provider,
                     )
-                    if ok_det:
-                        approved_skeleton = det_bp
-                        skel_attempts.append({
-                            "attempt": attempt + 1, "model": f"{mname}+deterministic-repair",
-                            "status": "ok", "details": sdet_det, "repair": det_log,
-                        })
-                        print(
-                            f"[scaffold:{slug}] stage-2 SKELETON APPROVED after deterministic surgical repair: "
-                            f"{len(det_bp.get('parts') or [])} structural block(s) [{det_log_text}]"
-                        )
+                    if ok_vs:
+                        approved_skeleton = v_sbp
+                        skel_attempts.append({"attempt": attempt + 1, "model": f"{mname}+{v_snote}", "status": "ok", "details": sdet_vs})
+                        print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED after Vision+Critic improve ({v_snote}): {len(v_sbp.get('parts') or [])} part(s)")
                         break
-                    print(
-                        f"[scaffold:{slug}] stage-2 deterministic repair cleared the audit but the full "
-                        f"review still failed: {vmsg_det}"
-                    )
-                    _record_clean_structure(det_bp, sdet_det)
-                    sbp, vmsg, sdet = det_bp, vmsg_det, sdet_det
-                    audit_findings = list((sdet or {}).get("skeleton_audit") or [])
-                else:
-                    # The deterministic repairs could not clear every finding, but the ones
-                    # that did work are kept: the LLM repair continues from this blueprint.
-                    print(
-                        f"[scaffold:{slug}] stage-2 deterministic surgical repair could not clear the "
-                        f"audit ({det_status}): {det_log_text} -> escalating to LLM repair"
-                    )
-                    sbp = det_bp
-                    audit_findings = list(audit_blueprint_structure(sbp))
-            # 2) VISION MODEL + CRITIC IMPROVEMENT: let VLM inspect rendered skeleton PNGs + critic first.
-            v_sbp, v_snote = vision_improve_blueprint_with_critic(
-                sbp,
-                [Path(p) for p in ((sdet or {}).get("skeleton_renders") or []) if p],
-                name=f"{name} skeleton",
-                archetype=archetype,
-                judge_provider=judge_provider,
-                providers_path=providers_path,
-                critic_rep=(sdet or {}).get("skeleton_critic"),
-                audit_findings=audit_findings,
-                feedback_text=vmsg,
-                tri_budget=tri_budget,
-                formatter_models=ordered_attempts,
-            )
-            if v_sbp is not None:
-                ok_vs, vmsg_vs, sdet_vs, judge_provider = review_skeleton_end_to_end(
-                    v_sbp, out_dir, design_spec,
-                    name=name, archetype=archetype, repo_root=repo_root,
-                    providers_path=providers_path, judge_provider=judge_provider,
+                    _record_clean_structure(v_sbp, sdet_vs)
+                    sbp, vmsg = v_sbp, vmsg_vs
+                    audit_findings = list((sdet_vs or {}).get("skeleton_audit") or [])
+                # 3) TEXT SURGICAL REPAIR: only for any findings still open.
+                repair_order = _healthy_pool([m for m in reasoning_skel_pool if m is not model] + [model], local_pool + active_pool)
+                rep_bp, rep_note = _surgical_llm_repair_blueprint(
+                    sbp, vmsg,
+                    name=f"{name} skeleton", archetype=archetype,
+                    repair_models=repair_order,
+                    formatter_models=ordered_attempts,
+                    stage_label="stage-2",
+                    critic_rep=(sdet or {}).get("skeleton_critic"),
+                    audit_findings=audit_findings,
                 )
-                if ok_vs:
-                    approved_skeleton = v_sbp
-                    skel_attempts.append({"attempt": attempt + 1, "model": f"{mname}+{v_snote}", "status": "ok", "details": sdet_vs})
-                    print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED after Vision+Critic improve ({v_snote}): {len(v_sbp.get('parts') or [])} part(s)")
-                    break
-                _record_clean_structure(v_sbp, sdet_vs)
-                sbp, vmsg = v_sbp, vmsg_vs
-                audit_findings = list((sdet_vs or {}).get("skeleton_audit") or [])
-            # 3) TEXT SURGICAL REPAIR: only for any findings still open.
-            repair_order = _healthy_pool([m for m in reasoning_skel_pool if m is not model] + [model], local_pool + active_pool)
-            rep_bp, rep_note = _surgical_llm_repair_blueprint(
-                sbp, vmsg,
-                name=f"{name} skeleton", archetype=archetype,
-                repair_models=repair_order,
-                formatter_models=ordered_attempts,
-                stage_label="stage-2",
-                critic_rep=(sdet or {}).get("skeleton_critic"),
-                audit_findings=audit_findings,
+                if rep_bp is not None:
+                    ok_rep, vmsg_rep, sdet_rep, judge_provider = review_skeleton_end_to_end(
+                        rep_bp, out_dir, design_spec,
+                        name=name, archetype=archetype, repo_root=repo_root,
+                        providers_path=providers_path, judge_provider=judge_provider,
+                    )
+                    if ok_rep:
+                        approved_skeleton = rep_bp
+                        skel_attempts.append({"attempt": attempt + 1, "model": f"{mname}+{rep_note}", "status": "ok", "details": sdet_rep})
+                        print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED after surgical LLM repair ({rep_note}): {len(rep_bp.get('parts') or [])} structural block(s)")
+                        break
+                    print(f"[scaffold:{slug}] stage-2 surgical repair still failed: {vmsg_rep}")
+                    _record_clean_structure(rep_bp, sdet_rep)
+                    sbp, vmsg = rep_bp, vmsg_rep
+                skel_last_err = vmsg
+                skel_last_yaml = yaml.safe_dump(sbp, sort_keys=False, allow_unicode=True)
+                skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": vmsg})
+                continue
+            approved_skeleton = sbp
+            skel_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok", "details": sdet})
+            print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED on attempt {attempt + 1}: {len(sbp.get('parts') or [])} structural block(s)")
+            break
+
+        if approved_skeleton is None and best_structural_skeleton is not None:
+            _vp, _nparts, fb_bp, fb_det = best_structural_skeleton
+            approved_skeleton = fb_bp
+            skel_attempts.append({
+                "attempt": skel_tries,
+                "model": "structural-critic-fallback",
+                "status": "ok_with_vision_warning",
+                "details": fb_det,
+                "warning": skel_last_err,
+            })
+            print(
+                f"[scaffold:{slug}] WARNING: stage-2 vision checks did not pass after {skel_tries} attempt(s); "
+                f"proceeding with best audit-clean & critic-clean skeleton ({_nparts} part(s)) into Stage 3 mesh cover"
             )
-            if rep_bp is not None:
-                ok_rep, vmsg_rep, sdet_rep, judge_provider = review_skeleton_end_to_end(
-                    rep_bp, out_dir, design_spec,
-                    name=name, archetype=archetype, repo_root=repo_root,
-                    providers_path=providers_path, judge_provider=judge_provider,
-                )
-                if ok_rep:
-                    approved_skeleton = rep_bp
-                    skel_attempts.append({"attempt": attempt + 1, "model": f"{mname}+{rep_note}", "status": "ok", "details": sdet_rep})
-                    print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED after surgical LLM repair ({rep_note}): {len(rep_bp.get('parts') or [])} structural block(s)")
-                    break
-                print(f"[scaffold:{slug}] stage-2 surgical repair still failed: {vmsg_rep}")
-                _record_clean_structure(rep_bp, sdet_rep)
-                sbp, vmsg = rep_bp, vmsg_rep
-            skel_last_err = vmsg
-            skel_last_yaml = yaml.safe_dump(sbp, sort_keys=False, allow_unicode=True)
-            skel_attempts.append({"attempt": attempt + 1, "model": mname, "error": vmsg})
-            continue
-        approved_skeleton = sbp
-        skel_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok", "details": sdet})
-        print(f"[scaffold:{slug}] stage-2 SKELETON APPROVED on attempt {attempt + 1}: {len(sbp.get('parts') or [])} structural block(s)")
-        break
+        elif approved_skeleton is None:
+            repair_note = ""
+            if repair_history:
+                from surgical_repair import summarize_repair_log
+                repair_note = f" | surgical repairs: {summarize_repair_log(repair_history)}"
+            raise RuntimeError(
+                f"stage-2 bare skeleton failed review for '{name}' after {skel_tries} attempt(s): "
+                f"{skel_last_err}{repair_note}"
+            )
+        if stage3_bp is None:
+            (out_dir / "skeleton_blueprint.yml").write_text(
+                yaml.safe_dump(approved_skeleton, sort_keys=False, allow_unicode=True),
+                encoding="utf-8",
+            )
+            stage_log["stage2_skeleton"] = {
+                "status": "approved",
+                "parts": len(approved_skeleton.get("parts") or []),
+                "attempts": skel_attempts,
+                "surgical_repairs": repair_history,
+            }
 
-    if approved_skeleton is None and best_structural_skeleton is not None:
-        _vp, _nparts, fb_bp, fb_det = best_structural_skeleton
-        approved_skeleton = fb_bp
-        skel_attempts.append({
-            "attempt": skel_tries,
-            "model": "structural-critic-fallback",
-            "status": "ok_with_vision_warning",
-            "details": fb_det,
-            "warning": skel_last_err,
-        })
-        print(
-            f"[scaffold:{slug}] WARNING: stage-2 vision checks did not pass after {skel_tries} attempt(s); "
-            f"proceeding with best audit-clean & critic-clean skeleton ({_nparts} part(s)) into Stage 3 mesh cover"
-        )
-    elif approved_skeleton is None:
-        repair_note = ""
-        if repair_history:
-            from surgical_repair import summarize_repair_log
-            repair_note = f" | surgical repairs: {summarize_repair_log(repair_history)}"
-        raise RuntimeError(
-            f"stage-2 bare skeleton failed review for '{name}' after {skel_tries} attempt(s): "
-            f"{skel_last_err}{repair_note}"
-        )
-    if stage3_bp is None:
-        (out_dir / "skeleton_blueprint.yml").write_text(
-            yaml.safe_dump(approved_skeleton, sort_keys=False, allow_unicode=True),
-            encoding="utf-8",
-        )
-        stage_log["stage2_skeleton"] = {
-            "status": "approved",
-            "parts": len(approved_skeleton.get("parts") or []),
-            "attempts": skel_attempts,
-            "surgical_repairs": repair_history,
-        }
-
-    # STAGE 3: Mesh Covering Pass Locked to Approved Skeleton
-    mesh_tries = max(2, min(4, 1 + int(max_repairs)))
-    mesh_last_err = ""
-    mesh_last_yaml = ""
-    mesh_attempts: list[dict[str, Any]] = []
-    consec_unreachable_s3 = 0
-    for attempt in (range(mesh_tries) if stage3_bp is None else ()):
-        cloud_alive3 = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
-        use_pool = local_pool if ((consec_unreachable_s3 >= len(active_pool) or not cloud_alive3) and local_pool) else cloud_alive3
-        model = use_pool[attempt % len(use_pool)]
-        mname = getattr(model, "model", None) or getattr(model, "id", "model")
-        is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
-        print(f"[scaffold:{slug}] stage-3 mesh cover attempt {attempt + 1}/{mesh_tries} via {mname}{' [local-compact]' if is_local else ''}")
-        mprompt = build_mesh_cover_prompt(
-            name, archetype, design_spec, approved_skeleton,
-            skill_lessons=skill_lessons, previous_yaml=mesh_last_yaml,
-            repair_error=mesh_last_err, compact=is_local,
-            tri_budget=tri_budget,
-        )
-        mbp, mstatus, mraw_fb = _invoke_blueprint_with_rescue(
-            model, MESH_COVER_SYSTEM, mprompt,
-            name=name, archetype=archetype,
-            formatter_models=ordered_attempts,
-            context_label=f"stage3:{slug}",
-            is_local_cpu=is_local,
-        )
-        if mbp is None:
-            if "model unreachable" in mstatus.lower():
-                consec_unreachable_s3 += 1
-            mesh_last_err = mstatus
-            if mraw_fb:
-                mesh_last_yaml = mraw_fb
-            mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": mesh_last_err})
-            print(f"[scaffold:{slug}] stage-3 rejected: {mesh_last_err}")
-            continue
+        # STAGE 3: Mesh Covering Pass Locked to Approved Skeleton
+        mesh_tries = max(2, min(4, 1 + int(max_repairs)))
+        mesh_last_err = ""
+        mesh_last_yaml = ""
+        mesh_attempts: list[dict[str, Any]] = []
         consec_unreachable_s3 = 0
-        lock_issues = check_skeleton_anchor_lock(approved_skeleton, mbp)
-        if lock_issues and attempt < mesh_tries - 1:
-            lock_err = "stage-3 skeleton anchor drift: " + "; ".join(lock_issues)
-            print(f"[scaffold:{slug}] {lock_err}")
-            rep_bp, _rnote = _surgical_llm_repair_blueprint(
-                mbp, lock_err,
-                name=name, archetype=archetype,
-                repair_models=_healthy_pool([m for m in active_pool if m is not model] + [model], local_pool + active_pool),
-                formatter_models=ordered_attempts,
-                stage_label="stage-3",
+        for attempt in (range(mesh_tries) if stage3_bp is None else ()):
+            cloud_alive3 = [m for m in active_pool if getattr(providers, "is_model_healthy", lambda _m: True)(m)]
+            use_pool = local_pool if ((consec_unreachable_s3 >= len(active_pool) or not cloud_alive3) and local_pool) else cloud_alive3
+            model = use_pool[attempt % len(use_pool)]
+            mname = getattr(model, "model", None) or getattr(model, "id", "model")
+            is_local = bool(getattr(model, "provider", None) and not providers.judge_vision.is_remote_endpoint(model.provider.base_url))
+            print(f"[scaffold:{slug}] stage-3 mesh cover attempt {attempt + 1}/{mesh_tries} via {mname}{' [local-compact]' if is_local else ''}")
+            mprompt = build_mesh_cover_prompt(
+                name, archetype, design_spec, approved_skeleton,
+                skill_lessons=skill_lessons, previous_yaml=mesh_last_yaml,
+                repair_error=mesh_last_err, compact=is_local,
+                tri_budget=tri_budget,
             )
-            if rep_bp is not None and not check_skeleton_anchor_lock(approved_skeleton, rep_bp):
-                mbp = rep_bp
-            else:
-                mesh_last_err = lock_err
-                mesh_last_yaml = yaml.safe_dump(mbp, sort_keys=False, allow_unicode=True)
-                mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": lock_err})
-                continue
-        write_scaffold_files(
-            out_dir, name=name, slug=slug, archetype=archetype, blueprint=mbp,
-            brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
-        )
-        ok, vmsg, mdet = verify_scaffold_dir(
-            out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=(attempt >= mesh_tries - 1),
-        )
-        if not ok:
-            print(f"[scaffold:{slug}] stage-3 verify failed: {vmsg}")
-            rep_bp, rep_note = _surgical_llm_repair_blueprint(
-                mbp, vmsg,
-                name=name, archetype=archetype,
-                repair_models=[m for m in active_pool if m is not model] + [model],
-                formatter_models=ordered_attempts,
-                stage_label="stage-3",
-                critic_rep=(mdet or {}).get("critic"),
-            )
-            if rep_bp is not None:
-                write_scaffold_files(
-                    out_dir, name=name, slug=slug, archetype=archetype, blueprint=rep_bp,
-                    brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
-                )
-                ok_rep, vmsg_rep, mdet_rep = verify_scaffold_dir(
-                    out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=(attempt >= mesh_tries - 1),
-                )
-                if ok_rep:
-                    ok, vmsg, mdet, mbp = ok_rep, vmsg_rep, mdet_rep, rep_bp
-                    print(f"[scaffold:{slug}] stage-3 MESH COVER PASSED after surgical LLM repair ({rep_note})!")
-                else:
-                    mbp, vmsg = rep_bp, vmsg_rep
-            if not ok:
-                mesh_last_err = vmsg
-                mesh_last_yaml = yaml.safe_dump(mbp, sort_keys=False, allow_unicode=True)
-                mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": vmsg})
-                continue
-        stage3_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or mbp
-        try:
-            stage3_critic_score = float(((mdet or {}).get("critic") or {}).get("score_0_100", 100.0))
-        except (TypeError, ValueError):
-            stage3_critic_score = 100.0
-        mesh_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok"})
-        print(f"[scaffold:{slug}] stage-3 MESH COVER PASSED on attempt {attempt + 1}: {len(stage3_bp.get('parts') or [])} part(s)")
-        break
-
-    if stage3_bp is None:
-        raise RuntimeError(f"stage-3 mesh cover failed for '{name}' after {mesh_tries} attempt(s): {mesh_last_err}")
-    if "stage3_mesh_cover" not in stage_log:
-        stage_log["stage3_mesh_cover"] = {"status": "passed", "parts": len(stage3_bp.get("parts") or []), "attempts": mesh_attempts}
-
-    # STAGE 4: Dedicated Skin & Tone / PBR Material Pass (Geometry Preservation Guard)
-    stage4_bp = enforce_character_readability_and_contrast(json.loads(json.dumps(stage3_bp)), name=name, archetype=archetype, brief=brief)
-    stage4_note = "kept stage-3 materials (stage-4 model unavailable)"
-    s4_pool = _healthy_pool(ordered_attempts)[:2]
-    for s4_model in s4_pool:
-        mname = getattr(s4_model, "model", None) or getattr(s4_model, "id", "model")
-        is_local = bool(getattr(s4_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(s4_model.provider.base_url))
-        print(f"[scaffold:{slug}] stage-4 skin & tone polish via {mname}...")
-        try:
-            s4_prompt = build_skin_tone_prompt(name, archetype, design_spec, stage3_bp, tri_budget=tri_budget, compact=is_local)
-            cand_bp, _cstatus, _ = _invoke_blueprint_with_rescue(
-                s4_model, SKIN_TONE_SYSTEM, s4_prompt,
+            mbp, mstatus, mraw_fb = _invoke_blueprint_with_rescue(
+                model, MESH_COVER_SYSTEM, mprompt,
                 name=name, archetype=archetype,
                 formatter_models=ordered_attempts,
-                context_label=f"stage4:{slug}",
+                context_label=f"stage3:{slug}",
                 is_local_cpu=is_local,
             )
-            if cand_bp is not None:
-                stage4_bp, _s4_ok, stage4_note = apply_skin_tone_with_geometry_guard(stage3_bp, cand_bp, name=name, archetype=archetype, preserve_geometry=bool(stage_log.get('assembly_line')))
-                print(f"[scaffold:{slug}] stage-4 SKIN & TONE COMPLETE: {stage4_note}")
-                break
-            stage4_note = f"stage-4 fallback ({mname}): {_cstatus[:120]}"
-        except Exception as e:  # noqa: BLE001
-            stage4_note = f"stage-4 fallback ({mname}): {str(e)[:120]}"
-    stage4_bp = _boost_organic_8k_smoothness(stage4_bp, name=name, brief=brief, tri_budget=tri_budget)
-    write_scaffold_files(
-        out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage4_bp,
-        brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
-    )
-    ok4, vmsg4, det4 = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
-    if not ok4:
-        stage4_bp = stage3_bp
+            if mbp is None:
+                if "model unreachable" in mstatus.lower():
+                    consec_unreachable_s3 += 1
+                mesh_last_err = mstatus
+                if mraw_fb:
+                    mesh_last_yaml = mraw_fb
+                mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": mesh_last_err})
+                print(f"[scaffold:{slug}] stage-3 rejected: {mesh_last_err}")
+                continue
+            consec_unreachable_s3 = 0
+            lock_issues = check_skeleton_anchor_lock(approved_skeleton, mbp)
+            if lock_issues and attempt < mesh_tries - 1:
+                lock_err = "stage-3 skeleton anchor drift: " + "; ".join(lock_issues)
+                print(f"[scaffold:{slug}] {lock_err}")
+                rep_bp, _rnote = _surgical_llm_repair_blueprint(
+                    mbp, lock_err,
+                    name=name, archetype=archetype,
+                    repair_models=_healthy_pool([m for m in active_pool if m is not model] + [model], local_pool + active_pool),
+                    formatter_models=ordered_attempts,
+                    stage_label="stage-3",
+                )
+                if rep_bp is not None and not check_skeleton_anchor_lock(approved_skeleton, rep_bp):
+                    mbp = rep_bp
+                else:
+                    mesh_last_err = lock_err
+                    mesh_last_yaml = yaml.safe_dump(mbp, sort_keys=False, allow_unicode=True)
+                    mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": lock_err})
+                    continue
+            write_scaffold_files(
+                out_dir, name=name, slug=slug, archetype=archetype, blueprint=mbp,
+                brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+            )
+            ok, vmsg, mdet = verify_scaffold_dir(
+                out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=(attempt >= mesh_tries - 1),
+            )
+            if not ok:
+                print(f"[scaffold:{slug}] stage-3 verify failed: {vmsg}")
+                rep_bp, rep_note = _surgical_llm_repair_blueprint(
+                    mbp, vmsg,
+                    name=name, archetype=archetype,
+                    repair_models=[m for m in active_pool if m is not model] + [model],
+                    formatter_models=ordered_attempts,
+                    stage_label="stage-3",
+                    critic_rep=(mdet or {}).get("critic"),
+                )
+                if rep_bp is not None:
+                    write_scaffold_files(
+                        out_dir, name=name, slug=slug, archetype=archetype, blueprint=rep_bp,
+                        brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                    )
+                    ok_rep, vmsg_rep, mdet_rep = verify_scaffold_dir(
+                        out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=(attempt >= mesh_tries - 1),
+                    )
+                    if ok_rep:
+                        ok, vmsg, mdet, mbp = ok_rep, vmsg_rep, mdet_rep, rep_bp
+                        print(f"[scaffold:{slug}] stage-3 MESH COVER PASSED after surgical LLM repair ({rep_note})!")
+                    else:
+                        mbp, vmsg = rep_bp, vmsg_rep
+                if not ok:
+                    mesh_last_err = vmsg
+                    mesh_last_yaml = yaml.safe_dump(mbp, sort_keys=False, allow_unicode=True)
+                    mesh_attempts.append({"attempt": attempt + 1, "model": mname, "error": vmsg})
+                    continue
+            stage3_bp = yaml.safe_load((out_dir / "blueprint.yml").read_text(encoding="utf-8")) or mbp
+            try:
+                stage3_critic_score = float(((mdet or {}).get("critic") or {}).get("score_0_100", 100.0))
+            except (TypeError, ValueError):
+                stage3_critic_score = 100.0
+            mesh_attempts.append({"attempt": attempt + 1, "model": mname, "status": "ok"})
+            print(f"[scaffold:{slug}] stage-3 MESH COVER PASSED on attempt {attempt + 1}: {len(stage3_bp.get('parts') or [])} part(s)")
+            break
+
+        if stage3_bp is None:
+            raise RuntimeError(f"stage-3 mesh cover failed for '{name}' after {mesh_tries} attempt(s): {mesh_last_err}")
+        if "stage3_mesh_cover" not in stage_log:
+            stage_log["stage3_mesh_cover"] = {"status": "passed", "parts": len(stage3_bp.get("parts") or []), "attempts": mesh_attempts}
+
+        # STAGE 4: Dedicated Skin & Tone / PBR Material Pass (Geometry Preservation Guard)
+        stage4_bp = enforce_character_readability_and_contrast(json.loads(json.dumps(stage3_bp)), name=name, archetype=archetype, brief=brief)
+        stage4_note = "kept stage-3 materials (stage-4 model unavailable)"
+        s4_pool = _healthy_pool(ordered_attempts)[:2]
+        for s4_model in s4_pool:
+            mname = getattr(s4_model, "model", None) or getattr(s4_model, "id", "model")
+            is_local = bool(getattr(s4_model, "provider", None) and not providers.judge_vision.is_remote_endpoint(s4_model.provider.base_url))
+            print(f"[scaffold:{slug}] stage-4 skin & tone polish via {mname}...")
+            try:
+                s4_prompt = build_skin_tone_prompt(name, archetype, design_spec, stage3_bp, tri_budget=tri_budget, compact=is_local)
+                cand_bp, _cstatus, _ = _invoke_blueprint_with_rescue(
+                    s4_model, SKIN_TONE_SYSTEM, s4_prompt,
+                    name=name, archetype=archetype,
+                    formatter_models=ordered_attempts,
+                    context_label=f"stage4:{slug}",
+                    is_local_cpu=is_local,
+                )
+                if cand_bp is not None:
+                    stage4_bp, _s4_ok, stage4_note = apply_skin_tone_with_geometry_guard(stage3_bp, cand_bp, name=name, archetype=archetype, preserve_geometry=bool(stage_log.get('assembly_line')))
+                    print(f"[scaffold:{slug}] stage-4 SKIN & TONE COMPLETE: {stage4_note}")
+                    break
+                stage4_note = f"stage-4 fallback ({mname}): {_cstatus[:120]}"
+            except Exception as e:  # noqa: BLE001
+                stage4_note = f"stage-4 fallback ({mname}): {str(e)[:120]}"
+        stage4_bp = _boost_organic_8k_smoothness(stage4_bp, name=name, brief=brief, tri_budget=tri_budget)
         write_scaffold_files(
-            out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage3_bp,
+            out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage4_bp,
             brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
         )
-        verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
-        stage4_note = f"restored stage-3 after stage-4 verify error: {vmsg4[:140]}"
-    else:
-        try:
-            stage3_critic_score = float(((det4 or {}).get("critic") or {}).get("score_0_100", stage3_critic_score))
-        except (TypeError, ValueError):
-            pass
-    stage_log["stage4_skin_tone"] = {"note": stage4_note, "materials": len(stage4_bp.get("materials") or {})}
+        ok4, vmsg4, det4 = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
+        if not ok4:
+            stage4_bp = stage3_bp
+            write_scaffold_files(
+                out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage3_bp,
+                brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+            )
+            verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
+            stage4_note = f"restored stage-3 after stage-4 verify error: {vmsg4[:140]}"
+        else:
+            try:
+                stage3_critic_score = float(((det4 or {}).get("critic") or {}).get("score_0_100", stage3_critic_score))
+            except (TypeError, ValueError):
+                pass
+        stage_log["stage4_skin_tone"] = {"note": stage4_note, "materials": len(stage4_bp.get("materials") or {})}
 
-    # STAGE 4.5: Large-Model Coordinate Architect Audit (fixes coordinate/proportion disasters pre-render)
-    coord_audit_rep: dict[str, Any] = {}
-    try:
-        import coordinate_audit as _coord_audit
-        _arch_pool = _healthy_pool(active_pool + ordered_attempts, ordered_attempts)
-        coord_audit_rep = _coord_audit.audit_coordinates_with_architect(
-            stage4_bp,
-            name=name,
-            archetype=archetype,
-            brief=brief,
-            models=_arch_pool,
-            design_spec=design_spec,
-            tri_budget=tri_budget,
-        )
-        _ca_score = int(coord_audit_rep.get("overall_coordinate_score") or 0)
-        _ca_defs = coord_audit_rep.get("spatial_defects") or []
-        _ca_miss = coord_audit_rep.get("missing_features") or []
-        print(
-            f"[scaffold:{slug}] coordinate architect ({coord_audit_rep.get('model')}): "
-            f"score={_ca_score}/100, defects={len(_ca_defs)}, missing={_ca_miss}"
-            + (f" ({coord_audit_rep.get('perceived_shape_from_coords')[:110]})" if coord_audit_rep.get("perceived_shape_from_coords") else "")
-        )
-        _needs_coord_fix = bool(
-            _ca_miss
-            or any(isinstance(d, dict) and str(d.get("severity") or "").lower() in ("critical", "major") for d in (coord_audit_rep.get("deterministic_flags") or []))
-            or (coord_audit_rep.get("model") != "deterministic" and _ca_score < 72 and _ca_defs)
-        )
-        if _needs_coord_fix:
-            _rep_m = _healthy_pool(active_pool + local_pool, ordered_attempts)[0]
-            _rep_is_local = bool(getattr(_rep_m, "provider", None) and not providers.judge_vision.is_remote_endpoint(_rep_m.provider.base_url))
-            _ca_block = _coord_audit.format_architect_prompt_block(coord_audit_rep, compact=_rep_is_local)
-            _ca_prompt = build_mesh_cover_prompt(
-                name, archetype, design_spec, approved_skeleton,
-                skill_lessons=skill_lessons,
-                previous_yaml=yaml.safe_dump(stage4_bp, sort_keys=False, allow_unicode=True),
-                repair_error=_ca_block,
+        # STAGE 4.5: Large-Model Coordinate Architect Audit (fixes coordinate/proportion disasters pre-render)
+        coord_audit_rep: dict[str, Any] = {}
+        try:
+            import coordinate_audit as _coord_audit
+            _arch_pool = _healthy_pool(active_pool + ordered_attempts, ordered_attempts)
+            coord_audit_rep = _coord_audit.audit_coordinates_with_architect(
+                stage4_bp,
+                name=name,
+                archetype=archetype,
+                brief=brief,
+                models=_arch_pool,
+                design_spec=design_spec,
                 tri_budget=tri_budget,
-                compact=_rep_is_local,
             )
-            _ca_bp, _ca_st, _ = _invoke_blueprint_with_rescue(
-                _rep_m, MESH_COVER_SYSTEM, _ca_prompt,
-                name=name, archetype=archetype,
-                formatter_models=ordered_attempts,
-                context_label=f"stage4_coord_fix:{slug}",
-                is_local_cpu=_rep_is_local,
+            _ca_score = int(coord_audit_rep.get("overall_coordinate_score") or 0)
+            _ca_defs = coord_audit_rep.get("spatial_defects") or []
+            _ca_miss = coord_audit_rep.get("missing_features") or []
+            print(
+                f"[scaffold:{slug}] coordinate architect ({coord_audit_rep.get('model')}): "
+                f"score={_ca_score}/100, defects={len(_ca_defs)}, missing={_ca_miss}"
+                + (f" ({coord_audit_rep.get('perceived_shape_from_coords')[:110]})" if coord_audit_rep.get("perceived_shape_from_coords") else "")
             )
-            if _ca_bp is not None:
-                import surgical_repair as _sr_ca
-                _ca_bp = _sr_ca.repair_blueprint(normalize_blueprint_dict(_ca_bp, name=name, archetype=archetype), max_rounds=6)[0]
-                _ca_bp = apply_skin_tone_with_geometry_guard(_ca_bp, stage4_bp, name=name, archetype=archetype, preserve_geometry=True)[0]
-                write_scaffold_files(
-                    out_dir, name=name, slug=slug, archetype=archetype, blueprint=_ca_bp,
-                    brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+            _needs_coord_fix = bool(
+                _ca_miss
+                or any(isinstance(d, dict) and str(d.get("severity") or "").lower() in ("critical", "major") for d in (coord_audit_rep.get("deterministic_flags") or []))
+                or (coord_audit_rep.get("model") != "deterministic" and _ca_score < 72 and _ca_defs)
+            )
+            if _needs_coord_fix:
+                _rep_m = _healthy_pool(active_pool + local_pool, ordered_attempts)[0]
+                _rep_is_local = bool(getattr(_rep_m, "provider", None) and not providers.judge_vision.is_remote_endpoint(_rep_m.provider.base_url))
+                _ca_block = _coord_audit.format_architect_prompt_block(coord_audit_rep, compact=_rep_is_local)
+                _ca_prompt = build_mesh_cover_prompt(
+                    name, archetype, design_spec, approved_skeleton,
+                    skill_lessons=skill_lessons,
+                    previous_yaml=yaml.safe_dump(stage4_bp, sort_keys=False, allow_unicode=True),
+                    repair_error=_ca_block,
+                    tri_budget=tri_budget,
+                    compact=_rep_is_local,
                 )
-                _ca_audit_errs = [
-                    f for f in audit_blueprint_structure(_ca_bp)
-                    if str(f.get("severity") or "").lower() in ("critical", "major")
-                ]
-                _ok_ca, _vmsg_ca, _det_ca = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
-                if _ok_ca and not _ca_audit_errs:
-                    _ca_critic = float(((_det_ca or {}).get("critic") or {}).get("score_0_100", stage3_critic_score))
-                    if _ca_critic >= stage3_critic_score - 5.0:
-                        stage4_bp = _ca_bp
-                        stage3_critic_score = max(stage3_critic_score, _ca_critic)
-                        print(f"[scaffold:{slug}] coordinate architect repair ACCEPTED (critic={_ca_critic:.1f})")
+                _ca_bp, _ca_st, _ = _invoke_blueprint_with_rescue(
+                    _rep_m, MESH_COVER_SYSTEM, _ca_prompt,
+                    name=name, archetype=archetype,
+                    formatter_models=ordered_attempts,
+                    context_label=f"stage4_coord_fix:{slug}",
+                    is_local_cpu=_rep_is_local,
+                )
+                if _ca_bp is not None:
+                    import surgical_repair as _sr_ca
+                    _ca_bp = _sr_ca.repair_blueprint(normalize_blueprint_dict(_ca_bp, name=name, archetype=archetype), max_rounds=6)[0]
+                    _ca_bp = apply_skin_tone_with_geometry_guard(_ca_bp, stage4_bp, name=name, archetype=archetype, preserve_geometry=True)[0]
+                    write_scaffold_files(
+                        out_dir, name=name, slug=slug, archetype=archetype, blueprint=_ca_bp,
+                        brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                    )
+                    _ca_audit_errs = [
+                        f for f in audit_blueprint_structure(_ca_bp)
+                        if str(f.get("severity") or "").lower() in ("critical", "major")
+                    ]
+                    _ok_ca, _vmsg_ca, _det_ca = verify_scaffold_dir(out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True)
+                    if _ok_ca and not _ca_audit_errs:
+                        _ca_critic = float(((_det_ca or {}).get("critic") or {}).get("score_0_100", stage3_critic_score))
+                        if _ca_critic >= stage3_critic_score - 5.0:
+                            stage4_bp = _ca_bp
+                            stage3_critic_score = max(stage3_critic_score, _ca_critic)
+                            print(f"[scaffold:{slug}] coordinate architect repair ACCEPTED (critic={_ca_critic:.1f})")
+                        else:
+                            write_scaffold_files(
+                                out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage4_bp,
+                                brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                            )
                     else:
                         write_scaffold_files(
                             out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage4_bp,
                             brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
                         )
-                else:
-                    write_scaffold_files(
-                        out_dir, name=name, slug=slug, archetype=archetype, blueprint=stage4_bp,
-                        brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
-                    )
-        stage_log["coordinate_architect"] = {
-            "model": coord_audit_rep.get("model"),
-            "score": coord_audit_rep.get("overall_coordinate_score"),
-            "missing_features": coord_audit_rep.get("missing_features"),
-            "spatial_defects": len(coord_audit_rep.get("spatial_defects") or []),
-        }
-    except Exception:  # noqa: BLE001
-        coord_audit_rep = {}
+            stage_log["coordinate_architect"] = {
+                "model": coord_audit_rep.get("model"),
+                "score": coord_audit_rep.get("overall_coordinate_score"),
+                "missing_features": coord_audit_rep.get("missing_features"),
+                "spatial_defects": len(coord_audit_rep.get("spatial_defects") or []),
+            }
+        except Exception:  # noqa: BLE001
+            coord_audit_rep = {}
 
     # STAGE 5: Final Comparison vs. Stage-1 Saved Points + Targeted Auto-Repair
     final_bp = stage4_bp
@@ -6415,7 +6533,7 @@ def _run_five_stage_once(
     )
     repairs_run: list[dict[str, Any]] = []
 
-    if comp_report.get("status") in ("partial", "fail_below_threshold", "fail_reference_mismatch") and comp_report.get("missed_points"):
+    if not _active_neural_full and comp_report.get("status") in ("partial", "fail_below_threshold", "fail_reference_mismatch") and comp_report.get("missed_points"):
         missed_pts = comp_report["missed_points"]
         print(
             f"[scaffold:{slug}] stage-5 comparison: {comp_report['passed']}/{comp_report['total']} saved points passed, "
@@ -6638,9 +6756,11 @@ def _run_five_stage_scaffold(
     explicit_reference: bool = False,
     tri_budget: int | None = None,
     assembly_line: bool = False,
+    neural_full_mode: bool = False,
 ) -> dict[str, Any]:
     """Execute the full 5-Stage Studio Asset Creation Pipeline with < 50 fail -> retry -> stop + learn."""
-    total_generations = max(1, 1 + int(max_generation_retries))
+    _use_neural_full = bool(neural_full_mode and (out_dir / "assets" / "neural_full.glb").is_file())
+    total_generations = 1 if _use_neural_full else max(1, 1 + int(max_generation_retries))
     generation_history: list[dict[str, Any]] = []
     learned_notes: list[str] = []
     judge_provider: Any | None = None
@@ -6681,6 +6801,7 @@ def _run_five_stage_scaffold(
             explicit_reference=explicit_reference,
             tri_budget=tri_budget,
             assembly_line=assembly_line,
+            neural_full_mode=_use_neural_full,
         )
         last_design_spec, last_final_bp, last_comp, last_stage_log = design_spec, final_bp, comp_report, stage_log
         ov = comp_report.get("overall_score")
@@ -6765,6 +6886,7 @@ def _run_five_stage_scaffold(
         design_spec_file="design_spec.yml",
         stage_comparison_file="stage_comparison.json",
         stage5_gaps=list(last_comp.get("handoff_directives") or []),
+        tri_budget=(max(int(tri_budget or 16000), 16000) if _use_neural_full else tri_budget),
     )
     ok_final, vmsg_final, final_details = verify_scaffold_dir(
         out_dir, repo_root=repo_root, verify_gate=verify_gate, allow_major_warnings=True,
@@ -6896,11 +7018,20 @@ def scaffold_new_recipe(
             import hybrid_front as hf_mod
 
             raw_gen_glb = out_dir / "build" / "local_gen3d_raw.glb"
+            _is_likely_full_neural = (
+                front_sculpt_mode == "full_asset"
+                or (
+                    front_sculpt_mode == "auto"
+                    and not _HARD_SURFACE_OPT_RE.search(f"{name} {brief}")
+                    and not _is_vehicle_subject(name, brief)
+                )
+            )
+            _gen_poly_budget = max(int(tri_budget or 8000), 14000) if _is_likely_full_neural else tri_budget
             gen_res = local_gen3d.generate_local_mesh(
                 prompt=f"{name}. {brief}".strip(),
                 out_glb=raw_gen_glb,
                 reference_image=ref_img_path,
-                poly_budget=tri_budget,
+                poly_budget=_gen_poly_budget,
             )
             if gen_res.ok and not gen_res.fallback_to_procedural and raw_gen_glb.is_file():
                 full_neural_arch = (
@@ -6915,16 +7046,28 @@ def scaffold_new_recipe(
                 if full_neural_arch:
                     full_p = out_dir / "assets" / "neural_full.glb"
                     full_p.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(raw_gen_glb, full_p)
+                    pal = ref_meta.get("palette_hint") or {}
+                    fb_rgb = tuple(pal.get("primary_rgb") or [0.68, 0.64, 0.60])
+                    try:
+                        prep_meta = hf_mod.prepare_neural_full_glb(
+                            raw_gen_glb,
+                            full_p,
+                            fallback_rgb=(float(fb_rgb[0]), float(fb_rgb[1]), float(fb_rgb[2])),
+                        )
+                    except Exception as _prep_exc:  # noqa: BLE001
+                        shutil.copy2(raw_gen_glb, full_p)
+                        prep_meta = {"status": "raw_copy", "note": f"{type(_prep_exc).__name__}: {_prep_exc}"[:160]}
                     hybrid_meta = {
                         "status": "ok",
                         "mode": "full_asset",
                         "full_glb": "assets/neural_full.glb",
                         "backend": gen_res.backend_used,
                         "device": gen_res.device,
+                        **(prep_meta if isinstance(prep_meta, dict) else {}),
                     }
                     print(
-                        f"[scaffold:{slug}] full neural PBR GLB preserved via {gen_res.backend_used} -> assets/neural_full.glb"
+                        f"[scaffold:{slug}] full neural PBR GLB prepared via {gen_res.backend_used} -> assets/neural_full.glb "
+                        f"({hybrid_meta.get('triangle_count', '?')} tris, grounded Y=0)"
                     )
                 else:
                     resolved_mode = (
@@ -7033,6 +7176,11 @@ def scaffold_new_recipe(
             explicit_reference=explicit_ref,
             tri_budget=tri_budget,
             assembly_line=use_asm,
+            neural_full_mode=bool(
+                hybrid_meta
+                and hybrid_meta.get("mode") == "full_asset"
+                and (out_dir / "assets" / "neural_full.glb").is_file()
+            ),
         )
         res_5["reference"] = {k: (str(v) if isinstance(v, Path) else v) for k, v in ref_meta.items()}
         if hybrid_meta is not None:
