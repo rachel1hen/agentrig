@@ -170,7 +170,7 @@ def _bake_vertex_colors_png(
             yd = slice(max(0, -dy), size + min(0, -dy))
             xd = slice(max(0, -dx), size + min(0, -dx))
             m = filled[ys, xs]
-            nb_sum[yd, xd][m] += img[ys, xs][m]
+            nb_sum[yd, xd] += np.where(m[:, :, None], img[ys, xs], 0.0)
             nb_cnt[yd, xd] += m.astype(np.int32)
         upd = empty & (nb_cnt > 0)
         if not np.any(upd):

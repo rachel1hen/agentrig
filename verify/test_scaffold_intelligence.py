@@ -3166,22 +3166,24 @@ def test_reference_sheet_renders_three_panel_strip_with_slate_matte() -> None:
         tq_p = tmp / "three_quarter.png"
         out_p = tmp / "sheet.png"
 
-        # Transparent RGBA corner with solid center square
-        rgba = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
-        for y in range(60, 140):
-            for x in range(60, 140):
+        # Transparent 400x400 RGBA corner with solid center square (thumbnails to 372x372 at ox=24, oy=38)
+        rgba = Image.new("RGBA", (400, 400), (0, 0, 0, 0))
+        for y in range(140, 260):
+            for x in range(140, 260):
                 rgba.putpixel((x, y), (200, 180, 160, 255))
         rgba.save(ref_p)
-        Image.new("RGB", (200, 200), (45, 50, 60)).save(front_p)
-        Image.new("RGB", (200, 200), (50, 55, 65)).save(tq_p)
+        Image.new("RGB", (400, 400), (45, 50, 60)).save(front_p)
+        Image.new("RGB", (400, 400), (50, 55, 65)).save(tq_p)
 
         res = jv.build_reference_comparison_sheet(ref_p, [front_p, tq_p], out_p)
         assert res == out_p and out_p.is_file()
         sheet = Image.open(out_p)
         assert sheet.size == (420 * 3, 420), sheet.size
-        # Check transparent reference region was matted over slate (38, 42, 50), not pitch black (0, 0, 0)
-        px = sheet.getpixel((40, 40))
+        # Check transparent reference region inside panel (ox=24, oy=38) was matted over slate (38, 42, 50), not black
+        px = sheet.getpixel((30, 44))
         assert px[:3] == (38, 42, 50), px
+        center_px = sheet.getpixel((210, 224))
+        assert center_px[:3] == (200, 180, 160), center_px
 
 if __name__ == "__main__":
     tests = [
