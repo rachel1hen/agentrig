@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 7
+  attempts: 8
   best_score: 0
   history:
   - lessons:
@@ -51,6 +51,14 @@ castle:
     run: 8
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: eval failed rc=1: error: animate() requires a rig
+      input'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 9
+    score: 0
+    target: castle
 eval_history: []
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
@@ -61,6 +69,7 @@ lessons:
 - 'engine rejected the script: eval failed rc=1: error: part_box() requires name'
 - 'engine rejected the script: eval failed rc=3: error: failed to read ''/__w/agentrig/agentrig/improve-run/castle/castle_mesh.glb'':
   No such file or directory (os error 2)'
+- 'engine rejected the script: eval failed rc=1: error: animate() requires a rig input'
 pareto_frontier: []
 part_craft_rules: {}
 promotion_log: []
@@ -70,7 +79,7 @@ recipes:
     judge_model: qwen3-vl-local
     score: 12
     winner: base
-run: 8
+run: 9
 skeleton_archetypes:
   creature:
     best_score: 91.0

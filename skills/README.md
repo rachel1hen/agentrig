@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 8
+- **Run:** 9
 - **Last stage:** castle
-- **Benchmark attempts:** 7 (best score: 0/100)
+- **Benchmark attempts:** 8 (best score: 0/100)
 
 ## Proven Recipe Winners
 - `oak_tree/v1`: `base` (score `12`)
@@ -12,7 +12,7 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **8** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **9** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -29,8 +29,8 @@
 - **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip 'idle' not found
 - godot measurement produced nothing — check the glb exports
 - engine rejected the script: eval failed rc=1: error: expected 3-tuple (x,y,z), got Str("stone")
 - engine rejected the script: eval failed rc=1: error: part_box() requires name
 - engine rejected the script: eval failed rc=3: error: failed to read '/__w/agentrig/agentrig/improve-run/castle/castle_mesh.glb': No such file or directory (os error 2)
+- engine rejected the script: eval failed rc=1: error: animate() requires a rig input
