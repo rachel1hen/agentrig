@@ -28,7 +28,15 @@ Use this deep reference when authoring or debugging any new 3D asset end-to-end.
   - Botanical Trees: deeply furrowed `tree_bark` + double-sided veined `foliage_leaf` canopies (natural green gradient + leaf venation).
   - Creatures/Characters: `stitched_leather` or `scales_chitin` wing membranes (never plaid `woven_cloth`), matte cloth/fur, satin skin, and metallic hardware (`metallic >= 0.72`).
 
-## Stage 5 — Multi-View Visual Verification & Targeted Repair (`stage_comparison.json`)
-- Run deterministic gates FIRST: `verify/scene_precheck.py` (GLB structure, manifold/bounds checks, official Khronos `glTF-Validator`) and `verify/image_metrics.py` (`SSIM`, `PSNR`, `CIE76 Lab ΔE`, silhouette `IoU`).
-- Grade multi-view renders against Stage-1 `saved_points` using `verify/improve/reward_models.py` (NVIDIA NIM Cosmos Reason binary visual-physics rubric + optional local GPU `HPSv2`) and station-targeted assembly repairs (`verify/improve/assembly_line.py`).
+## Full Neural Asset Fast Path (`assets/neural_full.glb`, `preserve_source_mesh: true`)
+- When `local_gen3d.py` (`TripoSR`, `Hunyuan3D 2.1`, `TRELLIS.2`) generates a full organic/character sculpture (`assets/neural_full.glb`):
+  - `hybrid_front.prepare_neural_full_glb()` preserves `+X` forward / `+Y` up alignment, centers `X/Z`, grounds `min_y = 0.0`, computes smooth normals + `TANGENT`, and bakes `COLOR_0` vertex colors via 24-pass UV gutter dilation into a `512px` `baseColorTexture` PNG (or preserves native PBR images/textures when already supplied).
+  - `synthesize_manifest()` sets `neural_full_glb: assets/neural_full.glb`, `preserve_source_mesh: true`, and `tri_budget >= 16000`.
+  - `_run_five_stage_once(..., neural_full_mode=True)` stages `assets/neural_full.glb` via `verify_scaffold_dir()` (which runs `agentrig-kit critic` directly without running `agentrig-kit sculpt` on dummy companion YAML), bypasses procedural Stage 2–4.5 LLM loops, enters Stage 5 directly, and prevents `run_improve.py` from wasting cycles mutating unused YAML/BD files.
+
+## Stage 5 — Multi-View & Reference Fidelity Verification (`stage_comparison.json`, `ref_vs_render.png`)
+- **Explicit URL Enforcement:** Any user-supplied `--reference-image` URL must resolve cleanly (raises loudly instead of falling back to an unrelated web query).
+- **Deterministic Gates FIRST:** `verify/scene_precheck.py` (GLB structure, manifold/bounds checks, Khronos `glTF-Validator`), `agentrig-kit critic` (outward concave `lathe`/`loft` winding + `inverted_volume` blocking), and `verify/image_metrics.py` (`compare_foreground_to_reference`, `SSIM`, `PSNR`, `CIE76 Lab ΔE`, silhouette `IoU`).
+- **3-Panel Reference Sheet (`ref_vs_render.png`):** `judge_vision.build_reference_comparison_sheet()` composites transparent RGBA references onto dark slate `(38, 42, 50)` and builds a `[REFERENCE IMAGE | GENERATED 3D FRONT | GENERATED 3D 3/4]` strip scored via `compare_render_to_reference()`, clamping/failing with `fail_reference_mismatch` if subject or colors diverge from the reference.
+- Grade multi-view renders against Stage-1 `saved_points` using `verify/improve/reward_models.py` (NVIDIA NIM Cosmos Reason + optional local GPU `HPSv2`) and station-targeted assembly repairs (`verify/improve/assembly_line.py`).
 - Fold distilled, theme-agnostic rules back into `skills/state.yml` via `verify/improve/skill_state.py`.

@@ -389,3 +389,13 @@ so it is retried in-process before rotation spends a different model.
 - **Default `8k` Smooth Detail (`blueprint_scaffold.py`, `.github/workflows/agentrig.yml`):**
   - `scaffold_new_recipe()` and `agentrig.yml` default `tri_budget` / `poly_budget` to **`8000` (`"8k"`)** unless `lowpoly` / `low-poly` is explicitly requested in the recipe name/brief/workflow input.
   - `verify/improve/coordinate_audit.py` exempts armored/structural `pelvis` (`beveled_box`) from `"major"` `BLOCKY_BOX_ON_ORGANIC` false positives while enforcing sculpted multi-station `loft`/`sdf_blend`/`sphere`/`capsule` on organic anatomy (`head`, `torso`, `limbs`, `mud`, `diaper`) under 8k budgets.
+
+
+### Full Neural Asset Preservation, Reference Fidelity Gate & Winding Guards (2026-12)
+- **Full Neural GLB Preparation & Preservation (`hybrid_front.py`, `blueprint_scaffold.py`, `run_improve.py`):**
+  - `prepare_neural_full_glb()` centers `X/Z`, grounds `min_y=0.0`, keeps `+X` front, computes normals + `TANGENT`, and bakes `COLOR_0` via 24-pass UV dilation to `512px` `baseColorTexture` PNG (while keeping native Hunyuan3D/TRELLIS.2 PBR textures intact).
+  - `verify_scaffold_dir()` preserves `manifest["neural_full_glb"]` verbatim without running `agentrig-kit sculpt` over it, and `synthesize_manifest()` sets `preserve_source_mesh: true` + `tri_budget >= 16000` so `_run_five_stage_once(..., neural_full_mode=True)` fast-paths to Stage 5 and `run_improve.py::_llm_variants` skips no-op YAML/`.bd` edits under `direct_mesh`.
+- **Stage-5 Reference-Image Fidelity Gate (`judge_vision.py`, `image_metrics.py`, `blueprint_scaffold.py`):**
+  - Explicit user `reference_image` URLs fail loudly on download/screen error; Stage 5 builds a dark-slate-matted 3-panel `[REFERENCE IMAGE | GENERATED 3D FRONT | GENERATED 3D 3/4]` strip (`ref_vs_render.png`) and caps/fails runs (`fail_reference_mismatch`) when `compare_render_to_reference()` or foreground metrics diverge.
+- **Concave Winding & Vehicle Guards (`kit/agentrig-kit`, `assembly_line.py`):**
+  - Concave `lathe`/`loft` meshes normalize outward winding and `agentrig-kit critic` blocks `inverted_volume`; `assembly_line.py` rejects/repairs vehicle `rx`/`ry` wheel orientation swaps and floating undertrays.
