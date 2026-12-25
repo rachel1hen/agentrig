@@ -1505,12 +1505,28 @@ def _validate_station_blueprint(
                     norm,
                     {},
                 )
-            if str(p.get("primitive") or "").lower() == "loft" and isinstance(p.get("stations"), list):
-                max_r = max(
-                    (max(abs(bs._as_float(st.get("rx"), 0.0)), abs(bs._as_float(st.get("ry"), 0.0)))
-                     for st in p["stations"] if isinstance(st, dict)),
-                    default=0.0,
+            is_sport_veh = bs._is_sports_car_subject(name, brief)
+            if is_sport_veh and not re.search(r"(?:wheel|tire)", nm, re.I) and sz > 1.35:
+                return (
+                    False,
+                    f"sports car part '{nm}' height ({sz:.2f}m > 1.35m) is too tall — "
+                    "keep supercar height low-slung (<= 1.25m total; check rot=[0,90,0] rx=half-height <= 0.40m)",
+                    norm,
+                    {},
                 )
+            if sid == "undertray_and_nose" and re.search(r"(?:undertray|chassis)", nm, re.I) and b[0][2] > 0.35:
+                return (
+                    False,
+                    f"undertray '{nm}' bottom Z ({b[0][2]:.2f}m) is floating too high — "
+                    "keep chassis undertray near ground clearance Z=0.07..0.22m",
+                    norm,
+                    {},
+                )
+            if str(p.get("primitive") or "").lower() == "loft" and isinstance(p.get("stations"), list):
+                st_list = [st for st in p["stations"] if isinstance(st, dict)]
+                max_rx = max((abs(bs._as_float(st.get("rx"), 0.0)) for st in st_list), default=0.0)
+                max_ry = max((abs(bs._as_float(st.get("ry"), 0.0)) for st in st_list), default=0.0)
+                max_r = max(max_rx, max_ry)
                 if max_r > 1.45:
                     return (
                         False,
@@ -1519,6 +1535,16 @@ def _validate_station_blueprint(
                         norm,
                         {},
                     )
+                rot_v = [bs._as_float(v, 0.0) for v in (p.get("rot") or [0.0, 0.0, 0.0])[:3]]
+                if is_sport_veh and 70.0 <= abs(rot_v[1]) <= 110.0 and abs(rot_v[0]) < 25.0:
+                    if max_rx > 0.52 or (max_rx > max_ry + 0.12 and max_rx > 0.40):
+                        return (
+                            False,
+                            f"sports car loft '{nm}' with rot=[0,90,0] uses rx as HALF-HEIGHT and ry as HALF-WIDTH "
+                            f"(got rx={max_rx:.2f}m, ry={max_ry:.2f}m) — keep rx <= 0.40m (half-height) and ry <= 0.95m (half-width)",
+                            norm,
+                            {},
+                        )
         if sid in ("wheels_and_axles", "wheels_and_brakes"):
             w_boxes = [
                 (nm, p, b) for nm, (p, b) in by_name.items()
@@ -2110,9 +2136,15 @@ def assemble_stations(
             low_clear = round(min(0.09, max(0.055, 0.16 * wheel_top_z)), 3)
             ut_top_z = low_clear + 0.07
             if ut_bp:
+                for p in (ut_bp.get("parts") or []):
+                    if isinstance(p, dict) and re.search(r"(?:undertray|chassis)", str(p.get("name") or ""), re.I):
+                        pbs = bs.part_world_boxes(p, 1.0)
+                        if pbs and abs(pbs[0][0][2] - low_clear) > 0.04:
+                            _shift_part_by(p, dz=low_clear - pbs[0][0][2], scale_g=1.0)
                 ub = _station_bounds(ut_bp)
                 if ub is not None:
-                    _shift_bp_parts(ut_bp, dz=low_clear - ub[2])
+                    if ub[2] < low_clear - 0.02 or ub[2] > low_clear + 0.15:
+                        _shift_bp_parts(ut_bp, dz=low_clear - ub[2])
                     ub2 = _station_bounds(ut_bp)
                     if ub2 is not None:
                         ut_top_z = ub2[5]

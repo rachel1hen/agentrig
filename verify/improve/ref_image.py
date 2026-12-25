@@ -110,23 +110,35 @@ def download_reference_url(url: str, out_path: Path, *, timeout: float = 20.0) -
     u = str(url or "").strip()
     if not u.startswith(("http://", "https://")):
         return False, None, "not an http/https URL"
-    req = urllib.request.Request(u, headers={"User-Agent": USER_AGENT, "Accept": "image/*,*/*;q=0.8"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            ctype = str(resp.headers.get("Content-Type") or "").lower()
-            chunks: list[bytes] = []
-            total = 0
-            while True:
-                blk = resp.read(65536)
-                if not blk:
-                    break
-                total += len(blk)
-                if total > MAX_IMAGE_BYTES:
-                    return False, None, "image exceeds max size limit"
-                chunks.append(blk)
-            raw = b"".join(chunks)
-    except Exception as e:  # noqa: BLE001
-        return False, None, f"download error: {type(e).__name__}: {e}"
+    raw = b""
+    ctype = ""
+    last_err = ""
+    user_agents = (
+        USER_AGENT,
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    )
+    for ua in user_agents:
+        req = urllib.request.Request(u, headers={"User-Agent": ua, "Accept": "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                ctype = str(resp.headers.get("Content-Type") or "").lower()
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    blk = resp.read(65536)
+                    if not blk:
+                        break
+                    total += len(blk)
+                    if total > MAX_IMAGE_BYTES:
+                        return False, None, "image exceeds max size limit"
+                    chunks.append(blk)
+                raw = b"".join(chunks)
+                last_err = ""
+                break
+        except Exception as e:  # noqa: BLE001
+            last_err = f"download error: {type(e).__name__}: {e}"
+    if last_err:
+        return False, None, last_err
     if ctype and ("svg" in ctype or "html" in ctype or "xml" in ctype):
         return False, None, f"disallowed content-type: {ctype}"
     return _save_normalized_png(raw, out_path)

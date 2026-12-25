@@ -2697,6 +2697,230 @@ def test_universal_micro_zone_landmark_routing_across_archetypes() -> None:
     assert "botanical tree" in p_tree.lower() and "standing adult torso" not in p_tree.lower(), p_tree
 
 
+
+def _write_solid_test_png(path: Path, width: int, height: int, fg_rgb: tuple[int, int, int], box: tuple[float, float, float, float]) -> None:
+    import struct
+    import zlib
+
+    bg = (232, 234, 238)
+    x0, y0, x1, y1 = int(box[0] * width), int(box[1] * height), int(box[2] * width), int(box[3] * height)
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        inside_y = y0 <= y < y1
+        for x in range(width):
+            r, g, b = fg_rgb if (inside_y and x0 <= x < x1) else bg
+            raw.extend((r, g, b))
+
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + _chunk(b"IEND", b"")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+
+
+def test_supercar_rx_ry_swap_and_undertray_grounding_guards() -> None:
+    import assembly_line as asm
+
+    st_nose = {
+        "id": "undertray_and_nose",
+        "title": "Undertray & Front Splitter Nose",
+        "target_z": [0.06, 0.36],
+        "anchor": [0.0, 0.0, 0.16],
+        "parts": ["chassis_undertray", "front_splitter", "front_nose"],
+    }
+    # 1. Swapped rx/ry on rot=[0, 90, 0] loft produces a 1.72m vertical wall -> must reject
+    swapped_bp = {
+        "version": 1,
+        "asset": {"name": "Lamborghini", "category": "vehicle", "ground_z": 0.0},
+        "materials": {"paint": {"preset": "car_paint_red"}, "carbon": {"preset": "matte_carbon"}},
+        "parts": [
+            {"name": "chassis_undertray", "primitive": "beveled_box", "at": [0.0, 0.0, 0.12], "size": [3.8, 1.8, 0.08], "material": "carbon"},
+            {
+                "name": "front_nose", "primitive": "loft", "at": [1.5, 0.0, 0.30], "rot": [0.0, 90.0, 0.0],
+                "material": "paint", "segments": 16,
+                "stations": [
+                    {"z": -0.4, "rx": 0.86, "ry": 0.22},
+                    {"z": 0.4, "rx": 0.72, "ry": 0.18},
+                ],
+            },
+        ],
+    }
+    ok_sw, msg_sw, _, _ = asm._validate_station_blueprint(
+        st_nose, swapped_bp, name="Lamborghini", archetype="vehicle", kit_bin=None, brief="supercar coupe",
+    )
+    assert not ok_sw and ("half-height" in msg_sw or "too tall" in msg_sw or "rx=" in msg_sw), (ok_sw, msg_sw)
+
+    # 2. Floating undertray at Z=0.92m -> must reject
+    float_bp = {
+        "version": 1,
+        "asset": {"name": "Lamborghini", "category": "vehicle", "ground_z": 0.0},
+        "materials": {"paint": {"preset": "car_paint_red"}, "carbon": {"preset": "matte_carbon"}},
+        "parts": [
+            {"name": "chassis_undertray", "primitive": "beveled_box", "at": [0.0, 0.0, 0.92], "size": [3.8, 1.8, 0.08], "material": "carbon"},
+        ],
+    }
+    ok_fl, msg_fl, _, _ = asm._validate_station_blueprint(
+        st_nose, float_bp, name="Lamborghini", archetype="vehicle", kit_bin=None, brief="supercar coupe",
+    )
+    assert not ok_fl and "floating" in msg_fl.lower(), (ok_fl, msg_fl)
+
+    # 3. Correct low-slung orientation + grounded undertray passes and assemble_stations keeps undertray low
+    good_nose_bp = {
+        "version": 1,
+        "asset": {"name": "Lamborghini", "category": "vehicle", "ground_z": 0.0},
+        "materials": {"paint": {"preset": "car_paint_red"}, "carbon": {"preset": "matte_carbon"}},
+        "parts": [
+            {"name": "chassis_undertray", "primitive": "beveled_box", "at": [0.0, 0.0, 0.24], "size": [3.8, 1.8, 0.08], "material": "carbon"},
+            {
+                "name": "front_nose", "primitive": "loft", "at": [1.5, 0.0, 0.28], "rot": [0.0, 90.0, 0.0],
+                "material": "paint", "segments": 16,
+                "stations": [
+                    {"z": -0.4, "rx": 0.22, "ry": 0.86},
+                    {"z": 0.4, "rx": 0.16, "ry": 0.72},
+                ],
+            },
+        ],
+    }
+    ok_ok, msg_ok, norm_nose, _ = asm._validate_station_blueprint(
+        st_nose, good_nose_bp, name="Lamborghini", archetype="vehicle", kit_bin=None, brief="supercar coupe",
+    )
+    assert ok_ok, msg_ok
+
+    wheels_bp = bs.normalize_blueprint_dict({
+        "version": 1,
+        "asset": {"name": "Lamborghini", "category": "vehicle", "ground_z": 0.0},
+        "materials": {"rubber": {"preset": "rubber_tire"}},
+        "parts": [
+            {"name": "wheel_FL", "primitive": "cylinder", "radius": 0.34, "length": 0.28, "at": [1.3, 0.85, 0.34], "rot": [-90.0, 0.0, 0.0], "mirror_y": True, "material": "rubber"},
+            {"name": "wheel_RL", "primitive": "cylinder", "radius": 0.35, "length": 0.32, "at": [-1.3, 0.88, 0.35], "rot": [-90.0, 0.0, 0.0], "mirror_y": True, "material": "rubber"},
+        ],
+    }, name="Lamborghini", archetype="vehicle", ground_to_floor=True)
+    merged, _asm_warns = asm.assemble_stations(
+        "Lamborghini",
+        "vehicle",
+        [
+            {"station": {"id": "wheels_and_brakes"}, "ok": True, "blueprint": wheels_bp},
+            {"station": {"id": "undertray_and_nose"}, "ok": True, "blueprint": norm_nose},
+        ],
+    )
+    ut_part = next(p for p in merged["parts"] if p["name"] == "chassis_undertray")
+    ut_box = bs.part_world_boxes(ut_part, 1.0)[0]
+    assert 0.05 <= ut_box[0][2] <= 0.14, ut_box
+
+
+def test_reference_fidelity_sheet_scoring_and_explicit_url_enforcement() -> None:
+    import image_metrics
+    import judge_vision
+    import providers as prov
+
+    with tempfile.TemporaryDirectory() as td:
+        out_dir = Path(td)
+        ref_p = out_dir / "ref_front.png"
+        good_render = out_dir / "stage5_renders" / "three_quarter.png"
+        bad_render = out_dir / "stage5_renders" / "front.png"
+        # Wide green sports car vs tall magenta block
+        _write_solid_test_png(ref_p, 128, 96, (30, 185, 65), (0.12, 0.35, 0.88, 0.78))
+        _write_solid_test_png(good_render, 128, 128, (35, 180, 68), (0.12, 0.38, 0.88, 0.72))
+        _write_solid_test_png(bad_render, 128, 128, (190, 35, 140), (0.35, 0.10, 0.65, 0.90))
+
+        fg_good = image_metrics.compare_foreground_to_reference(good_render, ref_p)
+        fg_bad = image_metrics.compare_foreground_to_reference(bad_render, ref_p)
+        assert fg_good["fg_similarity_score_0_100"] > fg_bad["fg_similarity_score_0_100"] + 25.0, (fg_good, fg_bad)
+
+        # Build comparison sheet and verify compare_render_to_reference parsing/clamping
+        sheet_p = judge_vision.build_reference_comparison_sheet(ref_p, [good_render, bad_render], out_dir / "sheet.png")
+        assert sheet_p.is_file() and sheet_p.stat().st_size > 100
+        orig_ask_img = judge_vision.ask_image
+        try:
+            judge_vision.ask_image = lambda *_a, **_kw: json.dumps({
+                "reference_match_score": 28,
+                "silhouette_match": 32,
+                "color_match": 15,
+                "same_subject_and_style": False,
+                "mismatches": ["Rendered asset color is magenta instead of bright green"],
+                "summary": "Mismatch in both proportions and color.",
+            })
+            vlm_cmp = judge_vision.compare_render_to_reference(
+                ref_p, [bad_render, good_render], "Lamborghini", "k",
+                model="m", endpoint="http://127.0.0.1:8080/v1/chat/completions", out_sheet=sheet_p,
+            )
+            assert vlm_cmp["reference_match_score"] == 28 and vlm_cmp["same_subject_and_style"] is False, vlm_cmp
+            assert vlm_cmp["mismatches"] == ["Rendered asset color is magenta instead of bright green"], vlm_cmp
+        finally:
+            judge_vision.ask_image = orig_ask_img
+
+        # compute_stage5_overall_score must cap inflated checkpoints when reference match is low
+        capped = bs.compute_stage5_overall_score(
+            passed=8, total=8, aesthetic_score=8.0, silhouette_match="yes", critic_score=100.0,
+            reference_match=22, same_subject_and_style=False,
+        )
+        assert capped <= 44.0, f"expected low reference match to cap score, got {capped}"
+        faithful = bs.compute_stage5_overall_score(
+            passed=8, total=8, aesthetic_score=8.0, silhouette_match="yes", critic_score=100.0,
+            reference_match=90, same_subject_and_style=True,
+        )
+        assert faithful >= 85.0, faithful
+
+        # compare_final_against_spec fails loudly with fail_reference_mismatch on explicit reference mismatch
+        dummy_j = prov.Provider(
+            id="mock_vl", kind="openai", base_url="http://127.0.0.1:9999/v1", model="mock-vl",
+        )
+        spec = {
+            "subject": {"brief": "Bright green coupe"},
+            "saved_points": [{"id": "body", "category": "silhouette", "view": "three_quarter", "q": "Car body visible?", "want": "yes"}],
+        }
+        orig_render = bs.render_glb_turnaround
+        orig_jwith = prov.judge_with
+        orig_cwith = prov.critique_with
+        orig_rwith = prov.compare_reference_with
+        try:
+            bs.render_glb_turnaround = lambda *_a, **_kw: [bad_render, good_render]
+            prov.judge_with = lambda *_a, **_kw: {
+                "status": "PASS",
+                "checks": [{"id": "body", "want": "yes", "got": "yes", "ok": True}],
+            }
+            prov.critique_with = lambda *_a, **_kw: {
+                "perceived_subject": "Lamborghini", "silhouette_match": 8, "aesthetic_score": 7.5, "guidance": [],
+            }
+            prov.compare_reference_with = lambda *_a, **_kw: {
+                "reference_match_score": 24,
+                "silhouette_match": 20,
+                "color_match": 15,
+                "same_subject_and_style": False,
+                "mismatches": ["Rendered shape is blocky magenta box instead of green wedge supercar"],
+                "summary": "Generated render does not match the reference photo.",
+                "sheet": str(sheet_p),
+            }
+            rep, _ = bs.compare_final_against_spec(
+                out_dir, spec, name="Lamborghini", archetype="vehicle",
+                judge_provider=dummy_j, reference_image=ref_p, explicit_reference=True,
+            )
+            assert rep["status"] == "fail_reference_mismatch", rep
+            assert rep["threshold_passed"] is False, rep
+            assert rep["overall_score"] is not None and rep["overall_score"] <= 45.0, rep
+            assert any(m.get("id") == "reference_fidelity" for m in rep["missed_points"]), rep
+            assert any("reference mismatch" in d.lower() for d in rep["handoff_directives"]), rep
+        finally:
+            bs.render_glb_turnaround = orig_render
+            prov.judge_with = orig_jwith
+            prov.critique_with = orig_cwith
+            prov.compare_reference_with = orig_rwith
+
+        # Explicit broken reference URL passed to scaffold_new_recipe must raise loudly
+        raised = False
+        try:
+            bs.scaffold_new_recipe(
+                "Lamborghini", out_dir / "bad_ref_run",
+                reference_image="http://127.0.0.1:1/does_not_exist.png",
+                models=[prov.TextModel(provider=dummy_j, model="m")],
+            )
+        except RuntimeError as exc:
+            raised = "reference_image could not be loaded" in str(exc)
+        assert raised, "expected RuntimeError when explicit reference_image fails to load"
+
 if __name__ == "__main__":
     tests = [
         test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas,
@@ -2736,6 +2960,8 @@ if __name__ == "__main__":
         test_small_models_strip_thinking_and_emit_strict_json,
         test_supercar_micro_zone_stations_reject_10m_explosions_and_fix_wheels_8k,
         test_universal_micro_zone_landmark_routing_across_archetypes,
+        test_supercar_rx_ry_swap_and_undertray_grounding_guards,
+        test_reference_fidelity_sheet_scoring_and_explicit_url_enforcement,
     ]
     for test in tests:
         test()

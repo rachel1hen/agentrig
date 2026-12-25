@@ -1631,6 +1631,143 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
     }
 
 
+def build_reference_comparison_sheet(ref_img: Path, render_imgs: list[Path], out_path: Path) -> Path:
+    """Create a side-by-side PNG (`[REFERENCE | 3D RENDER]`) for direct multimodal VLM fidelity checking."""
+    chosen_render = next(
+        (p for p in render_imgs if "three_quarter" in p.name.lower() and p.is_file()),
+        next((p for p in render_imgs if p.name.lower() == "front.png" and p.is_file()),
+             next((p for p in render_imgs if p.is_file()), ref_img)),
+    )
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from PIL import Image, ImageDraw
+
+        pw, ph = 512, 512
+        canvas = Image.new("RGB", (pw * 2, ph), (28, 30, 36))
+        for idx, (src_p, label) in enumerate(((ref_img, "REFERENCE IMAGE"), (chosen_render, "GENERATED 3D RENDER"))):
+            im = Image.open(src_p).convert("RGB")
+            im.thumbnail((pw - 24, ph - 48))
+            ox = idx * pw + (pw - im.width) // 2
+            oy = 36 + (ph - 44 - im.height) // 2
+            canvas.paste(im, (ox, oy))
+            draw = ImageDraw.Draw(canvas)
+            draw.rectangle([idx * pw, 0, (idx + 1) * pw - 1, 30], fill=(18, 20, 24))
+            draw.text((idx * pw + 14, 10), label, fill=(235, 240, 248))
+        draw = ImageDraw.Draw(canvas)
+        draw.line([(pw, 0), (pw, ph)], fill=(90, 96, 110), width=3)
+        canvas.save(out_path, format="PNG")
+        return out_path
+    except Exception:  # noqa: BLE001
+        import shutil
+        shutil.copy2(chosen_render if chosen_render.is_file() else ref_img, out_path)
+        return out_path
+
+
+def compare_render_to_reference(
+    ref_img: Path,
+    render_imgs: list[Path],
+    subject_name: str,
+    api_key: str,
+    model: str = DEFAULT_MODEL,
+    endpoint: str = ENDPOINT,
+    extra_body: dict | None = None,
+    timeout: int = TIMEOUT_S,
+    brief: str = "",
+    out_sheet: Path | None = None,
+) -> dict:
+    """Directly compare the generated 3D render side-by-side against `ref_img` (user URL or auto-fetched photo)."""
+    empty = {
+        "reference_match_score": None,
+        "silhouette_match": None,
+        "color_match": None,
+        "same_subject_and_style": None,
+        "mismatches": [],
+        "summary": "",
+        "sheet": None,
+    }
+    if not ref_img.is_file() or not render_imgs:
+        return empty
+    sheet_path = out_sheet or (ref_img.parent / "stage5_renders" / "ref_vs_render.png")
+    sheet_path = build_reference_comparison_sheet(ref_img, render_imgs, sheet_path)
+    desc = f" ({brief.strip()[:180]})" if brief and brief.strip() else ""
+    local_ep = not is_remote_endpoint(endpoint)
+    thinking_crit = _is_thinking_enabled(endpoint, model, extra_body)
+    use_rigid = local_ep and not thinking_crit
+    rf = None
+    if use_rigid:
+        rf = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "reference_comparison",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "reference_match_score": {"type": "integer"},
+                        "silhouette_match": {"type": "integer"},
+                        "color_match": {"type": "integer"},
+                        "same_subject_and_style": {"type": "boolean"},
+                        "mismatches": {"type": "array", "items": {"type": "string"}},
+                        "summary": {"type": "string"},
+                    },
+                    "required": [
+                        "reference_match_score", "silhouette_match", "color_match",
+                        "same_subject_and_style", "mismatches", "summary",
+                    ],
+                },
+            },
+        }
+    q = (
+        f"Compare LEFT (`REFERENCE IMAGE`) vs RIGHT (`GENERATED 3D RENDER`) for `{subject_name}`{desc}.\n"
+        "Be strictly objective — do NOT inflate the score:\n"
+        "- 0-35: wrong shape/silhouette, broken/floating proportions, or wrong main color/subject vs LEFT.\n"
+        "- 36-59: loosely same category but noticeably diverges from LEFT in proportions, stance, key features, or colors.\n"
+        "- 60-79: clear recognizable match to LEFT with minor detail or color differences.\n"
+        "- 80-100: faithful 3D recreation matching LEFT silhouette, proportions, signature details, and material/color palette.\n"
+        "Return ONLY ONE valid JSON object: "
+        '{"reference_match_score": <0-100 int>, "silhouette_match": <0-100 int>, "color_match": <0-100 int>, '
+        '"same_subject_and_style": <true|false>, "mismatches": ["concrete mismatch 1", ...], "summary": "one sentence"}'
+    )
+    try:
+        raw = ask_image(
+            sheet_path, q, api_key, model=model, want="json",
+            timeout=max(timeout, 240) if local_ep else timeout,
+            endpoint=endpoint, extra_body=extra_body,
+            retries=0 if local_ep else 1,
+            max_tokens=350 if use_rigid else 650,
+            response_format=rf,
+        )
+    except JudgeError:
+        return empty
+    data = _extract_json_obj(raw)
+    if not isinstance(data, dict):
+        return empty
+    def _clamp_100(val: Any) -> int | None:
+        if isinstance(val, bool) or val is None:
+            return None
+        try:
+            v = int(round(float(val)))
+        except (TypeError, ValueError):
+            return None
+        return max(0, min(100, v))
+    mismatches = [
+        str(x).strip()[:200]
+        for x in (data.get("mismatches") or [])
+        if str(x).strip()
+    ][:6]
+    same = data.get("same_subject_and_style")
+    return {
+        "reference_match_score": _clamp_100(data.get("reference_match_score")),
+        "silhouette_match": _clamp_100(data.get("silhouette_match")),
+        "color_match": _clamp_100(data.get("color_match")),
+        "same_subject_and_style": bool(same) if isinstance(same, bool) else None,
+        "mismatches": mismatches,
+        "summary": str(data.get("summary") or "").strip()[:260],
+        "sheet": str(sheet_path),
+    }
+
+
 def main(argv: list[str]) -> int:
     import argparse
 

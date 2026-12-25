@@ -281,6 +281,73 @@ def compare_images(img_a: Path, img_b: Path, *, pixel_tol: float = 12.0) -> dict
     return compare_arrays(load_rgb_array(img_a), load_rgb_array(img_b), pixel_tol=pixel_tol)
 
 
+def _crop_foreground_box(arr: Any) -> tuple[Any, float]:
+    """Crop non-background subject tight box via border-median estimation; returns (cropped_arr, w_over_h)."""
+    if np is not None and isinstance(arr, np.ndarray) and arr.ndim == 3 and arr.shape[0] >= 8 and arr.shape[1] >= 8:
+        h, w = int(arr.shape[0]), int(arr.shape[1])
+        border = np.concatenate([arr[0, :, :], arr[-1, :, :], arr[:, 0, :], arr[:, -1, :]], axis=0)
+        bg = np.median(border, axis=0)
+        diff = np.sqrt(np.sum((arr - bg[None, None, :]) ** 2, axis=2))
+        mask = diff > 22.0
+        ys, xs = np.where(mask)
+        if len(ys) < max(16, (h * w) // 250):
+            return arr, float(w) / max(1.0, float(h))
+        y0, y1 = max(0, int(ys.min()) - 4), min(h, int(ys.max()) + 5)
+        x0, x1 = max(0, int(xs.min()) - 4), min(w, int(xs.max()) + 5)
+        ch, cw = max(1, y1 - y0), max(1, x1 - x0)
+        return arr[y0:y1, x0:x1, :], float(cw) / float(ch)
+    rows = arr
+    h = len(rows)
+    w = len(rows[0]) if h else 0
+    if h < 8 or w < 8:
+        return rows, float(w) / max(1.0, float(h))
+    border = list(rows[0]) + list(rows[-1]) + [rows[y][0] for y in range(h)] + [rows[y][-1] for y in range(h)]
+    br = sorted(p[0] for p in border)[len(border) // 2]
+    bg_g = sorted(p[1] for p in border)[len(border) // 2]
+    bg_b = sorted(p[2] for p in border)[len(border) // 2]
+    y0, y1, x0, x1, hits = h, 0, w, 0, 0
+    for y in range(h):
+        for x in range(w):
+            r, g, b = rows[y][x]
+            if ((r - br) ** 2 + (g - bg_g) ** 2 + (b - bg_b) ** 2) > 484.0:
+                hits += 1
+                if y < y0: y0 = y
+                if y + 1 > y1: y1 = y + 1
+                if x < x0: x0 = x
+                if x + 1 > x1: x1 = x + 1
+    if hits < max(16, (h * w) // 250) or y1 <= y0 or x1 <= x0:
+        return rows, float(w) / max(1.0, float(h))
+    y0, y1 = max(0, y0 - 4), min(h, y1 + 4)
+    x0, x1 = max(0, x0 - 4), min(w, x1 + 4)
+    cropped = [rows[y][x0:x1] for y in range(y0, y1)]
+    return cropped, float(x1 - x0) / max(1.0, float(y1 - y0))
+
+
+def compare_foreground_to_reference(render_png: Path, ref_png: Path, *, size: int = 128) -> dict[str, Any]:
+    """Compare foreground-cropped render against foreground-cropped reference (handles framed studio/photo refs)."""
+    a_raw = load_rgb_array(render_png)
+    b_raw = load_rgb_array(ref_png)
+    a_crop, a_ar = _crop_foreground_box(a_raw)
+    b_crop, b_ar = _crop_foreground_box(b_raw)
+    a_rs = _resize_nearest(a_crop, size, size)
+    b_rs = _resize_nearest(b_crop, size, size)
+    m = compare_arrays(a_rs, b_rs, pixel_tol=18.0)
+    ar_ratio = min(a_ar, b_ar) / max(1e-6, max(a_ar, b_ar))
+    fg_score = round(
+        0.55 * float(m.get("similarity_score_0_100", 0.0)) + 45.0 * ar_ratio,
+        2,
+    )
+    return {
+        "fg_ssim": m.get("ssim"),
+        "fg_delta_e": m.get("delta_e"),
+        "fg_silhouette_iou": m.get("silhouette_iou"),
+        "render_aspect_w_over_h": round(a_ar, 3),
+        "ref_aspect_w_over_h": round(b_ar, 3),
+        "aspect_match": round(ar_ratio, 3),
+        "fg_similarity_score_0_100": fg_score,
+    }
+
+
 def check_pixel_regression(
     current_png: Path,
     baseline_png: Path,
