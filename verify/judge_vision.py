@@ -1632,20 +1632,30 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
 
 
 def build_reference_comparison_sheet(ref_img: Path, render_imgs: list[Path], out_path: Path) -> Path:
-    """Create a side-by-side PNG (`[REFERENCE | 3D RENDER]`) for direct multimodal VLM fidelity checking."""
-    chosen_render = next(
-        (p for p in render_imgs if "three_quarter" in p.name.lower() and p.is_file()),
-        next((p for p in render_imgs if p.name.lower() == "front.png" and p.is_file()),
-             next((p for p in render_imgs if p.is_file()), ref_img)),
-    )
+    """Create a comparison strip (`[REFERENCE | 3D FRONT | 3D 3/4]`) for direct multimodal VLM fidelity checking."""
+    front_r = next((p for p in render_imgs if p.name.lower() == "front.png" and p.is_file()), None)
+    tq_r = next((p for p in render_imgs if "three_quarter" in p.name.lower() and p.is_file()), None)
+    fallback_r = next((p for p in render_imgs if p.is_file()), ref_img)
+    panels: list[tuple[Path, str]] = [(ref_img, "REFERENCE IMAGE")]
+    if front_r is not None and tq_r is not None and front_r != tq_r:
+        panels.extend([(front_r, "GENERATED 3D FRONT"), (tq_r, "GENERATED 3D 3/4")])
+    else:
+        chosen = tq_r or front_r or fallback_r
+        panels.append((chosen, "GENERATED 3D RENDER"))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         from PIL import Image, ImageDraw
 
-        pw, ph = 512, 512
-        canvas = Image.new("RGB", (pw * 2, ph), (28, 30, 36))
-        for idx, (src_p, label) in enumerate(((ref_img, "REFERENCE IMAGE"), (chosen_render, "GENERATED 3D RENDER"))):
-            im = Image.open(src_p).convert("RGB")
+        pw, ph = (420, 420) if len(panels) >= 3 else (512, 512)
+        canvas = Image.new("RGB", (pw * len(panels), ph), (28, 30, 36))
+        for idx, (src_p, label) in enumerate(panels):
+            raw_im = Image.open(src_p)
+            if raw_im.mode in ("RGBA", "LA") or ("transparency" in raw_im.info):
+                rgba = raw_im.convert("RGBA")
+                bg = Image.new("RGBA", rgba.size, (38, 42, 50, 255))
+                im = Image.alpha_composite(bg, rgba).convert("RGB")
+            else:
+                im = raw_im.convert("RGB")
             im.thumbnail((pw - 24, ph - 48))
             ox = idx * pw + (pw - im.width) // 2
             oy = 36 + (ph - 44 - im.height) // 2
@@ -1654,12 +1664,14 @@ def build_reference_comparison_sheet(ref_img: Path, render_imgs: list[Path], out
             draw.rectangle([idx * pw, 0, (idx + 1) * pw - 1, 30], fill=(18, 20, 24))
             draw.text((idx * pw + 14, 10), label, fill=(235, 240, 248))
         draw = ImageDraw.Draw(canvas)
-        draw.line([(pw, 0), (pw, ph)], fill=(90, 96, 110), width=3)
+        for div in range(1, len(panels)):
+            draw.line([(pw * div, 0), (pw * div, ph)], fill=(90, 96, 110), width=3)
         canvas.save(out_path, format="PNG")
         return out_path
     except Exception:  # noqa: BLE001
         import shutil
-        shutil.copy2(chosen_render if chosen_render.is_file() else ref_img, out_path)
+        chosen = tq_r or front_r or fallback_r
+        shutil.copy2(chosen if chosen.is_file() else ref_img, out_path)
         return out_path
 
 
@@ -1719,7 +1731,7 @@ def compare_render_to_reference(
             },
         }
     q = (
-        f"Compare LEFT (`REFERENCE IMAGE`) vs RIGHT (`GENERATED 3D RENDER`) for `{subject_name}`{desc}.\n"
+        f"Compare LEFT (`REFERENCE IMAGE`) vs the RIGHT panel(s) (`GENERATED 3D FRONT` / `GENERATED 3D 3/4` / `GENERATED 3D RENDER`) for `{subject_name}`{desc}.\n"
         "Be strictly objective — do NOT inflate the score:\n"
         "- 0-35: wrong shape/silhouette, broken/floating proportions, or wrong main color/subject vs LEFT.\n"
         "- 36-59: loosely same category but noticeably diverges from LEFT in proportions, stance, key features, or colors.\n"

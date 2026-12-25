@@ -1824,6 +1824,10 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                   skill_lessons: str = "",
                   part_directive: str = "",
                   locked_parts: list[str] | None = None) -> list[sweep.Variant]:
+    if str(manifest.get("pipeline_mode") or "").strip().lower() == "direct_mesh" and (
+        manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb")
+    ):
+        return []
     models = prov.text_models("text", index=max(0, round_no - 1), providers_path=providers_path)
     if not models:
         return []
@@ -1872,6 +1876,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         edit_mesh = bool(
             mesh_text
             and not manifest.get("preserve_source_mesh")
+            and not manifest.get("neural_full_glb")
             and (
                 (is_blueprint and not has_rig_or_socket_defect)
                 or (i >= 1)
