@@ -3,7 +3,10 @@
 
 Implements `JamesDimachkie/make-the-film`'s signature custom-renderer workflow:
   - Self-contained, editable `film_renderer.py` driving picture + stereo sound on ONE shared clock.
-  - Strict AST sandbox (`validate_film_code_ast`) blocking OS/process/network/file-IO calls.
+  - Custom (model-written) scripts run in a child process under the OS sandbox of
+    `verify/sandbox_exec.py`: no network, no API keys, writes confined. The AST check
+    (`validate_film_code_ast`) is only a cheap first rejection. Without a working sandbox the
+    custom script is refused and the built-in film is rendered instead.
   - Step 2 Proof-Frame check (`render_custom_film`) verifying non-blank, non-flat RGB output
     before committing to the full workprint or master render.
   - Pipes raw RGB24 frames + synced stereo WAV directly into colour-tagged H.264/AAC MP4
@@ -20,9 +23,10 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import wave
 import zlib
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +54,10 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+
+import sandbox_exec  # noqa: E402
 import storyboard as sb  # noqa: E402
 
 ALLOWED_IMPORTS = frozenset({
@@ -518,6 +526,97 @@ def _load_sandboxed_module(source: str) -> tuple[dict[str, Any] | None, list[str
     return ns, []
 
 
+FRAMES_PER_BATCH = 12
+BATCH_TIMEOUT_S = 300
+
+
+class _BuiltinFilm:
+    """The film script this module generates itself; trusted, so it runs in this process."""
+
+    def __init__(self, source: str, duration: float) -> None:
+        self.source, self.duration = source, duration
+        ns, errs = _load_sandboxed_module(source)
+        if ns is None:
+            raise ValueError("; ".join(errs))
+        self._ns, self._meta = ns, ns.get("DEFAULT_META")
+
+    def frames(self, specs: list[tuple[float, int, int]]) -> list[bytes]:
+        return [self._ns["render_frame"](ts, self.duration, w, h, self._meta) for ts, w, h in specs]
+
+    def audio(self, sr: int) -> bytes | None:
+        fn = self._ns.get("synthesize_stereo_audio")
+        return fn(self.duration, sr, self._meta) if callable(fn) else None
+
+    def stream(self, specs: list[tuple[float, int, int]], workers: int):
+        if workers <= 1 or len(specs) < 8:
+            for spec in specs:
+                yield self.frames([spec])[0]
+            return
+        with ProcessPoolExecutor(max_workers=workers, initializer=_init_custom_worker,
+                                 initargs=(self.source,)) as pool:
+            for i in range(0, len(specs), workers * 4):
+                tasks = [(ts, self.duration, w, h) for ts, w, h in specs[i:i + workers * 4]]
+                yield from pool.map(_render_custom_frame_worker, tasks)
+
+
+class _SandboxedFilm:
+    """A custom film script. It is never executed in this process."""
+
+    def __init__(self, source: str, duration: float) -> None:
+        ok, errs = validate_film_code_ast(source)
+        if not ok:
+            raise ValueError("; ".join(errs))
+        self.source, self.duration = source, duration
+
+    def _run(self, specs: list[tuple[float, int, int]], audio_sr: int = 0) -> tuple[list[bytes], bytes | None]:
+        with tempfile.TemporaryDirectory(prefix="agentrig_film_") as td:
+            wd = Path(td).resolve()
+            (wd / "film.py").write_text(self.source, encoding="utf-8")
+            (wd / "job.json").write_text(json.dumps(
+                {"duration": self.duration, "frames": specs, "audio_sr": audio_sr}), encoding="utf-8")
+            proc, _kind = sandbox_exec.run_untrusted(
+                [sys.executable, str(HERE / "film_worker.py"), str(wd)], wd, timeout=BATCH_TIMEOUT_S,
+                read_paths=[HERE.parent, Path(sys.prefix), Path(sys.base_prefix)],
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(f"film script failed rc={proc.returncode}: {proc.stderr.strip()[-300:]}")
+            frames = [self._read(wd / f"frame_{i}.rgb", w * h * 3) for i, (_ts, w, h) in enumerate(specs)]
+            pcm = wd / "audio.pcm"
+            return frames, (self._read(pcm) if audio_sr and pcm.exists() else None)
+
+    @staticmethod
+    def _read(path: Path, size: int | None = None) -> bytes:
+        # The script controls this folder: a symlink could point at a file only the parent can read.
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError(f"film script did not write {path.name}")
+        if size is not None and path.stat().st_size != size:
+            raise RuntimeError(f"{path.name}: expected {size} RGB bytes, got {path.stat().st_size}")
+        return path.read_bytes()
+
+    def frames(self, specs: list[tuple[float, int, int]]) -> list[bytes]:
+        return self._run(specs)[0]
+
+    def audio(self, sr: int) -> bytes | None:
+        return self._run([], audio_sr=sr)[1]
+
+    def stream(self, specs: list[tuple[float, int, int]], workers: int):
+        batches = [specs[i:i + FRAMES_PER_BATCH] for i in range(0, len(specs), FRAMES_PER_BATCH)]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for i in range(0, len(batches), workers):  # bounded: at most `workers` batches in memory
+                for frames in pool.map(self.frames, batches[i:i + workers]):
+                    yield from frames
+
+
+def _prove_film(film: Any, duration: float, w: int, h: int) -> tuple[bool, dict[str, Any], bytes]:
+    """Render one proof frame. (ok, stats, rgb bytes)"""
+    try:
+        rgb = film.frames([(duration * 0.44, w, h)])[0]
+        ok, stats = _check_frame_non_degenerate(rgb, w, h)
+        return ok, stats, rgb
+    except Exception as exc:  # noqa: BLE001 - any failure of the script means "use the built-in film"
+        return False, {"error": f"{type(exc).__name__}: {exc}"}, b""
+
+
 def _check_frame_non_degenerate(rgb_bytes: bytes, width: int, height: int) -> tuple[bool, dict[str, Any]]:
     expected = width * height * 3
     if not isinstance(rgb_bytes, (bytes, bytearray)) or len(rgb_bytes) != expected:
@@ -573,57 +672,54 @@ def render_custom_film(
         h = max(80, int(h * ratio) // 2 * 2)
 
     default_code = default_procedural_film_code(spec)
-    source = custom_code if (custom_code and custom_code.strip()) else default_code
-    used_fallback = False
-    fallback_reason = ""
-
-    ns, errs = _load_sandboxed_module(source)
-    if ns is None:
-        used_fallback = True
-        fallback_reason = "; ".join(errs)
-        source = default_code
-        ns, errs = _load_sandboxed_module(source)
-        if ns is None:
-            return {"status": "FAIL", "errors": errs}
-
-    script_path = out / "film_renderer.py"
-    script_path.write_text(source, encoding="utf-8")
-
     proof_w = min(w, 320) // 2 * 2
     proof_h = min(h, 240) // 2 * 2
-    meta = ns.get("DEFAULT_META")
-    try:
-        proof_rgb = ns["render_frame"](duration * 0.44, duration, proof_w, proof_h, meta)
-        proof_ok, proof_stats = _check_frame_non_degenerate(proof_rgb, proof_w, proof_h)
-    except Exception as exc:  # noqa: BLE001
-        proof_ok, proof_stats = False, {"error": str(exc)}
-        proof_rgb = b""
+    sr = 44100 if has_numpy else 8000
+    used_fallback = False
+    fallback_reason = ""
+    film: Any = None
+    pcm: bytes | None = None
+    sheet_frames: list[bytes] = []
+    tile_w = min(w, 320) // 2 * 2
+    tile_h = max(80, int(round(tile_w * (h / float(max(1, w))))) // 2 * 2)
+    sheet_specs = [(ts, tile_w, tile_h) for ts in sb.sample_diagnostic_times(spec, count=6)]
+    proof_ok, proof_stats, proof_rgb = False, {}, b""
 
-    if not proof_ok and not used_fallback:
-        used_fallback = True
-        fallback_reason = f"proof frame check failed: {proof_stats}"
-        source = default_code
-        script_path.write_text(source, encoding="utf-8")
-        ns, _ = _load_sandboxed_module(source)
-        assert ns is not None
-        meta = ns.get("DEFAULT_META")
-        proof_rgb = ns["render_frame"](duration * 0.44, duration, proof_w, proof_h, meta)
-        proof_ok, proof_stats = _check_frame_non_degenerate(proof_rgb, proof_w, proof_h)
+    if custom_code and custom_code.strip():
+        try:
+            film = _SandboxedFilm(custom_code, duration)
+        except ValueError as exc:
+            fallback_reason = str(exc)
+        else:
+            proof_ok, proof_stats, proof_rgb = _prove_film(film, duration, proof_w, proof_h)
+            if proof_ok:
+                try:
+                    pcm = film.audio(sr)
+                    sheet_frames = film.frames(sheet_specs)
+                except Exception as exc:  # noqa: BLE001 - same rule as the proof frame
+                    proof_ok, fallback_reason = False, f"audio or contact sheet failed: {type(exc).__name__}: {exc}"
+            else:
+                fallback_reason = f"proof frame check failed: {proof_stats}"
+        used_fallback = not proof_ok
+    if not proof_ok:
+        try:
+            film = _BuiltinFilm(default_code, duration)
+        except ValueError as exc:
+            return {"status": "FAIL", "errors": [str(exc)]}
+        proof_ok, proof_stats, proof_rgb = _prove_film(film, duration, proof_w, proof_h)
+        pcm = film.audio(sr)
+        sheet_frames = film.frames(sheet_specs)
+
+    script_path = out / "film_renderer.py"
+    script_path.write_text(film.source, encoding="utf-8")
 
     proof_path = _write_png_rgb(out / "proof_frame.png", proof_w, proof_h, proof_rgb) if proof_ok else None
 
-    sr = 44100 if has_numpy else 8000
     dest_wav = Path(wav_path) if wav_path else (out / "audio.wav")
-    if callable(ns.get("synthesize_stereo_audio")):
-        pcm = ns["synthesize_stereo_audio"](duration, sr, meta)
+    if pcm is not None:
         _write_stereo_wav(dest_wav, pcm, sr=sr)
 
-    tile_w = min(w, 320) // 2 * 2
-    tile_h = max(80, int(round(tile_w * (h / float(max(1, w))))) // 2 * 2)
-    diag_times = sb.sample_diagnostic_times(spec, count=6)
-    tiles: list[tuple[int, int, bytes]] = []
-    for ts in diag_times:
-        tiles.append((tile_w, tile_h, ns["render_frame"](ts, duration, tile_w, tile_h, meta)))
+    tiles = [(tile_w, tile_h, rgb) for rgb in sheet_frames]
     sheet_path = _stitch_rgb_contact_sheet(tiles, out / "contact_sheet.png", cols=3)
 
     mp4_rep: dict[str, Any] = {"status": "SKIPPED", "reason": "diagnostic_only=True"}
@@ -646,29 +742,21 @@ def render_custom_film(
             ]
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
             assert proc.stdin is not None
-            if eff_workers > 1 and total_frames >= 8:
-                try:
-                    batch_sz = eff_workers * 4
-                    with ProcessPoolExecutor(
-                        max_workers=eff_workers,
-                        initializer=_init_custom_worker,
-                        initargs=(source,),
-                    ) as pool:
-                        for start_fi in range(0, total_frames, batch_sz):
-                            end_fi = min(total_frames, start_fi + batch_sz)
-                            tasks = [(fi / float(fps), duration, w, h) for fi in range(start_fi, end_fi)]
-                            for rgb_frame in pool.map(_render_custom_frame_worker, tasks):
-                                proc.stdin.write(rgb_frame)
-                except Exception:  # noqa: BLE001
-                    for fi in range(total_frames):
-                        proc.stdin.write(ns["render_frame"](fi / float(fps), duration, w, h, meta))
-            else:
-                for fi in range(total_frames):
-                    ts = fi / float(fps)
-                    proc.stdin.write(ns["render_frame"](ts, duration, w, h, meta))
-            proc.stdin.close()
+            render_error = ""
+            try:
+                for rgb_frame in film.stream([(fi / float(fps), w, h) for fi in range(total_frames)], eff_workers):
+                    proc.stdin.write(rgb_frame)
+            except Exception as exc:  # noqa: BLE001 - reported below; a partial film is not a pass
+                render_error = f"{type(exc).__name__}: {exc}"
+            try:
+                proc.stdin.close()
+            except OSError as exc:
+                render_error = render_error or f"{type(exc).__name__}: {exc}"
             stderr = (proc.stderr.read() if proc.stderr else b"").decode("utf-8", errors="replace").strip()
             rc = proc.wait(timeout=300)
+            if render_error:
+                target_mp4.unlink(missing_ok=True)
+                rc, stderr = rc or 1, f"{render_error} {stderr}".strip()
             if rc == 0 and target_mp4.is_file():
                 mp4_rep = {
                     "status": "PASS",

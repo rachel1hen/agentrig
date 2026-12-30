@@ -147,7 +147,7 @@ jobs:
           echo "docker=$(match_any '^(\.github/Dockerfile|verify/web/package(-lock)?\.json)$')" >> "$GITHUB_OUTPUT"
           echo "kernel=$(match_any '^os/')" >> "$GITHUB_OUTPUT"
           echo "oracle=$(match_any '^(docs/assets/models/|verify/scene_precheck\.py)')" >> "$GITHUB_OUTPUT"
-          echo "engines=$(match_any '^(recipes/|kit/|verify/(run_pipeline|scene_precheck)|verify/threejs/)')" >> "$GITHUB_OUTPUT"
+          echo "engines=$(match_any '^(recipes/|kit/|verify/(run_pipeline|scene_precheck)|verify/web/)')" >> "$GITHUB_OUTPUT"
           echo "vlm_cache=$(match_any '^(verify/improve/(setup_llamacpp\.sh|start_llamacpp\.sh|reward_models\.py)|\.github/Dockerfile)$')" >> "$GITHUB_OUTPUT"
 
   # ------------------------------------------------------- agentrig-kit (isolated Rust companion)
@@ -1477,8 +1477,9 @@ jobs:
 
   improve-promote:
     name: improve loop (promote & showcase)
-    needs: [agentrig-kit, discover-recipes, scaffold-recipe, improve-loop]
-    if: always() && (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure')
+    needs: [agentrig-kit, verifier-tests, discover-recipes, scaffold-recipe, improve-loop]
+    # Nothing is promoted by a run whose own verifier tests failed.
+    if: always() && needs.verifier-tests.result == 'success' && (needs.improve-loop.result == 'success' || needs.improve-loop.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -1546,7 +1547,7 @@ jobs:
             KIND="${SCAFFOLD_RECIPE%%/*}"
             REP="improve-out/${KEY}/report.json"
             GLB="improve-out/${KEY}/best/${KIND}.glb"
-            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert not d.get("error"), d.get("error"); vs = d.get("variants") or []; wname = str(d.get("winner") or "base"); best = next((v for v in vs if v.get("name") == wname), None) or next((v for v in vs if v.get("name") != "base" and v.get("score") is not None), vs[0] if vs else {}); bname = best.get("name"); score = best.get("score"); total = best.get("total") or 0; qscore = best.get("quality_score"); jstat = str(best.get("judge_status") or "").upper(); pct = (100.0 * float(score) / float(total)) if (isinstance(score, (int, float)) and total > 0) else None; print(f"winner ({bname}) quality check: judge={jstat} score={score}/{total} ({pct}%) quality_score={qscore}"); bad = (jstat in ("PASS", "FAIL") and pct is not None and pct < 50.0) or (isinstance(qscore, (int, float)) and qscore < 50.0) or (jstat == "INCONCLUSIVE"); sys.exit(2 if bad else 0)' "${REP}"; then
+            if [ -f "${REP}" ] && [ -s "${GLB}" ] && python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); assert not d.get("error"), d.get("error"); vs = d.get("variants") or []; wname = str(d.get("winner") or "base"); best = next((v for v in vs if v.get("name") == wname), None) or next((v for v in vs if v.get("name") != "base" and v.get("score") is not None), vs[0] if vs else {}); bname = best.get("name"); score = best.get("score"); total = best.get("total") or 0; qscore = best.get("quality_score"); jstat = str(best.get("judge_status") or "").upper(); pct = (100.0 * float(score) / float(total)) if (isinstance(score, (int, float)) and total > 0) else None; print(f"winner ({bname}) quality check: judge={jstat} score={score}/{total} ({pct}%) quality_score={qscore}"); bad = jstat != "PASS" or pct is None or pct < 50.0 or (isinstance(qscore, (int, float)) and qscore < 50.0); sys.exit(2 if bad else 0)' "${REP}"; then
               mkdir -p "recipes/${SCAFFOLD_RECIPE}"
               SRC_TREE="_scaffolded_stage"
               if [ -f "improve-out/${KEY}/checkpoint/manifest.yml" ]; then
@@ -1555,10 +1556,10 @@ jobs:
               fi
               cp -a "${SRC_TREE}/." "recipes/${SCAFFOLD_RECIPE}/"
               INCLUDE_ARGS+=(--include-scaffolded "${SCAFFOLD_RECIPE}")
-              echo "Verified newly scaffolded recipe ${SCAFFOLD_RECIPE} (>=50 quality) — staged for PR & showcase"
+              echo "Verified newly scaffolded recipe ${SCAFFOLD_RECIPE} (judge PASS, >=50 quality) — staged for PR & showcase"
             else
               QUALITY_GATE_FAILED=1
-              echo "::error::Scaffolded recipe ${SCAFFOLD_RECIPE} failed the >=50 overall quality gate; withholding recipe commit while saving learned skill lessons"
+              echo "::error::Scaffolded recipe ${SCAFFOLD_RECIPE} failed the promotion gate (judge PASS and >=50 quality); withholding recipe commit while saving learned skill lessons"
             fi
           fi
           python3 verify/improve/sync_readme_assets.py \
@@ -1665,7 +1666,8 @@ jobs:
                   git -C .. diff --binary "${bot_sha}~1" "${bot_sha}" | git apply --index --3way 2>/dev/null ||                     git checkout "${bot_sha}" -- recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md
                   git add -A -- recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md
                   if ! git diff --cached --quiet; then
-                    git commit -q -m "chore(recipes,skill): promote winner and evolve cross-asset SKILL.md [skip ci]"
+                    # No [skip ci]: the promotion PR must be tested before it is merged.
+                    git commit -q -m "chore(recipes,skill): promote winner and evolve cross-asset SKILL.md"
                   fi
                   git push origin "HEAD:refs/heads/${bot_branch}"
                 )
@@ -1687,7 +1689,7 @@ jobs:
             echo "no promoted variant or skill updates; repository left unchanged"
           fi
           if [ "${QUALITY_GATE_FAILED:-0}" = "1" ]; then
-            echo "::error::Stopping run because newly scaffolded asset scored below 50/100 (learned lessons were still saved to SKILL.md)."
+            echo "::error::Stopping run because the newly scaffolded asset did not pass the promotion gate (judge PASS and >=50/100) (learned lessons were still saved to SKILL.md)."
             exit 1
           elif [ -n "${SCAFFOLD_RECIPE:-}" ]; then
             git push origin --delete "wip/${SCAFFOLD_RECIPE//\//-}" 2>/dev/null || true

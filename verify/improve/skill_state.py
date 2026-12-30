@@ -96,6 +96,23 @@ def _retract_subject_failure_lessons(state: dict[str, Any], name: str) -> int:
     return removed
 
 
+# A difference from one recipe's reference photo says nothing about other assets. It stays in that
+# recipe's own `stage5_gaps` / `stage_comparison.json`.
+_REFERENCE_SPECIFIC_RE = re.compile(
+    r"match\s+reference\s+image\s*:|reference\s+(?:image\s+)?mismatch", re.I)
+
+
+def _drop_reference_specific(state: dict[str, Any]) -> None:
+    """Remove reference-photo differences that earlier runs stored as shared rules."""
+    state["lessons"] = [x for x in state.get("lessons") or [] if not _REFERENCE_SPECIFIC_RE.search(str(x))]
+    pcr = state.get("part_craft_rules") or {}
+    for zone, rules in list(pcr.items()):
+        if isinstance(rules, list):
+            pcr[zone] = [r for r in rules if not _REFERENCE_SPECIFIC_RE.search(str(r))]
+            if not pcr[zone]:
+                del pcr[zone]
+
+
 def _is_noisy_oneoff(text: str) -> bool:
     """Return True for raw per-asset coordinate/triangle dumps that belong in references/evolved_field_log.md, not SKILL.md."""
     return bool(_NOISY_ONEOFF_RE.search(str(text or "")))
@@ -796,6 +813,7 @@ def record_design_spec_knowledge(
     if isinstance(comparison_report, dict):
         # Always replace stale `<50` failure echoes for this subject rather than piling them up across runs.
         _retract_subject_failure_lessons(state, name)
+        _drop_reference_specific(state)
         passed_n = int(comparison_report.get("passed") or 0)
         total_n = int(comparison_report.get("total") or 0)
         ov_score = comparison_report.get("overall_score")
@@ -813,14 +831,15 @@ def record_design_spec_knowledge(
             new_lessons.append(_trim_word_boundary(fail_msg, limit=260))
             for fl in (comparison_report.get("learned_lessons") or [])[:4]:
                 fls = str(fl).strip()
-                if not fls or re.search(r"previous\s+attempt\s+for\s+", fls, re.I):
+                if (not fls or re.search(r"previous\s+attempt\s+for\s+", fls, re.I)
+                        or _REFERENCE_SPECIFIC_RE.search(fls)):
                     continue
                 new_lessons.append(_trim_word_boundary(f"[{fam}] Failure lesson: {fls}", limit=260))
                 zone = _classify_zone(fam, fls)
                 pr = state.setdefault("part_craft_rules", {})
                 pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [fls], cap=12)
         for missed in (comparison_report.get("missed_points") or [])[:4]:
-            if isinstance(missed, dict):
+            if isinstance(missed, dict) and missed.get("id") != "reference_fidelity":
                 q = str(missed.get("question") or missed.get("id") or "").strip()
                 cat = str(missed.get("category") or "visual").strip()
                 if q:

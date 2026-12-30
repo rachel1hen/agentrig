@@ -184,6 +184,9 @@ pareto_frontier: []
 part_craft_rules: {}
 promotion_log: []
 recipes:
+  goblin/v1:
+    score: 7
+    winner: base
   medussa_head/v1:
     score: 11
     winner: base
@@ -195,11 +198,11 @@ recipes:
   wizard/v1:
     score: 6
     winner: base
-run: 17
+run: 18
 skeleton_archetypes:
   biped:
-    best_quality: 82.37
-    best_score: 6/7
+    best_quality: 88.8
+    best_score: 7/7
     clips_count: 1
     locked_parts: 0
     rig_mode: rigid
@@ -208,6 +211,7 @@ skeleton_archetypes:
       swap only modular outer parts for new characters.
     total_parts: 1
     verified_recipes:
+    - goblin/v1
     - wizard/v1
   creature:
     best_score: 91.0
@@ -237,5 +241,5 @@ skill_gate:
   regressed_cases: []
   token_estimate: 2815
   verdict: NEUTRAL
-stage: castle
+stage: packs
 version: 2

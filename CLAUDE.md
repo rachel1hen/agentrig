@@ -37,9 +37,9 @@ rigging, refinement, and multi-engine verification pipeline (`direct_mesh` + loc
 
 ## Review fixes (2026-12-29, not yet run on CI)
 
-- **Promotion:** `run_improve.py` re-scores base and winner `AGENTRIG_CONFIRM_RUNS` (default 3) times each; the gain must clear a one-sided 5% Student-t margin. No result = not confirmed.
+- **Promotion:** `run_improve.py` re-scores base and winner `AGENTRIG_CONFIRM_RUNS` (default 3) times each; repeats are sampled (temperature 0.4, new seed each) so judge noise is measurable; the gain must clear a one-sided 5% Student-t margin. No result = not confirmed. A scaffolded recipe ships only on judge PASS, >=50 quality and green `verifier-tests`. Auto-fetched references (`reference_explicit: false`) never affect scores.
 - **Judge:** hedged answers are not verdicts; `judge_canary_pass` (must be yes) joins `judge_canary` (must be no); an unanswered question makes the pass INCONCLUSIVE. `oak_tree/v1` has 7 new questions: re-judge its 12/12 row. `verify/judge_agreement.py` = kappa against human labels (none exist yet).
 - **Skill gate:** `sync_skill_doc` A/B-evaluates before writing; losing >20% of the vocabulary = `CONTENT_LOSS`.
-- **Untrusted code:** MCP code and `mesh_script` run under `verify/sandbox_exec.py`. The CI image has no `bwrap`, so they are refused there unless `AGENTRIG_ALLOW_UNSANDBOXED_CODE=1`.
+- **Untrusted code:** MCP code and `mesh_script` run under `verify/sandbox_exec.py`. Custom film scripts (`verify/video/custom_film.py`) run there too, via `film_worker.py`. Without a working sandbox all of these are refused unless `AGENTRIG_ALLOW_UNSANDBOXED_CODE=1`.
 - **Providers:** keys go to `curl` over stdin; OpenAI/Groq/Mistral/OpenRouter need `AGENTRIG_ALLOW_ALT_PROVIDERS=1`.
 - **Locks:** threshold 99; a later score more than 5 below it releases the part.

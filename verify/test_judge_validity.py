@@ -152,6 +152,32 @@ def test_committed_oak_manifest() -> None:
     check("oak_tree: has a must-pass canary", (m.get("judge_canary_pass") or {}).get("want") == "yes")
 
 
+def test_confirmation_repeats_are_sampled() -> None:
+    import tempfile
+    import judge_vision as jv
+    sent = []
+    saved = jv._curl_json
+    jv._curl_json = lambda payload, *a, **k: (sent.append(dict(payload)), {"choices": [{"message": {"content": "yes"}}]})[1]
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            img = Path(td) / "a.png"
+            img.write_bytes(b"png")
+
+            def ask():
+                jv.ask_image(img, "q?", "", want="yes", endpoint="http://127.0.0.1:1/v1", response_format={"type": "json_object"})
+            ask()
+            for i in range(2):
+                with jv.resampled(i):
+                    ask()
+            ask()
+    finally:
+        jv._curl_json = saved
+    check("normal judging stays greedy, before and after repeats",
+          all(p["temperature"] == 0.0 and "seed" not in p for p in (sent[0], sent[3])))
+    check("each repeat is sampled with its own seed",
+          sent[1]["temperature"] > 0 and sent[1]["seed"] != sent[2]["seed"])
+
+
 if __name__ == "__main__":
     test_hedged_answers_are_not_verdicts()
     test_tree_questions_are_about_trees_and_mixed()
@@ -160,5 +186,6 @@ if __name__ == "__main__":
     test_unreachable_question_is_no_result()
     test_part_names_cannot_carry_instructions()
     test_committed_oak_manifest()
+    test_confirmation_repeats_are_sampled()
     print(f"\n{'All judge validity tests passed.' if not FAILS else f'FAILED: {len(FAILS)} check(s)'}")
     sys.exit(1 if FAILS else 0)

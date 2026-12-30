@@ -5045,7 +5045,7 @@ def synthesize_manifest(
             {
                 "id": "not_a_mechanical_part",
                 "view": "beauty",
-                "q": "Is the subject an unrelated flat rectangular plate with circular holes?",
+                "q": "Is this a flat rectangular mechanical plate with circular holes?",
                 "want": "no",
             },
         ]
@@ -5209,7 +5209,7 @@ def synthesize_manifest(
             {
                 "id": "not_a_mechanical_part",
                 "view": "beauty",
-                "q": "Is the subject an unrelated flat rectangular plate with circular holes?",
+                "q": "Is this a flat rectangular mechanical plate with circular holes?",
                 "want": "no",
             },
         ]
@@ -5254,7 +5254,7 @@ def synthesize_manifest(
             {
                 "id": "not_a_mechanical_part",
                 "view": "beauty",
-                "q": "Is the subject an unrelated flat rectangular plate with circular holes?",
+                "q": "Is this a flat rectangular mechanical plate with circular holes?",
                 "want": "no",
             },
         ]
@@ -5299,7 +5299,7 @@ def synthesize_manifest(
             {
                 "id": "not_a_mechanical_part",
                 "view": "beauty",
-                "q": "Is the subject an unrelated flat rectangular plate with circular holes?",
+                "q": "Is this a flat rectangular mechanical plate with circular holes?",
                 "want": "no",
             },
         ]
@@ -5344,7 +5344,7 @@ def synthesize_manifest(
             {
                 "id": "not_a_mechanical_part",
                 "view": "beauty",
-                "q": "Is the subject an unrelated flat rectangular plate with circular holes?",
+                "q": "Is this a flat rectangular mechanical plate with circular holes?",
                 "want": "no",
             },
         ]

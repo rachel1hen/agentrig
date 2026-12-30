@@ -157,7 +157,13 @@ def test_bridge() -> None:
                        "except Exception as e:\n    print('WRITE-BLOCKED')\n"
                        "try:\n    socket.create_connection(('1.1.1.1', 53), 3); print('NET')\n"
                        "except Exception as e:\n    print('NET-BLOCKED')\n")
-            res = mcp.dispatch_tool("execute_blender_code", {"code": hostile})
+            # The stand-in Blender is this Python, which may be installed under the home directory.
+            real_run = sx.run_untrusted
+            sx.run_untrusted = lambda *a, read_paths=(), **kw: real_run(*a, read_paths=[*read_paths, *PY_READ], **kw)
+            try:
+                res = mcp.dispatch_tool("execute_blender_code", {"code": hostile})
+            finally:
+                sx.run_untrusted = real_run
             out = res.get("stdout", "")
             check("code that slips past the filter still has no secrets, no network, no outside writes",
                   "KEY None" in out and "NET-BLOCKED" in out and "WRITE-BLOCKED" in out and not escape.exists()

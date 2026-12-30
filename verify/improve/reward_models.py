@@ -151,8 +151,8 @@ def _discover_cosmos_model(api_key: str, base_url: str = NVIDIA_BASE_URL) -> str
         for mid in ids:
             if "cosmos-reason" in mid.lower():
                 return mid
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        print(f"[reward] warning: model list unavailable, using default ({type(e).__name__}: {e})", file=sys.stderr)
     return COSMOS_DEFAULT_MODEL
 
 
@@ -358,8 +358,8 @@ def _load_siglip2_sessions(
             logit_scale = float(cfg["logit_scale"])
         if isinstance(cfg.get("logit_bias"), (int, float)):
             logit_bias = float(cfg["logit_bias"])
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:  # noqa: BLE001
+        print(f"[reward] warning: SigLIP2 calibration unreadable, using defaults ({type(e).__name__}: {e})", file=sys.stderr)
     bundle = (vis_sess, txt_sess, tok, logit_scale, logit_bias, cdir)
     _SIGLIP2_SESSION_CACHE[cache_key] = bundle
     return bundle
@@ -937,8 +937,8 @@ def apply_pickscore_to_improve_out(improve_out: Path, brief_override: str = "") 
         rep_path.write_text(json.dumps(rep, indent=2), encoding="utf-8")
         try:
             (rdir / "report.md").write_text(run_improve.render_markdown(rep), encoding="utf-8")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            print(f"[reward] warning: report.md not refreshed ({type(e).__name__}: {e})", file=sys.stderr)
     return summary
 
 

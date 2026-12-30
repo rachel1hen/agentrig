@@ -1,0 +1,127 @@
+version: 1
+subject:
+  name: Wizard
+  slug: wizard
+  archetype: biped
+  brief: '[Reference guidance (url): front swatches #d4d3d0, #12336b, #2b518f; front
+    width/height ~1.105] [STRICT REFERENCE FIDELITY: Match the exact silhouette, proportions,
+    stance, primary color, and distinctive details visible in the reference image.]
+    [Reference visual reading: A crocheted wizard figure, head to bust, stands upright
+    with a pointed hat and robe adorned with yellow stars; its white beard, black
+    eyes, and brown wand are visible. The figure wears a blue robe and hat with matte
+    finish, using yarn colors #d4d3d0, #12336b, and #2b518f, with no lower body or
+    wings shown.]'
+  space: Z-up meters, +X forward, +Y left, -Y right, Z=0.0 ground
+visual_understanding:
+  summary: 'A crocheted wizard figure, head to bust, stands upright with a pointed
+    hat and robe adorned with yellow stars; its white beard, black eyes, and brown
+    wand are visible. The figure wears a blue robe and hat with matte finish, using
+    yarn colors #d4d3d0, #12336b, and #2b518f, with no lower body or wings shown.'
+  reference_visual_reading: 'A crocheted wizard figure, head to bust, stands upright
+    with a pointed hat and robe adorned with yellow stars; its white beard, black
+    eyes, and brown wand are visible. The figure wears a blue robe and hat with matte
+    finish, using yarn colors #d4d3d0, #12336b, and #2b518f, with no lower body or
+    wings shown.'
+bounds_target: {}
+skeleton_landmarks: []
+skin_and_tone: {}
+look_dev_style:
+  label: Enchanted Velvet, Carved Wood & Brass
+  inspiration: cpp-3d-styles gouache/velvet folds + polished brass pinstripe inlay
+    on dark wood
+  stage2_cast_note: Inspect robe/hat/limb silhouette in matte clay first so draped
+    volumes read cleanly from 360 degrees.
+  materials:
+    robe_velvet:
+      preset: woven_cloth
+      tint:
+      - 0.2
+      - 0.13
+      - 0.3
+      roughness: 0.88
+      metallic: 0.0
+      wear: 0.18
+    cloak_accent:
+      preset: woven_cloth
+      tint:
+      - 0.42
+      - 0.14
+      - 0.24
+      roughness: 0.84
+      metallic: 0.0
+      wear: 0.12
+    skin_tone:
+      preset: organic_skin
+      tint:
+      - 0.84
+      - 0.72
+      - 0.62
+      roughness: 0.66
+      metallic: 0.0
+      wear: 0.05
+    carved_wood:
+      preset: wood_oak
+      tint:
+      - 0.34
+      - 0.21
+      - 0.12
+      roughness: 0.68
+      metallic: 0.0
+      wear: 0.25
+    brass_buckle:
+      preset: polished_brass
+      tint:
+      - 0.86
+      - 0.68
+      - 0.28
+      roughness: 0.24
+      metallic: 0.92
+      wear: 0.2
+    arcane_glow:
+      preset: emissive_accent
+      tint:
+      - 0.98
+      - 0.76
+      - 0.26
+      roughness: 0.18
+      metallic: 0.0
+      wear: 0.0
+  look_dev_rules:
+  - Contrast ultra-matte deep plum/indigo woven cloth (roughness 0.86) against burnished
+    brass buckles (metallic 0.92, roughness 0.24).
+  - Anchor glowing lantern/gem/crystal focal accents on the staff, buckle, or eyes
+    so the silhouette pops against dark backgrounds.
+  id: enchanted_fabric_velvet
+anti_patterns: []
+saved_points:
+- id: subject_identity
+  category: silhouette
+  view: three_quarter
+  q: Does the 3D render match the exact subject, silhouette, and proportions shown
+    in the reference image for Wizard without inventing unrequested extra body parts?
+  want: 'yes'
+- id: reference_features
+  category: skeleton
+  view: front
+  q: From the primary front view, does the Wizard preserve the defining sculptural
+    forms, contours, and visible features shown in the reference image?
+  want: 'yes'
+- id: side_profile_layout
+  category: skeleton
+  view: side_profile
+  q: In side profile, does the Wizard show coherent 3D depth and natural back/side
+    continuation consistent with the reference image rather than a flattened sheet
+    or distorted rear?
+  want: 'yes'
+- id: ground_and_clearance
+  category: skeleton
+  view: side_profile
+  q: Does the Wizard rest cleanly on the ground plane with intact silhouette proportions
+    and no stray floating fragments?
+  want: 'yes'
+- id: sculpted_silhouette
+  category: mesh
+  view: three_quarter
+  q: Does the Wizard show crisp sculpted relief and realistic PBR albedo, normal,
+    roughness, and cavity shading matching the reference image?
+  want: 'yes'

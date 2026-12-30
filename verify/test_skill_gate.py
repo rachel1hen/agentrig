@@ -125,11 +125,26 @@ def test_failure_lessons_dedupe_and_retract_on_pass() -> None:
     check("passing >=50 retracts prior <50 failure lesson for that subject", len(wiz_after_pass) == 0, str(wiz_after_pass))
 
 
+def test_reference_differences_stay_out_of_shared_rules() -> None:
+    st = {**ss.DEFAULT, "lessons": ["[biped] Stage-5 silhouette watch-out: Match reference image: old hat stars"],
+          "part_craft_rules": {"head_and_crown": ["Ensure silhouette: Match reference image: old hat stars"]}}
+    ss.record_design_spec_knowledge(st, {"subject": {"name": "Wizard", "archetype": "biped"}}, {
+        "overall_score": 91.0, "passed": 5, "total": 6, "status": "pass",
+        "missed_points": [
+            {"id": "reference_fidelity", "category": "silhouette", "question": "Match reference image: hat star density"},
+            {"id": "ground", "category": "skeleton", "question": "Does the figure rest on the ground plane?"},
+        ]})
+    blob = str(st.get("lessons")) + str(st.get("part_craft_rules"))
+    check("reference-photo differences are not shared rules, old ones are removed", "star" not in blob, blob)
+    check("a general missed checkpoint is still learned", "rest on the ground plane" in blob, blob)
+
+
 if __name__ == "__main__":
     test_harmless_edit_is_applied()
     test_regressive_edit_is_rejected()
     test_bloating_edit_is_rejected()
     test_crashing_eval_is_not_a_pass()
     test_failure_lessons_dedupe_and_retract_on_pass()
+    test_reference_differences_stay_out_of_shared_rules()
     print(f"\n{'All skill gate tests passed.' if not FAILS else f'FAILED: {len(FAILS)} check(s)'}")
     sys.exit(1 if FAILS else 0)

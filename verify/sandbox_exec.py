@@ -104,7 +104,8 @@ def backend() -> str | None:
         ok = False
         with tempfile.TemporaryDirectory(prefix="agentrig_sbx_probe_") as td:
             wd = Path(td).resolve()
-            wrapped = _wrap([sys.executable, "-c", "print('ok')"], wd, [Path(sys.prefix).resolve()], [])
+            wrapped = _wrap([sys.executable, "-c", "print('ok')"], wd,
+                            [Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()], [])
             if wrapped is not None:
                 try:
                     proc = subprocess.run(wrapped[0], cwd=str(wd), env=scrubbed_env(wd), capture_output=True,

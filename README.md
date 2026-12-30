@@ -124,7 +124,7 @@ Every image and `.glb` below was generated, verified, and rendered in headless C
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `oak_tree/v1` | `base` | shipped (`base`) | 12/12 | 63.0 | 6/10 |
+| `wizard/v1` | `base` | shipped (`base`) | 6/7 | 82.4 | 7/10 |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 Exported `.glb` models live in [`docs/assets/models/`](docs/assets/models/) and refresh automatically whenever `improve-promote` promotes a stronger variant.

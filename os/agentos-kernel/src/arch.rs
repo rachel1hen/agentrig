@@ -8,11 +8,15 @@ use agentos_ai::quant::SimdCaps;
 // Port I/O
 // ---------------------------------------------------------------------------
 
+/// # Safety
+/// Caller must run in ring 0 and know that accessing `port` has no memory-unsafe side effect.
 #[inline]
 pub unsafe fn outb(port: u16, val: u8) {
     asm!("out dx, al", in("dx") port, in("al") val, options(nomem, nostack, preserves_flags));
 }
 
+/// # Safety
+/// Caller must run in ring 0 and know that accessing `port` has no memory-unsafe side effect.
 #[inline]
 pub unsafe fn inb(port: u16) -> u8 {
     let val: u8;
@@ -20,11 +24,15 @@ pub unsafe fn inb(port: u16) -> u8 {
     val
 }
 
+/// # Safety
+/// Caller must run in ring 0 and know that accessing `port` has no memory-unsafe side effect.
 #[inline]
 pub unsafe fn outw(port: u16, val: u16) {
     asm!("out dx, ax", in("dx") port, in("ax") val, options(nomem, nostack, preserves_flags));
 }
 
+/// # Safety
+/// Caller must run in ring 0 and know that accessing `port` has no memory-unsafe side effect.
 #[inline]
 pub unsafe fn inw(port: u16) -> u16 {
     let val: u16;
@@ -32,11 +40,15 @@ pub unsafe fn inw(port: u16) -> u16 {
     val
 }
 
+/// # Safety
+/// Caller must run in ring 0 and know that accessing `port` has no memory-unsafe side effect.
 #[inline]
 pub unsafe fn outl(port: u16, val: u32) {
     asm!("out dx, eax", in("dx") port, in("eax") val, options(nomem, nostack, preserves_flags));
 }
 
+/// # Safety
+/// Caller must run in ring 0 and know that accessing `port` has no memory-unsafe side effect.
 #[inline]
 pub unsafe fn inl(port: u16) -> u32 {
     let val: u32;
@@ -49,6 +61,7 @@ pub unsafe fn inl(port: u16) -> u32 {
 ///   `0x10` -> exit code 33 (PASS)
 ///   `0x11` -> exit code 35 (FAIL)
 pub fn qemu_exit(code: u32) -> ! {
+    // SAFETY: ring 0; 0xF4 is the QEMU debug-exit port, and `cli; hlt` never returns to Rust code.
     unsafe {
         outl(0xF4, code);
         loop {
@@ -115,6 +128,7 @@ macro_rules! exc_stub {
 
 extern "C" fn exception_abort(vec: u64, w0: u64, w1: u64) -> ! {
     let cr2: u64;
+    // SAFETY: reading CR2 in ring 0 only copies the fault address.
     unsafe { asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack)); }
     crate::serial_println!(
         "{{\"event\":\"exception\",\"vector\":{},\"w0\":\"0x{:x}\",\"w1\":\"0x{:x}\",\"cr2\":\"0x{:x}\"}}",
@@ -132,6 +146,7 @@ exc_stub!(exc_pf, 14, "#PF");
 exc_stub!(exc_generic, 255, "#EXC");
 
 pub fn init_idt() {
+    // SAFETY: runs once at boot with interrupts off on a single CPU, so nothing else touches the static IDT; every index is < 32, inside the table.
     unsafe {
         let idt_ptr = core::ptr::addr_of_mut!(IDT) as *mut IdtEntry;
         for i in 0..32 {
@@ -166,6 +181,7 @@ pub fn enable_simd() -> SimdCaps {
     let fma_hw = (leaf1.ecx & (1 << 12)) != 0;
     let avx2_hw = (leaf7.ebx & (1 << 5)) != 0;
 
+    // SAFETY: ring 0; only the FPU/SSE/AVX enable bits change, and AVX state only after CPUID reports it.
     unsafe {
         // Clear CR0.EM (bit 2) & CR0.TS (bit 3), set CR0.MP (bit 1)
         let mut cr0: u64;
@@ -224,6 +240,7 @@ static mut TSC_KHZ: u64 = 2_000_000; // safe default (2 GHz)
 pub fn rdtsc() -> u64 {
     let lo: u32;
     let hi: u32;
+    // SAFETY: `rdtsc` reads a counter and touches no memory.
     unsafe {
         asm!("rdtsc", out("eax") lo, out("edx") hi, options(nomem, nostack, preserves_flags));
     }
@@ -233,6 +250,7 @@ pub fn rdtsc() -> u64 {
 pub fn calibrate_tsc_khz() -> u64 {
     // 10 ms gate on PIT channel 2 (1,193,182 Hz / 100 = 11,932 ticks)
     const PIT_TICKS_10MS: u16 = 11_932;
+    // SAFETY: ring 0; ports 0x61, 0x42 and 0x43 are the PC speaker gate and PIT channel 2, which nothing else uses.
     let ticks = unsafe {
         // Gate channel 2, disable speaker
         let p61 = (inb(0x61) & 0xFD) | 0x01;
@@ -253,11 +271,13 @@ pub fn calibrate_tsc_khz() -> u64 {
         t1.saturating_sub(t0)
     };
     let khz = (ticks / 10).max(100_000); // floor 100 MHz sanity guard
+    // SAFETY: single CPU, written during boot before any reader runs.
     unsafe { TSC_KHZ = khz; }
     khz
 }
 
 pub fn ticks_to_us(delta: u64) -> u64 {
+    // SAFETY: single CPU, and the only write happens during boot.
     let khz = unsafe { TSC_KHZ };
     (delta.saturating_mul(1000)) / khz.max(1)
 }

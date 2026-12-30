@@ -19,6 +19,7 @@ Run: python3 verify/test_ratchet.py     Exit 0 = all tests pass.
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -484,6 +485,15 @@ def test_improve_compares_against_reference_image() -> None:
           drift_v["quality_score"] < base_v["quality_score"] and report["winner"] == "base")
 
 
+def test_auto_fetched_reference_does_not_score() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "ref_front.png").write_bytes(b"png")
+        man = {"reference_image": "ref_front.png"}
+        found = [ri._resolve_reference_image({**man, **extra}, Path(td)) is not None
+                 for extra in ({}, {"reference_explicit": True}, {"reference_explicit": False})]
+    check("only a user-supplied reference photo is scored against", found == [True, True, False])
+
+
 # --------------------------------------------------------------------------- workflow wiring
 def test_workflow_wiring() -> None:
     import yaml
@@ -498,6 +508,24 @@ def test_workflow_wiring() -> None:
     check("scaffold is skipped when a checkpoint was found",
           "steps.wip.outputs.found != 'true'" in str(steps[i_scaf].get("if", "")))
     check("resume step has id=wip", steps[i_resume].get("id") == "wip")
+    pj = wf["jobs"]["improve-promote"]
+    check("promotion requires the verifier self-tests to pass",
+          "verifier-tests" in pj["needs"] and "needs.verifier-tests.result == 'success'" in pj["if"])
+    gate_run = next(s["run"] for s in pj["steps"] if s.get("name", "").startswith("Sync promoted"))
+    gate_code = gate_run.split("python3 -c '", 1)[1].split("' \"${REP}\"", 1)[0]
+    rcs = {}
+    for name, status, score, q in (("pass", "PASS", 7, 82.0), ("fail", "FAIL", 6, 82.0),
+                                   ("inconclusive", "INCONCLUSIVE", 7, 82.0), ("low", "PASS", 7, 40.0)):
+        with tempfile.TemporaryDirectory() as td:
+            rep = Path(td) / "report.json"
+            rep.write_text(json.dumps({"winner": "base", "variants": [
+                {"name": "base", "score": score, "total": 7, "judge_status": status, "quality_score": q}]}))
+            rcs[name] = subprocess.run([sys.executable, "-c", gate_code, str(rep)], capture_output=True).returncode
+    check("the gate ships only a judge PASS at >=50 quality",
+          rcs["pass"] == 0 and all(rcs[k] != 0 for k in ("fail", "inconclusive", "low")), str(rcs))
+    pr_run = next(s["run"] for s in pj["steps"] if s.get("name", "").startswith("Open PR"))
+    bot = pr_run.split("cd _bot_promote_wt", 1)[1].split("git push", 1)[0]
+    check("the promotion PR commit does not skip CI", "git commit" in bot and 'SKILL.md [skip ci]"' not in bot)
     promote = [s.get("name", "") for s in wf["jobs"]["improve-promote"]["steps"]]
     check("improve-promote saves a checkpoint", any(n.startswith("Save work-in-progress checkpoint") for n in promote))
     cp = next(s for s in wf["jobs"]["improve-promote"]["steps"] if s.get("name", "").startswith("Save work-in-progress"))
@@ -517,6 +545,7 @@ def main() -> int:
     test_lock_is_released_by_a_later_low_score()
     test_confirm_gain_statistics()
     test_improve_compares_against_reference_image()
+    test_auto_fetched_reference_does_not_score()
     test_workflow_wiring()
     if FAILS:
         print(f"\nFAILURE: {len(FAILS)} failing check(s): {FAILS}")

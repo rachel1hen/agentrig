@@ -6,6 +6,7 @@ use crate::arch::{inb, outb};
 const COM1: u16 = 0x3F8;
 
 pub fn init() {
+    // SAFETY: ring 0; COM1 register writes only configure the UART.
     unsafe {
         outb(COM1 + 1, 0x00); // Disable interrupts
         outb(COM1 + 3, 0x80); // Enable DLAB
@@ -19,6 +20,7 @@ pub fn init() {
 
 #[inline]
 pub fn write_byte(b: u8) {
+    // SAFETY: ring 0; COM1 status and data registers do not touch memory.
     unsafe {
         while (inb(COM1 + 5) & 0x20) == 0 {
             core::hint::spin_loop();

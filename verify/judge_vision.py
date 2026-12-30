@@ -20,6 +20,7 @@ Requires: curl on PATH, and NVIDIA_API_KEY in the environment or in a local
 from __future__ import annotations
 
 from collections import deque
+import contextlib
 import json
 import os
 import re
@@ -537,6 +538,22 @@ def _is_thinking_enabled(endpoint: str, model: str, extra_body: dict | None) -> 
     return False
 
 
+# Set while repeats are being drawn to measure judge noise; None means the normal settings.
+_RESAMPLE_SEED: int | None = None
+RESAMPLE_TEMPERATURE = 0.4
+
+
+@contextlib.contextmanager
+def resampled(repeat: int):
+    """Sample the judge instead of taking its greedy answer, with a different seed per repeat."""
+    global _RESAMPLE_SEED
+    previous, _RESAMPLE_SEED = _RESAMPLE_SEED, 1000 + int(repeat)
+    try:
+        yield
+    finally:
+        _RESAMPLE_SEED = previous
+
+
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,
               want=None, timeout: int = TIMEOUT_S, endpoint: str = ENDPOINT,
               extra_body: dict | None = None, retries: int = 3,
@@ -594,6 +611,10 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     )
     if local_ep:
         payload.setdefault("cache_prompt", True)
+    if _RESAMPLE_SEED is not None:
+        payload["temperature"] = RESAMPLE_TEMPERATURE
+        if local_ep:  # not every hosted endpoint accepts `seed`
+            payload["seed"] = _RESAMPLE_SEED
     if response_format is not None:
         payload["response_format"] = response_format
     resp: dict = {}
@@ -888,8 +909,8 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                     "image": str(pre.get("image") or targets[0].name),
                     "prefilter": "siglip2_onnx",
                 }
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001 - the full judge answers the question instead
+            print(f"[judge] warning: siglip2 prefilter failed ({type(e).__name__}: {e})", file=sys.stderr)
         return None
 
     def run_one(q: dict, *, allow_prefilter: bool = False) -> tuple[dict, bool]:
