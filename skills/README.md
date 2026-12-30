@@ -25,14 +25,15 @@
 | `prop_creature` | rigid | 1 | 82.2/100 | 0/17 | `medussa_head/v1`, `oak_tree/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
-- **Head, Headwear & Crown:**
-  - Ensure silhouette: Match reference image: slight difference in hat star pattern density
-- **Materials, PBR Contrast & Surface Detail:**
-  - Ensure silhouette: Match reference image: minor texture variation in fabric
+- **Head, Headwear & Crown:** Seat helmets/hats/hoods cleanly over cranium with an inner rim or brim; zero skull clipping.
+- **Torso, Outerwear & Layering:** Give coats, vests, cuirasses, capes, and belts real shell thickness and a clear waist break.
+- **Limbs, Joints & Footwear:** Taper limbs organically around joints, keep flat grounded soles at `Z = 0`, and add crisp cuff/boot collars.
+- **Held Props, Sockets & Attachments:** Mount handheld gear at positive `+Z_local` limb tail sockets with distinct grip/guard/barrel silhouettes.
+- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
+- vision judge: detail expected 'yes', got 'no'
+- vision judge: interior_room expected 'yes', got 'no'
 - no walkable doorway connecting exterior to a >=3m interior room
 - engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: parts[0]: missing field `primitive` at line 61 column 3
 - engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: materials: invalid type: sequence, expected a map at line 14 column 1
-- [biped] Stage-5 silhouette watch-out: Match reference image: minor texture variation in fabric
-- [biped] Stage-5 silhouette watch-out: Match reference image: slight difference in hat star pattern density

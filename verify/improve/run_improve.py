@@ -91,8 +91,9 @@ def _rejudge_ratio(provider, manifest: dict, imgs: list, timeout: int) -> float 
 
 # Confirmation re-test. The winner is the best of several noisy judge draws, so its selecting
 # score is inflated by selection alone. Before a promotion or checkpoint, base and winner are
-# both re-scored CONFIRM_RUNS times in the same batch; the winner's selecting draw is left out
-# of its own mean, the judge's noise is estimated from those repeats, and the gain has to
+# both re-scored CONFIRM_RUNS times in the same batch. The repeats are sampled (temperature and
+# seed change per repeat): the normal greedy setting returns the same answer every time, which
+# would report zero noise. First-pass scores are greedy, so they stay out of both means. The judge's noise is estimated from those repeats, and the gain has to
 # exceed a one-sided 5% margin (Student's t, never below BEST_QUALITY_MARGIN).
 CONFIRM_RUNS = max(2, int(os.environ.get("AGENTRIG_CONFIRM_RUNS", "3") or 3))
 # One-sided 5% critical values of Student's t by degrees of freedom (the noise is estimated
@@ -111,8 +112,14 @@ def _t05(df: int) -> float:
 
 
 def _resolve_reference_image(manifest: dict, rdir_hint: Path | None = None) -> Path | None:
+    """The reference photo to score against, or None.
+
+    A photo the scaffolder fetched by itself (`reference_explicit: false`) is only a modelling
+    hint: nobody confirmed it shows the wanted subject, so it must not move scores or block a
+    promotion. Manifests without the flag predate it and are treated as user-supplied.
+    """
     rel = str((manifest or {}).get("reference_image") or "").strip()
-    if not rel:
+    if not rel or manifest.get("reference_explicit") is False:
         return None
     candidates: list[Path] = []
     if rdir_hint is not None:
@@ -215,7 +222,7 @@ def confirm_gain(top_fresh: list[float], base_draws: list[float], fixed_delta: f
     """Decide whether the winner is better than the base beyond the judge's own noise.
 
     top_fresh:   judged points of the winner from re-scores made AFTER it was selected.
-    base_draws:  judged points of the base (its first score is unbiased, so it is included).
+    base_draws:  judged points of the base from re-scores made in the same batch.
     fixed_delta: winner minus base on the terms that do not change between repeats.
     """
     nt, nb = len(top_fresh), len(base_draws)
@@ -1168,8 +1175,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 _hds = str(_hd).strip()
                 if _hds and _hds not in round_notes:
                     round_notes.append(_hds)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            print(f"[{recipe_id}] warning: stage-5 notes unreadable ({type(e).__name__}: {e})", file=sys.stderr)
     _spec_path = rdir / str(manifest.get("design_spec") or "design_spec.yml")
     if _spec_path.is_file():
         try:
@@ -1180,8 +1187,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             _skin_note = str((_spec_doc.get("skin_and_tone") or {}).get("contrast_notes") or "").strip()
             if _skin_note:
                 round_notes.append(f"[Skin & Tone target] {_skin_note[:220]}")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            print(f"[{recipe_id}] warning: design spec unreadable ({type(e).__name__}: {e})", file=sys.stderr)
     for _ad in base_suggestions:
         if _ad.get("source") == "blueprint_audit" and _ad.get("fix_hint"):
             round_notes.append(f"[{_ad['part']}] {_ad['issue']} -> {_ad['fix_hint']}")
@@ -1585,27 +1592,29 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         top_imgs = renders_of(workdir / "variants" / str(top["name"]) / "out")
         base_imgs = renders_of(base_out)
         top_fresh: list[float] = []
-        base_draws: list[float] = [_judged_points(
+        base_draws: list[float] = []
+        base_first = _judged_points(
             float(passed) / float(total),
             base_craft_v if with_craft else None,
             _cw(base),
             ref_match=(base_ref_match if with_ref else None),
             same_subject=(base_ref_same if with_ref else None),
-        )]
+        )
         failed_rescore = False
-        for _ in range(CONFIRM_RUNS):
-            pt = _rejudge_points(
-                provider, manifest, top_imgs, judge_timeout, with_craft=with_craft,
-                craft_weight=_cw(top), part_names=discovered_parts,
-                with_ref=with_ref, ref_img=ref_img,
-                out_sheet=workdir / "variants" / str(top["name"]) / "out" / "ref_vs_render.png",
-            )
-            pb = _rejudge_points(
-                provider, manifest, base_imgs, judge_timeout, with_craft=with_craft,
-                craft_weight=_cw(base), part_names=discovered_parts,
-                with_ref=with_ref, ref_img=ref_img,
-                out_sheet=base_out / "ref_vs_render.png",
-            )
+        for repeat in range(CONFIRM_RUNS):
+            with judge_vision.resampled(repeat):
+                pt = _rejudge_points(
+                    provider, manifest, top_imgs, judge_timeout, with_craft=with_craft,
+                    craft_weight=_cw(top), part_names=discovered_parts,
+                    with_ref=with_ref, ref_img=ref_img,
+                    out_sheet=workdir / "variants" / str(top["name"]) / "out" / "ref_vs_render.png",
+                )
+                pb = _rejudge_points(
+                    provider, manifest, base_imgs, judge_timeout, with_craft=with_craft,
+                    craft_weight=_cw(base), part_names=discovered_parts,
+                    with_ref=with_ref, ref_img=ref_img,
+                    out_sheet=base_out / "ref_vs_render.png",
+                )
             result["judge"]["spend"] += 2 * (
                 len(manifest.get("judge_questions") or []) + (1 if with_craft else 0) + (1 if with_ref else 0)
             )
@@ -1624,7 +1633,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 ref_match=(top_first_ref if with_ref else None),
                 same_subject=(top_first_same if with_ref else None),
             )
-            fixed_delta = (top_q - top_first) - (base_q - base_draws[0])
+            fixed_delta = (top_q - top_first) - (base_q - base_first)
             top["confirm"] = confirm_gain(top_fresh, base_draws, fixed_delta)
             confirm_ok = bool(top["confirm"]["ok"])
         _log(verbose, f"[{recipe_id}] confirm re-score {top['name']}: {top['confirm']} "

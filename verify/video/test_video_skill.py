@@ -111,6 +111,44 @@ def _write_minimal_glb(dest: Path, *, anim_name: str = "run") -> Path:
     return dest
 
 
+def _check_custom_film_sandbox(custom_film, tmp: Path) -> None:
+    """A custom script never executes in this process, and is refused when no sandbox works."""
+    import os
+    import sandbox_exec
+    good = ("def render_frame(t, duration, width, height, meta):\n"
+            "    return bytes((x * 7 + y * 3) % 256 for y in range(height) for x in range(width * 3))\n")
+    spec = {"duration_s": 1.0, "fps": 12, "aspect": "16:9"}
+
+    def render(code: str, name: str) -> dict:
+        return custom_film.render_custom_film(spec, tmp / name, custom_code=code, scale=0.1)
+
+    real_backend, real_load = sandbox_exec.backend, custom_film._load_sandboxed_module
+    saved_env = os.environ.pop(sandbox_exec.ALLOW_UNSANDBOXED_ENV, None)
+    loaded: list[str] = []
+    try:
+        custom_film._load_sandboxed_module = lambda src: (loaded.append(src), real_load(src))[1]
+        sandbox_exec.backend = lambda: None
+        rep = render(good, "film_refused")
+        assert rep["status"] == "PASS" and rep["used_fallback"], rep
+        assert "SandboxUnavailable" in rep["fallback_reason"], rep["fallback_reason"]
+        sandbox_exec.backend = real_backend
+        if real_backend() is None:
+            print("SKIP custom film under the OS sandbox: none works on this machine")
+        else:
+            rep = render(good, "film_ok")
+            assert rep["status"] == "PASS" and not rep["used_fallback"], rep
+            rep = render(good.replace("    return", "    raise ValueError('boom')\n    return"), "film_boom")
+            assert rep["status"] == "PASS" and rep["used_fallback"] and "boom" in rep["fallback_reason"], rep
+            late = good.replace("    return", "    if t > 0.6: raise ValueError('late')\n    return")
+            rep = render(late, "film_late")
+            assert rep["status"] == "PASS" and rep["used_fallback"] and "late" in rep["fallback_reason"], rep
+        assert good not in loaded, "custom film code was executed in the parent process"
+    finally:
+        custom_film._load_sandboxed_module, sandbox_exec.backend = real_load, real_backend
+        if saved_env is not None:
+            os.environ[sandbox_exec.ALLOW_UNSANDBOXED_ENV] = saved_env
+
+
 def main() -> int:
     # 1. Verify Open Agent Skills eval suite for BOTH core `agentrig` AND sub-skill `agentrig-video`
     v_skill = ROOT / "docs" / "agentrig-video" / "SKILL.md"
@@ -242,6 +280,7 @@ def main() -> int:
         # 7. Verify custom_code AST sandbox rejects unsafe code + falls back cleanly
         bad_ast_ok, bad_ast_errs = custom_film.validate_film_code_ast("import os\ndef render_frame(t,d,w,h,m): return os.system('id')")
         assert not bad_ast_ok and bad_ast_errs, "AST sandbox must block import os"
+        _check_custom_film_sandbox(custom_film, tmp)
         custom_movie_out = tmp / "out_custom_movie"
         rc_custom = plan_movie.main([
             "--prompt", "A luminous pendulum strikes a crystal core so rings cascade into light.",
@@ -328,7 +367,9 @@ def main() -> int:
             repo_root=ROOT,
         )
         assert auto_manifest["environment"] == "forest", auto_manifest
-        assert auto_manifest["actors"] and auto_manifest["actors"][0]["kind"] == "biped", auto_manifest["actors"]
+        # A knight is a biped when that cast is shipped; otherwise any shipped cast may stand in.
+        hero_kinds = {"biped"} if "biped" in avail_casts or not avail_casts else set(avail_casts)
+        assert auto_manifest["actors"] and auto_manifest["actors"][0]["kind"] in hero_kinds, auto_manifest["actors"]
         if any(k in avail_casts for k in ("orc", "dragon", "dog")):
             assert any(a["role"] == "enemy" for a in auto_manifest["actors"]), auto_manifest["actors"]
         prep_bundle = scene_builder.run_parallel_scene_prep(forest_manifest, tmp / "scene_prep", repo_root=ROOT)

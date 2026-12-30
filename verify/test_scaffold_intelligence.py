@@ -3834,6 +3834,29 @@ def test_wizard_triposr_backdrop_cleanup_and_no_sideways_yaw() -> None:
     assert int(cleaned_shadow[40, 32, 3]) == 255, "white wizard beard must remain opaque after shadow pass"
 
 
+def test_backdrop_cleanup_keeps_pale_subjects() -> None:
+    """A pale subject the matting model marked solid survives on a pale studio backdrop."""
+    try:
+        import numpy as np
+        from PIL import Image, ImageFilter
+    except ImportError:
+        return
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "runners"))
+    import triposr_fast as tf
+
+    for tone, blur, bottom in ((240, 1, 90), (232, 2, 90), (205, 3, 90), (205, 0, 100)):
+        rgb = np.full((100, 100, 3), 245, dtype=np.uint8)
+        alpha = np.zeros((100, 100), dtype=np.uint8)
+        rgb[15:45, 35:65] = (30, 60, 150)
+        rgb[45:bottom, 30:70] = tone
+        alpha[15:45, 35:65] = alpha[45:bottom, 30:70] = 255
+        if blur:
+            rgb = np.asarray(Image.fromarray(rgb).filter(ImageFilter.GaussianBlur(blur)))
+        out = tf._strip_connected_border_backdrop(np.dstack([rgb, alpha]), orig_rgb=rgb)
+        kept = float((out[50:bottom - 5, 35:65, 3] > 0).mean())
+        assert kept > 0.99, f"tone={tone} blur={blur} bottom={bottom}: only {kept:.0%} of the body was kept"
+
+
 def test_torchmcubes_shim_zyx_order_fix() -> None:
     """Verify setup_triposr.sh and triposr_fast._ensure_torchmcubes_zyx_order fix (x,y,z)->(z,y,x) shims."""
     setup_txt = (Path(__file__).resolve().parents[1] / "verify" / "improve" / "setup_triposr.sh").read_text(encoding="utf-8")
@@ -3932,6 +3955,7 @@ if __name__ == "__main__":
         test_neural_polish_variants_and_preserved_mesh_scoring,
         test_reference_image_strict_scope_no_hardcoding,
         test_wizard_triposr_backdrop_cleanup_and_no_sideways_yaw,
+        test_backdrop_cleanup_keeps_pale_subjects,
         test_torchmcubes_shim_zyx_order_fix,
     ]
     for test in tests:

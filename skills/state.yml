@@ -100,7 +100,15 @@ castle:
     run: 13
     score: 0
     target: castle
-eval_history: []
+eval_history:
+- baseline_hash: ea9f7bfff3b1
+  candidate_hash: d825c1f101b8
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: NEUTRAL
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
   not found'
@@ -121,17 +129,8 @@ lessons:
 - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
   invalid YAML blueprint: materials: invalid type: sequence, expected a map at line
   14 column 1'
-- '[biped] Stage-5 silhouette watch-out: Match reference image: minor texture variation
-  in fabric'
-- '[biped] Stage-5 silhouette watch-out: Match reference image: slight difference
-  in hat star pattern density'
 pareto_frontier: []
-part_craft_rules:
-  head_and_crown:
-  - 'Ensure silhouette: Match reference image: slight difference in hat star pattern
-    density'
-  materials_and_surface:
-  - 'Ensure silhouette: Match reference image: minor texture variation in fabric'
+part_craft_rules: {}
 promotion_log: []
 recipes:
   medussa_head/v1:
@@ -186,5 +185,13 @@ skeleton_archetypes:
     verified_recipes:
     - medussa_head/v1
     - oak_tree/v1
+skill_gate:
+  apply: true
+  baseline_pass_rate: 1.0
+  content_retention: 0.9856
+  pass_rate: 1.0
+  regressed_cases: []
+  token_estimate: 2806
+  verdict: NEUTRAL
 stage: promote
 version: 2

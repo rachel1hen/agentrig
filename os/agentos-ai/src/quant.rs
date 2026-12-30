@@ -111,6 +111,9 @@ pub fn dot_f32_scalar(a: &[f32], b: &[f32]) -> f32 {
 /// Hardware 256-bit AVX2 + FMA dot product via direct inline assembly.
 /// Compiles cleanly on `x86_64-unknown-none` (soft-float) without requiring
 /// `#[target_feature]` on LLVM's soft-float ABI; caller must verify `caps.avx2 && caps.fma`.
+///
+/// # Safety
+/// The CPU must support AVX2 and FMA with their register state enabled. Reads stay within the shorter slice.
 #[cfg(target_arch = "x86_64")]
 unsafe fn dot_f32_avx2_fma(a: &[f32], b: &[f32]) -> f32 {
     let n = a.len().min(b.len());
@@ -153,6 +156,9 @@ unsafe fn dot_f32_avx2_fma(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// Hardware 128-bit SSE2 dot product via direct inline assembly.
+///
+/// # Safety
+/// The CPU must support SSE2. Reads stay within the shorter slice.
 #[cfg(target_arch = "x86_64")]
 unsafe fn dot_f32_sse2(a: &[f32], b: &[f32]) -> f32 {
     let n = a.len().min(b.len());
@@ -198,9 +204,11 @@ pub fn dot_f32(a: &[f32], b: &[f32], caps: SimdCaps) -> f32 {
     #[cfg(target_arch = "x86_64")]
     {
         if caps.avx2 && caps.fma {
+            // SAFETY: `caps` reports AVX2 and FMA as usable.
             return unsafe { dot_f32_avx2_fma(a, b) };
         }
         if caps.sse2 {
+            // SAFETY: `caps` reports SSE2 as usable.
             return unsafe { dot_f32_sse2(a, b) };
         }
     }

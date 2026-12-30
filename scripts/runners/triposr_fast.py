@@ -94,142 +94,192 @@ def _analyze_border_bg(border_rgb_arr):
     return bg_rgb, bg_tol, step_tol, bg_chroma
 
 
-def _strip_connected_border_backdrop(rgba_arr, orig_rgb=None):
-    """Flood-fill remove a uniform/smooth-gradient studio backdrop attached to the border.
+# How far a pixel the matting model marked as solid subject may be from the backdrop colour and
+# still be treated as a leftover backdrop pocket. Pale subjects sit just outside this.
+_SOLID_ALPHA = 200
+_POCKET_TOL_MIN, _POCKET_TOL_MAX = 4.0, 7.0
+# Removing more of the solid mask than this means the "backdrop" is really a pale subject.
+_MAX_POCKET_SHARE = 0.60
+_MAX_SHADOW_SHARE = 0.12
 
-    When `orig_rgb` (pre-rembg RGB) is provided, the studio border flood-fill still runs even
-    after `rembg` has cleared the outer 2px border — stripping interior studio pockets (e.g.
-    bright white background between a character and a held wand or floating stars) as well as
-    faint low-alpha matting wisps and neutral studio shadow fringes.
-    """
-    from collections import deque
+
+def _border_mask(h: int, w: int):
     import numpy as np
 
-    if rgba_arr.ndim != 3 or rgba_arr.shape[2] != 4:
-        return rgba_arr
+    mask = np.zeros((h, w), dtype=bool)
+    mask[:2, :] = mask[-2:, :] = True
+    mask[:, :2] = mask[:, -2:] = True
+    return mask
+
+
+def _flood_fill(seeds, eligible, rgb, step_tol: float):
+    """Grow `seeds` through 4-connected `eligible` pixels whose colour changes by <= step_tol.
+
+    Works on the whole frontier at once: a per-pixel Python loop takes over a minute on a phone
+    photo with a low-end laptop CPU.
+    """
+    import numpy as np
+
+    h, w = eligible.shape
+    # A one-pixel closed frame replaces the bounds checks.
+    open_px = np.zeros((h + 2, w + 2), dtype=bool)
+    open_px[1:-1, 1:-1] = eligible & ~seeds
+    vis = np.zeros((h + 2, w + 2), dtype=bool)
+    vis[1:-1, 1:-1] = seeds
+    colour = np.zeros((h + 2, w + 2, 3), dtype=np.float32)
+    colour[1:-1, 1:-1] = rgb
+    flat_open, flat_vis, flat_rgb = open_px.ravel(), vis.ravel(), colour.reshape(-1, 3)
+    limit = float(step_tol) ** 2
+    frontier = np.flatnonzero(flat_vis)
+    while frontier.size:
+        reached = []
+        for step in (-(w + 2), w + 2, -1, 1):
+            nxt = frontier + step
+            ok = flat_open[nxt]
+            src, nxt = frontier[ok], nxt[ok]
+            diff = flat_rgb[nxt] - flat_rgb[src]
+            nxt = nxt[np.einsum("ij,ij->i", diff, diff) <= limit]
+            flat_open[nxt] = False
+            flat_vis[nxt] = True
+            reached.append(nxt)
+        frontier = np.concatenate(reached)
+    return vis[1:-1, 1:-1].copy()
+
+
+def _protect_solid(vis, solid, max_share: float):
+    """Drop solid-subject pixels from `vis` when it would remove too much of the solid mask."""
+    import numpy as np
+
+    share = float(np.sum(vis & solid)) / float(max(1, int(np.sum(solid))))
+    return (vis & ~solid) if share > max_share else vis
+
+
+def _floor_shadow_mask(rgb, chroma, dist_bg, bg_rgb, backdrop, solid):
+    """Neutral cast shadows on a bright studio floor (lower 40% of the frame).
+
+    Seeds are the side borders and the backdrop already found, never the bottom edge: a pale
+    subject cropped by the bottom of the photo touches that edge just as a shadow would.
+    """
+    import numpy as np
+
+    h, w = chroma.shape
+    y_floor = int(0.60 * h)
+    eligible = (
+        (chroma <= 9.0)
+        & (np.min(rgb, axis=2) >= 180.0)
+        & (np.max(rgb, axis=2) <= float(np.min(bg_rgb)) - 8.0)
+        & (dist_bg <= 75.0)
+    )
+    eligible[:y_floor, :] = False
+    sides = np.zeros((h, w), dtype=bool)
+    sides[y_floor:, :2] = sides[y_floor:, -2:] = True
+    seeds = sides & eligible
+    seeds[y_floor:, :] |= backdrop[y_floor:, :]
+    shadow = _flood_fill(seeds, eligible, rgb, 10.0) & eligible
+    return _protect_solid(shadow, solid, _MAX_SHADOW_SHARE)
+
+
+def _drop_specks(out, total_px: float) -> None:
+    """Clear tiny disconnected foreground specks in place (needs scikit-image)."""
+    import numpy as np
+
+    try:
+        from skimage.measure import label as _cc_label
+    except ImportError:
+        return
+    lbl = _cc_label(out[:, :, 3] > 0, connectivity=1)
+    if int(lbl.max()) <= 1:
+        return
+    keep = np.bincount(lbl.ravel()) >= max(16, int(0.0005 * total_px))
+    keep[0] = False
+    kept_mask = keep[lbl]
+    if float(np.sum(kept_mask)) / total_px >= 0.03:
+        out[~kept_mask, 3] = 0
+
+
+def _strip_opaque_backdrop(rgba_arr):
+    """No matting result to trust: flood-fill the backdrop of a fully opaque image."""
+    import numpy as np
+
     h, w, _ = rgba_arr.shape
-    if h < 4 or w < 4:
-        return rgba_arr
-
     alpha = rgba_arr[:, :, 3]
-    border_mask = np.zeros((h, w), dtype=bool)
-    border_mask[:2, :] = True
-    border_mask[-2:, :] = True
-    border_mask[:, :2] = True
-    border_mask[:, -2:] = True
-
-    using_orig = orig_rgb is not None and orig_rgb.shape[:2] == (h, w)
-    if using_orig:
-        rgb = np.asarray(orig_rgb, dtype=np.float32)[:, :, :3]
-        bg_info = _analyze_border_bg(rgb[border_mask])
-    else:
-        opaque_border = border_mask & (alpha > 32)
-        opaque_frac = float(np.sum(opaque_border)) / float(max(1, int(np.sum(border_mask))))
-        if opaque_frac <= 0.25:
-            return rgba_arr
-        rgb = rgba_arr[:, :, :3].astype(np.float32)
-        bg_info = _analyze_border_bg(rgb[opaque_border])
-
+    border = _border_mask(h, w)
+    opaque_border = border & (alpha > 32)
+    if float(np.sum(opaque_border)) / float(np.sum(border)) <= 0.25:
+        return rgba_arr
     out = rgba_arr.copy()
-    if using_orig:
-        # Always drop faint rembg matting haze (<28 alpha) that stretches resize_foreground bboxes.
-        low_alpha = out[:, :, 3] < 28
-        if float(np.sum(out[:, :, 3] >= 28)) / float(h * w) >= 0.03:
-            out[low_alpha, 3] = 0
-
+    rgb = rgba_arr[:, :, :3].astype(np.float32)
+    bg_info = _analyze_border_bg(rgb[opaque_border])
     if bg_info is None:
         return out
-
     bg_rgb, bg_tol, step_tol, bg_chroma = bg_info
-    dist_bg = np.linalg.norm(rgb - bg_rgb[None, None, :], axis=2)
-    eligible = dist_bg <= bg_tol
-    if not using_orig:
-        eligible = eligible & (alpha > 32)
-    chroma = None
+    eligible = (np.linalg.norm(rgb - bg_rgb[None, None, :], axis=2) <= bg_tol) & (alpha > 32)
     if bg_chroma <= 18.0:
-        chroma = np.max(rgb, axis=2) - np.min(rgb, axis=2)
-        eligible = eligible & (chroma <= 18.0)
-
-    vis = np.zeros((h, w), dtype=bool)
-    q: deque[tuple[int, int]] = deque()
-    sy, sx = np.where(border_mask & eligible)
-    for y, x in zip(sy.tolist(), sx.tolist()):
-        vis[y, x] = True
-        q.append((y, x))
-
-    while q:
-        y, x = q.popleft()
-        c0 = rgb[y, x]
-        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            ny, nx = y + dy, x + dx
-            if 0 <= ny < h and 0 <= nx < w and not vis[ny, nx] and eligible[ny, nx]:
-                diff = rgb[ny, nx] - c0
-                if float(np.sqrt(float(np.dot(diff, diff)))) <= step_tol:
-                    vis[ny, nx] = True
-                    q.append((ny, nx))
-
+        eligible &= (np.max(rgb, axis=2) - np.min(rgb, axis=2)) <= 18.0
+    vis = _flood_fill(border & eligible, eligible, rgb, step_tol)
     total_px = float(h * w)
-    # Strip neutral darker cast shadows on bright studio floors/tables in lower frame
-    # (e.g. grey table shadow extending to border) without eroding bright crochet/fur above.
-    if using_orig and bg_chroma <= 18.0 and float(np.min(bg_rgb)) >= 210.0:
-        if chroma is None:
-            chroma = np.max(rgb, axis=2) - np.min(rgb, axis=2)
-        y_floor = int(0.60 * h)
-        bg_floor_hi = float(np.min(bg_rgb)) - 8.0
-        max_rgb = np.max(rgb, axis=2)
-        min_rgb = np.min(rgb, axis=2)
-        shadow_eligible = (
-            (chroma <= 9.0)
-            & (min_rgb >= 180.0)
-            & (max_rgb <= bg_floor_hi)
-            & (dist_bg <= 75.0)
-        )
-        q2: deque[tuple[int, int]] = deque()
-        b_seeds = border_mask[y_floor:, :] & shadow_eligible[y_floor:, :]
-        vis[y_floor:, :] |= b_seeds
-        sy2, sx2 = np.where(vis[y_floor:, :])
-        for r_y, r_x in zip(sy2.tolist(), sx2.tolist()):
-            q2.append((y_floor + r_y, r_x))
-        while q2:
-            y, x = q2.popleft()
-            c0 = rgb[y, x]
-            for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                ny, nx = y + dy, x + dx
-                if y_floor <= ny < h and 0 <= nx < w and not vis[ny, nx] and shadow_eligible[ny, nx]:
-                    diff = rgb[ny, nx] - c0
-                    if float(np.sqrt(float(np.dot(diff, diff)))) <= 10.0:
-                        vis[ny, nx] = True
-                        q2.append((ny, nx))
+    if np.sum(vis) / total_px >= 0.08 and np.sum((alpha > 32) & ~vis) / total_px >= 0.03:
+        out[vis, 3] = 0
+    return out
 
-    removed_frac = float(np.sum(vis)) / total_px
-    fg_src = (out[:, :, 3] >= 28) if using_orig else (alpha > 32)
-    remaining_fg_frac = float(np.sum(fg_src & (~vis))) / total_px
-    if removed_frac >= 0.08 and remaining_fg_frac >= 0.03:
+
+def _clean_matted_backdrop(rgba_arr, orig_rgb):
+    """Remove backdrop the matting model left behind, without overruling its solid subject.
+
+    Soft or cleared pixels follow the ordinary backdrop tolerance. Pixels marked solid are
+    removed only when they are almost exactly the backdrop colour (a pocket between an arm and a
+    wand) or a small floor shadow, and never when that would take a large part of the subject.
+    """
+    import numpy as np
+
+    h, w, _ = rgba_arr.shape
+    total_px = float(h * w)
+    out = rgba_arr.copy()
+    # Drop faint matting haze (<28 alpha) that stretches resize_foreground bboxes.
+    if float(np.sum(out[:, :, 3] >= 28)) / total_px >= 0.03:
+        out[out[:, :, 3] < 28, 3] = 0
+
+    rgb = np.asarray(orig_rgb, dtype=np.float32)[:, :, :3]
+    border = _border_mask(h, w)
+    bg_info = _analyze_border_bg(rgb[border])
+    if bg_info is None:
+        return out
+    bg_rgb, bg_tol, step_tol, bg_chroma = bg_info
+    solid = rgba_arr[:, :, 3] >= _SOLID_ALPHA
+    dist_bg = np.linalg.norm(rgb - bg_rgb[None, None, :], axis=2)
+    chroma = np.max(rgb, axis=2) - np.min(rgb, axis=2)
+    spread = float(np.percentile(dist_bg[border], 75))
+    pocket_tol = float(np.clip(1.5 * spread, _POCKET_TOL_MIN, _POCKET_TOL_MAX))
+    eligible = dist_bg <= np.where(solid, pocket_tol, bg_tol)
+    neutral_bg = bg_chroma <= 18.0
+    if neutral_bg:
+        eligible &= chroma <= 18.0
+
+    vis = _protect_solid(_flood_fill(border & eligible, eligible, rgb, step_tol), solid, _MAX_POCKET_SHARE)
+    if neutral_bg and float(np.min(bg_rgb)) >= 210.0:
+        vis |= _floor_shadow_mask(rgb, chroma, dist_bg, bg_rgb, vis, solid)
+    if np.sum(vis) / total_px >= 0.08 and np.sum((out[:, :, 3] >= 28) & ~vis) / total_px >= 0.03:
         out[vis, 3] = 0
 
-    if using_orig and bg_chroma <= 18.0 and chroma is not None:
-        halo_mask = (out[:, :, 3] > 0) & (out[:, :, 3] < 140) & (dist_bg <= 38.0) & (chroma <= 18.0)
-        if float(np.sum((out[:, :, 3] > 0) & (~halo_mask))) / total_px >= 0.03:
-            out[halo_mask, 3] = 0
-
-    if using_orig:
-        try:
-            from skimage.measure import label as _cc_label
-
-            fg_mask = out[:, :, 3] > 0
-            min_speck = max(16, int(0.0005 * total_px))
-            lbl = _cc_label(fg_mask, connectivity=1)
-            if int(lbl.max()) > 1:
-                counts = np.bincount(lbl.ravel())
-                keep = (counts >= min_speck)
-                keep[0] = False
-                kept_mask = keep[lbl]
-                if float(np.sum(kept_mask)) / total_px >= 0.03:
-                    out[~kept_mask, 3] = 0
-        except Exception:
-            pass
-
+    if neutral_bg:
+        alpha = out[:, :, 3]
+        halo = (alpha > 0) & (alpha < 140) & (dist_bg <= 38.0) & (chroma <= 18.0)
+        if float(np.sum((alpha > 0) & ~halo)) / total_px >= 0.03:
+            out[halo, 3] = 0
+    _drop_specks(out, total_px)
     return out
+
+
+def _strip_connected_border_backdrop(rgba_arr, orig_rgb=None):
+    """Remove a uniform or smooth-gradient studio backdrop attached to the image border.
+
+    `orig_rgb` is the photo before matting; when given, `rgba_arr` carries the matting result.
+    """
+    if rgba_arr.ndim != 3 or rgba_arr.shape[2] != 4 or min(rgba_arr.shape[:2]) < 4:
+        return rgba_arr
+    if orig_rgb is not None and orig_rgb.shape[:2] == rgba_arr.shape[:2]:
+        return _clean_matted_backdrop(rgba_arr, orig_rgb)
+    return _strip_opaque_backdrop(rgba_arr)
 
 
 def _prepare_image(image_path: Path, foreground_ratio: float, remove_bg: bool):

@@ -947,8 +947,8 @@ def main(argv: list[str]) -> int:
             )
             if alt is not None:
                 jrep = prov.judge_with(alt, manifest, renders)
-        except Exception:  # noqa: BLE001 — primary INCONCLUSIVE report preserved if fallback fails
-            pass
+        except Exception as e:  # noqa: BLE001 — primary INCONCLUSIVE report preserved if fallback fails
+            print(f"[judge] warning: fallback judge failed ({type(e).__name__}: {e})", file=sys.stderr)
     report["judge"] = jrep
     gate = str(manifest.get("judge_gate", "advisory")).lower()
 

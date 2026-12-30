@@ -81,7 +81,7 @@ judge_questions:
   want: 'yes'
 - id: not_a_mechanical_part
   view: beauty
-  q: Is the subject an unrelated flat rectangular plate with circular holes?
+  q: Is this a flat rectangular mechanical plate with circular holes?
   want: 'no'
 brief: '[Reference guidance (url): front swatches #d4d3d0, #12336b, #2b518f; front
   width/height ~1.105] [STRICT REFERENCE FIDELITY: Match the exact silhouette, proportions,

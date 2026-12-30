@@ -62,7 +62,10 @@ impl BumpHeap {
     }
 }
 
+// SAFETY: `alloc` hands out aligned, non-overlapping ranges by atomically advancing `next`, and memory is never reused.
 unsafe impl GlobalAlloc for BumpHeap {
+    /// # Safety
+    /// `layout` must have non-zero size, as `GlobalAlloc` requires.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let align = layout.align().max(16);
         let size = layout.size();
@@ -80,6 +83,8 @@ unsafe impl GlobalAlloc for BumpHeap {
         }
     }
 
+    /// # Safety
+    /// No requirement: this allocator never frees, so the call does nothing.
     unsafe fn dealloc(&self, _ptr: *mut u8, _layout: Layout) {
         // Unikernel single-job lifetime: heap allocations are small metadata & scratch buffers;
         // tensor payloads live directly in the static TensorArena with zero churn.
@@ -107,6 +112,7 @@ impl TensorArena {
             return Err("tensor arena out of memory");
         }
         self.offset = end - self.base;
+        // SAFETY: `start..end` was just checked to lie inside the arena, and `offset` moves past it so no other slice overlaps.
         Ok(unsafe { core::slice::from_raw_parts_mut(start as *mut u8, len) })
     }
 }
@@ -139,8 +145,10 @@ pub fn init(start_info_phys: u64) -> MemoryReport {
     let mut best_arena_size: u64 = 64 * 1024 * 1024; // conservative fallback if no E820
 
     if start_info_phys != 0 && start_info_phys < MAX_MAPPED_PHYS {
+        // SAFETY: the address is non-zero and inside the mapped range; the PVH boot protocol places the start info there, and its magic is checked before use.
         let info = unsafe { &*(start_info_phys as *const HvmStartInfo) };
         if info.magic == PVH_MAGIC && info.version >= 1 && info.memmap_paddr != 0 && info.memmap_entries > 0 {
+            // SAFETY: the magic and version were checked, so the loader guarantees `memmap_entries` valid entries at this address. That the table lies in mapped memory is trusted, not checked.
             let entries = unsafe {
                 core::slice::from_raw_parts(
                     info.memmap_paddr as *const HvmMemmapEntry,
