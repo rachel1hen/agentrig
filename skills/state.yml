@@ -121,8 +121,32 @@ lessons:
 - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
   invalid YAML blueprint: materials: invalid type: sequence, expected a map at line
   14 column 1'
+- '[biped] Failure lesson: Fix missed silhouette requirement: Match reference image:
+  generated 3D FRONT is a distorted, non-humanoid object with no wizard features'
+- '[biped] Failure lesson: Fix missed silhouette requirement: Match reference image:
+  generated 3D 3/4 is a misshapen, non-wizard object with no recognizable wizard traits'
+- '[biped] Failure lesson: Fix missed silhouette requirement: Match reference image:
+  no wizard subject in generated images'
+- '[biped] Stage-5 silhouette watch-out: Match reference image: generated 3D FRONT
+  is a distorted, non-humanoid object with no wizard features'
+- '[biped] Stage-5 silhouette watch-out: Match reference image: generated 3D 3/4 is
+  a misshapen, non-wizard object with no recognizable wizard traits'
+- '[biped] Stage-5 silhouette watch-out: Match reference image: No wizard subject
+  present in generated 3D panels'
+- '[biped] Failed <50 quality gate for Wizard (score=22.0/100, looked like ''A stylized,
+  abstract 3D model resembling a conical, segmented shell or helmet with textured
+  surfaces and a blue accent on top'
 pareto_frontier: []
-part_craft_rules: {}
+part_craft_rules:
+  general_geometry:
+  - 'Fix missed silhouette requirement: Match reference image: generated 3D FRONT
+    is a distorted, non-humanoid object with no wizard features'
+  - 'Fix missed silhouette requirement: Match reference image: generated 3D 3/4 is
+    a misshapen, non-wizard object with no recognizable wizard traits'
+  - 'Fix missed silhouette requirement: Match reference image: no wizard subject in
+    generated images'
+  - 'Ensure silhouette: Match reference image: No wizard subject present in generated
+    3D panels'
 promotion_log: []
 recipes:
   medussa_head/v1:
@@ -135,6 +159,13 @@ recipes:
     winner: base
 run: 13
 skeleton_archetypes:
+  biped:
+    best_score: 0.0
+    core_parts: []
+    family: biped
+    recipes:
+    - wizard/v1
+    rig_type: biped
   creature:
     best_score: 91.0
     core_parts: []
