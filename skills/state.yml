@@ -172,8 +172,23 @@ recipes:
     judge_model: qwen3-vl-local
     score: 12
     winner: base
-run: 16
+  wizard/v1:
+    score: 6
+    winner: base
+run: 17
 skeleton_archetypes:
+  biped:
+    best_quality: 82.37
+    best_score: 6/7
+    clips_count: 1
+    locked_parts: 0
+    rig_mode: rigid
+    skeleton_rules:
+    - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
+      swap only modular outer parts for new characters.
+    total_parts: 1
+    verified_recipes:
+    - wizard/v1
   creature:
     best_score: 91.0
     core_parts: []
@@ -194,5 +209,5 @@ skeleton_archetypes:
     verified_recipes:
     - medussa_head/v1
     - oak_tree/v1
-stage: castle
+stage: packs
 version: 2
