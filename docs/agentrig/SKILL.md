@@ -92,9 +92,9 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - Avoid part 'neural_sculpt_bounds' failed visual check — Refine 'neural_sculpt_bounds' proportions, silhouette, or seam attachment
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- no walkable doorway connecting exterior to a >=3m interior room
 - engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: parts[0]: missing field `primitive` at line 59 column 3
 - engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: materials: invalid type: sequence, expected a map at line 14 column 1
 - interior volume only 73.021484375 m3 — walls too thick or the shell is nearly solid
 - [unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions
+- vision judge: not_a_flat_plate expected 'no', got 'yes'
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

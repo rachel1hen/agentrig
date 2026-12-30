@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 17
+  attempts: 18
   best_score: 96
   history:
   - lessons:
@@ -159,6 +159,13 @@ castle:
     run: 18
     score: 0
     target: castle
+  - lessons:
+    - 'vision judge: not_a_flat_plate expected ''no'', got ''yes'''
+    parts:
+    - 68 separate meshes
+    run: 19
+    score: 83
+    target: knight
 eval_history:
 - baseline_hash: 1397116f6050
   candidate_hash: 906730a19676
@@ -170,6 +177,14 @@ eval_history:
   verdict: NEUTRAL
 - baseline_hash: d825c1f101b8
   candidate_hash: c58a84ba85df
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: NEUTRAL
+- baseline_hash: fa16507314f9
+  candidate_hash: a7a508082409
   mean_score_delta: 0.0
   pass_rate_delta: 0.0
   regressed_cases: []
@@ -200,6 +215,7 @@ lessons:
 - '[unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted;
   part ''neural_sculpt_bounds'' failed visual check -> Refine ''neural_sculpt_bounds''
   proportions, silhouette, or seam attachment'
+- 'vision judge: not_a_flat_plate expected ''no'', got ''yes'''
 pareto_frontier: []
 part_craft_rules:
   materials_and_surface:
@@ -277,10 +293,10 @@ skeleton_archetypes:
 skill_gate:
   apply: true
   baseline_pass_rate: 1.0
-  content_retention: 1.0
+  content_retention: 0.9146
   pass_rate: 1.0
   regressed_cases: []
-  token_estimate: 2819
+  token_estimate: 2810
   verdict: NEUTRAL
-stage: packs
+stage: castle
 version: 2
