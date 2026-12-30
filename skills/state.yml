@@ -1,7 +1,7 @@
 axes_proven: []
 castle:
-  attempts: 12
-  best_score: 81
+  attempts: 16
+  best_score: 96
   history:
   - lessons:
     - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip
@@ -100,7 +100,65 @@ castle:
     run: 13
     score: 0
     target: castle
-eval_history: []
+  - lessons:
+    - 'vision judge: spires expected ''yes'', got ''no'''
+    parts:
+    - 145 separate meshes
+    - extent 24.0x23.7x20.7 m
+    - 2493 m3 interior
+    - 14.4 m headroom
+    run: 14
+    score: 96
+    target: castle
+  - lessons:
+    - 'vision judge: castle_silhouette expected ''yes'', got ''no'''
+    - 'vision judge: spires expected ''yes'', got ''no'''
+    - 'vision judge: detail expected ''yes'', got ''no'''
+    - 'vision judge: interior_room expected ''yes'', got ''no'''
+    parts:
+    - 45 separate meshes
+    - extent 30.4x53.0x40.0 m
+    - 1881 m3 interior
+    - 10.3 m headroom
+    run: 15
+    score: 81
+    target: castle
+  - lessons:
+    - 'vision judge: castle_silhouette expected ''yes'', got ''no'''
+    - 'vision judge: spires expected ''yes'', got ''no'''
+    - 'vision judge: detail expected ''yes'', got ''no'''
+    - 'vision judge: interior_room expected ''yes'', got ''no'''
+    - interior volume only 73.021484375 m3 — walls too thick or the shell is nearly
+      solid
+    parts:
+    - 38 separate meshes
+    - extent 33.0x33.0x19.0 m
+    - 73 m3 interior
+    - 3.9 m headroom
+    run: 16
+    score: 66
+    target: castle
+  - lessons:
+    - 'vision judge: castle_silhouette expected ''yes'', got ''no'''
+    - 'vision judge: spires expected ''yes'', got ''no'''
+    - 'vision judge: detail expected ''yes'', got ''no'''
+    parts:
+    - 53 separate meshes
+    - extent 29.0x23.0x25.0 m
+    - 1988 m3 interior
+    - 14.4 m headroom
+    run: 17
+    score: 86
+    target: castle
+eval_history:
+- baseline_hash: 1397116f6050
+  candidate_hash: 906730a19676
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: NEUTRAL
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
   not found'
@@ -121,6 +179,7 @@ lessons:
 - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
   invalid YAML blueprint: materials: invalid type: sequence, expected a map at line
   14 column 1'
+- interior volume only 73.021484375 m3 — walls too thick or the shell is nearly solid
 pareto_frontier: []
 part_craft_rules: {}
 promotion_log: []
@@ -133,8 +192,23 @@ recipes:
     judge_model: qwen3-vl-local
     score: 12
     winner: base
-run: 13
+  wizard/v1:
+    score: 6
+    winner: base
+run: 17
 skeleton_archetypes:
+  biped:
+    best_quality: 82.37
+    best_score: 6/7
+    clips_count: 1
+    locked_parts: 0
+    rig_mode: rigid
+    skeleton_rules:
+    - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
+      swap only modular outer parts for new characters.
+    total_parts: 1
+    verified_recipes:
+    - wizard/v1
   creature:
     best_score: 91.0
     core_parts: []
@@ -155,5 +229,13 @@ skeleton_archetypes:
     verified_recipes:
     - medussa_head/v1
     - oak_tree/v1
+skill_gate:
+  apply: true
+  baseline_pass_rate: 1.0
+  content_retention: 1.0
+  pass_rate: 1.0
+  regressed_cases: []
+  token_estimate: 2815
+  verdict: NEUTRAL
 stage: castle
 version: 2
