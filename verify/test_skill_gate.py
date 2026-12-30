@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""The core SKILL.md may only be rewritten by the loop after an A/B eval shows no regression.
+Offline. Run: python3 verify/test_skill_gate.py"""
+from __future__ import annotations
+
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "verify"))
+sys.path.insert(0, str(ROOT / "verify" / "improve"))
+
+import skill_eval  # noqa: E402
+import skill_state as ss  # noqa: E402
+
+FAILS: list[str] = []
+
+
+def check(name: str, cond: bool, detail: str = "") -> None:
+    print(("PASS " if cond else "FAIL ") + name + (f" — {detail}" if detail and not cond else ""))
+    if not cond:
+        FAILS.append(name)
+
+
+def _fake_repo() -> Path:
+    tmp = Path(tempfile.mkdtemp())
+    shutil.copytree(ROOT / "docs" / "agentrig", tmp / "docs" / "agentrig")
+    return tmp
+
+
+def _sync_with_block(repo: Path, block_text: str) -> tuple[bool, dict, str, str]:
+    """Run the real sync_skill_doc with the evolved block replaced by block_text."""
+    doc = repo / ss.SKILL_DOC_REL
+    before = doc.read_text(encoding="utf-8")
+    state: dict = {}
+    saved = ss.render_evolved_skill_section
+    ss.render_evolved_skill_section = lambda _state: block_text
+    try:
+        ss.sync_skill_doc(state, repo_root=repo)
+    finally:
+        ss.render_evolved_skill_section = saved
+    return doc.read_text(encoding="utf-8") != before, state, before, doc.read_text(encoding="utf-8")
+
+
+def test_harmless_edit_is_applied() -> None:
+    repo = _fake_repo()
+    changed, state, _before, after = _sync_with_block(repo, "## Evolved field notes\n- Keep trunk taper between 0.6 and 0.8.")
+    gate = state.get("skill_gate") or {}
+    check("a harmless evolved block is written", changed and "Keep trunk taper" in after, str(gate))
+    check("the gate decision is recorded", gate.get("apply") is True and gate.get("verdict") in ("NEUTRAL", "PROMOTE"), str(gate))
+    mirror = (repo / ss.CLAUDE_SKILL_REL).read_text(encoding="utf-8")
+    check("the mirror receives the accepted text", "Keep trunk taper" in mirror)
+
+
+def test_regressive_edit_is_rejected() -> None:
+    repo = _fake_repo()
+    # MESHY_API_KEY is a forbidden term in the eval set (hosted 3D API): this edit regresses a case.
+    changed, state, before, after = _sync_with_block(repo, "## Evolved field notes\n- Set MESHY_API_KEY and call the hosted API.")
+    gate = state.get("skill_gate") or {}
+    check("an edit that fails an eval case is NOT written", not changed and after == before, str(gate))
+    check("the rejection is recorded with the regressed case",
+          gate.get("apply") is False and gate.get("verdict") == "REGRESSION" and bool(gate.get("regressed_cases")), str(gate))
+    hist = state.get("eval_history") or []
+    check("eval_history logs the rejected edit", bool(hist) and hist[-1].get("regression_detected") is True, str(hist))
+    mirror = repo / ss.CLAUDE_SKILL_REL
+    check("the mirror does not receive the rejected text",
+          mirror.is_file() and "MESHY_API_KEY and call" not in mirror.read_text(encoding="utf-8"))
+
+
+def test_bloating_edit_is_rejected() -> None:
+    repo = _fake_repo()
+    changed, state, _before, _after = _sync_with_block(repo, "## Evolved field notes\n" + ("- padding lesson text\n" * 4000))
+    gate = state.get("skill_gate") or {}
+    check("an edit that blows the token budget is NOT written", not changed and gate.get("apply") is False, str(gate))
+
+
+def test_crashing_eval_is_not_a_pass() -> None:
+    repo = _fake_repo()
+    saved = skill_eval.evaluate_skill
+    skill_eval.evaluate_skill = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+    try:
+        changed, state, _b, _a = _sync_with_block(repo, "## Evolved field notes\n- anything")
+    finally:
+        skill_eval.evaluate_skill = saved
+    gate = state.get("skill_gate") or {}
+    check("an eval that crashes blocks the edit", not changed and gate.get("verdict") == "ERROR", str(gate))
+
+
+if __name__ == "__main__":
+    test_harmless_edit_is_applied()
+    test_regressive_edit_is_rejected()
+    test_bloating_edit_is_rejected()
+    test_crashing_eval_is_not_a_pass()
+    print(f"\n{'All skill gate tests passed.' if not FAILS else f'FAILED: {len(FAILS)} check(s)'}")
+    sys.exit(1 if FAILS else 0)

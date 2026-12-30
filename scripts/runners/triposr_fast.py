@@ -76,6 +76,72 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _strip_connected_border_backdrop(rgba_arr):
+    """Flood-fill remove a uniform/smooth-gradient studio backdrop still attached to the border."""
+    from collections import deque
+    import numpy as np
+
+    if rgba_arr.ndim != 3 or rgba_arr.shape[2] != 4:
+        return rgba_arr
+    h, w, _ = rgba_arr.shape
+    if h < 4 or w < 4:
+        return rgba_arr
+
+    alpha = rgba_arr[:, :, 3]
+    border_mask = np.zeros((h, w), dtype=bool)
+    border_mask[:2, :] = True
+    border_mask[-2:, :] = True
+    border_mask[:, :2] = True
+    border_mask[:, -2:] = True
+
+    opaque_border = border_mask & (alpha > 32)
+    opaque_frac = float(np.sum(opaque_border)) / float(max(1, int(np.sum(border_mask))))
+    if opaque_frac <= 0.25:
+        return rgba_arr
+
+    border_rgb = rgba_arr[opaque_border][:, :3].astype(np.float32)
+    bg_rgb = np.median(border_rgb, axis=0)
+    border_dists = np.linalg.norm(border_rgb - bg_rgb[None, :], axis=1)
+    if float(np.mean(border_dists <= 42.0)) < 0.55:
+        return rgba_arr
+
+    spread = float(np.percentile(border_dists, 75))
+    bg_tol = float(np.clip(22.0 + 2.0 * spread, 30.0, 48.0))
+    step_tol = 18.0
+
+    rgb = rgba_arr[:, :, :3].astype(np.float32)
+    dist_bg = np.linalg.norm(rgb - bg_rgb[None, None, :], axis=2)
+    eligible = (alpha > 32) & (dist_bg <= bg_tol)
+
+    vis = np.zeros((h, w), dtype=bool)
+    q: deque[tuple[int, int]] = deque()
+    sy, sx = np.where(border_mask & eligible)
+    for y, x in zip(sy.tolist(), sx.tolist()):
+        vis[y, x] = True
+        q.append((y, x))
+
+    while q:
+        y, x = q.popleft()
+        c0 = rgb[y, x]
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            ny, nx = y + dy, x + dx
+            if 0 <= ny < h and 0 <= nx < w and not vis[ny, nx] and eligible[ny, nx]:
+                diff = rgb[ny, nx] - c0
+                if float(np.sqrt(float(np.dot(diff, diff)))) <= step_tol:
+                    vis[ny, nx] = True
+                    q.append((ny, nx))
+
+    total_px = float(h * w)
+    removed_frac = float(np.sum(vis)) / total_px
+    remaining_fg_frac = float(np.sum((alpha > 32) & (~vis))) / total_px
+    if removed_frac < 0.08 or remaining_fg_frac < 0.03:
+        return rgba_arr
+
+    out = rgba_arr.copy()
+    out[vis, 3] = 0
+    return out
+
+
 def _prepare_image(image_path: Path, foreground_ratio: float, remove_bg: bool):
     import numpy as np
     from PIL import Image
@@ -99,6 +165,10 @@ def _prepare_image(image_path: Path, foreground_ratio: float, remove_bg: bool):
             img = img.convert("RGBA")
     else:
         img = img.convert("RGBA")
+
+    if remove_bg and not has_meaningful_alpha:
+        cleaned = _strip_connected_border_backdrop(np.asarray(img.convert("RGBA"), dtype=np.uint8))
+        img = Image.fromarray(cleaned, mode="RGBA")
 
     img = resize_foreground(img, float(foreground_ratio))
     arr = np.asarray(img, dtype=np.float32) / 255.0

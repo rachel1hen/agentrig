@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import random
+import re
 import struct
 import sys
 import tempfile
@@ -65,6 +66,41 @@ def _write_tiny_png(path: Path, rgb: tuple[int, int, int] = (232, 106, 51), size
     png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b"")
     path.write_bytes(png)
     return path
+
+
+# Verifiers that never read the skill text: they test repo code, so they return the same
+# result for ANY skill document and say nothing about the skill itself.
+SKILL_INDEPENDENT_VERIFIERS = frozenset({
+    "glb_precheck", "autorig_morphology", "image_metrics_selfcheck", "crispness_and_connectivity_audit",
+})
+# A candidate must keep this share of the baseline's vocabulary to be promoted on static evals.
+# Substring checks cannot tell a real skill from a list of the eval's own keywords, so a large
+# loss of content is treated as a regression until behavioural evidence (case_runner) exists.
+MIN_CONTENT_RETENTION = 0.80
+
+
+def _vocabulary(text: str) -> set[str]:
+    return set(re.findall(r"[a-z][a-z0-9_]{3,}", str(text or "").lower()))
+
+
+def content_retention(baseline_text: str, candidate_text: str) -> float:
+    """Share of the baseline's distinct words (4+ characters) that the candidate still contains."""
+    base = _vocabulary(baseline_text)
+    if not base:
+        return 1.0
+    return round(len(base & _vocabulary(candidate_text)) / float(len(base)), 4)
+
+
+def keyword_stub(evals_path: Path) -> str:
+    """The smallest document that satisfies every text expectation: just the eval's own terms.
+    Used as a must-fail canary for the gate (it must never be promoted over a real skill)."""
+    spec = load_evals(evals_path)
+    terms: list[str] = []
+    for case in spec["evals"]:
+        for exp in case.get("expectations") or []:
+            if isinstance(exp, dict) and str(exp.get("type") or "") in ("doc_contains_any", "doc_contains_all"):
+                terms += [str(t) for t in (exp.get("terms") or []) if str(t).strip()]
+    return "# stub\n" + "\n".join(dict.fromkeys(terms)) + "\n[0.0, -90.0, 0.0] [-90.0, 0.0, 0.0]\n"
 
 
 def _run_executable_verifier(
@@ -150,12 +186,22 @@ def _run_executable_verifier(
         import blueprint_scaffold as bs  # noqa: E402
         import surgical_repair as sr  # noqa: E402
 
-        # 1. Verify shipped hero creature blueprints & 512px texture manifests when running in repo
+        # 1. Verify every shipped blueprint & its 512px texture manifest. The recipes are found on
+        #    disk: a fixed list of recipe ids silently checked nothing once those were pruned.
         shipped_issues: list[str] = []
-        for rid in ("cat/v6", "dragon/v8"):
+        shipped_warnings: list[str] = []
+        shipped_checked = 0
+        recipes_dir = repo_root / "recipes"
+        shipped_ids = sorted(
+            f"{bp.parent.parent.name}/{bp.parent.name}" for bp in recipes_dir.glob("*/*/blueprint.yml")
+        ) if recipes_dir.is_dir() else []
+        if recipes_dir.is_dir() and any(recipes_dir.glob("*/*/manifest.yml")) and not shipped_ids:
+            shipped_issues.append("no shipped blueprint found to audit")
+        for rid in shipped_ids:
             bp_path = repo_root / "recipes" / rid / "blueprint.yml"
             man_path = repo_root / "recipes" / rid / "manifest.yml"
             if bp_path.is_file():
+                shipped_checked += 1
                 bp = yaml.safe_load(bp_path.read_text(encoding="utf-8")) or {}
                 groups, tol = bs.blueprint_part_groups(bp)
                 aud = bs.audit_blueprint_structure(bp)
@@ -166,7 +212,9 @@ def _run_executable_verifier(
                 parts = bp.get("parts") or []
                 missing_att = [str(p.get("name")) for p in parts[1:] if not p.get("attach_to")]
                 if missing_att:
-                    shipped_issues.append(f"{rid}:missing_attach={missing_att[:3]}")
+                    # Reported, not failed: one connected body with a clean audit is the hard
+                    # requirement; a missing `attach_to` link is hygiene the critic cannot use.
+                    shipped_warnings.append(f"{rid}:missing_attach={missing_att[:3]}")
             if man_path.is_file():
                 man = yaml.safe_load(man_path.read_text(encoding="utf-8")) or {}
                 if int(man.get("mesh_tex_size") or 0) < 512:
@@ -208,9 +256,11 @@ def _run_executable_verifier(
             and len(repaired_groups) == 1
         )
         return ok, (
-            f"shipped_issues={shipped_issues} before={sorted(before_codes)} "
+            f"shipped_checked={shipped_checked} shipped_issues={shipped_issues} "
+            f"shipped_warnings={shipped_warnings} before={sorted(before_codes)} "
             f"repair_status={status} repaired_groups={len(repaired_groups)}"
-        ), {"shipped_issues": shipped_issues, "before_codes": sorted(before_codes), "repair_status": status}
+        ), {"shipped_checked": shipped_checked, "shipped_issues": shipped_issues, "shipped_warnings": shipped_warnings,
+            "before_codes": sorted(before_codes), "repair_status": status}
 
     return False, f"unknown executable_verifier: {verifier_name}", {}
 
@@ -265,6 +315,9 @@ def _check_expectation(
     out = {
         "type": etype,
         "tier": "behavioral" if etype == "executable_verifier" else "static",
+        "reads_skill": not (etype == "file_exists" or (
+            etype == "executable_verifier"
+            and str(exp.get("verifier") or "").strip().lower() in SKILL_INDEPENDENT_VERIFIERS)),
         "description": desc,
         "weight": weight,
         "passed": passed,
@@ -349,6 +402,10 @@ def evaluate_skill(
         "mean_score": mean_score,
         "defect_count": total_defects,
         "token_estimate": estimate_tokens(skill_text),
+        # How many checks actually depend on the skill text; the rest test the repository.
+        "skill_dependent_checks": sum(1 for c in cases_out for ch in c["checks"] if ch.get("reads_skill")),
+        "skill_independent_checks": sum(1 for c in cases_out for ch in c["checks"] if not ch.get("reads_skill")),
+        "case_runner_used": case_runner is not None,
         "elapsed_ms": elapsed_ms,
         "cases": cases_out,
     }
@@ -409,8 +466,27 @@ def compare_skill_versions(
     candidate_report: dict[str, Any],
     *,
     min_score_delta: float = 0.0,
+    baseline_text: str | None = None,
+    candidate_text: str | None = None,
 ) -> dict[str, Any]:
-    """Blind A/B comparison of baseline vs. candidate skill eval reports with regression detection."""
+    """Blind A/B comparison of baseline vs. candidate skill eval reports with regression detection.
+
+    The two skill texts (passed in, or read from each report's `skill_path`) are compared for
+    content retention: a candidate that drops more than 1 - MIN_CONTENT_RETENTION of the
+    baseline's vocabulary is a regression unless both reports came from a behavioural
+    `case_runner`. A token saving alone promotes only when retention is known and high."""
+    def _text(given: str | None, rep: dict[str, Any]) -> str | None:
+        if given is not None:
+            return given
+        try:
+            return Path(str(rep.get("skill_path") or "")).read_text(encoding="utf-8")
+        except OSError:
+            return None
+
+    b_txt, c_txt = _text(baseline_text, baseline_report), _text(candidate_text, candidate_report)
+    retention = content_retention(b_txt, c_txt) if (b_txt is not None and c_txt is not None) else None
+    behavioural = bool(baseline_report.get("case_runner_used") and candidate_report.get("case_runner_used"))
+    content_loss = bool(retention is not None and retention < MIN_CONTENT_RETENTION and not behavioural)
     b_pr = float(baseline_report.get("pass_rate") or 0.0)
     c_pr = float(candidate_report.get("pass_rate") or 0.0)
     b_bpr = float(baseline_report.get("behavioral_pass_rate", 1.0))
@@ -439,6 +515,7 @@ def compare_skill_versions(
         or (c_bpr < b_bpr)
         or (c_def > b_def and c_sc <= b_sc)
         or (c_sc < b_sc - 1.0)
+        or content_loss
     )
     blind_ab = blind_ab_grade(baseline_report, candidate_report)
     strictly_better = (
@@ -448,12 +525,15 @@ def compare_skill_versions(
             (c_pr > b_pr)
             or (c_bpr > b_bpr)
             or (c_sc > b_sc + min_score_delta)
-            or (c_pr == b_pr and c_sc == b_sc and c_tok < b_tok)
+            or (c_pr == b_pr and c_sc == b_sc and c_tok < b_tok and retention is not None)
         )
     )
-    verdict = "REGRESSION" if regression_detected else ("PROMOTE" if strictly_better else "NEUTRAL")
+    verdict = ("CONTENT_LOSS" if content_loss else "REGRESSION") if regression_detected else (
+        "PROMOTE" if strictly_better else "NEUTRAL")
     return {
         "verdict": verdict,
+        "content_retention": retention,
+        "content_loss": content_loss,
         "regression_detected": regression_detected,
         "promote": strictly_better,
         "pass_rate_delta": round(c_pr - b_pr, 4),
@@ -515,7 +595,13 @@ def retract_on_regression(
     *,
     skill_path: Path | None = None,
 ) -> bool:
-    """Automatically roll back a regressive SKILL.md edit and log retraction in `eval_history`."""
+    """Log a comparison in `eval_history` and, on a regression, make sure `skill_path` holds the
+    baseline text.
+
+    In `run_hillclimb` a candidate is evaluated from its own file and only written over the
+    skill on promotion, so a regressive candidate is REJECTED before it is ever applied and the
+    write below changes nothing. The write matters for a caller that applied an edit first and
+    evaluates afterwards: there it restores the baseline (covered by the self-test)."""
     hist = state.setdefault("eval_history", [])
     hist.append({
         "verdict": comparison.get("verdict"),
@@ -615,7 +701,37 @@ def _self_test() -> int:
         assert hc["rounds"][0]["comparison"]["blind_ab"]["winner"] == "baseline"
         assert hc["rounds"][1]["comparison"]["regression_detected"] is True
         assert base_f.read_text(encoding="utf-8") == base_txt, "retraction must preserve baseline SKILL.md"
+
+        # A real rollback: the bad edit is applied FIRST, then judged, then undone. (The checks
+        # above only prove a rejected candidate is never written; this one fails if the restore
+        # in retract_on_regression is removed.)
+        applied_f = tdir / "SKILL_applied.md"
+        applied_f.write_text(bad_f.read_text(encoding="utf-8"), encoding="utf-8")
+        cmp_applied = compare_skill_versions(
+            evaluate_skill(base_f, evals_p, repo_root=ROOT), evaluate_skill(applied_f, evals_p, repo_root=ROOT))
+        st_r: dict[str, Any] = {}
+        assert retract_on_regression(st_r, base_txt, cmp_applied, skill_path=applied_f) is True
+        assert applied_f.read_text(encoding="utf-8") == base_txt, "an applied regressive edit must be rolled back"
+        assert st_r["eval_history"][-1]["retracted"] is True
         assert len(st.get("pareto_frontier") or []) >= 1
+
+        # Must-fail canary for the gate itself: a document holding only the eval's own keywords
+        # satisfies every text check, yet must never replace the real skill.
+        stub_f = tdir / "SKILL_stub.md"
+        stub_f.write_text(keyword_stub(evals_p), encoding="utf-8")
+        hc2 = run_hillclimb(base_f, evals_p, candidate_paths=[stub_f], state={}, repo_root=ROOT, dry_run=False)
+        cmp2 = hc2["rounds"][0]["comparison"]
+        assert not hc2["promoted_any"], "a keyword-only stub must never be promoted"
+        assert cmp2["verdict"] == "CONTENT_LOSS" and cmp2["content_retention"] < MIN_CONTENT_RETENTION, cmp2
+        assert base_f.read_text(encoding="utf-8") == base_txt
+        # A genuine trim (same content, filler removed) is still allowed to win on size.
+        padded_f, trimmed_f = tdir / "SKILL_padded.md", tdir / "SKILL_trimmed.md"
+        padded_f.write_text(base_txt + "\n\nfiller filler filler\n", encoding="utf-8")
+        trimmed_f.write_text(base_txt, encoding="utf-8")
+        cmp3 = compare_skill_versions(
+            evaluate_skill(padded_f, evals_p, repo_root=ROOT), evaluate_skill(trimmed_f, evals_p, repo_root=ROOT))
+        assert cmp3["promote"] and cmp3["content_retention"] >= MIN_CONTENT_RETENTION, cmp3
+        assert rep["skill_dependent_checks"] >= 1 and rep["skill_independent_checks"] >= 4
 
     print(json.dumps({
         "self_test": "PASS",
@@ -625,6 +741,8 @@ def _self_test() -> int:
         "behavioral_pass_rate": rep["behavioral_pass_rate"],
         "mean_score": rep["mean_score"],
         "token_estimate": rep["token_estimate"],
+        "skill_dependent_checks": rep["skill_dependent_checks"],
+        "skill_independent_checks": rep["skill_independent_checks"],
     }, indent=2))
     return 0
 

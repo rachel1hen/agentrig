@@ -861,8 +861,10 @@ def _load_reference_fg_luma(ref_path: Path, size: int = 48) -> tuple[np.ndarray,
             fg = alpha >= 0.35
         else:
             border = np.concatenate([luma[0, :], luma[-1, :], luma[:, 0], luma[:, -1]])
+            border_rgb = np.concatenate([rgb[0, :], rgb[-1, :], rgb[:, 0], rgb[:, -1]], axis=0)
             bg = float(np.median(border))
-            dist = np.abs(luma - bg) + np.max(np.abs(rgb - float(np.median(border))), axis=2) * 0.35
+            bg_rgb = np.median(border_rgb, axis=0)
+            dist = np.abs(luma - bg) + np.max(np.abs(rgb - bg_rgb[None, None, :]), axis=2) * 0.35
             fg = dist > 0.085
             if int(np.sum(fg)) < 16:
                 fg = np.abs(luma - bg) > 0.04
@@ -905,8 +907,8 @@ def _auto_align_yup_front_yaw(
             out[:, 2] = arr[:, 0]
         return out
 
-    # Step through candidate Y-rotations; for no-reference TripoSR, allow 180 deg flip if -X is significantly brighter
-    cands = (0, 90, 180, 270) if ref_info is not None else ((0, 180) if is_triposr_raw else (0,))
+    # TripoSR canonical camera faces +X, so never spin TripoSR meshes 90/270 deg sideways (only test 0/180 deg).
+    cands = (0, 180) if is_triposr_raw else ((0, 90, 180, 270) if ref_info is not None else (0,))
     if ref_info is None:
         if len(cands) == 1:
             return pos, nrm, 0
@@ -974,7 +976,8 @@ def _auto_align_yup_front_yaw(
             best_score = sc
             best_deg = deg
 
-    if best_deg != 0 and (best_score - zero_score) <= 0.04:
+    margin = 0.10 if (is_triposr_raw and best_deg == 180) else 0.04
+    if best_deg != 0 and (best_score - zero_score) <= margin:
         best_deg = 0
     return _rot_y(pos, best_deg), _rot_y(nrm, best_deg), best_deg
 

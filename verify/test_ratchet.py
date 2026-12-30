@@ -256,6 +256,8 @@ def _run_loop_scenario(judge_calls: dict, craft: dict) -> dict:
     def fake_judge(provider, manifest, imgs, timeout=0):
         n = name_of(imgs)
         k = seen[n] = seen.get(n, 0) + 1
+        if judge_calls[n][min(k, len(judge_calls[n])) - 1] is None:   # judge gave no result
+            return {"status": "INCONCLUSIVE", "checks": []}
         return {"status": "PASS", "checks": [{"id": "q"}], "_p": judge_calls[n][min(k, len(judge_calls[n])) - 1]}
 
     def fake_crit(provider, manifest, imgs, timeout=0, part_names=None):
@@ -328,6 +330,160 @@ def test_loop_rejects_lucky_draw() -> None:
     check("the report says why", "not confirmed" in str(r.get("note")), str(r.get("note")))
 
 
+def test_lock_is_released_by_a_later_low_score() -> None:
+    import part_climb as pc
+
+    led = {"trunk": {"score": None, "locked": False}}
+    led = pc.update_ledger(led, ["trunk"], {"part_scores": {"trunk": {"score": 99.5, "missing": ""}}}, {})
+    check("a part locks at the threshold", led["trunk"]["locked"] is True, str(led["trunk"]))
+    led = pc.update_ledger(led, ["trunk"], {"part_scores": {"trunk": {"score": 97.0, "missing": ""}}}, {})
+    check("a small wobble below the threshold keeps the lock", led["trunk"]["locked"] is True, str(led["trunk"]))
+    led = pc.update_ledger(led, ["trunk"], {"part_scores": {"trunk": {"score": 88.0, "missing": "bark"}}}, {})
+    check("a later score clearly below the threshold releases the lock", led["trunk"]["locked"] is False, str(led["trunk"]))
+
+
+def test_loop_does_not_confirm_without_a_result() -> None:
+    # g1 looks better (5/7 vs 3/7) but every confirmation re-score comes back with no result.
+    # Before the fix a failed re-judge skipped the veto; no result must never count as a pass.
+    r = _run_loop_scenario({"base": [3, 3], "g1": [5, None], "g2": [2, 2]},
+                           {"base": 40.0, "g1": 46.0, "g2": 30.0})
+    check("a failed confirmation re-score blocks checkpoint and promotion",
+          not r.get("checkpoint") and not r.get("promoted"), f"{r.get('checkpoint')} {r.get('promoted')}")
+    check("the report says the re-score returned nothing", "no result" in str(r.get("note")), str(r.get("note")))
+
+
+def test_confirm_gain_statistics() -> None:
+    import random
+
+    c = ri.confirm_gain([50.0, 50.0, 50.0], [40.0, 40.0, 40.0, 40.0], 0.0)
+    check("a clear, repeatable gain is confirmed", c["ok"] and c["gain"] == 10.0 and c["noise_sd"] == 0.0, str(c))
+    c = ri.confirm_gain([41.0, 39.0, 40.0], [40.0, 42.0, 38.0, 40.0], 0.3)
+    check("a gain inside the judge noise is not confirmed", not c["ok"] and c["margin"] > c["gain"], str(c))
+    check("an identical re-score cannot pass on the floor margin alone",
+          not ri.confirm_gain([40.0, 40.0], [40.0, 40.0], 0.0)["ok"])
+    check("one repeat is not enough to estimate noise", not ri.confirm_gain([50.0], [40.0, 40.0], 0.0)["ok"])
+    # Independent check by simulation: winner truly EQUAL to the base, judge noise sd 5 points.
+    # The selecting draw is excluded, so fresh draws are unbiased and at most ~5% should confirm.
+    rng = random.Random(11)
+    trials = 4000
+    hits = sum(ri.confirm_gain([rng.gauss(0, 5) for _ in range(3)], [rng.gauss(0, 5) for _ in range(4)],
+                               0.0, min_margin=0.0)["ok"] for _ in range(trials))
+    check(f"equal candidates are confirmed about 5% of the time ({hits / trials:.3f})", 0.03 <= hits / trials <= 0.07)
+    real = sum(ri.confirm_gain([rng.gauss(15, 5) for _ in range(3)], [rng.gauss(0, 5) for _ in range(4)],
+                               0.0, min_margin=0.0)["ok"] for _ in range(trials))
+    check(f"a real 3-sd gain is still confirmed most of the time ({real / trials:.3f})", real / trials >= 0.85)
+
+
+
+
+def test_improve_compares_against_reference_image() -> None:
+    """Verify improve_recipe compares base and candidates against manifest['reference_image'] and guards regressions."""
+    import shutil
+    import yaml
+    from sweep import Variant
+
+    verdict = {"status": "PASS", "glb": {"meshes": 12, "anim_channel_count": 10, "prim_vertex_counts": [2000]}}
+    q_high = ri.quality_score(verdict, 5, 6, craftsmanship_score=80.0, reference_match=88.0, same_subject_and_style=True)
+    q_low = ri.quality_score(verdict, 5, 6, craftsmanship_score=80.0, reference_match=30.0, same_subject_and_style=False)
+    check("quality_score rewards reference match and penalizes subject drift", q_high > q_low + 10.0)
+
+    tmp = Path(tempfile.mkdtemp())
+    recipes = tmp / "recipes"
+    rdir = recipes / "medussa_head" / "v1"
+    rdir.mkdir(parents=True)
+    (rdir / "ref_front.png").write_bytes(b"png")
+    (rdir / "manifest.yml").write_text(yaml.safe_dump({
+        "id": "medussa_head/v1",
+        "pipeline_mode": "direct_mesh",
+        "mesh_blueprint": "blueprint.yml",
+        "reference_image": "ref_front.png",
+        "judge_questions": [{"id": f"q{i}", "question": f"question {i}"} for i in range(6)],
+    }), encoding="utf-8")
+    (rdir / "blueprint.yml").write_text("version: 1\nasset: {name: medussa_head}\nparts: []\n")
+    workdir = tmp / "work"
+
+    class P:
+        id, model, endpoint = "fake", "fake-model", "fake://judge"
+        base_url = "http://127.0.0.1:1/v1"
+
+    def name_of(imgs):
+        for p in Path(imgs[0]).parents:
+            if p.parent.name == "variants":
+                return p.name
+        return "base"
+
+    ref_seen = []
+    notes_seen = []
+
+    def fake_cmp(provider, ref_img, imgs, subj, brief="", out_sheet=None, timeout=60):
+        nm = name_of(imgs)
+        ref_seen.append(nm)
+        if nm == "g_drift":
+            return {"reference_match_score": 35, "silhouette_match": 40, "color_match": 40,
+                    "same_subject_and_style": False, "mismatches": ["added unwanted torso"], "summary": "drifted"}
+        return {"reference_match_score": 65, "silhouette_match": 65, "color_match": 60,
+                "same_subject_and_style": True, "mismatches": ["proportions diverge slightly"], "summary": "ok"}
+
+    def _fake_grid(rd, wd, cap, tried, grid=False, base_text_override=None, mesh_text_override=None):
+        if "g_drift" in tried:
+            return []
+        vd = Path(wd) / "variants" / "g_drift"
+        shutil.copytree(rd, vd, dirs_exist_ok=True)
+        (vd / "blueprint.yml").write_text("# drift\nversion: 1\nasset: {name: medussa_head}\nparts: []\n")
+        return [Variant("g_drift", vd, "grid", ["drift=1"])]
+
+    def _fake_llm(*args, **kwargs):
+        notes_seen.extend(list(kwargs.get("notes") or []))
+        return []
+
+    patches = {
+        "RECIPES": recipes,
+        "CONFIRM_RUNS": 2,
+        "run_gate": lambda _rd, od, _rep: (Path(od).mkdir(parents=True, exist_ok=True), (0, dict(verdict), 0.1))[1],
+        "renders_of": lambda od: [Path(od) / "r.png"],
+        "score_variant": lambda rep: (rep["_p"], 6, []),
+        "_grid_round": _fake_grid,
+        "_llm_variants": _fake_llm,
+        "_blueprint_audit_defects": lambda *a, **k: [],
+        "_score_suggestions": lambda *a, **k: [],
+        "_compare_candidate_visual_diff": lambda *a, **k: None,
+        "_local_reward_eval": lambda *a, **k: (None, {}, None),
+    }
+    prov_patches = {
+        "choose_judge": lambda *a, **k: (P(), []),
+        "choose_secondary_judge": lambda *a, **k: (None, []),
+        "judge_with": lambda p, m, imgs, timeout=0: {"status": "PASS", "checks": [{"id": "q"}], "_p": 5},
+        "critique_with": lambda p, m, imgs, timeout=0, part_names=None: {
+            "craftsmanship_score": 82.0, "defects": [], "image": True,
+            "aesthetic_score": 8, "guidance": [], "part_scores": {}, "silhouette_match": 80.0,
+        },
+        "compare_reference_with": fake_cmp,
+        "text_models": lambda *a, **k: [],
+    }
+    saved = {k: getattr(ri, k) for k in patches}
+    saved_p = {k: getattr(ri.prov, k) for k in prov_patches}
+    try:
+        for k, v in patches.items():
+            setattr(ri, k, v)
+        for k, v in prov_patches.items():
+            setattr(ri.prov, k, v)
+        report = ri.improve_recipe("medussa_head/v1", workdir, rounds=1, max_variants=1, verbose=False)
+    finally:
+        for k, v in saved.items():
+            setattr(ri, k, v)
+        for k, v in saved_p.items():
+            setattr(ri.prov, k, v)
+
+    base_v = next(v for v in report["variants"] if v["name"] == "base")
+    drift_v = next(v for v in report["variants"] if v["name"] == "g_drift")
+    check("compare_reference_with called for base and candidate", "base" in ref_seen and "g_drift" in ref_seen)
+    check("base records reference_match_score=65", base_v.get("reference_match_score") == 65)
+    check("reference mismatches feed into round_notes",
+          any("Reference Comparison mismatch" in n and "proportions diverge slightly" in n for n in notes_seen))
+    check("drifted variant scores lower quality than base and does not win",
+          drift_v["quality_score"] < base_v["quality_score"] and report["winner"] == "base")
+
+
 # --------------------------------------------------------------------------- workflow wiring
 def test_workflow_wiring() -> None:
     import yaml
@@ -357,6 +513,10 @@ def main() -> int:
     test_wip_build_tree_and_history()
     test_loop_saves_checkpoint_below_floor()
     test_loop_rejects_lucky_draw()
+    test_loop_does_not_confirm_without_a_result()
+    test_lock_is_released_by_a_later_low_score()
+    test_confirm_gain_statistics()
+    test_improve_compares_against_reference_image()
     test_workflow_wiring()
     if FAILS:
         print(f"\nFAILURE: {len(FAILS)} failing check(s): {FAILS}")

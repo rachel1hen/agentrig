@@ -139,9 +139,10 @@ def _discover_cosmos_model(api_key: str, base_url: str = NVIDIA_BASE_URL) -> str
     if override:
         return override
     try:
+        # Bearer token goes over stdin (`-H @-`), never on the command line.
         proc = subprocess.run(
-            ["curl", "-sS", "--max-time", "12", "-H", f"Authorization: Bearer {api_key}", f"{base_url.rstrip('/')}/models"],
-            capture_output=True, text=True, timeout=16,
+            ["curl", "-sS", "--max-time", "12", "-H", "@-", f"{base_url.rstrip('/')}/models"],
+            capture_output=True, text=True, timeout=16, input=f"Authorization: Bearer {api_key}\n",
         )
         if proc.returncode != 0 or not proc.stdout.strip():
             return COSMOS_DEFAULT_MODEL
@@ -194,12 +195,12 @@ def score_with_cosmos_reason(
         proc = subprocess.run(
             [
                 "curl", "-sS", "--max-time", str(timeout),
-                "-H", f"Authorization: Bearer {key}",
+                "-H", "@-",
                 "-H", "Content-Type: application/json",
                 "-d", json.dumps(payload),
                 f"{base_url.rstrip('/')}/chat/completions",
             ],
-            capture_output=True, text=True, timeout=timeout + 10,
+            capture_output=True, text=True, timeout=timeout + 10, input=f"Authorization: Bearer {key}\n",
         )
         if proc.returncode != 0 or not proc.stdout.strip():
             return {"status": "SKIPPED", "model": chosen_model, "reason": f"transport rc={proc.returncode}", "score_0_100": None}

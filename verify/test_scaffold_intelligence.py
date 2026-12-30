@@ -3628,6 +3628,7 @@ def test_reference_image_strict_scope_no_hardcoding() -> None:
     """Verify ANY reference-image asset builds/judges strictly what is in the image without extra body/limb assumptions or wasted Stage-1 skeleton LLM calls."""
     import yaml
     import judge_vision as jv
+    import providers as prov
 
     # 1. Arbitrary subject name (no hardcoded head/bust keyword) with reference_image_file avoids body/limb/tail/wing questions
     noisy_custom = [
@@ -3695,6 +3696,7 @@ def test_reference_image_strict_scope_no_hardcoding() -> None:
                 repo_root=ROOT,
                 verify_gate=False,
                 min_overall_score=50.0,
+                max_repairs=1,
                 judge_provider=dummy_p,
                 reference_image=ref_img,
                 explicit_reference=True,
@@ -3724,6 +3726,18 @@ def test_reference_image_strict_scope_no_hardcoding() -> None:
             bs.compare_final_against_spec = orig_comp
             bs.find_kit_binary = orig_kit
             bs._inspect_reference_image_with_vlm = orig_vlm
+    # 2b. strict_reference_scope=False preserves full-body anatomy questions for undescribed auto-fetched refs
+    man_auto = bs.synthesize_manifest(
+        "Warrior", "warrior", "biped", ["idle"], None,
+        brief="Armored warrior",
+        reference_image_file="ref_front.png",
+        strict_reference_scope=False,
+        reference_explicit=False,
+    )
+    assert man_auto.get("reference_image") == "ref_front.png"
+    assert man_auto.get("reference_explicit") is False
+    auto_qs = {q.get("id"): q.get("q", "").lower() for q in man_auto.get("judge_questions") or []}
+    assert "humanoid_posture" in auto_qs and "torso" in auto_qs["humanoid_posture"], auto_qs
 
     # 4. judge_vision.critique_visual_defects does not force rear/tail/wings/legs rules on reference_image assets
     captured_prompts: list[str] = []
@@ -3744,6 +3758,54 @@ def test_reference_image_strict_scope_no_hardcoding() -> None:
             assert "never mark missing legs, torso" in captured_prompts[0].lower()
     finally:
         jv.ask_image = orig_ask
+
+
+
+
+def test_wizard_triposr_backdrop_cleanup_and_no_sideways_yaw() -> None:
+    """Verify studio-backdrop flood fill strips flat white/grey walls and TripoSR never rotates 90/270 deg sideways."""
+    try:
+        import numpy as np
+        from PIL import Image
+    except Exception:
+        return
+    import importlib.util
+    import hybrid_front as hf
+
+    runner_p = Path(__file__).resolve().parents[1] / "scripts" / "runners" / "triposr_fast.py"
+    spec = importlib.util.spec_from_file_location("triposr_fast_test", str(runner_p))
+    assert spec is not None and spec.loader is not None
+    tf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tf)
+
+    # Synthetic light-grey/white studio backdrop (232,232,230) with blue wizard cone + white beard inside
+    rgba = np.zeros((64, 64, 4), dtype=np.uint8)
+    rgba[:, :, :3] = [232, 232, 230]
+    rgba[:, :, 3] = 255
+    rgba[10:28, 22:42, :3] = [30, 80, 165]   # blue wizard hat
+    rgba[28:32, 22:42, :3] = [140, 130, 125] # stitch seam
+    rgba[32:50, 24:40, :3] = [245, 244, 242] # white beard enclosed below blue brim / seam
+    rgba[50:56, 20:44, :3] = [28, 72, 155]   # blue cloak base
+    cleaned = tf._strip_connected_border_backdrop(rgba)
+    assert int(cleaned[2, 2, 3]) == 0, "outer light-grey studio backdrop must be cleared"
+    assert int(cleaned[18, 32, 3]) == 255, "blue wizard hat must stay opaque"
+    assert int(cleaned[40, 32, 3]) == 255, "enclosed white beard must stay opaque"
+
+    # Deep front-to-back TripoSR slab where X depth > Z width: 90/270 deg must still be forbidden for is_triposr_raw=True
+    with tempfile.TemporaryDirectory() as td:
+        ref_p = Path(td) / "ref.png"
+        im = Image.new("RGBA", (64, 64), (235, 235, 235, 255))
+        px = np.asarray(im, dtype=np.uint8).copy()
+        px[8:56, 20:44, :3] = [35, 85, 165]
+        Image.fromarray(px, mode="RGBA").save(ref_p)
+        pos = np.array([
+            [-0.8, 0.0, -0.2], [0.8, 0.0, -0.2], [0.8, 1.0, -0.2], [-0.8, 1.0, -0.2],
+            [-0.8, 0.0,  0.2], [0.8, 0.0,  0.2], [0.8, 1.0,  0.2], [-0.8, 1.0,  0.2],
+        ], dtype=np.float32)
+        nrm = np.zeros_like(pos)
+        cols = np.full((8, 3), 0.7, dtype=np.float32)
+        _p2, _n2, deg = hf._auto_align_yup_front_yaw(pos, nrm, cols, ref_image=ref_p, is_triposr_raw=True)
+        assert deg in (0, 180), f"TripoSR must never spin 90/270 sideways, got {deg}"
 
 
 if __name__ == "__main__":
@@ -3800,6 +3862,7 @@ if __name__ == "__main__":
         test_bust_head_judge_questions_and_spec_dedup,
         test_neural_polish_variants_and_preserved_mesh_scoring,
         test_reference_image_strict_scope_no_hardcoding,
+        test_wizard_triposr_backdrop_cleanup_and_no_sideways_yaw,
     ]
     for test in tests:
         test()

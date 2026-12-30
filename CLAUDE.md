@@ -34,3 +34,12 @@ rigging, refinement, and multi-engine verification pipeline (`direct_mesh` + loc
 - `recipes/`: Verified shipped assets (`oak_tree/v1/`, etc.).
 - `docs/agentrig/` & `.claude/skills/agentrig/`: Cross-agent AgentRig skill definitions and showcase gallery.
 - `verify/web/fx_pipeline.mjs`: Shared Three.js next-gen PBR & FX suite (cascaded shadows, albedo/roughness/AO maps, GPU instancing, translucent leaves SSS, particle petals, cloth simulation, SSR, volumetric fog/god-rays, rim light, motion blur, bloom) driven by `manifest.yml` `render_fx`.
+
+## Review fixes (2026-12-29, not yet run on CI)
+
+- **Promotion:** `run_improve.py` re-scores base and winner `AGENTRIG_CONFIRM_RUNS` (default 3) times each; the gain must clear a one-sided 5% Student-t margin. No result = not confirmed.
+- **Judge:** hedged answers are not verdicts; `judge_canary_pass` (must be yes) joins `judge_canary` (must be no); an unanswered question makes the pass INCONCLUSIVE. `oak_tree/v1` has 7 new questions: re-judge its 12/12 row. `verify/judge_agreement.py` = kappa against human labels (none exist yet).
+- **Skill gate:** `sync_skill_doc` A/B-evaluates before writing; losing >20% of the vocabulary = `CONTENT_LOSS`.
+- **Untrusted code:** MCP code and `mesh_script` run under `verify/sandbox_exec.py`. The CI image has no `bwrap`, so they are refused there unless `AGENTRIG_ALLOW_UNSANDBOXED_CODE=1`.
+- **Providers:** keys go to `curl` over stdin; OpenAI/Groq/Mistral/OpenRouter need `AGENTRIG_ALLOW_ALT_PROVIDERS=1`.
+- **Locks:** threshold 99; a later score more than 5 below it releases the part.

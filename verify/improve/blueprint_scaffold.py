@@ -4947,6 +4947,20 @@ def synthesize_render_fx(archetype: str, name: str = "", brief: str = "") -> dic
     }
 
 
+def _norm_question_text(text: str) -> str:
+    """Case-, space- and punctuation-insensitive form of a judge question, to spot repeats."""
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
+# Must-pass canary: true for any real render. A judge that answers "no" (or hedges) to
+# everything fails it, the mirror of the must-fail `judge_canary`.
+JUDGE_CANARY_PASS = {
+    "id": "canary_object_visible",
+    "q": "Is there a rendered 3D object visible in this image (not a blank or empty frame)?",
+    "want": "yes",
+}
+
+
 def synthesize_manifest(
     name: str,
     slug: str,
@@ -4962,14 +4976,17 @@ def synthesize_manifest(
     hybrid_front_glb: str | None = None,
     neural_full_glb: str | None = None,
     reference_image_file: str | None = None,
+    strict_reference_scope: bool = True,
+    reference_explicit: bool | None = None,
     tri_budget: int | None = None,
 ) -> dict[str, Any]:
     """Build a complete, gate-ready `manifest.yml` with tailored discriminative vision-judge checks."""
     label = name.strip() or slug.replace("_", " ").title()
     _clean_brief_for_q = _clean_judge_question_text(_strip_injected_brief_annotations(brief))
     brief_hint = f" ({_clean_brief_for_q[:120]})" if _clean_brief_for_q else ""
+    _strict_ref = bool(reference_image_file and strict_reference_scope)
 
-    if reference_image_file:
+    if _strict_ref:
         questions = [
             {
                 "id": "subject_identity",
@@ -5149,6 +5166,53 @@ def synthesize_manifest(
                 "want": "yes",
             },
         ]
+    elif _is_botanical_tree_subject(label, brief):
+        # Tree questions describe tree structure (not creature anatomy) and mix expected
+        # answers, so a judge that answers "yes" to everything cannot score full marks.
+        questions = [
+            {
+                "id": "subject_identity",
+                "view": "three_quarter",
+                "q": f"Looking strictly at the 3D silhouette, is this unmistakably a recognizable {label}{brief_hint} rather than a bare pole, a lollipop ball on a stick, a blob, or a primitive block?",
+                "want": "yes",
+            },
+            {
+                "id": "trunk_meets_ground",
+                "view": "side_profile",
+                "q": f"Does the {label} have one visible trunk that stands on the floor and widens where it meets the ground?",
+                "want": "yes",
+            },
+            {
+                "id": "branching_structure",
+                "view": "three_quarter",
+                "q": f"Do several distinct branches split away from the trunk of the {label} and spread outward in different directions?",
+                "want": "yes",
+            },
+            {
+                "id": "canopy_foliage",
+                "view": "front",
+                "q": f"Is the foliage of the {label} made of many separate leaf clusters rather than one smooth ball, box, or cone?",
+                "want": "yes",
+            },
+            {
+                "id": "floating_pieces",
+                "view": "beauty",
+                "q": f"Is any branch, leaf cluster, or other piece of the {label} visibly detached and floating in the air away from the rest of it?",
+                "want": "no",
+            },
+            {
+                "id": "plain_cylinder_trunk",
+                "view": "side_profile",
+                "q": f"Is the trunk of the {label} a plain smooth cylinder or box with no taper, bends, or bark detail?",
+                "want": "no",
+            },
+            {
+                "id": "not_a_mechanical_part",
+                "view": "beauty",
+                "q": "Is the subject an unrelated flat rectangular plate with circular holes?",
+                "want": "no",
+            },
+        ]
     elif _is_vehicle_subject(label, brief):
         questions = [
             {
@@ -5292,6 +5356,7 @@ def synthesize_manifest(
     if custom_questions:
         by_id = {str(q.get("id") or ""): i for i, q in enumerate(questions)}
         existing_ids = set(by_id.keys())
+        seen_norm = {_norm_question_text(str(q.get("q") or "")) for q in questions}
         valid_views = {"three_quarter", "side_profile", "front", "back", "upper_closeup", "beauty", "opposite_three_quarter"}
         is_bust = _is_bust_head_subject(label, brief)
         _mismatched_bust_re = re.compile(r"\b(?:rear/tail|limbs, wings|turrets|under-body leg/support clearance|fat belly scraping)\b", re.I)
@@ -5309,13 +5374,21 @@ def synthesize_manifest(
                 continue
             if is_bust and _mismatched_bust_re.search(qtxt):
                 continue
-            if reference_image_file:
+            if _strict_ref:
                 _unrequested = [
                     tok for tok in _body_parts_scope_re.findall(qtxt.lower())
                     if tok not in _explicit_scope_blob
                 ]
                 if _unrequested or _mismatched_bust_re.search(qtxt):
                     continue
+            # A cut-off question changes meaning, and a repeat of a question already asked
+            # counts the same answer twice: drop both instead of adding a "_spec" twin.
+            if len(qtxt) > 260:
+                continue
+            q_norm = _norm_question_text(qtxt)
+            if q_norm in seen_norm:
+                continue
+            seen_norm.add(q_norm)
             qid = re.sub(r"[^a-z0-9_]+", "_", str(cq.get("id") or f"anatomy_check_{idx_q + 1}").lower()).strip("_") or f"anatomy_check_{idx_q + 1}"
             vw = str(cq.get("view") or "three_quarter").strip().lower()
             if vw not in valid_views:
@@ -5323,7 +5396,7 @@ def synthesize_manifest(
             wnt = str(cq.get("want") or "yes").strip().lower()
             if wnt not in ("yes", "no"):
                 wnt = "yes"
-            entry = {"id": qid, "view": vw, "q": qtxt[:260], "want": wnt}
+            entry = {"id": qid, "view": vw, "q": qtxt, "want": wnt}
             if qid in existing_ids:
                 # Replace the generic fallback entry in-place rather than cloning redundant *_spec duplicates
                 questions[by_id[qid]] = entry
@@ -5366,6 +5439,7 @@ def synthesize_manifest(
             "q": "Is this a flat rectangular mechanical plate with circular holes?",
             "want": "no",
         },
+        "judge_canary_pass": dict(JUDGE_CANARY_PASS),
         "judge_questions": questions,
     }
     if state_machine:
@@ -5387,6 +5461,8 @@ def synthesize_manifest(
             manifest["tri_budget"] = int(tri_budget)
     if reference_image_file:
         manifest["reference_image"] = reference_image_file
+        if reference_explicit is not None:
+            manifest["reference_explicit"] = bool(reference_explicit)
     return manifest
 
 
@@ -6399,6 +6475,8 @@ def write_scaffold_files(
     stage_comparison_file: str | None = None,
     stage5_gaps: list[str] | None = None,
     tri_budget: int | None = None,
+    strict_reference_scope: bool = True,
+    reference_explicit: bool | None = None,
 ) -> dict[str, Path]:
     """Write `blueprint.yml`, `manifest.yml`, and `improve.yml` into `out_dir`."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -6430,6 +6508,8 @@ def write_scaffold_files(
         hybrid_front_glb=hf_rel,
         neural_full_glb=nf_rel,
         reference_image_file=ref_rel,
+        strict_reference_scope=strict_reference_scope,
+        reference_explicit=(reference_explicit if ref_rel else None),
         tri_budget=eff_budget,
     )
     man_path = out_dir / "manifest.yml"
@@ -6633,6 +6713,7 @@ def build_design_spec(
     *,
     brief: str = "",
     has_reference: bool = False,
+    explicit_reference: bool = False,
     reference_visual_reading: str = "",
 ) -> dict[str, Any]:
     """Assemble the canonical per-recipe `design_spec.yml` document from Stage-1 understanding."""
@@ -6644,12 +6725,12 @@ def build_design_spec(
     )
     raw_saved_points = [dict(sp) for sp in (plan.get("saved_points") or plan.get("judge_questions") or []) if isinstance(sp, dict)]
     saved_points = _sanitize_saved_points(raw_saved_points, name=name, archetype=archetype, brief=brief) if raw_saved_points else []
-    if _ref_active and saved_points:
+    if _ref_active and saved_points and reference_visual_reading.strip():
         _body_parts_scope_re = re.compile(
             r"\b(?:torso|pelvis|waist|hips?|thighs?|shins?|legs?|arms?|hands?|feet|paws?|hooves|tail|wings?|belly|turrets?)\b",
             re.I,
         )
-        _scope_src = f"{name} {_strip_injected_brief_annotations(brief)} {reference_visual_reading}".lower()
+        _scope_src = f"{name} {_strip_injected_brief_annotations(brief)} {reference_visual_reading} {str((plan.get('visual_understanding') or {}).get('reference_visual_reading') or '')}".lower()
         saved_points = [
             sp for sp in saved_points
             if not any(tok not in _scope_src for tok in _body_parts_scope_re.findall(str(sp.get("q") or "").lower()))
@@ -6659,6 +6740,8 @@ def build_design_spec(
             name, slug, archetype, ["idle"], None,
             brief=brief,
             reference_image_file=("ref_front.png" if _ref_active else None),
+            strict_reference_scope=bool(explicit_reference or reference_visual_reading.strip()),
+            reference_explicit=(bool(explicit_reference) if _ref_active else None),
         )
         for idx, mq in enumerate((man_fb.get("judge_questions") or [])[:5]):
             qid = str(mq.get("id") or f"cp_{idx + 1}")
@@ -8316,6 +8399,7 @@ def _run_five_stage_once(
         name, slug, archetype, skeleton_plan,
         brief=active_brief_s1,
         has_reference=_has_ref,
+        explicit_reference=explicit_reference,
         reference_visual_reading=ref_visual_reading,
     )
     if ref_visual_reading:
@@ -8361,6 +8445,8 @@ def _run_five_stage_once(
             custom_questions=custom_qs,
             design_spec_file="design_spec.yml",
             tri_budget=eff_nf_budget,
+            strict_reference_scope=bool(explicit_reference or ref_visual_reading.strip()),
+            reference_explicit=(bool(explicit_reference) if _has_ref else None),
         )
         ok_nf, vmsg_nf, det_nf = verify_scaffold_dir(
             out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True,
@@ -9326,6 +9412,8 @@ def _run_five_stage_scaffold(
     comp_path = out_dir / "stage_comparison.json"
     comp_path.write_text(json.dumps(last_comp, indent=2), encoding="utf-8")
 
+    _has_ref_final = bool(reference_image is not None and Path(reference_image).is_file())
+    _ref_read_final = str((last_design_spec.get("visual_understanding") or {}).get("reference_visual_reading") or "").strip()
     write_scaffold_files(
         out_dir, name=name, slug=slug, archetype=archetype, blueprint=last_final_bp,
         brief=brief, custom_questions=custom_qs,
@@ -9333,6 +9421,8 @@ def _run_five_stage_scaffold(
         stage_comparison_file="stage_comparison.json",
         stage5_gaps=list(last_comp.get("handoff_directives") or []),
         tri_budget=(max(int(tri_budget or 8000), int(neural_tri_count * 1.15), 85000) if _use_neural_full else tri_budget),
+        strict_reference_scope=bool(explicit_reference or _ref_read_final),
+        reference_explicit=(bool(explicit_reference) if _has_ref_final else None),
     )
     ok_final, vmsg_final, final_details = verify_scaffold_dir(
         out_dir, repo_root=repo_root, verify_gate=verify_gate, allow_major_warnings=True,
@@ -9847,6 +9937,7 @@ def upgrade_resumed_manifest_questions(manifest_path: Path | str) -> bool:
         for q in qs if isinstance(q, dict)
     )
     ref_rel = doc.get("reference_image") or ("ref_front.png" if (mp.parent / "ref_front.png").is_file() else None)
+    _strict_ref_up = bool(ref_rel) and bool(doc.get("reference_explicit", True))
     is_bust = _is_bust_head_subject(slug, brief)
     _body_scope_re = re.compile(
         r"\b(?:rear/tail|limbs, wings|turrets|under-body leg/support clearance|fat belly|standing cleanly on two legs|four distinct legs)\b",
@@ -9857,7 +9948,7 @@ def upgrade_resumed_manifest_questions(manifest_path: Path | str) -> bool:
     has_scope_mismatch = any(
         isinstance(q, dict) and (
             (is_bust and _body_scope_re.search(str(q.get("q") or "")))
-            or (bool(ref_rel) and (
+            or (_strict_ref_up and (
                 _body_scope_re.search(str(q.get("q") or ""))
                 or any(tok not in _scope_text for tok in _unreq_body_re.findall(str(q.get("q") or "").lower()))
             ))
@@ -9884,6 +9975,8 @@ def upgrade_resumed_manifest_questions(manifest_path: Path | str) -> bool:
             brief=brief,
             custom_questions=custom or None,
             reference_image_file=ref_rel,
+            strict_reference_scope=_strict_ref_up,
+            reference_explicit=(doc.get("reference_explicit") if ref_rel else None),
             tri_budget=doc.get("tri_budget"),
         )
         doc["judge_questions"] = fresh["judge_questions"]

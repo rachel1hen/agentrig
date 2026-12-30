@@ -220,10 +220,10 @@ def load_providers(path: Path | None = None) -> dict:
 
 def _curl_json_get(url: str, api_key: str, timeout: int = 30) -> dict:
     judge_vision.acquire_rate_limit(url)
-    cmd = ["curl", "-sS", "--max-time", str(timeout), url,
-           "-H", f"Authorization: Bearer {api_key}"]
+    auth_args, auth_stdin = judge_vision.curl_auth(api_key)
+    cmd = ["curl", "-sS", "--max-time", str(timeout), url, *auth_args]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, input=auth_stdin)
     except OSError as e:
         raise ProviderError(f"could not run curl: {e}") from e
     if proc.returncode != 0:
@@ -1057,8 +1057,12 @@ def text_models(role: str = "text", providers_path: Path | None = None,
         ("OPENROUTER_API_KEY", "openrouter_alt", "https://openrouter.ai/api/v1", "qwen/qwen-2.5-72b-instruct"),
     )
     existing_urls = {getattr(getattr(m, "provider", None), "base_url", "").rstrip("/") for m in models}
+    # These send prompts and blueprints to a hosted API that the providers file never named.
+    # A key that merely happens to be exported on the machine is not consent, and a
+    # local-only configuration must stay local: the owner opts in explicitly.
+    alt_allowed = os.environ.get("AGENTRIG_ALLOW_ALT_PROVIDERS", "").strip() == "1"
     for env_key, pid, burl, default_m in _ALT_COMMERCIAL:
-        if os.environ.get(env_key, "").strip() and burl.rstrip("/") not in existing_urls:
+        if alt_allowed and os.environ.get(env_key, "").strip() and burl.rstrip("/") not in existing_urls:
             alt_prov = Provider(
                 id=pid, kind="openai", base_url=burl,
                 api_key_env=env_key, model=default_m,

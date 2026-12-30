@@ -2530,7 +2530,8 @@ def test_local_vlm_kv_cache_fast_abort_and_clean_cancel(tmp: Path):
             imgs, "local", model="qwen3-vl",
             endpoint="http://127.0.0.1:8080/v1/chat/completions", extra_body={}, timeout=30,
         )
-        assert rep["status"] == "FAIL"
+        # A judge that timed out gave no answer: that is INCONCLUSIVE, never a failed check.
+        assert rep["status"] == "INCONCLUSIVE" and "unreachable" in rep["reason"], rep
         assert attempts["n"] == 1, f"should abort after 1 timeout, tried {attempts['n']} images"
     finally:
         jv._curl_json = orig_curl
@@ -3672,7 +3673,7 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
         "anti_patterns": ["Do not collapse legs into torso", "Do not render smooth pale human skin"],
         "saved_points": [
             {"id": "orc_sil", "category": "silhouette", "view": "three_quarter", "q": "Does the 3D silhouette unmistakably read as a muscular Orc warrior?", "want": "yes"},
-            {"id": "orc_skel", "category": "skeleton", "view": "side_profile", "q": "Are upright legs, pelvis, torso, arms, and head proportioned and grounded at Z=0?", "want": "yes"},
+            {"id": "orc_skel", "category": "skeleton", "view": "side_profile", "q": "Are upright legs, pelvis, torso, arms, and head proportioned and grounded cleanly on the floor?", "want": "yes"},
             {"id": "orc_mesh", "category": "mesh", "view": "front", "q": "Does the covered mesh show sculpted armor pauldrons and head jaw structure?", "want": "yes"},
             {"id": "orc_skin", "category": "skin_tone", "view": "three_quarter", "q": "Does the Orc show olive-green skin contrasted with dark iron armor and ivory tusks?", "want": "yes"},
         ],
@@ -3761,7 +3762,14 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
             return json.dumps(mesh_bp)
 
     fake_png = tmp / "fake_turnaround.png"
-    fake_png.write_bytes(bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + bytes(64))
+    import struct, zlib
+    def _ck(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    _ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+    _row = bytes([0]) + bytes([130, 125, 115, 255])
+    _idat = zlib.compress(_row)
+    _sig = bytes([137, 80, 78, 71, 13, 10, 26, 10])
+    fake_png.write_bytes(_sig + _ck(b"IHDR", _ihdr) + _ck(b"IDAT", _idat) + _ck(b"IEND", b""))
     judge_calls = {"skel": 0, "final": 0}
     fake_judge = prov.Provider(id="fake_vl", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="fake-vl")
 
@@ -4406,7 +4414,7 @@ def test_global_stream_timeout_partial_bytes_rescue_all_workflows() -> None:
 
     class _FakeProc:
         returncode = 28
-        def communicate(self):
+        def communicate(self, input=None, timeout=None):  # the bearer token arrives on stdin
             return sse_blob, "curl: (28) Operation timed out after 300001 milliseconds with 1113445 bytes received"
         def poll(self):
             return 28

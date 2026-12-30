@@ -13,7 +13,7 @@
   - **Auto-Rigging (`--auto-rig auto|humanoid|quadruped|winged_biped|mechanical_prop`):**
     - Prefers local **UniRig** (SIGGRAPH 2025 template-free neural auto-rigging) when installed on GPU/Colab (`detect_unirig()`, `run_unirig_autorig()`).
     - Falls back to **Topology & Morphology-Aware Medial-Axis Skeleton Fitting** (`detect_morphology_archetype()`, `fit_skeleton_to_mesh_vertices()`) — classifying `humanoid`, `quadruped`, `winged_biped`, and `mechanical_prop`, computing vertical slice centroids, detecting T-pose vs. A-pose vs. relaxed arms, binding skin weights with zero unweighted vertices, and importing `.bvh` or idle motion clips.
-- **`verify/blender_mcp_bridge.py`:** AST-sandboxed local MCP JSON-RPC 2.0 stdio bridge for safe Blender automation.
+- **`verify/blender_mcp_bridge.py`:** Local MCP JSON-RPC 2.0 stdio bridge for Blender automation; submitted code runs in an OS sandbox (`verify/sandbox_exec.py`), path arguments are confined to `AGENTRIG_MCP_ROOT`.
 
 ## 3. Deterministic Pre-Check, Khronos Validator & Pixel Metrics
 - **`verify/scene_precheck.py`:** Pure-Python GLB header parser + `programmatic_precheck()` + `diff_scenes()` + official Khronos `glTF-Validator` (`gltf-validator`) gating before any VLM call.

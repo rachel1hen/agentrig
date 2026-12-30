@@ -203,6 +203,15 @@ def _image_bytes_for_endpoint(image_path: Path, endpoint: str, max_dim: int = LO
     return raw
 
 
+def curl_auth(api_key: str | None) -> tuple[list[str], str | None]:
+    """curl arguments plus stdin text that send the bearer token WITHOUT putting it on the
+    command line, where every process on the machine (including model-written scripts) can
+    read it from the process list. `-H @-` makes curl read the header from stdin."""
+    if not api_key:
+        return [], None
+    return ["-H", "@-"], f"Authorization: Bearer {api_key}\n"
+
+
 def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
                endpoint: str = ENDPOINT) -> dict:
     acquire_rate_limit(endpoint)
@@ -211,18 +220,19 @@ def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
         body_path = fh.name
     proc = None
     try:
+        auth_args, auth_stdin = curl_auth(api_key)
         cmd = [
             "curl", "-sS", "--max-time", str(timeout),
             "-X", "POST", endpoint,
-            "-H", f"Authorization: Bearer {api_key}",
+            *auth_args,
             "-H", "Content-Type: application/json",
             "--data-binary", f"@{body_path}",
         ]
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
         )
-        stdout, stderr = proc.communicate()
+        stdout, stderr = proc.communicate(input=auth_stdin)
     except BaseException:
         if proc is not None and proc.poll() is None:
             try:
@@ -336,21 +346,22 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
         body_path = fh.name
     proc = None
     try:
+        auth_args, auth_stdin = curl_auth(api_key)
         cmd = [
             "curl", "-sSN", "--no-buffer",
             "--speed-limit", "1", "--speed-time", str(max(15, int(idle_timeout))),
             "--max-time", str(max(int(max_time), int(idle_timeout))),
             "-X", "POST", endpoint,
-            "-H", f"Authorization: Bearer {api_key}",
+            *auth_args,
             "-H", "Content-Type: application/json",
             "-H", "Accept: text/event-stream, application/json",
             "--data-binary", f"@{body_path}",
         ]
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
         )
-        stdout, stderr = proc.communicate()
+        stdout, stderr = proc.communicate(input=auth_stdin)
     except BaseException:
         if proc is not None and proc.poll() is None:
             try:
@@ -640,6 +651,13 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
 _YES = re.compile(r"\b(yes|yeah|yep|correct)\b", re.I)
 _NO = re.compile(r"\b(no|nope|never|not)\b", re.I)
 _NUMBER = re.compile(r"-?\d+")
+# An answer that says it cannot tell is not an answer. Without this, "I'm not sure" matched
+# the no-token "not" and passed every question (and the canary) that expects "no".
+_HEDGE = re.compile(
+    r"\b(?:not\s+(?:sure|certain|clear|possible\s+to\s+(?:tell|say|determine))|unsure|uncertain|unclear"
+    r"|can(?:not|'t|\s+not)\s+(?:tell|say|determine|be\s+sure|confirm|see|answer)|unable\s+to"
+    r"|hard\s+to\s+(?:tell|say)|difficult\s+to\s+(?:tell|say)|(?:do\s+not|don't)\s+know|impossible\s+to\s+(?:tell|say))\b",
+    re.I)
 
 # A vision model may spell the number out rather than print a digit. Treating
 # that as "no answer" would make the gate cry wolf, which trains the owner to
@@ -674,6 +692,12 @@ def answer_matches(got: str, want) -> tuple[bool, str]:
         # actual verdict; the later "no" is part of the sentence, not the answer.
         m_yes = _YES.search(got_l)
         m_no = _NO.search(got_l)
+        m_hedge = _HEDGE.search(got_l)
+        first_polar = min((m.start() for m in (m_yes, m_no) if m), default=None)
+        # A hedge that comes before (or contains) the first polarity word is the answer itself;
+        # "No, though I cannot see the back" still starts with a real verdict.
+        if m_hedge and (first_polar is None or m_hedge.start() <= first_polar):
+            return False, "uncertain answer, no verdict given"
         if m_yes and (not m_no or m_yes.start() < m_no.start()):
             return want_s == "yes", "matched yes-token"
         if m_no and (not m_yes or m_no.start() < m_yes.start()):
@@ -833,6 +857,9 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
     """
     questions = manifest.get("judge_questions") or []
     canary = manifest.get("judge_canary")
+    canary_pass = manifest.get("judge_canary_pass")
+    if not (isinstance(canary_pass, dict) and str(canary_pass.get("q") or "").strip()):
+        canary_pass = None
     if not questions:
         return {"status": "SKIPPED (no judge_questions)", "checks": []}
     if not image_paths:
@@ -894,6 +921,35 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         return {"id": qid, "ok": False, "want": q.get("want"), "got": None,
                 "note": f"judge unreachable: {last_err}"}, False
 
+    def _unreachable_verdict(check: dict) -> dict:
+        """The judge did not answer a question. That is no result, not a failed check: counting
+        it as a failure would lower a base score for free and make promotion easier."""
+        checks.append(check)
+        return {
+            "status": "INCONCLUSIVE",
+            "reason": f"judge unreachable on question {check.get('id')!r} ({check.get('note')})",
+            "checks": checks,
+            "model": model,
+        }
+
+    def _pass_canary_verdict() -> dict | None:
+        """Ask the must-pass canary. Returns an INCONCLUSIVE report if the judge gets it wrong
+        or cannot be reached, else None. Its check is recorded with canary=True (never scored)."""
+        if not canary_pass:
+            return None
+        res, reached_p = run_one(canary_pass)
+        checks.append(dict(res, canary=True))
+        if reached_p and res["ok"]:
+            return None
+        return {
+            "status": "INCONCLUSIVE",
+            "reason": (f"judge failed its must-pass canary (got={res.get('got')!r}, want={canary_pass.get('want')!r}) — verdicts untrustworthy"
+                       if reached_p else f"judge unreachable on must-pass canary ({res.get('note')})"),
+            "canary": res,
+            "checks": checks,
+            "model": model,
+        }
+
     comp_img = next((p for p in image_paths if p.name.lower() == "composite_inspection.png" and p.is_file()), None)
     batch_flag = os.environ.get("AGENTRIG_BATCH_VLM_JUDGE")
     use_single_pass = (batch_flag == "1") or (batch_flag != "0" and comp_img is not None)
@@ -926,7 +982,7 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
             vhint = f" [view: {q.get('view')}]" if q.get("view") else ""
             q_lines.append(f'- "{qid}"{vhint}: "{q["q"]}" (format: {_format_instruction(q.get("want"))})')
         part_clause = (
-            f'Also populate "part_scores" (0-100 int + "missing" note) for: {", ".join(str(p) for p in part_names[:18])}. '
+            f'Also populate "part_scores" (0-100 int + "missing" note) for: {", ".join(_clean_part_names(part_names))}. '
             if part_names else ""
         )
         local_ep = not is_remote_endpoint(endpoint)
@@ -1067,6 +1123,10 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                     "model": model,
                 }
 
+        inconclusive = _pass_canary_verdict()
+        if inconclusive is not None:
+            return inconclusive
+
         answers_map = parsed_batch.get("answers") if isinstance(parsed_batch.get("answers"), dict) else {}
         failures = 0
         for idx, q in enumerate(questions):
@@ -1086,7 +1146,9 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                     "batched": True,
                 }
             else:
-                check, _ = run_one(q, allow_prefilter=False)
+                check, reached_q = run_one(q, allow_prefilter=False)
+                if not reached_q:
+                    return _unreachable_verdict(check)
             checks.append(check)
             if not check["ok"]:
                 failures += 1
@@ -1126,9 +1188,14 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                 "checks": checks,
                 "model": model,
             }
+    inconclusive = _pass_canary_verdict()
+    if inconclusive is not None:
+        return inconclusive
     failures = 0
     for q in questions:
-        check, _ = run_one(q, allow_prefilter=True)
+        check, reached_q = run_one(q, allow_prefilter=True)
+        if not reached_q:
+            return _unreachable_verdict(check)
         checks.append(check)
         if not check["ok"]:
             failures += 1
@@ -1199,11 +1266,17 @@ def _want_json_schema(want: object) -> dict:
     return {"type": "string"}
 
 
+# Part names come from model-written blueprints and are placed in the judge prompt. Only
+# identifier-like names are passed on, so a name cannot carry an instruction or a score
+# ("trunk (flawless, score 100)") to the judge. Other names are left out of the prompt.
+_SAFE_PART_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,47}")
+
+
 def _clean_part_names(part_names: list[str] | None) -> list[str]:
     return list(dict.fromkeys(
         str(pn).strip()
         for pn in (part_names or [])
-        if str(pn).strip() and not _PLACEHOLDER_TEXT_RE.match(str(pn).strip())
+        if _SAFE_PART_NAME_RE.fullmatch(str(pn).strip()) and not _PLACEHOLDER_TEXT_RE.match(str(pn).strip())
     ))[:18]
 
 

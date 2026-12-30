@@ -269,7 +269,7 @@ jobs:
       - name: Install verifier dependencies
         # The CI container has no PyPI access but ships numpy/pyyaml already;
         # on a bare runner pip provides them.
-        run: python3 -c 'import numpy, yaml, PIL, trimesh' 2>/dev/null || python3 -m pip install --quiet numpy pyyaml pillow trimesh
+        run: python3 -c 'import numpy, yaml, PIL, trimesh' 2>/dev/null || python3 -m pip install --break-system-packages --quiet numpy pyyaml pillow trimesh
       - name: Structural gate, skill evals, and improve-loop tests
         run: |
           python verify/test_glb_validate.py
@@ -278,6 +278,10 @@ jobs:
           python3 verify/improve/local_gen3d.py --probe
           python3 verify/test_local_gen3d_t4.py
           python3 verify/test_improve.py
+          python3 verify/test_judge_validity.py
+          python3 verify/test_skill_gate.py
+          python3 verify/test_sandbox.py
+          python3 verify/judge_agreement.py --self-test
           python3 verify/test_scaffold_intelligence.py
           python3 verify/test_cloud_local_handoff.py
           python3 verify/test_rust_accelerators.py
@@ -413,7 +417,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install Python GLB inspection deps
-        run: python3 -m pip install --quiet numpy pyyaml pillow trimesh
+        run: python3 -m pip install --break-system-packages --quiet numpy pyyaml pillow trimesh
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -677,7 +681,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --break-system-packages --quiet pyyaml
           REQ="${{ inputs.recipe || 'auto' }}"
           RECIPES="$(python3 verify/improve/run_improve.py --list-recipes --recipe "${REQ}")"
           GATE_RECIPES="$(python3 verify/improve/run_improve.py --list-recipes --gate --recipe "${REQ}")"
@@ -1489,7 +1493,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install PyYAML & numpy for re-gate
-        run: python3 -c "import yaml, numpy, PIL, trimesh" 2>/dev/null || python3 -m pip install --quiet pyyaml numpy pillow trimesh
+        run: python3 -c "import yaml, numpy, PIL, trimesh" 2>/dev/null || python3 -m pip install --break-system-packages --quiet pyyaml numpy pillow trimesh
 
       - name: Fetch agentrig-kit binary for promoted recipe re-gate
         uses: actions/download-artifact@v7

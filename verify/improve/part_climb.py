@@ -18,6 +18,8 @@ from typing import Any
 import yaml
 
 DEFAULT_LOCK_THRESHOLD = 99.0
+# A locked part is released when a later score falls this far below the lock threshold.
+UNLOCK_DROP = 5.0
 LEDGER_FILENAME = "parts_state.json"
 MAX_DISCOVERED_PARTS = 24
 
@@ -279,7 +281,11 @@ def update_ledger(
         # keep previously locked parts locked unless a major defect regressed them.
         if score is not None and score >= lock_threshold and maj == 0:
             rec["locked"] = True
-        elif rec.get("locked") and maj > 0:
+        elif rec.get("locked") and (
+            maj > 0 or (score is not None and float(score) < lock_threshold - UNLOCK_DROP)
+        ):
+            # A lock earned on one high (possibly lucky) score must not be permanent: a later
+            # score clearly below the threshold releases the part for further work.
             rec["locked"] = False
 
     return ledger

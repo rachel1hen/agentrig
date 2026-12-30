@@ -1,0 +1,42 @@
+{
+  "measured_at_utc": "2026-12-29T06:42:28Z",
+  "commit": "b3caca7b1cee7e7763f24fd2109b0bb29a1ef3b2",
+  "dirty_tree": true,
+  "machine": {
+    "system": "Darwin",
+    "release": "27.3.0",
+    "arch": "arm64",
+    "processor": "arm",
+    "python": "3.9.6"
+  },
+  "kit_version": "agentrig-kit 0.1.0",
+  "binary": {
+    "bytes": 1456704,
+    "mb_decimal": 1.457,
+    "mib": 1.389
+  },
+  "critic": {
+    "runs": 30,
+    "min_ms": 33.51,
+    "median_ms": 36.58,
+    "p95_ms": 41.27,
+    "max_ms": 43.87,
+    "input": "docs/assets/models/oak_tree_v1.glb",
+    "input_bytes": 23458184,
+    "note": "wall time of the whole process, start to exit"
+  },
+  "sculpt": {
+    "runs": 10,
+    "min_ms": 751.27,
+    "median_ms": 787.32,
+    "p95_ms": 829.31,
+    "max_ms": 829.31,
+    "input": "recipes/oak_tree/v1/blueprint.yml"
+  },
+  "schema_compact": {
+    "chars": 2548,
+    "words": 286,
+    "tokens_estimate_chars_div_4": 637,
+    "note": "estimate; no tokenizer was run"
+  }
+}

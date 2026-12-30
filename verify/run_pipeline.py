@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from glb_validate import validate as validate_glb  # noqa: E402
 import judge_vision  # noqa: E402
+import sandbox_exec  # noqa: E402
 
 
 def find_engine() -> tuple[list[str], str]:
@@ -491,46 +492,41 @@ def run_mesh_script(manifest: dict, mdir: Path) -> tuple[bool, Path | None, str]
     mesh_out = mdir / str(manifest.get("mesh_out") or "build/mesh.glb")
     mesh_out.parent.mkdir(parents=True, exist_ok=True)
     runner = str(manifest.get("mesh_runner") or "python").lower()
+    # A mesh script may have been written by a model. The filter below rejects the obvious; the
+    # control is the OS sandbox it then runs in: no network, no API keys or tokens in its
+    # environment, the home directory unreadable, writes confined to the build folder.
+    _safe_mods = {
+        "__future__", "math", "sys", "os", "pathlib", "json", "argparse", "dataclasses",
+        "typing", "itertools", "functools", "collections", "random", "copy",
+        "re", "struct", "numpy", "verify", "meshkit", "mesh_common",
+    }
+    if runner == "blender":
+        _safe_mods |= {"bpy", "bmesh", "mathutils"}
+    _ok, _why = sandbox_exec.first_pass_filter(
+        src.read_text(encoding="utf-8"), _safe_mods,
+        extra_attrs={"remove", "unlink", "rmdir", "removedirs", "rmtree", "chmod", "chown"})
+    if not _ok:
+        return False, None, f"mesh_script {_why}"
+    read_paths = [ROOT, Path(sys.prefix), Path(sys.base_prefix)]
     if runner == "blender":
         blender = _find_blender_bin()
         if not blender:
             return False, None, "mesh_runner=blender requires BONEDRY_BLENDER or blender on PATH"
         cmd = [blender, "-b", "--factory-startup", "--python", str(src), "--", "--out", str(mesh_out)]
+        read_paths.append(Path(blender).resolve().parent)
     else:
-        try:
-            _m_tree = ast.parse(src.read_text(encoding="utf-8"))
-        except SyntaxError as e:
-            return False, None, f"mesh_script syntax error: {e}"
-        _safe_mods = {
-            "__future__", "math", "sys", "os", "pathlib", "json", "argparse", "dataclasses",
-            "typing", "itertools", "functools", "collections", "random", "copy",
-            "re", "struct", "numpy", "verify", "meshkit", "mesh_common",
-        }
-        _bad_calls = {"eval", "exec", "compile", "__import__", "breakpoint", "input"}
-        _bad_os = {"system", "popen", "spawnl", "spawnv", "execv", "execl", "fork", "kill", "remove", "unlink", "rmdir", "environ"}
-        for _n in ast.walk(_m_tree):
-            if isinstance(_n, ast.Import):
-                for _al in _n.names:
-                    _rm = (_al.name or "").split(".", 1)[0]
-                    if _rm not in _safe_mods:
-                        return False, None, f"mesh_script blocked unsafe import `{_al.name}`"
-            elif isinstance(_n, ast.ImportFrom):
-                _rm = (_n.module or "").split(".", 1)[0]
-                if _rm and _rm not in _safe_mods:
-                    return False, None, f"mesh_script blocked unsafe import-from `{_n.module}`"
-            elif isinstance(_n, ast.Call):
-                _fn = _n.func
-                if isinstance(_fn, ast.Name) and _fn.id in _bad_calls:
-                    return False, None, f"mesh_script blocked unsafe call `{_fn.id}()`"
-                if isinstance(_fn, ast.Attribute):
-                    if isinstance(_fn.value, ast.Name) and _fn.value.id == "os" and _fn.attr in _bad_os:
-                        return False, None, f"mesh_script blocked unsafe `os.{_fn.attr}()`"
-                    if _fn.attr in ("system", "popen", "Popen", "check_output", "check_call"):
-                        return False, None, f"mesh_script blocked unsafe `.{_fn.attr}()`"
-            elif isinstance(_n, ast.Attribute) and isinstance(_n.value, ast.Name) and _n.value.id == "os" and _n.attr == "environ":
-                return False, None, "mesh_script blocked `os.environ` access"
         cmd = [sys.executable, str(src), "--out", str(mesh_out)]
-    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=300)
+    try:
+        with tempfile.TemporaryDirectory(prefix="agentrig_mesh_") as _td:
+            proc, _sandbox_kind = sandbox_exec.run_untrusted(
+                cmd, Path(_td), timeout=300, cwd=ROOT,
+                read_paths=[*read_paths, mdir], write_paths=[mesh_out.parent],
+                extra_env={"PYTHONPATH": str(ROOT)},
+            )
+    except sandbox_exec.SandboxUnavailable as e:
+        return False, None, f"mesh_script not run: {e}"
+    except subprocess.TimeoutExpired:
+        return False, None, "mesh_script timed out after 300s"
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout).strip()[:400]
         return False, None, f"mesh_script failed rc={proc.returncode}: {err}"
@@ -805,8 +801,11 @@ def main(argv: list[str]) -> int:
             if kv.get("status") == "FAIL":
                 for msg in (kv.get("error_messages") or ["khronos glTF-Validator reported errors"])[:5]:
                     structural_problems.append(f"khronos-validator: {msg}")
-        except Exception as e:  # noqa: BLE001 — non-fatal if precheck helper unavailable
+        except ImportError as e:  # the helper (or one of its imports) is not installed here
             report["precheck_note"] = f"skipped: {type(e).__name__}: {e}"[:180]
+        except Exception as e:  # noqa: BLE001 — a gate that crashed gave no result; that is not a pass
+            report["precheck_note"] = f"crashed: {type(e).__name__}: {e}"[:180]
+            structural_problems.append(f"precheck crashed ({type(e).__name__}: {e})"[:200])
     report["structural_problems"] = structural_problems
 
     # manifest-declared expectations (checked against the actual exported GLB)

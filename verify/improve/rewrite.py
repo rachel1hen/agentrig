@@ -18,6 +18,10 @@ import os
 import re
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import sandbox_exec  # noqa: E402
 from providers import ProviderError, TextModel
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -137,6 +141,11 @@ def validate_mesh_python_ast(code: str) -> tuple[bool, str]:
         tree = ast.parse(code or "")
     except SyntaxError as e:
         return False, f"syntax error: {e.msg} (line {e.lineno})"
+    # Same first-pass filter the pipeline applies before it runs the script in the OS sandbox
+    # (verify/sandbox_exec.py). It rejects the obvious; the sandbox is the control.
+    ok_fp, why_fp = sandbox_exec.first_pass_filter(code, _SAFE_MESH_IMPORTS, extra_attrs=_FORBIDDEN_OS_ATTRS)
+    if not ok_fp:
+        return False, f"disallowed in LLM mesh script: {why_fp}"
 
     has_main = False
     has_write_glb_call = False

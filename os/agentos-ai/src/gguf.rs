@@ -265,7 +265,7 @@ impl<'a> GgufModel<'a> {
             let n_elems = dims.iter().fold(1usize, |a, &d| a.saturating_mul(d as usize));
             let b_el = ggml_type.block_elems();
             let b_sz = ggml_type.block_bytes();
-            let n_blocks = (n_elems + b_el - 1) / b_el;
+            let n_blocks = n_elems.checked_add(b_el - 1).ok_or("tensor element count overflows")? / b_el;
             let byte_len = n_blocks.saturating_mul(b_sz);
             tensors.push(TensorInfo { name, dims, ggml_type, offset, byte_len });
         }

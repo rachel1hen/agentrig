@@ -798,6 +798,44 @@ def record_design_spec_knowledge(
     return state
 
 
+def _gate_skill_edit(doc_path: Path, original: str, updated: str, state: dict[str, Any],
+                     *, repo_root: Path = ROOT) -> dict[str, Any]:
+    """A/B-evaluate an evolved SKILL.md against the current one before it is written.
+
+    The edit is applied only when the candidate shows no regression against the baseline on
+    `docs/agentrig/evals/evals.json` (same rule the video sub-skill uses). Every decision is
+    logged in `state["eval_history"]`. Without an evals file there is nothing to gate against;
+    that is recorded as `skipped`, never as a pass.
+    """
+    evals_path = repo_root / "docs" / "agentrig" / "evals" / "evals.json"
+    if not evals_path.is_file():
+        return {"apply": True, "verdict": "SKIPPED", "reason": f"no evals file at {evals_path}"}
+    import tempfile
+
+    import skill_eval  # noqa: E402 - lazy: skill_eval imports heavy verifiers
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="agentrig_skill_gate_") as td:
+            cand = Path(td) / "SKILL.md"
+            cand.write_text(updated, encoding="utf-8")
+            base_rep = skill_eval.evaluate_skill(doc_path, evals_path, repo_root=repo_root)
+            cand_rep = skill_eval.evaluate_skill(cand, evals_path, repo_root=repo_root)
+            cmp_res = skill_eval.compare_skill_versions(
+                base_rep, cand_rep, baseline_text=original, candidate_text=updated)
+    except Exception as exc:  # noqa: BLE001 - an evaluation that crashes is not a pass
+        return {"apply": False, "verdict": "ERROR", "reason": f"skill eval failed: {exc}"[:300]}
+    skill_eval.retract_on_regression(state, original, cmp_res, skill_path=None)
+    return {
+        "apply": not cmp_res["regression_detected"],
+        "verdict": cmp_res["verdict"],
+        "pass_rate": cand_rep["pass_rate"],
+        "baseline_pass_rate": base_rep["pass_rate"],
+        "regressed_cases": cmp_res["regressed_cases"],
+        "content_retention": cmp_res.get("content_retention"),
+        "token_estimate": cand_rep["token_estimate"],
+    }
+
+
 def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
     """Update the auto-evolved block in `docs/agentrig/SKILL.md` and mirror to `.claude/skills/agentrig/SKILL.md`."""
     doc_path = repo_root / SKILL_DOC_REL
@@ -817,8 +855,14 @@ def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
 
     changed = False
     if updated != original:
-        doc_path.write_text(updated, encoding="utf-8")
-        changed = True
+        gate = _gate_skill_edit(doc_path, original, updated, state, repo_root=repo_root)
+        state["skill_gate"] = gate
+        if gate["apply"]:
+            doc_path.write_text(updated, encoding="utf-8")
+            changed = True
+        else:
+            # Rejected edit: SKILL.md and its mirror keep the last accepted text.
+            updated = original
 
     # Mirror to Claude Code's native `.claude/skills/agentrig/SKILL.md` discovery path
     claude_path = repo_root / CLAUDE_SKILL_REL
