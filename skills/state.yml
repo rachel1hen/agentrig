@@ -117,6 +117,22 @@ eval_history:
   regression_detected: false
   retracted: false
   verdict: NEUTRAL
+- baseline_hash: ea9f7bfff3b1
+  candidate_hash: d825c1f101b8
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: NEUTRAL
+- baseline_hash: ea9f7bfff3b1
+  candidate_hash: d825c1f101b8
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: NEUTRAL
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
   not found'
@@ -137,8 +153,17 @@ lessons:
 - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
   invalid YAML blueprint: materials: invalid type: sequence, expected a map at line
   14 column 1'
+- '[unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted;
+  part ''neural_sculpt_bounds'' failed visual check -> Refine ''neural_sculpt_bounds''
+  proportions, silhouette, or seam attachment'
 pareto_frontier: []
-part_craft_rules: {}
+part_craft_rules:
+  materials_and_surface:
+  - 'Proactively include: visibly misaligned/distorted; part ''neural_sculpt_bounds''
+    failed visual check -> Refine ''neural_sculpt_bounds'' proportions, silhouette,
+    or seam attachment'
+  - Avoid part 'neural_sculpt_bounds' failed visual check — Refine 'neural_sculpt_bounds'
+    proportions, silhouette, or seam attachment
 promotion_log: []
 recipes:
   goblin/v1:
@@ -154,12 +179,17 @@ recipes:
     judge_model: qwen3-vl-local
     score: 12
     winner: base
+  unicorn/v1:
+    judge_class: local_cpu_vlm
+    judge_model: qwen3-vl-local
+    score: 7
+    winner: base
   wizard/v1:
     judge_class: local_cpu_vlm
     judge_model: qwen3-vl-local
     score: 6
     winner: base
-run: 15
+run: 16
 skeleton_archetypes:
   biped:
     best_quality: 88.8
@@ -200,6 +230,23 @@ skeleton_archetypes:
     verified_recipes:
     - medussa_head/v1
     - oak_tree/v1
+  quadruped:
+    best_quality: 86.3
+    best_score: 7/7
+    clips_count: 1
+    core_parts: []
+    family: quadruped
+    locked_parts: 0
+    recipes:
+    - unicorn/v1
+    rig_mode: rigid
+    rig_type: quadruped
+    skeleton_rules:
+    - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
+      swap only modular outer parts for new characters.
+    total_parts: 1
+    verified_recipes:
+    - unicorn/v1
 skill_gate:
   apply: true
   baseline_pass_rate: 1.0
