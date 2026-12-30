@@ -76,8 +76,32 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
-def _strip_connected_border_backdrop(rgba_arr):
-    """Flood-fill remove a uniform/smooth-gradient studio backdrop still attached to the border."""
+def _analyze_border_bg(border_rgb_arr):
+    """Estimate uniform/smooth-gradient studio background stats from sampled border RGB pixels."""
+    import numpy as np
+
+    if len(border_rgb_arr) == 0:
+        return None
+    border_rgb = border_rgb_arr.astype(np.float32)
+    bg_rgb = np.median(border_rgb, axis=0)
+    border_dists = np.linalg.norm(border_rgb - bg_rgb[None, :], axis=1)
+    if float(np.mean(border_dists <= 42.0)) < 0.55:
+        return None
+    spread = float(np.percentile(border_dists, 75))
+    bg_tol = float(np.clip(18.0 + 1.1 * spread, 22.0, 28.0))
+    step_tol = 14.0
+    bg_chroma = float(np.max(bg_rgb) - np.min(bg_rgb))
+    return bg_rgb, bg_tol, step_tol, bg_chroma
+
+
+def _strip_connected_border_backdrop(rgba_arr, orig_rgb=None):
+    """Flood-fill remove a uniform/smooth-gradient studio backdrop attached to the border.
+
+    When `orig_rgb` (pre-rembg RGB) is provided, the studio border flood-fill still runs even
+    after `rembg` has cleared the outer 2px border — stripping interior studio pockets (e.g.
+    bright white background between a character and a held wand or floating stars) as well as
+    faint low-alpha matting wisps and neutral studio shadow fringes.
+    """
     from collections import deque
     import numpy as np
 
@@ -94,24 +118,37 @@ def _strip_connected_border_backdrop(rgba_arr):
     border_mask[:, :2] = True
     border_mask[:, -2:] = True
 
-    opaque_border = border_mask & (alpha > 32)
-    opaque_frac = float(np.sum(opaque_border)) / float(max(1, int(np.sum(border_mask))))
-    if opaque_frac <= 0.25:
-        return rgba_arr
+    using_orig = orig_rgb is not None and orig_rgb.shape[:2] == (h, w)
+    if using_orig:
+        rgb = np.asarray(orig_rgb, dtype=np.float32)[:, :, :3]
+        bg_info = _analyze_border_bg(rgb[border_mask])
+    else:
+        opaque_border = border_mask & (alpha > 32)
+        opaque_frac = float(np.sum(opaque_border)) / float(max(1, int(np.sum(border_mask))))
+        if opaque_frac <= 0.25:
+            return rgba_arr
+        rgb = rgba_arr[:, :, :3].astype(np.float32)
+        bg_info = _analyze_border_bg(rgb[opaque_border])
 
-    border_rgb = rgba_arr[opaque_border][:, :3].astype(np.float32)
-    bg_rgb = np.median(border_rgb, axis=0)
-    border_dists = np.linalg.norm(border_rgb - bg_rgb[None, :], axis=1)
-    if float(np.mean(border_dists <= 42.0)) < 0.55:
-        return rgba_arr
+    out = rgba_arr.copy()
+    if using_orig:
+        # Always drop faint rembg matting haze (<28 alpha) that stretches resize_foreground bboxes.
+        low_alpha = out[:, :, 3] < 28
+        if float(np.sum(out[:, :, 3] >= 28)) / float(h * w) >= 0.03:
+            out[low_alpha, 3] = 0
 
-    spread = float(np.percentile(border_dists, 75))
-    bg_tol = float(np.clip(22.0 + 2.0 * spread, 30.0, 48.0))
-    step_tol = 18.0
+    if bg_info is None:
+        return out
 
-    rgb = rgba_arr[:, :, :3].astype(np.float32)
+    bg_rgb, bg_tol, step_tol, bg_chroma = bg_info
     dist_bg = np.linalg.norm(rgb - bg_rgb[None, None, :], axis=2)
-    eligible = (alpha > 32) & (dist_bg <= bg_tol)
+    eligible = dist_bg <= bg_tol
+    if not using_orig:
+        eligible = eligible & (alpha > 32)
+    chroma = None
+    if bg_chroma <= 18.0:
+        chroma = np.max(rgb, axis=2) - np.min(rgb, axis=2)
+        eligible = eligible & (chroma <= 18.0)
 
     vis = np.zeros((h, w), dtype=bool)
     q: deque[tuple[int, int]] = deque()
@@ -133,12 +170,33 @@ def _strip_connected_border_backdrop(rgba_arr):
 
     total_px = float(h * w)
     removed_frac = float(np.sum(vis)) / total_px
-    remaining_fg_frac = float(np.sum((alpha > 32) & (~vis))) / total_px
-    if removed_frac < 0.08 or remaining_fg_frac < 0.03:
-        return rgba_arr
+    fg_src = (out[:, :, 3] >= 28) if using_orig else (alpha > 32)
+    remaining_fg_frac = float(np.sum(fg_src & (~vis))) / total_px
+    if removed_frac >= 0.08 and remaining_fg_frac >= 0.03:
+        out[vis, 3] = 0
 
-    out = rgba_arr.copy()
-    out[vis, 3] = 0
+    if using_orig and bg_chroma <= 18.0 and chroma is not None:
+        halo_mask = (out[:, :, 3] > 0) & (out[:, :, 3] < 140) & (dist_bg <= 38.0) & (chroma <= 18.0)
+        if float(np.sum((out[:, :, 3] > 0) & (~halo_mask))) / total_px >= 0.03:
+            out[halo_mask, 3] = 0
+
+    if using_orig:
+        try:
+            from skimage.measure import label as _cc_label
+
+            fg_mask = out[:, :, 3] > 0
+            min_speck = max(16, int(0.0005 * total_px))
+            lbl = _cc_label(fg_mask, connectivity=1)
+            if int(lbl.max()) > 1:
+                counts = np.bincount(lbl.ravel())
+                keep = (counts >= min_speck)
+                keep[0] = False
+                kept_mask = keep[lbl]
+                if float(np.sum(kept_mask)) / total_px >= 0.03:
+                    out[~kept_mask, 3] = 0
+        except Exception:
+            pass
+
     return out
 
 
@@ -148,6 +206,7 @@ def _prepare_image(image_path: Path, foreground_ratio: float, remove_bg: bool):
     from tsr.utils import remove_background, resize_foreground
 
     img = Image.open(image_path)
+    orig_rgb = np.asarray(img.convert("RGB"), dtype=np.uint8)
     has_meaningful_alpha = False
     if img.mode in ("RGBA", "LA") or ("transparency" in img.info):
         rgba = img.convert("RGBA")
@@ -167,7 +226,10 @@ def _prepare_image(image_path: Path, foreground_ratio: float, remove_bg: bool):
         img = img.convert("RGBA")
 
     if remove_bg and not has_meaningful_alpha:
-        cleaned = _strip_connected_border_backdrop(np.asarray(img.convert("RGBA"), dtype=np.uint8))
+        cleaned = _strip_connected_border_backdrop(
+            np.asarray(img.convert("RGBA"), dtype=np.uint8),
+            orig_rgb=orig_rgb,
+        )
         img = Image.fromarray(cleaned, mode="RGBA")
 
     img = resize_foreground(img, float(foreground_ratio))

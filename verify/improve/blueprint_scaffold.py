@@ -9294,12 +9294,17 @@ def _run_five_stage_scaffold(
                         )
                 except Exception as _r_exc:  # noqa: BLE001
                     print(f"[scaffold:{slug}] neural refinement retry note: {type(_r_exc).__name__}: {_r_exc}")
-            retry_block = "CRITICAL FIXES LEARNED FROM PREVIOUS FAILED GENERATION: " + " | ".join(learned_notes[:5])
-            active_brief = (f"{brief.strip()} — {retry_block}" if brief.strip() else retry_block)[:1200]
-            active_lessons = (
-                (skill_lessons + "\n" if skill_lessons else "")
-                + "\n".join(f"- {ln}" for ln in learned_notes[:6])
-            )
+            if _use_neural_full:
+                # Neural image-to-3D meshes bypass Stage 2-4 procedural YAML LLMs; keep brief & lessons clean.
+                active_brief = brief
+                active_lessons = skill_lessons
+            else:
+                retry_block = "CRITICAL FIXES LEARNED FROM PREVIOUS FAILED GENERATION: " + " | ".join(learned_notes[:5])
+                active_brief = (f"{brief.strip()} — {retry_block}" if brief.strip() else retry_block)[:1200]
+                active_lessons = (
+                    (skill_lessons + "\n" if skill_lessons else "")
+                    + "\n".join(f"- {ln}" for ln in learned_notes[:6])
+                )
 
         design_spec, _approved_skel, final_bp, comp_report, stage_log, judge_provider = _run_five_stage_once(
             name, slug, archetype, out_dir,
@@ -9665,8 +9670,13 @@ def scaffold_new_recipe(
     if not models:
         raise RuntimeError("no text models configured in providers.yml for auto-scaffolding")
 
+    _neural_full_ready = bool(
+        hybrid_meta
+        and hybrid_meta.get("mode") == "full_asset"
+        and (out_dir / "assets" / "neural_full.glb").is_file()
+    )
     skill_lessons = ""
-    if skill_state_path and Path(skill_state_path).is_file():
+    if not _neural_full_ready and skill_state_path and Path(skill_state_path).is_file():
         st = skill_state.load(Path(skill_state_path))
         skill_lessons = skill_state.lessons_text(st, archetype=archetype, subject=name)
 

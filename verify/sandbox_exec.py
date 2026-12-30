@@ -88,6 +88,11 @@ def _wrap(cmd: list[str], workdir: Path, read_paths: list[Path], write_paths: li
             args += ["--ro-bind", str(p), str(p)]
         for p in [workdir, *write_paths]:
             args += ["--bind", str(p), str(p)]
+        writable_strs = {str(p) for p in [workdir, *write_paths]}
+        if home not in writable_strs:
+            args += ["--remount-ro", home]
+        if home != "/root" and Path("/root").is_dir() and "/root" not in writable_strs:
+            args += ["--remount-ro", "/root"]
         return ([*args, "--chdir", str(workdir), *cmd], "bwrap")
     return None
 

@@ -61,9 +61,39 @@ MAX_INLINE_LESSONS = 5
 _NOISY_ONEOFF_RE = re.compile(
     r"(?:has\s+\d+\s+degenerate\s+triangles"
     r"|Floating/disconnected\s+part\s+'[^']+'\s+is\s+[\d.]+m\s+away"
-    r"|Translate\s+'[^']+'\s+by\s+\[)",
+    r"|Translate\s+'[^']+'\s+by\s+\["
+    r"|Previous\s+attempt\s+for\s+.+?\s+scored\s+[\d.]+/100"
+    r"|Failed\s+<50\s+quality\s+gate\s+for\s+)",
     re.I,
 )
+
+
+def _retract_subject_failure_lessons(state: dict[str, Any], name: str) -> int:
+    """Remove prior `<50` per-attempt failure echoes for `name` so stale logs never accumulate."""
+    subj = re.escape(str(name or "").strip())
+    if not subj:
+        return 0
+    pat = re.compile(
+        rf"(?:Failed\s+<50\s+quality\s+gate\s+for\s+{subj}\b"
+        rf"|Previous\s+attempt\s+for\s+{subj}\s+scored\b)",
+        re.I,
+    )
+    removed = 0
+    kept = []
+    for item in state.get("lessons") or []:
+        if pat.search(str(item)):
+            removed += 1
+        else:
+            kept.append(item)
+    state["lessons"] = kept
+    pcr = state.get("part_craft_rules") or {}
+    for z, rules in list(pcr.items()):
+        if not isinstance(rules, list):
+            continue
+        k_rules = [r for r in rules if not pat.search(str(r))]
+        removed += len(rules) - len(k_rules)
+        pcr[z] = k_rules
+    return removed
 
 
 def _is_noisy_oneoff(text: str) -> bool:
@@ -764,13 +794,16 @@ def record_design_spec_knowledge(
 
     # 3. Record Stage-5 comparison results (what passed, what failed <50, & what needed repair)
     if isinstance(comparison_report, dict):
+        # Always replace stale `<50` failure echoes for this subject rather than piling them up across runs.
+        _retract_subject_failure_lessons(state, name)
         passed_n = int(comparison_report.get("passed") or 0)
         total_n = int(comparison_report.get("total") or 0)
         ov_score = comparison_report.get("overall_score")
-        if total_n > 0:
-            pct = float(ov_score) if isinstance(ov_score, (int, float)) else round(100.0 * passed_n / total_n, 1)
-            if pct >= 50.0:
-                arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), pct)
+        pct: float | None = float(ov_score) if isinstance(ov_score, (int, float)) else (
+            round(100.0 * passed_n / total_n, 1) if total_n > 0 else None
+        )
+        if pct is not None and pct >= 50.0:
+            arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), pct)
         if (isinstance(ov_score, (int, float)) and ov_score < 50.0) or comparison_report.get("status") in ("fail_below_threshold", "failed_quality_gate"):
             perceived = str(comparison_report.get("perceived_subject") or "").strip()
             fail_msg = f"[{fam}] Failed <50 quality gate for {name} (score={ov_score}/100"
@@ -780,11 +813,12 @@ def record_design_spec_knowledge(
             new_lessons.append(_trim_word_boundary(fail_msg, limit=260))
             for fl in (comparison_report.get("learned_lessons") or [])[:4]:
                 fls = str(fl).strip()
-                if fls:
-                    new_lessons.append(_trim_word_boundary(f"[{fam}] Failure lesson: {fls}", limit=260))
-                    zone = _classify_zone(fam, fls)
-                    pr = state.setdefault("part_craft_rules", {})
-                    pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [fls], cap=12)
+                if not fls or re.search(r"previous\s+attempt\s+for\s+", fls, re.I):
+                    continue
+                new_lessons.append(_trim_word_boundary(f"[{fam}] Failure lesson: {fls}", limit=260))
+                zone = _classify_zone(fam, fls)
+                pr = state.setdefault("part_craft_rules", {})
+                pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [fls], cap=12)
         for missed in (comparison_report.get("missed_points") or [])[:4]:
             if isinstance(missed, dict):
                 q = str(missed.get("question") or missed.get("id") or "").strip()

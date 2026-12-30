@@ -20,6 +20,7 @@ sys.path.insert(0, str(HERE / "improve"))
 
 import blueprint_scaffold as bs  # noqa: E402
 import judge_vision as jv  # noqa: E402
+import providers as prov  # noqa: E402
 
 
 def test_stage2_prompt_is_archetype_aware_without_fixed_asset_quotas() -> None:
@@ -3695,6 +3696,7 @@ def test_reference_image_strict_scope_no_hardcoding() -> None:
                 providers_path=None,
                 repo_root=ROOT,
                 verify_gate=False,
+                max_repairs=0,
                 min_overall_score=50.0,
                 max_repairs=1,
                 judge_provider=dummy_p,
@@ -3790,6 +3792,20 @@ def test_wizard_triposr_backdrop_cleanup_and_no_sideways_yaw() -> None:
     assert int(cleaned[2, 2, 3]) == 0, "outer light-grey studio backdrop must be cleared"
     assert int(cleaned[18, 32, 3]) == 255, "blue wizard hat must stay opaque"
     assert int(cleaned[40, 32, 3]) == 255, "enclosed white beard must stay opaque"
+
+    # Simulate post-rembg RGBA: rembg cleared the outer 2px border (opaque_frac == 0) AND shadow floor,
+    # yet left an interior bright white pocket between wizard & detached star plus alpha=15 studio haze!
+    orig_rgb = rgba[:, :, :3].copy()
+    orig_rgb[14:22, 46:54] = [245, 200, 40]  # detached yellow floating star
+    post_rembg = np.zeros_like(rgba)
+    post_rembg[:, :, :3] = orig_rgb
+    post_rembg[6:58, 18:56, 3] = 255        # rembg kept box containing interior white pocket
+    post_rembg[4:12, 4:14, 3] = 15          # faint rembg matting haze outside wizard
+    cleaned_post = tf._strip_connected_border_backdrop(post_rembg, orig_rgb=orig_rgb)
+    assert int(cleaned_post[20, 43, 3]) == 0, "interior white pocket between wizard and star must be stripped post-rembg"
+    assert int(cleaned_post[8, 8, 3]) == 0, "faint <28 alpha rembg haze must be zeroed"
+    assert int(cleaned_post[18, 50, 3]) == 255, "detached yellow floating star must stay opaque"
+    assert int(cleaned_post[40, 32, 3]) == 255, "wizard white beard must stay opaque post-rembg"
 
     # Deep front-to-back TripoSR slab where X depth > Z width: 90/270 deg must still be forbidden for is_triposr_raw=True
     with tempfile.TemporaryDirectory() as td:

@@ -315,9 +315,36 @@ def test_local_only_config_stays_local() -> None:
                 os.environ[k] = v
 
 
+def test_bwrap_remounts_home_readonly() -> None:
+    import shutil
+    saved_plat, saved_which = sys.platform, shutil.which
+    wd = Path(tempfile.mkdtemp()).resolve()
+    home = str(Path.home().resolve())
+    try:
+        sys.platform = "linux"
+        shutil.which = lambda exe: "/usr/bin/bwrap" if exe == "bwrap" else saved_which(exe)
+        wrapped = sx._wrap([PY, "-c", "print(1)"], wd, [Path(sys.prefix).resolve()], [])
+        assert wrapped is not None
+        cmd_args, kind = wrapped
+        check("linux _wrap picks bwrap when present", kind == "bwrap", str(wrapped))
+        bind_idx = cmd_args.index("--bind")
+        remount_indices = [i for i, tok in enumerate(cmd_args) if tok == "--remount-ro"]
+        has_home_ro = any(cmd_args[i + 1] == home for i in remount_indices if i + 1 < len(cmd_args))
+        check("bwrap remounts $HOME read-only after --bind submounts",
+              has_home_ro and all(i > bind_idx for i in remount_indices), str(cmd_args))
+    finally:
+        sys.platform = saved_plat
+        shutil.which = saved_which
+        try:
+            wd.rmdir()
+        except OSError:
+            pass
+
+
 if __name__ == "__main__":
     test_environment_is_scrubbed()
     test_refuses_without_a_sandbox()
+    test_bwrap_remounts_home_readonly()
     test_os_sandbox_confines()
     test_path_confinement()
     test_bridge()

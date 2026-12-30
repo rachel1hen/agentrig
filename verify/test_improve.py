@@ -3825,6 +3825,7 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
             repo_root=fake_repo,
             staged_pipeline=True,
             sync_skill_doc=True,
+            reference_image="none",  # a live image search would change which questions are asked
         )
         assert res["pipeline"] == "five_stage" and res["status"] == "ok", res
         assert stage_calls == ["stage1", "stage2", "stage2_repair", "stage3", "stage4", "stage4"], stage_calls
