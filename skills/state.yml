@@ -109,6 +109,14 @@ eval_history:
   regression_detected: false
   retracted: false
   verdict: NEUTRAL
+- baseline_hash: ea9f7bfff3b1
+  candidate_hash: d825c1f101b8
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: NEUTRAL
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
   not found'
@@ -133,6 +141,11 @@ pareto_frontier: []
 part_craft_rules: {}
 promotion_log: []
 recipes:
+  goblin/v1:
+    judge_class: local_cpu_vlm
+    judge_model: qwen3-vl-local
+    score: 7
+    winner: base
   medussa_head/v1:
     score: 11
     winner: base
@@ -146,17 +159,18 @@ recipes:
     judge_model: qwen3-vl-local
     score: 6
     winner: base
-run: 14
+run: 15
 skeleton_archetypes:
   biped:
-    best_quality: 82.37
-    best_score: 6/7
+    best_quality: 88.8
+    best_score: 7/7
     clips_count: 1
     core_parts: []
     family: biped
     locked_parts: 0
     recipes:
     - wizard/v1
+    - goblin/v1
     rig_mode: rigid
     rig_type: biped
     skeleton_rules:
@@ -164,6 +178,7 @@ skeleton_archetypes:
       swap only modular outer parts for new characters.
     total_parts: 1
     verified_recipes:
+    - goblin/v1
     - wizard/v1
   creature:
     best_score: 91.0
