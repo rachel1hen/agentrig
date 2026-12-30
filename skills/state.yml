@@ -121,8 +121,41 @@ lessons:
 - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
   invalid YAML blueprint: materials: invalid type: sequence, expected a map at line
   14 column 1'
+- '[biped] Failed <50 quality gate for Wizard (score=22.0/100, looked like ''A stylized,
+  abstract wizard figure with a conical hat, flowing robes, and a blue accent on the
+  head'
+- '[biped] Failure lesson: Previous attempt for Wizard scored 22.0/100 and looked
+  like ''A stylized, abstract wizard figure with a conical hat, flowing robes, and
+  a blue accent on the head'
+- '[biped] Failure lesson: Fix missed silhouette requirement: Match reference image:
+  generated 3D models are not a wizard, are instead abstract or mechanical objects'
+- '[biped] Stage-5 silhouette watch-out: Match reference image: generated 3D models
+  are not a wizard, are instead abstract or mechanical objects'
+- '[biped] Failed <50 quality gate for Wizard (score=22.0/100, looked like ''A stylized,
+  horned, conical creature with a textured, segmented body and a pointed snout, displayed
+  on a circular base.'') — enforce strict Stage-2 skeleton symmetry, limb separation'
+- '[biped] Failure lesson: Previous attempt for Wizard scored 22.0/100 and looked
+  like ''A stylized, horned, conical creature with a textured, segmented body and
+  a pointed snout'
+- '[biped] Stage-5 silhouette watch-out: Match reference image: concrete mismatch
+  1'
 pareto_frontier: []
-part_craft_rules: {}
+part_craft_rules:
+  general_geometry:
+  - 'Fix missed silhouette requirement: Match reference image: generated 3D models
+    are not a wizard, are instead abstract or mechanical objects'
+  - 'Fix reference image mismatch: generated 3D models are not a wizard, are instead
+    abstract or mechanical objects'
+  - Previous attempt for Wizard scored 22.0/100 and looked like 'A stylized, horned,
+    conical creature with a textured, segmented body and a pointed snout, displayed
+    on a circular base.' instead of Wizard — rebuild core silhouette proportions,
+    posture, and signature landmarks cleanly.
+  - 'Ensure silhouette: Match reference image: concrete mismatch 1'
+  head_and_crown:
+  - Previous attempt for Wizard scored 22.0/100 and looked like 'A stylized, abstract
+    wizard figure with a conical hat, flowing robes, and a blue accent on the head,
+    rendered in 3D with PBR materials and wireframe views.' instead of Wizard — rebuild
+    core silhouette proportions, posture, and signature landmarks cleanly.
 promotion_log: []
 recipes:
   medussa_head/v1:
@@ -135,6 +168,13 @@ recipes:
     winner: base
 run: 13
 skeleton_archetypes:
+  biped:
+    best_score: 0.0
+    core_parts: []
+    family: biped
+    recipes:
+    - wizard/v1
+    rig_type: biped
   creature:
     best_score: 91.0
     core_parts: []
