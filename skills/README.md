@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
 - **Run:** 17
-- **Last stage:** packs
-- **Benchmark attempts:** 15 (best score: 96/100)
+- **Last stage:** castle
+- **Benchmark attempts:** 16 (best score: 96/100)
 
 ## Proven Recipe Winners
 - `medussa_head/v1`: `base` (score `11`)

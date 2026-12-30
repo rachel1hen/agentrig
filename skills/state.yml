@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 15
+  attempts: 16
   best_score: 96
   history:
   - lessons:
@@ -138,7 +138,27 @@ castle:
     run: 16
     score: 66
     target: castle
-eval_history: []
+  - lessons:
+    - 'vision judge: castle_silhouette expected ''yes'', got ''no'''
+    - 'vision judge: spires expected ''yes'', got ''no'''
+    - 'vision judge: detail expected ''yes'', got ''no'''
+    parts:
+    - 53 separate meshes
+    - extent 29.0x23.0x25.0 m
+    - 1988 m3 interior
+    - 14.4 m headroom
+    run: 17
+    score: 86
+    target: castle
+eval_history:
+- baseline_hash: 1397116f6050
+  candidate_hash: 906730a19676
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: NEUTRAL
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
   not found'
@@ -209,5 +229,13 @@ skeleton_archetypes:
     verified_recipes:
     - medussa_head/v1
     - oak_tree/v1
-stage: packs
+skill_gate:
+  apply: true
+  baseline_pass_rate: 1.0
+  content_retention: 1.0
+  pass_rate: 1.0
+  regressed_cases: []
+  token_estimate: 2815
+  verdict: NEUTRAL
+stage: castle
 version: 2
