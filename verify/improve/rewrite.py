@@ -21,6 +21,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import perf_log  # noqa: E402
 import sandbox_exec  # noqa: E402
 from providers import ProviderError, TextModel
 
@@ -54,6 +55,7 @@ MICRO_CRAFT_CARD = """Compact craft & 5-stage workflow card (1B-1T safe):
 - Skeleton & silhouette: lift legged torsos off ground (`torso_bottom_z >= 0.25*H`), upright biped shoulders are wider along Y than chest depth X while horizontal creatures are longer along X than Y, use `extrude_poly`/`beveled_box` for flat membranes/fins (NEVER `lathe`), and set `mirror_y: true` ONLY on left (`+Y`) parts."""
 
 
+@perf_log.timed("knowledge")
 def skill_craft_context(skill_doc: Path | None = None, skill_state: Path | None = None,
                         extra_lessons: str = "", rig_family: str = "",
                         compact: bool = False) -> str:

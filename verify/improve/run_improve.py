@@ -42,6 +42,7 @@ import yaml  # noqa: E402
 import decide  # noqa: E402
 import judge_vision  # noqa: E402
 import part_climb  # noqa: E402
+import perf_log  # noqa: E402
 import providers as prov  # noqa: E402
 import rewrite as rw  # noqa: E402
 import sweep  # noqa: E402
@@ -238,6 +239,46 @@ def confirm_gain(top_fresh: list[float], base_draws: list[float], fixed_delta: f
             "top_runs": nt, "base_runs": nb}
 
 
+def confirm_is_hopeless(top_fresh: list[float], base_draws: list[float], fixed_delta: float,
+                        planned: int) -> bool:
+    """True when the remaining confirmation pair cannot turn this into a confirmed gain.
+
+    Exact for 3 planned pairs. Let X be how far the third difference lies above the mean of the
+    first two. With no gain after two, the final gain is at most X/3, while the noise X adds
+    raises the margin to at least 0.50 X. Other repeat counts need their own proof.
+    """
+    if planned != 3 or len(top_fresh) != 2 or len(base_draws) != 2:
+        return False
+    return fixed_delta + sum(top_fresh) / 2 - sum(base_draws) / 2 <= 0.0
+
+
+def suspect_questions(variants: list[dict]) -> list[str]:
+    """Questions failed by the base and by every judged variant (at least two of them).
+
+    When nothing can pass a question, the question or the judge may be wrong rather than the asset.
+    """
+    judged = [v for v in variants if v.get("total") and v.get("judge_status") != "INCONCLUSIVE"]
+    base = next((v for v in judged if v.get("name") == "base"), None)
+    others = [v for v in judged if v.get("name") != "base"]
+    if base is None or len(others) < 2:
+        return []
+
+    def failed(v: dict) -> list[str]:
+        return [str(f["id"]) for f in v.get("failures") or [] if isinstance(f, dict) and f.get("id")]
+
+    return [q for q in dict.fromkeys(failed(base)) if all(q in failed(v) for v in others)]
+
+
+def resolve_workers(requested: int, model_is_local: bool) -> int:
+    """`requested`, or for 0 (auto): 1 for a local model, 3 for a hosted one.
+
+    The local server answers one request at a time, so extra workers only queue behind it.
+    """
+    if int(requested) > 0:
+        return int(requested)
+    return 1 if model_is_local else 3
+
+
 def _regressed_passing_question(base_rec: dict, cand_rec: dict) -> bool:
     """True if candidate broke a previously passing judge question without a net score gain (#47)."""
     if (cand_rec.get("score") or 0) > (base_rec.get("score") or 0):
@@ -402,6 +443,7 @@ def detect_scaffold_request(
     return {"scaffold_recipe": "", "scaffold_name": "", "slug": "", "archetype": ""}
 
 
+@perf_log.timed("logic")
 def run_gate(recipe_dir: Path, outdir: Path, report: Path) -> tuple[int, dict, float]:
     """Export + structural gate, no judge. One process per variant, no shared state.
 
@@ -931,9 +973,9 @@ def _log(verbose: bool, msg: str) -> None:
 
 def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: int,
                    verbose: bool = True, judge_timeout: int = 180,
-                   providers_path: Path | None = None, workers: int = 3,
+                   providers_path: Path | None = None, workers: int = 0,
                    skill_lessons: str = "") -> dict:
-    workers = max(1, int(workers))
+    requested_workers = max(0, int(workers))
     kind, _, version = recipe_id.partition("/")
     rdir = recipe_dir(recipe_id)
     manifest = yaml.safe_load((rdir / "manifest.yml").read_text(encoding="utf-8"))
@@ -948,6 +990,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     # Round 0: judge the shipped pack first, both to give the report a reference
     # and because its failures are the only feedback a rewrite can act on.
     _configure_live_io()
+    perf_log.RECORDER.stage("base gate")
     _log(verbose, f"[{recipe_id}] gating shipped base pack...")
     base_out = workdir / "variants" / "base"
     rc, verdict, base_secs = run_gate(rdir, base_out, base_out / "verdict.json")
@@ -961,6 +1004,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     probes: list[dict] = []
     imgs = renders_of(base_out)
     if imgs:
+        perf_log.RECORDER.stage("judge probe")
         _log(verbose, f"[{recipe_id}] base gate passed ({base_secs:.1f}s); probing vision judge...")
         provider, probes = prov.choose_judge(manifest, imgs[0], timeout=judge_timeout,
                                              providers_path=providers_path)
@@ -984,6 +1028,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         ]
         _log(verbose, f"[{recipe_id}] vision judge probes failed ({len(probes)}): " + " | ".join(summary_bits))
     base_judge = {"status": "not judged", "checks": []}
+    perf_log.RECORDER.stage("judge base")
     if provider is not None:
         sec_tag = f" (2nd VLM: {secondary_provider.id})" if secondary_provider else ""
         _log(verbose, f"[{recipe_id}] judging shipped base pack via {provider.id}{sec_tag}...")
@@ -1004,6 +1049,10 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         result["judge"]["spend"] += len(manifest.get("judge_questions") or [])
     else:
         result["judge"]["note"] = "no provider answered the canary; judging is advisory-only"
+
+    workers = resolve_workers(
+        requested_workers, provider is None or not judge_vision.is_remote_endpoint(provider.base_url))
+    result["workers"] = workers
 
     base_inconclusive = base_judge.get("status") == "INCONCLUSIVE"
     passed, total, base_failures = (
@@ -1197,6 +1246,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     decider_model = None
     for round_no in range(1, rounds + 1):
         result["rounds_run"] = round_no
+        perf_log.RECORDER.stage(f"round {round_no}")
         # Seed both grid sweeps and LLM rewrites from the best scripts found so far
         # so Round 2+ never discards Round 1's winning blueprint.yml or mesh.py edits.
         best_script = _script_for_variant(rdir, workdir, manifest, best_name)
@@ -1238,7 +1288,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                                 providers_path=providers_path, round_no=round_no,
                                 base_text_override=best_script,
                                 mesh_text_override=best_mesh_script, defects=best_defects,
-                                verbose=verbose, workers=workers, skill_lessons=skill_lessons,
+                                verbose=verbose, workers=requested_workers, skill_lessons=skill_lessons,
                                 part_directive=part_directive, locked_parts=locked_parts)
         for lv in raw_llm:
             lfp = _recipe_source_fingerprint(lv.recipe_dir, manifest)
@@ -1255,6 +1305,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         for v in candidates:
             tried.add(v.name)
 
+        result.setdefault("rounds", []).append({"round": round_no, "variants": [v.name for v in candidates]})
         round_ledger_snap = active_ledger
 
         def _eval_candidate(item: tuple[int, sweep.Variant]) -> None:
@@ -1571,79 +1622,12 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         and not _lost_ab_unanimously(top)
     )
     promo_blocked_reason = ""
-    # The judge is non-deterministic and the winner is the best of several noisy draws, so
-    # base and winner are re-scored CONFIRM_RUNS times each and the gain must exceed the noise
-    # measured on those repeats (see confirm_gain). A re-score that returns nothing counts as
-    # NOT confirmed: no result is never a pass.
-    confirm_ok = True
-    if provider is not None and top is not None and top["name"] != "base" and total and passed is not None:
-        confirm_ok = False
-        with_craft = isinstance(base_craft_v, (int, float))
-        top_first_craft = top_craft_v if isinstance(top_craft_v, (int, float)) else base_craft_v
-        with_ref = isinstance(base_ref_match, (int, float)) and ref_img is not None
-        top_ref_v = top.get("reference_match_score")
-        top_same_v = top.get("same_subject_and_style")
-        top_first_ref = float(top_ref_v) if isinstance(top_ref_v, (int, float)) else base_ref_match
-        top_first_same = top_same_v if isinstance(top_ref_v, (int, float)) else base_ref_same
-
-        def _cw(rec: dict) -> float:
-            return 24.0 if rec.get("reward_score") is not None else 30.0
-
-        top_imgs = renders_of(workdir / "variants" / str(top["name"]) / "out")
-        base_imgs = renders_of(base_out)
-        top_fresh: list[float] = []
-        base_draws: list[float] = []
-        base_first = _judged_points(
-            float(passed) / float(total),
-            base_craft_v if with_craft else None,
-            _cw(base),
-            ref_match=(base_ref_match if with_ref else None),
-            same_subject=(base_ref_same if with_ref else None),
-        )
-        failed_rescore = False
-        for repeat in range(CONFIRM_RUNS):
-            with judge_vision.resampled(repeat):
-                pt = _rejudge_points(
-                    provider, manifest, top_imgs, judge_timeout, with_craft=with_craft,
-                    craft_weight=_cw(top), part_names=discovered_parts,
-                    with_ref=with_ref, ref_img=ref_img,
-                    out_sheet=workdir / "variants" / str(top["name"]) / "out" / "ref_vs_render.png",
-                )
-                pb = _rejudge_points(
-                    provider, manifest, base_imgs, judge_timeout, with_craft=with_craft,
-                    craft_weight=_cw(base), part_names=discovered_parts,
-                    with_ref=with_ref, ref_img=ref_img,
-                    out_sheet=base_out / "ref_vs_render.png",
-                )
-            result["judge"]["spend"] += 2 * (
-                len(manifest.get("judge_questions") or []) + (1 if with_craft else 0) + (1 if with_ref else 0)
-            )
-            if pt is None or pb is None:
-                failed_rescore = True
-                break
-            top_fresh.append(pt)
-            base_draws.append(pb)
-        if failed_rescore or not top.get("total"):
-            top["confirm"] = {"ok": False, "reason": "a confirmation re-score returned no result"}
-        else:
-            top_first = _judged_points(
-                float(top["score"]) / float(top["total"]),
-                top_first_craft if with_craft else None,
-                _cw(top),
-                ref_match=(top_first_ref if with_ref else None),
-                same_subject=(top_first_same if with_ref else None),
-            )
-            fixed_delta = (top_q - top_first) - (base_q - base_first)
-            top["confirm"] = confirm_gain(top_fresh, base_draws, fixed_delta)
-            confirm_ok = bool(top["confirm"]["ok"])
-        _log(verbose, f"[{recipe_id}] confirm re-score {top['name']}: {top['confirm']} "
-                      f"-> {'confirmed' if confirm_ok else 'NOT confirmed'}")
-    if not confirm_ok:
-        c = top.get("confirm") or {}
-        promo_blocked_reason = (
-            f"candidate {top['name']} not confirmed on re-score "
-            + (f"({c['reason']})" if c.get("reason")
-               else f"(gain {c.get('gain')} < margin {c.get('margin')}, judge noise sd {c.get('noise_sd')})"))
+    suspects = suspect_questions(result["variants"])
+    if suspects:
+        result["suspect_questions"] = suspects
+        _log(verbose, f"[{recipe_id}] warning: the base and every judged variant failed {suspects}; "
+                      "check the question and the judge")
+    # Checks that need no model come first: a variant they reject is never re-scored.
     if not promo_blocked_reason and top is not None and top["name"] != "base" and isinstance(base_ref_match, (int, float)):
         cand_rm = top.get("reference_match_score")
         if base_ref_same is True and top.get("same_subject_and_style") is False:
@@ -1675,6 +1659,90 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                             f"candidate {top['name']} did not edit {mesh_rel0} and renders nearly identically "
                             f"to base (SSIM={vdiff['ssim']}, dE={vdiff['mean_delta_e']})"
                         )
+    perf_log.RECORDER.stage("confirm")
+    # The judge is non-deterministic and the winner is the best of several noisy draws, so
+    # base and winner are re-scored CONFIRM_RUNS times each and the gain must exceed the noise
+    # measured on those repeats (see confirm_gain). A re-score that returns nothing counts as
+    # NOT confirmed: no result is never a pass.
+    confirm_ok = True
+    if (provider is not None and top is not None and top["name"] != "base" and total and passed is not None
+            and not promo_blocked_reason):
+        confirm_ok = False
+        with_craft = isinstance(base_craft_v, (int, float))
+        top_first_craft = top_craft_v if isinstance(top_craft_v, (int, float)) else base_craft_v
+        with_ref = isinstance(base_ref_match, (int, float)) and ref_img is not None
+        top_ref_v = top.get("reference_match_score")
+        top_same_v = top.get("same_subject_and_style")
+        top_first_ref = float(top_ref_v) if isinstance(top_ref_v, (int, float)) else base_ref_match
+        top_first_same = top_same_v if isinstance(top_ref_v, (int, float)) else base_ref_same
+
+        def _cw(rec: dict) -> float:
+            return 24.0 if rec.get("reward_score") is not None else 30.0
+
+        top_imgs = renders_of(workdir / "variants" / str(top["name"]) / "out")
+        base_imgs = renders_of(base_out)
+        top_fresh: list[float] = []
+        base_draws: list[float] = []
+        base_first = _judged_points(
+            float(passed) / float(total),
+            base_craft_v if with_craft else None,
+            _cw(base),
+            ref_match=(base_ref_match if with_ref else None),
+            same_subject=(base_ref_same if with_ref else None),
+        )
+        fixed_delta: float | None = None
+        if top.get("total"):
+            top_first = _judged_points(
+                float(top["score"]) / float(top["total"]),
+                top_first_craft if with_craft else None,
+                _cw(top),
+                ref_match=(top_first_ref if with_ref else None),
+                same_subject=(top_first_same if with_ref else None),
+            )
+            fixed_delta = (top_q - top_first) - (base_q - base_first)
+        failed_rescore = False
+        for repeat in range(CONFIRM_RUNS):
+            with judge_vision.resampled(repeat):
+                pt = _rejudge_points(
+                    provider, manifest, top_imgs, judge_timeout, with_craft=with_craft,
+                    craft_weight=_cw(top), part_names=discovered_parts,
+                    with_ref=with_ref, ref_img=ref_img,
+                    out_sheet=workdir / "variants" / str(top["name"]) / "out" / "ref_vs_render.png",
+                )
+                pb = _rejudge_points(
+                    provider, manifest, base_imgs, judge_timeout, with_craft=with_craft,
+                    craft_weight=_cw(base), part_names=discovered_parts,
+                    with_ref=with_ref, ref_img=ref_img,
+                    out_sheet=base_out / "ref_vs_render.png",
+                )
+            result["judge"]["spend"] += 2 * (
+                len(manifest.get("judge_questions") or []) + (1 if with_craft else 0) + (1 if with_ref else 0)
+            )
+            if pt is None or pb is None:
+                failed_rescore = True
+                break
+            top_fresh.append(pt)
+            base_draws.append(pb)
+            if fixed_delta is not None and confirm_is_hopeless(top_fresh, base_draws, fixed_delta, CONFIRM_RUNS):
+                break
+        if failed_rescore or fixed_delta is None:
+            top["confirm"] = {"ok": False, "reason": "a confirmation re-score returned no result"}
+        else:
+            top["confirm"] = confirm_gain(top_fresh, base_draws, fixed_delta)
+            top["confirm"].update({
+                "planned_runs": CONFIRM_RUNS, "stopped_early": len(top_fresh) < CONFIRM_RUNS,
+                "fixed_delta": round(fixed_delta, 3),
+                "top_scores": [round(x, 3) for x in top_fresh], "base_scores": [round(x, 3) for x in base_draws],
+            })
+            confirm_ok = bool(top["confirm"]["ok"])
+        _log(verbose, f"[{recipe_id}] confirm re-score {top['name']}: {top['confirm']} "
+                      f"-> {'confirmed' if confirm_ok else 'NOT confirmed'}")
+    if not confirm_ok:
+        c = top.get("confirm") or {}
+        promo_blocked_reason = (
+            f"candidate {top['name']} not confirmed on re-score "
+            + (f"({c['reason']})" if c.get("reason")
+               else f"(gain {c.get('gain')} < margin {c.get('margin')}, judge noise sd {c.get('noise_sd')})"))
     beats_base = bool(
         top and top["name"] != "base" and not _locked_regressed(top)
         and not _lost_ab_unanimously(top)
@@ -1719,6 +1787,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         }
         _log(verbose, f"[{recipe_id}] checkpoint: {top['name']} quality {top_q} beats base {base_q} "
                       f"(below promotion floor; saved as work-in-progress)")
+    perf_log.RECORDER.stage("explain")
     if decider_model is None:
         d_models = prov.text_models("decider", providers_path=providers_path)
         decider_model = d_models[0] if d_models else None
@@ -1809,9 +1878,10 @@ def _compare_candidate_visual_diff(workdir: Path, cand_name: str) -> dict | None
     try:
         metrics = image_metrics.compare_images(base_imgs[0], cand_imgs[0])
         return {
-            "ssim": round(float(metrics.get("ssim", 1.0)), 4),
-            "mean_delta_e": round(float(metrics.get("mean_delta_e", 0.0)), 3),
-            "pct_changed": round(float(metrics.get("pct_changed", 0.0)), 3),
+            # No defaults: a missing field must not read as "identical".
+            "ssim": round(float(metrics["ssim"]), 4),
+            "mean_delta_e": round(float(metrics["delta_e"]), 3),
+            "pct_changed": round(100.0 * float(metrics["diff_pixel_ratio"]), 3),
         }
     except Exception:  # noqa: BLE001
         return None
@@ -2353,7 +2423,9 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
             _log(verbose, f"[{manifest.get('id')}] {model.model} failed ({why}); rotating to next fallback model...")
         return i, last_mid, "mesh", None, last_why
 
-    pool_size = min(max(1, int(workers)), n_tries)
+    text_is_local = not judge_vision.is_remote_endpoint(models[0].provider.base_url) if (
+        getattr(models[0], "provider", None)) else True
+    pool_size = min(resolve_workers(workers, text_is_local), n_tries)
     if pool_size <= 1:
         proposals = [_propose_one(i) for i in range(n_tries)]
     else:
@@ -2599,6 +2671,9 @@ def render_markdown(result: dict) -> str:
         defs = "; ".join(f"[{d.get('severity')}] {d.get('part')}: {d.get('issue')}"
                          for d in (base_v.get("visual_defects") or [])[:4]) or "clean"
         lines += [f"> visual scan (aesthetic={aes}/10): {defs}", ""]
+    if result.get("suspect_questions"):
+        lines += [f"> **Check these questions:** `{'`, `'.join(result['suspect_questions'])}`. The base and every "
+                  "judged variant failed them, so the question or the judge may be wrong.", ""]
     ledger = result.get("part_ledger") or {}
     if ledger:
         l_names = part_climb.locked_part_names(ledger)
@@ -2610,6 +2685,7 @@ def render_markdown(result: dict) -> str:
         lines += [f"> part hill-climb: locked=[{l_str}] | focus=[{f_str}]", ""]
     lines += ["Rejected variants carry their engine error in the table above and in "
               "`report.json`; every artifact was produced on a GitHub runner.", ""]
+    lines += perf_log.summary_lines(result.get("perf") or {})
     return "\n".join(lines)
 
 
@@ -2759,8 +2835,8 @@ def main(argv: list[str]) -> int:
                     help="where the ranked reports and best exports go")
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--max-variants", type=int, default=6)
-    ap.add_argument("--workers", type=int, default=3,
-                    help="parallel variant workers per round (default: 3)")
+    ap.add_argument("--workers", type=int, default=0,
+                    help="parallel variant workers per round (default: 0 = auto: 1 with a local model, 3 with a hosted one)")
     ap.add_argument("--max-rpm", type=float, default=34.0,
                     help="max remote NVIDIA NIM HTTP requests per 60s (default: 36)")
     ap.add_argument("--judge-timeout", type=int, default=180)
@@ -2822,6 +2898,7 @@ def main(argv: list[str]) -> int:
     has_blind = False
     any_promoted = False
     for rid in selected:
+        perf_log.RECORDER.reset()
         try:
             result = improve_recipe(rid, workdir / rid.replace("/", "_"),
                                     rounds=args.rounds, max_variants=args.max_variants,
@@ -2833,6 +2910,7 @@ def main(argv: list[str]) -> int:
                       "variants": [], "winner": None, "promoted": False,
                       "judge": {"provider": None, "probes": [], "spend": 0}}
             print(f"[{rid}] FAILED: {result['error']}")
+        result["perf"] = perf_log.RECORDER.summary()
         publish(result, publish_dir / rid.replace("/", "_"), workdir / rid.replace("/", "_"))
         if not args.quiet:
             print(f"[{rid}] published (winner={result.get('winner')}, "

@@ -34,6 +34,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Automated `ski
 - Regression tests for the changes above.
 - [Design docs](docs/design/README.md) and this changelog.
 
+### Low-CPU improve loop (2026-12-30)
+
+#### Added
+- Time, memory and model-call log per stage in `report.json` ([perf_log.py](verify/perf_log.py)).
+- [measure_baseline.py](verify/improve/measure_baseline.py): measures a machine and replays old reports.
+- Warning when the base and every judged variant fail the same question.
+- [Low-CPU design](docs/design/modular-low-cpu-design.md).
+
+#### Fixed
+- The "nearly identical to base" check always saw a colour difference of 0, so it could reject a variant that
+  had changed in colour.
+
+#### Changed
+- Checks that need no model run before confirmation re-scoring, so a rejected variant is not re-scored.
+- Confirmation stops after two of three pairs when the third cannot change the result.
+- `--workers` defaults to one with a local judge and three with a hosted one. CI uses this default;
+  the repository variable `AGENTRIG_WORKERS` overrides it.
+
 ### Earlier, since v0.1.0
 
 Versions were aligned to 0.2.0 on 2026-12-11, but no `v0.2.0` tag exists.

@@ -197,8 +197,17 @@ lessons:
   invalid YAML blueprint: materials: invalid type: sequence, expected a map at line
   14 column 1'
 - interior volume only 73.021484375 m3 — walls too thick or the shell is nearly solid
+- '[unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted;
+  part ''neural_sculpt_bounds'' failed visual check -> Refine ''neural_sculpt_bounds''
+  proportions, silhouette, or seam attachment'
 pareto_frontier: []
-part_craft_rules: {}
+part_craft_rules:
+  materials_and_surface:
+  - 'Proactively include: visibly misaligned/distorted; part ''neural_sculpt_bounds''
+    failed visual check -> Refine ''neural_sculpt_bounds'' proportions, silhouette,
+    or seam attachment'
+  - Avoid part 'neural_sculpt_bounds' failed visual check — Refine 'neural_sculpt_bounds'
+    proportions, silhouette, or seam attachment
 promotion_log: []
 recipes:
   goblin/v1:
@@ -212,10 +221,13 @@ recipes:
     judge_model: qwen3-vl-local
     score: 12
     winner: base
+  unicorn/v1:
+    score: 7
+    winner: base
   wizard/v1:
     score: 6
     winner: base
-run: 18
+run: 19
 skeleton_archetypes:
   biped:
     best_quality: 88.8
@@ -250,6 +262,18 @@ skeleton_archetypes:
     verified_recipes:
     - medussa_head/v1
     - oak_tree/v1
+  quadruped:
+    best_quality: 86.3
+    best_score: 7/7
+    clips_count: 1
+    locked_parts: 0
+    rig_mode: rigid
+    skeleton_rules:
+    - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
+      swap only modular outer parts for new characters.
+    total_parts: 1
+    verified_recipes:
+    - unicorn/v1
 skill_gate:
   apply: true
   baseline_pass_rate: 1.0
@@ -258,5 +282,5 @@ skill_gate:
   regressed_cases: []
   token_estimate: 2819
   verdict: NEUTRAL
-stage: castle
+stage: packs
 version: 2

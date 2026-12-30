@@ -1,0 +1,34 @@
+version: 1
+asset:
+  name: goblin
+  display_name: Goblin
+  ground_z: 0.0
+  units: m
+  scale: 1.0
+  notes: 'Companion manifest wrapper for neural_full_glb ([Reference guidance (url):
+    front swatches #edeaea, #acb071, #919452; front width)'
+materials:
+  neural_pbr:
+    base_color:
+    - 0.7
+    - 0.68
+    - 0.64
+    roughness: 0.72
+    metallic: 0.05
+parts:
+- name: neural_sculpt_bounds
+  kind: box
+  material: neural_pbr
+  at:
+  - 0.0
+  - 0.0
+  - 0.499
+  size:
+  - 0.572
+  - 0.62
+  - 0.999
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  subdiv_levels: 0

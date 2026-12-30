@@ -1,0 +1,113 @@
+version: 1
+subject:
+  name: Goblin
+  slug: goblin
+  archetype: biped
+  brief: '[Reference guidance (url): front swatches #edeaea, #acb071, #919452; front
+    width/height ~0.7] [STRICT REFERENCE FIDELITY: Match the exact silhouette, proportions,
+    stance, primary color, and distinctive details visible in the reference image.]
+    [Reference visual reading: Full goblin figure, standing upright, showing head
+    to feet with detailed facial features and attire. Green skin, matte finish, with
+    brown leather straps, belt, and boots; large ears, pointed nose, and yellow eyes.]'
+  space: Z-up meters, +X forward, +Y left, -Y right, Z=0.0 ground
+visual_understanding:
+  summary: Full goblin figure, standing upright, showing head to feet with detailed
+    facial features and attire. Green skin, matte finish, with brown leather straps,
+    belt, and boots; large ears, pointed nose, and yellow eyes.
+  reference_visual_reading: Full goblin figure, standing upright, showing head to
+    feet with detailed facial features and attire. Green skin, matte finish, with
+    brown leather straps, belt, and boots; large ears, pointed nose, and yellow eyes.
+bounds_target: {}
+skeleton_landmarks: []
+skin_and_tone: {}
+look_dev_style:
+  label: Forged Iron, Oiled Leather & Matte Hide
+  inspiration: cpp-3d-styles hammered metal glints + matte organic skin & weathered
+    bone
+  stage2_cast_note: Verify athletic shoulder-to-waist taper and grounded stance in
+    plaster before layering armor.
+  materials:
+    primary_hide:
+      preset: organic_skin
+      tint:
+      - 0.34
+      - 0.46
+      - 0.26
+      roughness: 0.72
+      metallic: 0.0
+      wear: 0.18
+    forged_iron:
+      preset: forged_iron
+      tint:
+      - 0.3
+      - 0.32
+      - 0.35
+      roughness: 0.36
+      metallic: 0.88
+      wear: 0.42
+    oiled_leather:
+      preset: dark_leather
+      tint:
+      - 0.28
+      - 0.18
+      - 0.11
+      roughness: 0.58
+      metallic: 0.0
+      wear: 0.32
+    bone_tusk:
+      preset: bone_horn
+      tint:
+      - 0.88
+      - 0.83
+      - 0.7
+      roughness: 0.52
+      metallic: 0.0
+      wear: 0.2
+    eye_ember:
+      preset: emissive_accent
+      tint:
+      - 0.95
+      - 0.36
+      - 0.1
+      roughness: 0.15
+      metallic: 0.0
+      wear: 0.0
+  look_dev_rules:
+  - Keep skin/hide matte (0.70-0.78 roughness, 0 metallic) so brushed forged iron
+    pauldrons and weapon blades catch crisp rim light.
+  - Use warm ivory bone/tusks and bright eye focal accents to separate the head clearly
+    from dark shoulder armor.
+  id: forged_bronze_patina
+anti_patterns: []
+saved_points:
+- id: subject_identity
+  category: silhouette
+  view: three_quarter
+  q: Does the 3D render match the exact subject, silhouette, and proportions shown
+    in the reference image for Goblin without inventing unrequested extra body parts?
+  want: 'yes'
+- id: reference_features
+  category: skeleton
+  view: front
+  q: From the primary front view, does the Goblin preserve the defining sculptural
+    forms, contours, and visible features shown in the reference image?
+  want: 'yes'
+- id: side_profile_layout
+  category: skeleton
+  view: side_profile
+  q: In side profile, does the Goblin show coherent 3D depth and natural back/side
+    continuation consistent with the reference image rather than a flattened sheet
+    or distorted rear?
+  want: 'yes'
+- id: ground_and_clearance
+  category: skeleton
+  view: side_profile
+  q: Does the Goblin rest cleanly on the ground plane with intact silhouette proportions
+    and no stray floating fragments?
+  want: 'yes'
+- id: sculpted_silhouette
+  category: mesh
+  view: three_quarter
+  q: Does the Goblin show crisp sculpted relief and realistic PBR albedo, normal,
+    roughness, and cavity shading matching the reference image?
+  want: 'yes'
