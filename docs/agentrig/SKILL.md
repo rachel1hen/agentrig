@@ -95,7 +95,7 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
 - vision judge: interior_room expected 'yes', got 'no'
 - no walkable doorway connecting exterior to a >=3m interior room
-- engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: parts[0]: missing field `primitive` at line 61 column 3
+- engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: parts[0]: missing field `primitive` at line 59 column 3
 - engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: materials: invalid type: sequence, expected a map at line 14 column 1
 - interior volume only 73.021484375 m3 — walls too thick or the shell is nearly solid
 <!-- AGENTRIG_SKILL_EVOLVED:END -->
