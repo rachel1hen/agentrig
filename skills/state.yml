@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 13
+  attempts: 14
   best_score: 96
   history:
   - lessons:
@@ -110,6 +110,19 @@ castle:
     run: 14
     score: 96
     target: castle
+  - lessons:
+    - 'vision judge: castle_silhouette expected ''yes'', got ''no'''
+    - 'vision judge: spires expected ''yes'', got ''no'''
+    - 'vision judge: detail expected ''yes'', got ''no'''
+    - 'vision judge: interior_room expected ''yes'', got ''no'''
+    parts:
+    - 45 separate meshes
+    - extent 30.4x53.0x40.0 m
+    - 1881 m3 interior
+    - 10.3 m headroom
+    run: 15
+    score: 81
+    target: castle
 eval_history: []
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
@@ -143,7 +156,7 @@ recipes:
     judge_model: qwen3-vl-local
     score: 12
     winner: base
-run: 14
+run: 15
 skeleton_archetypes:
   creature:
     best_score: 91.0
