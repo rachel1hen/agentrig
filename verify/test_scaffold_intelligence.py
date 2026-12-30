@@ -3696,9 +3696,8 @@ def test_reference_image_strict_scope_no_hardcoding() -> None:
                 providers_path=None,
                 repo_root=ROOT,
                 verify_gate=False,
-                max_repairs=0,
-                min_overall_score=50.0,
                 max_repairs=1,
+                min_overall_score=50.0,
                 judge_provider=dummy_p,
                 reference_image=ref_img,
                 explicit_reference=True,
@@ -3823,6 +3822,60 @@ def test_wizard_triposr_backdrop_cleanup_and_no_sideways_yaw() -> None:
         _p2, _n2, deg = hf._auto_align_yup_front_yaw(pos, nrm, cols, ref_image=ref_p, is_triposr_raw=True)
         assert deg in (0, 180), f"TripoSR must never spin 90/270 sideways, got {deg}"
 
+    # Cast table shadow in lower left (y >= 0.60*h) extending to border must be stripped
+    # without eating the enclosed white wizard beard.
+    shadow_rgba = rgba.copy()
+    shadow_rgba[46:54, 0:21, :3] = [212, 212, 210]  # neutral darker table shadow touching x=0
+    shadow_post = shadow_rgba.copy()
+    shadow_post[:, :, 3] = 0
+    shadow_post[8:58, 0:46, 3] = 255
+    cleaned_shadow = tf._strip_connected_border_backdrop(shadow_post, orig_rgb=shadow_rgba[:, :, :3])
+    assert int(cleaned_shadow[50, 8, 3]) == 0, "lower-frame neutral table cast shadow must be stripped"
+    assert int(cleaned_shadow[40, 32, 3]) == 255, "white wizard beard must remain opaque after shadow pass"
+
+
+def test_torchmcubes_shim_zyx_order_fix() -> None:
+    """Verify setup_triposr.sh and triposr_fast._ensure_torchmcubes_zyx_order fix (x,y,z)->(z,y,x) shims."""
+    setup_txt = (Path(__file__).resolve().parents[1] / "verify" / "improve" / "setup_triposr.sh").read_text(encoding="utf-8")
+    assert "verts[:, [2, 1, 0]]" in setup_txt, "setup_triposr.sh torchmcubes shim must return (z, y, x) order"
+    assert "float(m[0]) < float(m[2])" in setup_txt, "setup_triposr.sh must self-heal cached (x, y, z) shims"
+
+    try:
+        import torch
+    except Exception:
+        return
+    import importlib.util
+    import types
+
+    runner_p = Path(__file__).resolve().parents[1] / "scripts" / "runners" / "triposr_fast.py"
+    spec = importlib.util.spec_from_file_location("triposr_fast_mc_test", str(runner_p))
+    assert spec is not None and spec.loader is not None
+    tf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tf)
+
+    fake_mc = types.ModuleType("torchmcubes")
+    def _xyz_mc(volume, thresh=0.0):
+        idx = torch.nonzero(volume > thresh).float()
+        return idx, torch.zeros((0, 3), dtype=torch.int64)
+    fake_mc.marching_cubes = _xyz_mc
+    orig_mod = sys.modules.get("torchmcubes")
+    sys.modules["torchmcubes"] = fake_mc
+    try:
+        wrapped = tf._ensure_torchmcubes_zyx_order()
+        assert wrapped is True, "expected wrapper when torchmcubes returns (x, y, z)"
+        vol = torch.zeros((8, 8, 8), dtype=torch.float32)
+        vol[5:8, 2:5, 0:3] = 1.0
+        verts, _ = fake_mc.marching_cubes(vol, 0.5)
+        vm = verts.mean(dim=0)
+        assert float(vm[0]) < float(vm[2]), f"expected z<x after wrapper, got {vm.tolist()}"
+        wrapped_again = tf._ensure_torchmcubes_zyx_order()
+        assert wrapped_again is False, "wrapper must be idempotent once (z, y, x) order is restored"
+    finally:
+        if orig_mod is not None:
+            sys.modules["torchmcubes"] = orig_mod
+        else:
+            sys.modules.pop("torchmcubes", None)
+
 
 if __name__ == "__main__":
     tests = [
@@ -3879,6 +3932,7 @@ if __name__ == "__main__":
         test_neural_polish_variants_and_preserved_mesh_scoring,
         test_reference_image_strict_scope_no_hardcoding,
         test_wizard_triposr_backdrop_cleanup_and_no_sideways_yaw,
+        test_torchmcubes_shim_zyx_order_fix,
     ]
     for test in tests:
         test()

@@ -169,6 +169,36 @@ def _strip_connected_border_backdrop(rgba_arr, orig_rgb=None):
                     q.append((ny, nx))
 
     total_px = float(h * w)
+    # Strip neutral darker cast shadows on bright studio floors/tables in lower frame
+    # (e.g. grey table shadow extending to border) without eroding bright crochet/fur above.
+    if using_orig and bg_chroma <= 18.0 and float(np.min(bg_rgb)) >= 210.0:
+        if chroma is None:
+            chroma = np.max(rgb, axis=2) - np.min(rgb, axis=2)
+        y_floor = int(0.60 * h)
+        bg_floor_hi = float(np.min(bg_rgb)) - 8.0
+        max_rgb = np.max(rgb, axis=2)
+        min_rgb = np.min(rgb, axis=2)
+        shadow_eligible = (
+            (chroma <= 9.0)
+            & (min_rgb >= 180.0)
+            & (max_rgb <= bg_floor_hi)
+            & (dist_bg <= 75.0)
+        )
+        q2: deque[tuple[int, int]] = deque()
+        sy2, sx2 = np.where(vis[y_floor:, :])
+        for r_y, r_x in zip(sy2.tolist(), sx2.tolist()):
+            q2.append((y_floor + r_y, r_x))
+        while q2:
+            y, x = q2.popleft()
+            c0 = rgb[y, x]
+            for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                ny, nx = y + dy, x + dx
+                if y_floor <= ny < h and 0 <= nx < w and not vis[ny, nx] and shadow_eligible[ny, nx]:
+                    diff = rgb[ny, nx] - c0
+                    if float(np.sqrt(float(np.dot(diff, diff)))) <= 10.0:
+                        vis[ny, nx] = True
+                        q2.append((ny, nx))
+
     removed_frac = float(np.sum(vis)) / total_px
     fg_src = (out[:, :, 3] >= 28) if using_orig else (alpha > 32)
     remaining_fg_frac = float(np.sum(fg_src & (~vis))) / total_px
@@ -241,6 +271,46 @@ def _prepare_image(image_path: Path, foreground_ratio: float, remove_bg: bool):
     return Image.fromarray((rgb * 255.0).clip(0, 255).astype(np.uint8))
 
 
+def _ensure_torchmcubes_zyx_order() -> bool:
+    """Ensure `torchmcubes.marching_cubes` returns (z, y, x) order matching TripoSR's [2, 1, 0] swap.
+
+    If a cached fallback shim returns (x, y, z) directly from `skimage.measure.marching_cubes`,
+    TripoSR's `tsr/models/isosurface.py` swaps X (depth) and Z (height) before querying triplane
+    colors — tipping tall subjects onto their back and painting them solid studio white.
+    Returns True if a wrap was applied.
+    """
+    try:
+        import torch
+        import torchmcubes
+    except Exception:
+        return False
+
+    vol = torch.zeros((8, 8, 8), dtype=torch.float32)
+    vol[5:8, 2:5, 0:3] = 1.0  # axis0 ~ 6, axis1 ~ 3, axis2 ~ 1
+    try:
+        verts, _faces = torchmcubes.marching_cubes(vol, 0.5)
+    except Exception:
+        return False
+    if len(verts) == 0:
+        return False
+    v_mean = verts.float().mean(dim=0)
+    if float(v_mean[0]) <= float(v_mean[2]):
+        return False
+
+    orig_mc = torchmcubes.marching_cubes
+
+    def _wrapped_mc(volume, thresh=0.0):
+        v, f = orig_mc(volume, thresh)
+        return v[..., [2, 1, 0]].contiguous(), f
+
+    torchmcubes.marching_cubes = _wrapped_mc
+    iso_mod = sys.modules.get("tsr.models.isosurface")
+    if iso_mod is not None and hasattr(iso_mod, "marching_cubes"):
+        setattr(iso_mod, "marching_cubes", _wrapped_mc)
+    print("triposr_fast: wrapped torchmcubes.marching_cubes to return (z, y, x) vertex order", flush=True)
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     threads = _configure_cpu_env()
     args = build_parser().parse_args(argv)
@@ -261,6 +331,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sys.path.insert(0, str(triposr_dir))
     import torch
+    _ensure_torchmcubes_zyx_order()
     from tsr.system import TSR
 
     device = str(args.device or "cpu")
