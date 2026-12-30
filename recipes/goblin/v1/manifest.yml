@@ -1,0 +1,98 @@
+id: goblin/v1
+pipeline_mode: direct_mesh
+rig: direct_mesh_rigid
+mesh_blueprint: blueprint.yml
+mesh_out: build/goblin_mesh.glb
+mesh_tex_size: 1024
+render_mode: character
+render_fx:
+  profile: character
+  cascaded_shadows: false
+  albedo_maps: true
+  roughness_maps: true
+  ao_maps: true
+  gpu_instancing: false
+  translucent_leaves: false
+  particle_petals: false
+  cloth_simulation: false
+  screen_space_reflection: true
+  volumetric_fog: false
+  rim_light: true
+  motion_blur: true
+  bloom: true
+  subsurface_scattering: true
+  contact_shadows: true
+  aerial_perspective: false
+fps: 30
+clips:
+- idle
+expect:
+  clips_count: 1
+  animations_min: 1
+  rig_mode: rigid
+exports:
+- out/goblin.glb
+- out/goblin.godot.tscn
+- out/goblin.godot.glb
+- out/goblin.unity.glb
+- out/goblin.ue.glb
+- out/goblin.ue.usda
+- out/goblin.usda
+- out/goblin.contact.png
+judge_canary:
+  id: canary_not_a_plate
+  q: Is this a flat rectangular mechanical plate with circular holes?
+  want: 'no'
+judge_canary_pass:
+  id: canary_object_visible
+  q: Is there a rendered 3D object visible in this image (not a blank or empty frame)?
+  want: 'yes'
+judge_questions:
+- id: subject_identity
+  view: three_quarter
+  q: Does the 3D render match the exact subject, silhouette, and proportions shown
+    in the reference image for Goblin without inventing unrequested extra body parts?
+  want: 'yes'
+- id: reference_features
+  view: front
+  q: From the primary front view, does the Goblin preserve the defining sculptural
+    forms, contours, and visible features shown in the reference image?
+  want: 'yes'
+- id: side_profile_layout
+  view: side_profile
+  q: In side profile, does the Goblin show coherent 3D depth and natural back/side
+    continuation consistent with the reference image rather than a flattened sheet
+    or distorted rear?
+  want: 'yes'
+- id: ground_and_clearance
+  view: side_profile
+  q: Does the Goblin rest cleanly on the ground plane with intact silhouette proportions
+    and no stray floating fragments?
+  want: 'yes'
+- id: sculpted_silhouette
+  view: three_quarter
+  q: Does the Goblin show crisp sculpted relief and realistic PBR albedo, normal,
+    roughness, and cavity shading matching the reference image?
+  want: 'yes'
+- id: coherent_body
+  view: beauty
+  q: Does the Goblin form one cohesive 3D asset matching only the scope visible in
+    the reference image with zero stray floating pieces?
+  want: 'yes'
+- id: not_a_mechanical_part
+  view: beauty
+  q: Is this a flat rectangular mechanical plate with circular holes?
+  want: 'no'
+brief: '[Reference guidance (url): front swatches #edeaea, #acb071, #919452; front
+  width/height ~0.7] [STRICT REFERENCE FIDELITY: Match the exact silhouette, proportions,
+  stance, primary color, and distinctive details visible in the reference image.]'
+design_spec: design_spec.yml
+stage_comparison: stage_comparison.json
+stage5_gaps:
+- '[Stage-5 reference mismatch] minor color variation in skin tone'
+- '[Stage-5 reference mismatch] slight difference in belt texture'
+neural_full_glb: assets/neural_full.glb
+preserve_source_mesh: true
+tri_budget: 97747
+reference_image: ref_front.png
+reference_explicit: true
