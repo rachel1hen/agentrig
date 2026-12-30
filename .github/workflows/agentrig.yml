@@ -289,6 +289,9 @@ jobs:
         run: python verify/test_surgical_repair.py
       - name: Improve-loop ratchet (best never drops, WIP checkpoints, resume)
         run: python3 verify/test_ratchet.py
+
+      - name: Low-CPU measurement and early-stop tests
+        run: python3 verify/test_low_cpu.py
       - name: AgentRig Video sub-skill evals & CPU pipeline self-test
         run: |
           python3 verify/improve/skill_eval.py eval --skill docs/agentrig-video/SKILL.md --evals docs/agentrig-video/evals/evals.json
@@ -1389,7 +1392,10 @@ jobs:
           MAX_VAR_ARG="${{ inputs.max_variants || '6' }}"
           [[ "${ROUNDS_ARG}" =~ ^[0-9]+$ ]] || ROUNDS_ARG="2"
           [[ "${MAX_VAR_ARG}" =~ ^[0-9]+$ ]] || MAX_VAR_ARG="6"
-          WORKERS=3
+          # 0 = auto: 1 worker with a local judge, 3 with a hosted one. Set the repository variable
+          # AGENTRIG_WORKERS to compare other values.
+          WORKERS="${{ vars.AGENTRIG_WORKERS || '0' }}"
+          [[ "${WORKERS}" =~ ^[0-9]+$ ]] || WORKERS=0
           # Keep combined NVIDIA NIM traffic strictly under 40 req/min across all parallel VMs (36 RPM budget).
           JOB_TOTAL="${{ strategy.job-total }}"
           JOB_RPM=$(( 36 / (JOB_TOTAL > 0 ? JOB_TOTAL : 1) ))

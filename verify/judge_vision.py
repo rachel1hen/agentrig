@@ -32,6 +32,9 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import perf_log  # noqa: E402
+
 ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 TIMEOUT_S = 180
@@ -213,6 +216,7 @@ def curl_auth(api_key: str | None) -> tuple[list[str], str | None]:
     return ["-H", "@-"], f"Authorization: Bearer {api_key}\n"
 
 
+@perf_log.timed_model_call(is_remote_endpoint)
 def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
                endpoint: str = ENDPOINT) -> dict:
     acquire_rate_limit(endpoint)
@@ -331,6 +335,7 @@ def _extract_partial_sse_text(raw_stdout: str) -> str:
 _REAL_CURL_JSON = _curl_json
 
 
+@perf_log.timed_model_call(is_remote_endpoint)
 def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
                       max_time: int = 360, endpoint: str = ENDPOINT) -> dict:
     """POST an OpenAI chat-completions request with SSE streaming (`stream: true`).
@@ -399,6 +404,7 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
     reasoning_parts: list[str] = []
     saw_event = False
     saw_done = False
+    timings: dict | None = None
     for line in raw.splitlines():
         ls = line.strip()
         if not ls or ls.startswith(":"):
@@ -416,6 +422,8 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
             saw_event = True
             if isinstance(evt, dict) and (evt.get("error") or evt.get("detail")):
                 return evt
+            if isinstance(evt, dict) and isinstance(evt.get("timings"), dict):
+                timings = evt["timings"]
             choices = evt.get("choices") if isinstance(evt, dict) else None
             if isinstance(choices, list) and choices:
                 ch0 = choices[0] or {}
@@ -446,7 +454,8 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
                 "content": "".join(content_parts),
                 "reasoning_content": "".join(reasoning_parts),
             }
-        }]
+        }],
+        **({"timings": timings} if timings else {}),
     }
 
 

@@ -105,6 +105,14 @@ python3 verify/improve/run_improve.py \
   --workdir improve-run --publish improve-out
 ```
 
+`--workers` defaults to 0: one worker with a local judge, three with a hosted one. The report shows where
+the time went and lists questions that nothing passed. To measure a machine or replay old reports:
+
+```bash
+python3 verify/improve/measure_baseline.py gate --recipe oak_tree/v1 --repeats 2
+python3 verify/improve/measure_baseline.py replay improve-out
+```
+
 Needs a judge. Set `AGENTRIG_CONFIRM_RUNS` to change the repeat count. The run writes
 `improve-out/oak_tree_v1/report.json` and does not edit `recipes/`; CI does that with
 `sync_readme_assets.py`. Exit codes: 0 something promoted, 4 nothing beat base, 2 no usable judge,
