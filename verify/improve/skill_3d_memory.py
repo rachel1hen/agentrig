@@ -1506,6 +1506,8 @@ def normalize_reconstruction_params(raw: dict[str, Any] | None) -> dict[str, Any
 def cold_start_quality(backend: str, device: str, has_image: bool) -> float:
     is_gpu = str(device or "cpu").lower() in ("cuda", "mps")
     b = str(backend or "").strip()
+    if b == "isolated_http_endpoint":
+        return 95.0
     if has_image:
         table = {
             "trellis2": 91.0 if is_gpu else 30.0,

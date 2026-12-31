@@ -1579,6 +1579,9 @@ fn save_weight_bank_doc(path: &Path, doc: &WeightBankDoc) -> Result<(), String> 
 
 fn cold_start_quality(backend: &str, device: &str, has_image: bool) -> f32 {
     let is_gpu = matches!(device, "cuda" | "mps");
+    if backend == "isolated_http_endpoint" {
+        return 95.0;
+    }
     if has_image {
         match backend {
             "trellis2" => if is_gpu { 91.0 } else { 30.0 },
