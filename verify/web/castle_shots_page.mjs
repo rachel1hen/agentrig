@@ -12,6 +12,14 @@
 
 import * as THREE from './vendor/three.module.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
+import {
+  resolveFxConfig,
+  enhancePbrMaterials,
+  createCascadedShadowRig,
+  createVolumetricAtmosphere,
+  createInstancedFloraAndPetals,
+  createFxPostPipeline,
+} from './fx_pipeline.mjs';
 
 // A small equirectangular studio gradient: warm from above, cool from below. It
 // gives the metals something to reflect, which is the whole reason it exists.
@@ -78,40 +86,55 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
   const radius = Math.max(size.x, size.y, size.z) / 2 || 1;
   const yFloor = bbox.min.y;
 
+  // 2x supersampling: the WebGL drawing buffer is 1280x840 (>= 1280px wide) for a
+  // 640x420 frame, so `toDataURL` captures carry twice the sample density and the
+  // contact-sheet tiles downscale cleanly instead of stretching raw pixels.
+  const W = 1280;
+  const H = 840;
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     preserveDrawingBuffer: true,
   });
-  renderer.setSize(640, 420);
+  renderer.setPixelRatio(1);
+  renderer.setSize(W, H);
   renderer.setClearColor(0x1b2130, 1);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // Remove the browser's default 8px body margin so the canvas sits flush and the
+  // viewport (set 1:1 in castle_shots.mjs) maps exactly onto the drawing buffer.
+  document.body.style.margin = '0';
+  document.body.style.background = '#1b2130';
   document.body.appendChild(renderer.domElement);
 
-  // The engine's exports carry their own PBR materials, so the page must supply
-  // an environment, not just lights. Without one, three.js renders every
-  // metallic surface as flat grey — measured on the knight, whose 26 parts
-  // export metallicFactor 0.35 and came out a uniform clay silhouette while the
-  // non-metal v1 reference (metallic 0.08) looked correct. That was the capture,
-  // not the export.
+  const fx = resolveFxConfig(params.get('fx'), 'castle');
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const maxDim = Math.max(size.x, size.y, size.z) || 1;
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromEquirectangular(_studioGradient()).texture;
-  scene.environmentIntensity = 0.9;
+  scene.environmentIntensity = 0.95;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.06;
+  const shadowRig = createCascadedShadowRig(scene, centre, size, maxDim, fx, {
+    sunX: radius * 1.4,
+    sunY: size.y * 2.0,
+    sunZ: radius * 1.2,
+    hemiIntensity: 0.52,
+    fillIntensity: 0.52,
+    rimIntensity: 0.95,
+  });
+  const pbrFx = enhancePbrMaterials(scene, renderer, fx, { sunDir: shadowRig.sunDir });
+  const atmoFx = createVolumetricAtmosphere(scene, centre, size, maxDim, shadowRig.sunDir, fx, {
+    fogColor: 0x1b2436,
+    fogDensity: Math.min(0.012, 0.14 / Math.max(maxDim, 4.0)),
+    rayOpacity: 0.055,
+  });
+  const instFx = createInstancedFloraAndPetals(scene, bbox, centre, size, maxDim, yFloor, fx, {
+    scatterGroundTufts: false,
+    petalCount: 110,
+  });
 
-  // A neutral three-point rig on top, the same for every attempt, so
-  // shot-to-shot comparison stays fair.
-  scene.add(new THREE.AmbientLight(0xffffff, 0.35));
-  const key = new THREE.DirectionalLight(0xffffff, 1.25);
-  key.position.set(radius * 1.4, yFloor + size.y * 2.0, radius * 1.2);
-  scene.add(key);
-  const fill = new THREE.DirectionalLight(0xaaccff, 0.45);
-  fill.position.set(-radius, yFloor + size.y * 0.6, -radius * 0.6);
-  scene.add(fill);
-  const rim = new THREE.DirectionalLight(0xffddaa, 0.35);
-  rim.position.set(0.0, yFloor + size.y * 0.3, -radius * 1.6);
-  scene.add(rim);
-
-  const camera = new THREE.PerspectiveCamera(58, 640 / 420, 0.05, radius * 40);
+  const camera = new THREE.PerspectiveCamera(58, W / H, 0.05, radius * 40);
+  const postFx = createFxPostPipeline(renderer, scene, camera, W, H, fx);
 
   const v = (n, x, y, z, tx, ty, tz) => ({ name: n, pos: [x, y, z], target: [tx, ty, tz] });
   const eyeY = yFloor + Math.min(2.2, Math.max(0.6, size.y * 0.22));
@@ -150,28 +173,81 @@ loader.load(params.get('glb') || '/glb', (gltf) => {
     centre.x + radius * 1.15, yFloor + size.y * 1.45, centre.z + radius * 1.15,
     centre.x, yFloor + size.y * 0.35, centre.z));
 
+  // Tile geometry matches the 1280x840 capture frames exactly (480x315 image
+  // area = 0.375 scale, plus a 24px label strip), so contain-fit never squashes
+  // or letterboxes a correctly-sized shot.
   const tile = document.createElement('canvas');
-  const COLS = 4, TW = 480, TH = 300;
+  const COLS = 4, TW = 480, LABEL_H = 24;
+  const imgH = Math.round(TW * H / W); // 480 * 840/1280 = 315
+  const TH = imgH + LABEL_H;
   tile.width = COLS * TW;
   tile.height = Math.ceil(views.length / COLS) * TH;
   const ctx = tile.getContext('2d');
+  ctx.fillStyle = '#0d1118';
+  ctx.fillRect(0, 0, tile.width, tile.height);
+
+  // High-quality downscale: halve on an offscreen canvas while the source is at
+  // least 2x the target (box filter per step), then one smooth fit-resize. For a
+  // 1280x840 frame into a 480px tile this is one 2x halve + one 0.75 scale.
+  const scratch = document.createElement('canvas');
+  const sctx = scratch.getContext('2d');
+  const downscale = (src0, targetW, targetH) => {
+    let src = src0;
+    while (src.width >= targetW * 2 && src.height >= targetH * 2) {
+      scratch.width = Math.max(1, src.width >> 1);
+      scratch.height = Math.max(1, src.height >> 1);
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'high';
+      sctx.clearRect(0, 0, scratch.width, scratch.height);
+      sctx.drawImage(src, 0, 0, scratch.width, scratch.height);
+      const step = document.createElement('canvas');
+      step.width = scratch.width;
+      step.height = scratch.height;
+      step.getContext('2d').drawImage(scratch, 0, 0);
+      src = step;
+    }
+    return src;
+  };
 
   views.forEach((view, i) => {
+    const t = 0.35 + i * 0.22;
+    pbrFx.update(t);
+    atmoFx.update(t);
+    instFx.update(t);
     camera.position.set(...view.pos);
     camera.lookAt(...view.target);
-    renderer.render(scene, camera);
+    shadowRig.focusNearTarget(new THREE.Vector3(...view.target));
+    postFx.render(0.0);
     shots.push({ name: view.name, data: renderer.domElement.toDataURL('image/png') });
     const col = i % COLS, row = Math.floor(i / COLS);
-    ctx.drawImage(renderer.domElement, col * TW + 2, row * TH + 2, TW - 4, TH - 22);
+    // Aspect-preserving contain-fit, centred: never squash, never letterbox.
+    const fitted = downscale(renderer.domElement, TW, imgH);
+    const scale = Math.min(TW / fitted.width, imgH / fitted.height);
+    const drawW = Math.max(1, Math.round(fitted.width * scale));
+    const drawH = Math.max(1, Math.round(fitted.height * scale));
+    const drawX = col * TW + Math.floor((TW - drawW) / 2);
+    const drawY = row * TH + Math.floor((imgH - drawH) / 2);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(fitted, drawX, drawY, drawW, drawH);
     ctx.fillStyle = '#000';
-    ctx.fillRect(col * TW, row * TH + TH - 20, TW, 20);
+    ctx.fillRect(col * TW, row * TH + imgH, TW, LABEL_H);
     ctx.fillStyle = '#fff';
-    ctx.font = '16px monospace';
-    ctx.fillText(`${i + 1} ${view.name}`, col * TW + 8, row * TH + TH - 6);
+    ctx.font = '14px monospace';
+    ctx.fillText(`${i + 1} ${view.name}`, col * TW + 8, row * TH + TH - 8);
   });
 
   window.__CASTLE_SHOTS__ = {
     ok: true,
+    fx,
+    fx_stats: {
+      cascades: shadowRig.cascadeCount,
+      petals: instFx.petalInstances,
+      tufts: instFx.tuftInstances,
+      god_ray_shafts: atmoFx.shafts,
+      post_fx_active: postFx.active,
+      ...pbrFx.stats,
+    },
     count: shots.length,
     size: [size.x, size.y, size.z],
     centre: [centre.x, centre.y, centre.z],

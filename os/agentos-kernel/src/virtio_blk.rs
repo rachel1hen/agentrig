@@ -47,6 +47,8 @@ struct VirtioBlkReqHdr {
     sector: u64,
 }
 
+/// # Safety
+/// Caller must run in ring 0 with no concurrent PCI configuration access (address and data ports are a pair).
 unsafe fn pci_read32(bus: u8, slot: u8, func: u8, offset: u8) -> u32 {
     let addr: u32 = (1 << 31)
         | ((bus as u32) << 16)
@@ -57,6 +59,8 @@ unsafe fn pci_read32(bus: u8, slot: u8, func: u8, offset: u8) -> u32 {
     inl(PCI_CFG_DATA)
 }
 
+/// # Safety
+/// As `pci_read32`; `val` must also be valid for that register, since it can enable device DMA.
 unsafe fn pci_write32(bus: u8, slot: u8, func: u8, offset: u8, val: u32) {
     let addr: u32 = (1 << 31)
         | ((bus as u32) << 16)
@@ -90,6 +94,7 @@ impl VirtioBlk {
         let mut found: Option<(u8, u8, u8)> = None;
         'scan: for bus in 0u8..8 {
             for slot in 0u8..32 {
+                // SAFETY: ring 0, single CPU; reading a PCI id has no side effect.
                 let id = unsafe { pci_read32(bus, slot, 0, 0x00) };
                 let vendor = (id & 0xFFFF) as u16;
                 let device = (id >> 16) as u16;
@@ -101,6 +106,7 @@ impl VirtioBlk {
         }
         let (bus, slot, func) = found.ok_or("virtio-blk PCI device (1af4:1001) not found")?;
 
+        // SAFETY: ring 0, single CPU, and the device was identified above as legacy virtio-blk; queue memory is owned by this driver.
         unsafe {
             // Enable I/O space (bit 0) and Bus Master DMA (bit 2)
             let cmd = pci_read32(bus, slot, func, 0x04);
@@ -186,6 +192,7 @@ impl VirtioBlk {
     }
 
     fn read_chunk(&mut self, sector: u64, dst: &mut [u8]) -> Result<(), &'static str> {
+        // SAFETY: the queue pointers were set up by `probe`, and `&mut self` means one request is in flight at a time.
         unsafe {
             (*self.req_hdr).req_type = 0; // VIRTIO_BLK_T_IN
             (*self.req_hdr).reserved = 0;

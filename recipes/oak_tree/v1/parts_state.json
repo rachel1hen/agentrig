@@ -1,0 +1,178 @@
+{
+  "lock_threshold": 99.0,
+  "locked_count": 0,
+  "parts": {
+    "bough_front": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "bough_left": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "bough_rear": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "bough_right": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "leaf_canopy_1": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "leaf_canopy_10": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "leaf_canopy_2": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "leaf_canopy_3": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "leaf_canopy_4": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "leaf_canopy_5": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "leaf_canopy_6": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "leaf_canopy_7": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "leaf_canopy_8": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "leaf_canopy_9": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "root_flare": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "root_flare_rear": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    },
+    "trunk_and_roots": {
+      "best_score": 88.0,
+      "history": [
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    }
+  },
+  "total_parts": 17,
+  "version": 1
+}

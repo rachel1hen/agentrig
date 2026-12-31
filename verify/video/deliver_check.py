@@ -20,6 +20,8 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -268,15 +270,26 @@ def verify_delivered_mp4(
         (out / "delivery_report.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
         return rep
 
+    t_check0 = time.monotonic()
     has_audio = bool(probe.get("has_audio", True))
-    decode = check_decode_integrity(p, has_audio=has_audio)
-    loudness = measure_loudness_ebur128(p) if has_audio else {"status": "WARN", "reason": "no audio stream"}
-
     actual_dur = float(probe.get("duration_s") or expected_duration_s or 0.0)
-    sheets = extract_paginated_contact_sheets(p, out, fps=2.0)
-    breakpoints = extract_breakpoint_frames(
-        p, out, duration_s=actual_dur, shot_joins=shot_joins, fps=fps,
-    )
+    # Run all 4 independent ffmpeg verification passes concurrently across CPU cores.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_decode = pool.submit(check_decode_integrity, p, has_audio=has_audio)
+        f_loud = (
+            pool.submit(measure_loudness_ebur128, p)
+            if has_audio
+            else None
+        )
+        f_sheets = pool.submit(extract_paginated_contact_sheets, p, out, fps=2.0)
+        f_breaks = pool.submit(
+            extract_breakpoint_frames, p, out, duration_s=actual_dur, shot_joins=shot_joins, fps=fps,
+        )
+        decode = f_decode.result()
+        loudness = f_loud.result() if f_loud is not None else {"status": "WARN", "reason": "no audio stream"}
+        sheets = f_sheets.result()
+        breakpoints = f_breaks.result()
+    check_elapsed_s = round(time.monotonic() - t_check0, 2)
 
     warnings: list[str] = []
     hard_fail = False
@@ -325,6 +338,8 @@ def verify_delivered_mp4(
         "breakpoint_frames": breakpoints,
         "audio_feel": UNHEARD_AUDIO_STATEMENT,
         "warnings": warnings,
+        "elapsed_s": check_elapsed_s,
+        "parallel_checks": 4,
     }
     (out / "delivery_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report

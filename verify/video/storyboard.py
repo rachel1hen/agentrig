@@ -52,6 +52,9 @@ def latest_model_glb(kind: str = "biped", repo_root: Path | None = None) -> str:
         if cands:
             cands.sort(key=lambda t: t[0])
             return cands[-1][1].relative_to(root).as_posix()
+        any_glbs = sorted(fp for fp in mdir.iterdir() if fp.is_file() and fp.suffix == ".glb")
+        if any_glbs:
+            return any_glbs[-1].relative_to(root).as_posix()
     return f"docs/assets/models/{kind}_v12.glb"
 
 
@@ -169,6 +172,7 @@ def validate_storyboard(spec: dict[str, Any]) -> tuple[bool, list[str], dict[str
                 "elements": list(sh.get("elements") or []) if isinstance(sh.get("elements"), list) else [],
                 "manim_formula": str(sh.get("manim_formula") or ""),
                 "rive_state": str(sh.get("rive_state") or "talking"),
+                "track_target": str(sh.get("track_target") or "hero"),
             })
 
     # Auto-derive captions from shots if not explicitly supplied
@@ -211,6 +215,9 @@ def validate_storyboard(spec: dict[str, Any]) -> tuple[bool, list[str], dict[str
         "rive_file": str(spec.get("rive_file") or ""),
         "causal_arc": str(spec.get("causal_arc") or "").strip(),
         "custom_code": str(spec.get("custom_code") or ""),
+        "environment": spec.get("environment") if isinstance(spec.get("environment"), (str, dict)) else "studio",
+        "actors": list(spec.get("actors") or []) if isinstance(spec.get("actors"), list) else [],
+        "impacts": list(spec.get("impacts") or []) if isinstance(spec.get("impacts"), list) else [],
     }
     return len(errors) == 0, errors, normalized
 

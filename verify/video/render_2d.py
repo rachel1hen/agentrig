@@ -14,12 +14,20 @@ from __future__ import annotations
 import html
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+
+
+def _resolve_workers(workers: int | None = None) -> int:
+    if workers is not None and int(workers) > 0:
+        return max(1, min(4, int(workers)))
+    return max(1, min(4, os.cpu_count() or 2))
 
 HERE = Path(__file__).resolve().parent
 VERIFY_DIR = HERE.parent
@@ -501,27 +509,41 @@ def _find_playwright_node() -> tuple[str | None, Path | None]:
     return None, None
 
 
-def _render_svgs_with_playwright(svg_to_png: list[tuple[Path, Path]], width: int, height: int) -> bool:
-    """Batch-render SVG files to PNGs via the repo's pre-baked Playwright Chromium if present."""
+def _render_svgs_with_playwright(
+    svg_to_png: list[tuple[Path, Path]],
+    width: int,
+    height: int,
+    *,
+    workers: int = 0,
+) -> bool:
+    """Batch-render SVG files to PNGs in parallel Playwright pages if Chromium is present."""
     node, pw_dir = _find_playwright_node()
     if not node or not pw_dir or not svg_to_png:
         return False
+    eff_w = min(_resolve_workers(workers), max(1, len(svg_to_png)))
     jobs = [{"svg": str(s), "png": str(p)} for s, p in svg_to_png]
     js = (
         f"const fs=require('fs'), {{chromium}}=require({json.dumps(str(pw_dir))});"
         f"const jobs={json.dumps(jobs)};"
+        f"const W={eff_w};"
         "(async()=>{"
         "  const b=await chromium.launch({headless:true});"
-        f"  const page=await b.newPage({{viewport:{{width:{width},height:{height}}}}});"
-        "  for(const j of jobs){"
-        "    const svg=fs.readFileSync(j.svg,'utf8');"
-        "    await page.setContent('<html><body style=\"margin:0;padding:0;overflow:hidden\">'+svg+'</body></html>');"
-        "    await page.screenshot({path:j.png});"
-        "  }"
+        "  const chunkSize=Math.ceil(jobs.length/W);"
+        "  const buckets=[];"
+        "  for(let i=0;i<jobs.length;i+=chunkSize) buckets.push(jobs.slice(i,i+chunkSize));"
+        "  await Promise.all(buckets.map(async (bucket)=>{"
+        f"    const page=await b.newPage({{viewport:{{width:{width},height:{height}}}}});"
+        "    for(const j of bucket){"
+        "      const svg=fs.readFileSync(j.svg,'utf8');"
+        "      await page.setContent('<html><body style=\"margin:0;padding:0;overflow:hidden\">'+svg+'</body></html>');"
+        "      await page.screenshot({path:j.png});"
+        "    }"
+        "    await page.close();"
+        "  }));"
         "  await b.close();"
         "})().catch(e=>{console.error(e);process.exit(1);});"
     )
-    proc = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=180)
+    proc = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=360)
     return proc.returncode == 0 and all(p.is_file() for _, p in svg_to_png)
 
 
@@ -633,7 +655,10 @@ def mux_mp4_ffmpeg(
     if audio_wav and Path(audio_wav).is_file():
         cmd += ["-i", str(audio_wav), "-c:a", "aac", "-b:a", "192k", "-shortest"]
     cmd += [
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", "0",
+        "-pix_fmt", "yuv420p",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-movflags", "+faststart",
         str(out_mp4),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
@@ -650,10 +675,12 @@ def render_2d_storyboard(
     diagnostic_count: int = 6,
     scale: float = 0.5,
     lipsync: dict[str, Any] | None = None,
+    workers: int = 0,
 ) -> dict[str, Any]:
-    """Render diagnostic stills + contact_sheet.png (and optionally full frame sequence) on CPU."""
+    """Render diagnostic stills + contact_sheet.png (and optionally full frame sequence) in parallel on CPU."""
     from storyboard import resolve_resolution, sample_diagnostic_times
 
+    eff_workers = _resolve_workers(workers)
     out = Path(outdir)
     stills_dir = out / "diagnostic_stills"
     stills_dir.mkdir(parents=True, exist_ok=True)
@@ -669,11 +696,15 @@ def render_2d_storyboard(
         svg_png_pairs.append((svg_p, png_p))
         diag_pngs.append(png_p)
 
-    used_playwright = _render_svgs_with_playwright(svg_png_pairs, w, h)
+    used_playwright = _render_svgs_with_playwright(svg_png_pairs, w, h, workers=eff_workers)
     if not used_playwright:
         fw, fh = max(120, w // 3), max(120, h // 3)
-        for t, (_, png_p) in zip(diag_times, svg_png_pairs):
-            _render_fallback_png(spec, t, png_p, width=fw, height=fh)
+        if eff_workers > 1 and len(diag_times) > 1:
+            with ThreadPoolExecutor(max_workers=eff_workers) as pool:
+                list(pool.map(lambda args: _render_fallback_png(spec, args[0], args[1], width=fw, height=fh), [(t, p) for t, (_, p) in zip(diag_times, svg_png_pairs)]))
+        else:
+            for t, (_, png_p) in zip(diag_times, svg_png_pairs):
+                _render_fallback_png(spec, t, png_p, width=fw, height=fh)
 
     sheet_path = build_contact_sheet_png(diag_pngs, out / "contact_sheet.png", cols=3)
 
@@ -692,10 +723,14 @@ def render_2d_storyboard(
             sp.write_text(render_frame_svg(spec, t, width=w, height=h, lipsync=lipsync), encoding="utf-8")
             full_pairs.append((sp, pp))
             full_frames.append(pp)
-        if not _render_svgs_with_playwright(full_pairs, w, h):
+        if not _render_svgs_with_playwright(full_pairs, w, h, workers=eff_workers):
             fw, fh = max(120, w // 3), max(120, h // 3)
-            for fi, (_, pp) in enumerate(full_pairs):
-                _render_fallback_png(spec, fi / float(fps), pp, width=fw, height=fh)
+            if eff_workers > 1 and len(full_pairs) > 1:
+                with ThreadPoolExecutor(max_workers=eff_workers) as pool:
+                    list(pool.map(lambda args: _render_fallback_png(spec, args[0], args[1], width=fw, height=fh), [(fi / float(fps), pp) for fi, (_, pp) in enumerate(full_pairs)]))
+            else:
+                for fi, (_, pp) in enumerate(full_pairs):
+                    _render_fallback_png(spec, fi / float(fps), pp, width=fw, height=fh)
 
     return {
         "renderer": "playwright_svg" if used_playwright else "python_svg_fallback",
@@ -703,4 +738,5 @@ def render_2d_storyboard(
         "diagnostic_stills": [str(p) for p in diag_pngs],
         "contact_sheet": str(sheet_path) if sheet_path else None,
         "full_frame_count": len(full_frames),
+        "workers_used": eff_workers,
     }

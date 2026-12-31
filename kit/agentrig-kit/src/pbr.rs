@@ -10,6 +10,7 @@ pub struct BakedPbr {
     pub mr_png: Vec<u8>,
     pub normal_png: Vec<u8>,
     pub emissive: Option<[f32; 3]>,
+    pub double_sided: bool,
 }
 
 struct PresetDef {
@@ -33,9 +34,10 @@ fn preset_def(name: &str) -> PresetDef {
         "woven_cloth" => PresetDef { base: [0.64, 0.16, 0.14], roughness: 0.92, metallic: 0.0, bump_scale: 1.6, pattern: 4, seed: 808 },
         "cream_tabard" => PresetDef { base: [0.84, 0.80, 0.72], roughness: 0.90, metallic: 0.0, bump_scale: 1.4, pattern: 4, seed: 909 },
         "polished_wood" => PresetDef { base: [0.45, 0.28, 0.16], roughness: 0.55, metallic: 0.0, bump_scale: 1.3, pattern: 5, seed: 1010 },
+        "tree_bark" => PresetDef { base: [0.34, 0.24, 0.16], roughness: 0.91, metallic: 0.0, bump_scale: 2.5, pattern: 16, seed: 2222 },
         "carved_stone" => PresetDef { base: [0.56, 0.54, 0.50], roughness: 0.88, metallic: 0.0, bump_scale: 2.2, pattern: 6, seed: 1111 },
-        "ceramic_gloss" => PresetDef { base: [0.82, 0.84, 0.88], roughness: 0.20, metallic: 0.05, bump_scale: 0.3, pattern: 7, seed: 1212 },
-        "skin_warm" => PresetDef { base: [0.76, 0.58, 0.46], roughness: 0.68, metallic: 0.0, bump_scale: 0.45, pattern: 7, seed: 1313 },
+        "ceramic_gloss" => PresetDef { base: [0.82, 0.84, 0.88], roughness: 0.14, metallic: 0.35, bump_scale: 0.02, pattern: 7, seed: 1212 },
+        "skin_warm" => PresetDef { base: [0.76, 0.58, 0.46], roughness: 0.68, metallic: 0.0, bump_scale: 0.45, pattern: 15, seed: 1313 },
         "emissive_accent" => PresetDef { base: [0.20, 0.85, 0.95], roughness: 0.25, metallic: 0.1, bump_scale: 0.2, pattern: 7, seed: 1414 },
         "fur_coat" => PresetDef { base: [0.58, 0.42, 0.28], roughness: 0.88, metallic: 0.0, bump_scale: 1.9, pattern: 9, seed: 1616 },
         "scales_chitin" => PresetDef { base: [0.22, 0.36, 0.26], roughness: 0.42, metallic: 0.18, bump_scale: 2.3, pattern: 10, seed: 1717 },
@@ -43,6 +45,10 @@ fn preset_def(name: &str) -> PresetDef {
         "bone_horn" => PresetDef { base: [0.82, 0.77, 0.65], roughness: 0.54, metallic: 0.0, bump_scale: 1.4, pattern: 12, seed: 1919 },
         "brick_masonry" => PresetDef { base: [0.58, 0.26, 0.20], roughness: 0.90, metallic: 0.0, bump_scale: 2.4, pattern: 13, seed: 2020 },
         "roof_slate" => PresetDef { base: [0.26, 0.30, 0.36], roughness: 0.72, metallic: 0.06, bump_scale: 2.1, pattern: 14, seed: 2121 },
+        "translucent_leaf" => PresetDef { base: [0.30, 0.58, 0.24], roughness: 0.62, metallic: 0.0, bump_scale: 1.4, pattern: 11, seed: 2323 },
+        "cloth_banner" => PresetDef { base: [0.72, 0.14, 0.16], roughness: 0.86, metallic: 0.04, bump_scale: 1.5, pattern: 4, seed: 2424 },
+        "moat_water" => PresetDef { base: [0.10, 0.28, 0.36], roughness: 0.10, metallic: 0.06, bump_scale: 0.45, pattern: 17, seed: 2525 },
+        "translucent_crystal" => PresetDef { base: [0.58, 0.84, 0.96], roughness: 0.12, metallic: 0.08, bump_scale: 0.65, pattern: 18, seed: 2626 },
         _ => PresetDef { base: [0.60, 0.62, 0.66], roughness: 0.35, metallic: 0.80, bump_scale: 1.0, pattern: 0, seed: 1515 },
     }
 }
@@ -78,12 +84,12 @@ fn tile_noise(u: f32, v: f32, period: i32, seed: u32) -> f32 {
 
 fn fbm(u: f32, v: f32, base_period: i32, seed: u32) -> f32 {
     let mut sum = 0.0;
-    let mut amp = 0.55;
+    let mut amp = 0.48;
     let mut p = base_period;
-    for oct in 0..4 {
+    for oct in 0..5 {
         sum += amp * tile_noise(u, v, p, seed.wrapping_add(oct * 31));
-        p *= 2;
-        amp *= 0.5;
+        p = (p * 2).min(512);
+        amp *= 0.52;
     }
     sum
 }
@@ -106,8 +112,8 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
         let vf = (y as f32 / sz as f32) * tiling;
         for x in 0..sz {
             let uf = (x as f32 / sz as f32) * tiling;
-            let n_fine = fbm(uf, vf, 8, def.seed);
-            let n_hi = tile_noise(uf, vf, 32, def.seed + 77);
+            let n_fine = fbm(uf, vf, 12, def.seed);
+            let n_hi = tile_noise(uf, vf, 64, def.seed + 77);
             let h = match def.pattern {
                 0 => {
                     // Hammered metal: dimples + fine micro-scratches
@@ -155,29 +161,37 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
                     let mortar = if bx < 0.04 || by < 0.05 { 0.12 } else { 0.65 };
                     (mortar * 0.6 + 0.4 * n_fine).clamp(0.0, 1.0)
                 }
+                7 => {
+                    // Flat automotive clearcoat / polished ceramic lacquer (zero skin/clay pores)
+                    0.5
+                }
                 8 => {
                     // Matte technical rubber tread micro-grain
                     (0.35 * n_fine + 0.65 * n_hi).clamp(0.0, 1.0)
                 }
                 9 => {
-                    // Directional organic fur strands + soft undercoat clump
-                    let strand = tile_noise(uf * 5.0, vf * 0.45, 24, def.seed + 13);
-                    let tuft = tile_noise(uf * 2.0, vf * 0.8, 12, def.seed + 29);
-                    (0.55 * strand + 0.25 * tuft + 0.20 * n_fine).clamp(0.0, 1.0)
+                    // Crisp directional fur strands + fine undercoat filaments
+                    let strand = tile_noise(uf * 8.0, vf * 0.65, 40, def.seed + 13);
+                    let filament = ((uf * 48.0 + n_fine * 2.4) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                    let tuft = tile_noise(uf * 2.5, vf * 0.9, 16, def.seed + 29);
+                    (0.40 * filament + 0.32 * strand + 0.16 * tuft + 0.12 * n_hi).clamp(0.0, 1.0)
                 }
                 10 => {
-                    // Overlapping diamond reptile/dragon scales
-                    let row = (vf * 12.0).floor();
-                    let sx = ((uf * 12.0 + if (row as i32) % 2 == 0 { 0.0 } else { 0.5 }).fract() - 0.5).abs();
-                    let sy = ((vf * 12.0).fract() - 0.5).abs();
-                    let scale = (1.0 - (sx + sy) * 1.45).clamp(0.0, 1.0);
-                    (0.72 * scale + 0.28 * n_fine).clamp(0.0, 1.0)
+                    // Sharp overlapping diamond reptile/dragon scales
+                    let row = (vf * 16.0).floor();
+                    let sx = ((uf * 16.0 + if (row as i32) % 2 == 0 { 0.0 } else { 0.5 }).fract() - 0.5).abs();
+                    let sy = ((vf * 16.0).fract() - 0.5).abs();
+                    let scale = (1.0 - (sx + sy) * 1.48).clamp(0.0, 1.0);
+                    (0.76 * (scale * scale) + 0.14 * n_fine + 0.10 * n_hi).clamp(0.0, 1.0)
                 }
                 11 => {
-                    // Organic foliage / moss mottled vein texture
-                    let vein = ((uf * 8.0 + n_fine * 1.8) * std::f32::consts::TAU).sin().abs();
-                    let mottle = tile_noise(uf, vf, 14, def.seed + 41);
-                    (0.45 * mottle + 0.30 * vein + 0.25 * n_hi).clamp(0.0, 1.0)
+                    // Botanical leaf midrib + lateral herringbone veins + chlorophyll variation
+                    let uc = (uf - 0.5).abs();
+                    let midrib = (1.0 - (uc * 26.0).min(1.0)).max(0.0);
+                    let vein_phase = (vf * 9.0 - uc * 14.0) * std::f32::consts::TAU;
+                    let lat_vein = (vein_phase.sin() * 0.5 + 0.5).powf(3.0) * (1.0 - uc * 1.4).max(0.0);
+                    let mottle = tile_noise(uf, vf, 18, def.seed + 41);
+                    (0.42 * mottle + 0.26 * midrib + 0.20 * lat_vein + 0.12 * n_hi).clamp(0.0, 1.0)
                 }
                 12 => {
                     // Striated keratin / bone / horn ridges
@@ -200,6 +214,25 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
                     let sy = (vf * 10.0).fract();
                     let edge = if sx < 0.04 || sy < 0.06 { 0.16 } else { 0.45 + 0.35 * sy };
                     (0.68 * edge + 0.32 * n_fine).clamp(0.0, 1.0)
+                }
+                16 => {
+                    // Deep longitudinal furrowed tree bark plates + fibrous crevices
+                    let warp = n_fine * 2.4 + tile_noise(uf * 2.0, vf * 0.5, 10, def.seed + 19) * 0.8;
+                    let furrow = ((uf * 14.0 + warp) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                    let cross_crack = tile_noise(uf * 6.0, vf * 1.5, 22, def.seed + 61);
+                    (furrow * 0.62 + cross_crack * 0.26 + n_hi * 0.12).powf(1.25).clamp(0.0, 1.0)
+                }
+                17 => {
+                    // Smooth wind-rippled moat / fountain water normal heightfield
+                    let w1 = ((uf * 6.0 + n_fine * 0.9) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                    let w2 = ((vf * 9.0 - uf * 3.0 + n_fine * 0.7) * std::f32::consts::TAU).cos() * 0.5 + 0.5;
+                    (0.45 * w1 + 0.40 * w2 + 0.15 * n_fine).clamp(0.0, 1.0)
+                }
+                18 => {
+                    // Faceted translucent crystal / arcane mineral planes
+                    let f1 = (uf * 4.0 + vf * 2.0).fract();
+                    let f2 = (uf * 2.0 - vf * 5.0).fract();
+                    (0.40 * f1 + 0.40 * f2 + 0.20 * n_fine).clamp(0.0, 1.0)
                 }
                 _ => (0.5 + (n_fine - 0.5) * 0.25).clamp(0.0, 1.0),
             };
@@ -242,9 +275,10 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
             albedo[idx + 1] = (base[1] * shade * 255.0).clamp(0.0, 255.0) as u8;
             albedo[idx + 2] = (base[2] * shade * 255.0).clamp(0.0, 255.0) as u8;
 
-            let r_var = (rough + (0.5 - h) * wear * 0.25).clamp(0.04, 1.0);
+            let r_var = (rough + (0.5 - h) * wear * 0.28).clamp(0.04, 1.0);
             let m_var = (metal - (1.0 - h) * wear * 0.10).clamp(0.0, 1.0);
-            mr[idx] = 255; // R unused / AO slot
+            let ao_tex = (0.48 + 0.52 * h).clamp(0.32, 1.0);
+            mr[idx] = (ao_tex * 255.0).clamp(0.0, 255.0) as u8; // R = cavity occlusion (glTF ORM)
             mr[idx + 1] = (r_var * 255.0).clamp(0.0, 255.0) as u8; // G = roughness
             mr[idx + 2] = (m_var * 255.0).clamp(0.0, 255.0) as u8; // B = metallic
 
@@ -268,6 +302,7 @@ pub fn bake_material(name: &str, spec: &MaterialSpec, size: usize) -> BakedPbr {
         mr_png: encode_png_rgb(sz as u32, sz as u32, &mr),
         normal_png: encode_png_rgb(sz as u32, sz as u32, &normal),
         emissive,
+        double_sided: matches!(spec.preset.as_str(), "foliage_leaf" | "translucent_leaf" | "cloth_banner" | "woven_cloth" | "cream_tabard"),
     }
 }
 

@@ -10,7 +10,7 @@ import numpy as np
 from .textures import PbrMaterial
 
 # Canonical joint heads in BoneDry Z-up meters (+X forward, +Y left, +Z up), matching
-# crates/bonedry-bind/src/biped.rs so authored armor/body plates never trip LOOP_SEAM_ROT.
+# AgentRig canonical biped skeleton so authored armor/body plates never trip LOOP_SEAM_ROT.
 BIPED_BONES: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] = {
     "pelvis": ((0.0, 0.0, 0.88), (0.0, 0.0, 1.06)),
     "spine": ((0.0, 0.0, 1.06), (0.0, 0.0, 1.28)),
@@ -28,7 +28,7 @@ BIPED_BONES: dict[str, tuple[tuple[float, float, float], tuple[float, float, flo
     "forearm_R": ((0.0, -0.36, 1.13), (0.0, -0.48, 0.90)),
 }
 
-# Canonical gait link heads matching crates/bonedry-bind/src/quadruped.rs.
+# Canonical quadruped gait link heads.
 QUADRUPED_BONES: dict[str, tuple[float, float, float]] = {
     "pelvis": (-0.28, 0.0, 0.78),
     "spine": (0.0, 0.0, 0.82),

@@ -19,6 +19,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -41,11 +42,241 @@ import yaml  # noqa: E402
 import decide  # noqa: E402
 import judge_vision  # noqa: E402
 import part_climb  # noqa: E402
+import perf_log  # noqa: E402
 import providers as prov  # noqa: E402
 import rewrite as rw  # noqa: E402
 import sweep  # noqa: E402
 
-MIN_PROMOTION_QUALITY = 50.0
+MIN_PROMOTION_QUALITY = 70.0
+MIN_PROMOTION_VISION_RATIO = 0.75
+
+# Running-best comparator margins (quality points). The judge is non-deterministic, so a
+# candidate has to clear the current best by a margin before it displaces it, and a
+# drop in judge pass count is only tolerated for a clearly larger quality jump.
+BEST_QUALITY_MARGIN = 0.5
+BEST_PASS_DROP_OVERRIDE = 3.0
+# A below-floor variant is saved as a work-in-progress checkpoint when it beats this
+# run's base by at least this many quality points (and was confirmed on a re-judge).
+CHECKPOINT_MIN_GAIN = 1.0
+
+
+def beats_running_best(cand_q: float, cand_score: int, best_q: float, best_score: int,
+                       *, focus_gain: bool = False) -> bool:
+    """Decide whether a candidate replaces the running best inside one improve run.
+
+    Quality is the ranking key (it already weighs the judge pass fraction at 45%), never the
+    raw pass count alone: a lucky 1-question swing must not displace a higher-quality
+    variant or lower the tracked best. Returns True only for a strict, margin-clearing
+    improvement, so the tracked best quality is non-decreasing by construction.
+    """
+    if cand_q >= best_q + BEST_QUALITY_MARGIN:
+        return cand_score >= best_score or cand_q >= best_q + BEST_PASS_DROP_OVERRIDE
+    # A verified focus-part gain may take over at equal-or-better quality (never lower).
+    return bool(focus_gain and cand_q >= best_q and cand_score >= best_score)
+
+
+def _rejudge_ratio(provider, manifest: dict, imgs: list, timeout: int) -> float | None:
+    """One extra independent judge pass over `imgs`; returns the pass fraction, or None if
+    there is nothing to judge or the judge was inconclusive (callers then skip the veto)."""
+    if not imgs:
+        return None
+    try:
+        rep = prov.judge_with(provider, manifest, imgs, timeout=timeout)
+    except Exception:  # noqa: BLE001 — a flaky confirm pass must never sink the run
+        return None
+    if rep.get("status") == "INCONCLUSIVE" or not rep.get("checks"):
+        return None
+    p, t, _ = score_variant(rep)
+    return (float(p) / float(t)) if t else None
+
+
+# Confirmation re-test. The winner is the best of several noisy judge draws, so its selecting
+# score is inflated by selection alone. Before a promotion or checkpoint, base and winner are
+# both re-scored CONFIRM_RUNS times in the same batch. The repeats are sampled (temperature and
+# seed change per repeat): the normal greedy setting returns the same answer every time, which
+# would report zero noise. First-pass scores are greedy, so they stay out of both means. The judge's noise is estimated from those repeats, and the gain has to
+# exceed a one-sided 5% margin (Student's t, never below BEST_QUALITY_MARGIN).
+CONFIRM_RUNS = max(2, int(os.environ.get("AGENTRIG_CONFIRM_RUNS", "3") or 3))
+# One-sided 5% critical values of Student's t by degrees of freedom (the noise is estimated
+# from a handful of repeats, so the normal 1.645 would let too many equal candidates through).
+_T05 = ((1, 6.314), (2, 2.920), (3, 2.353), (4, 2.132), (5, 2.015), (6, 1.943), (7, 1.895),
+        (8, 1.860), (9, 1.833), (10, 1.812), (12, 1.782), (15, 1.753), (20, 1.725), (30, 1.697))
+
+
+def _t05(df: int) -> float:
+    """Critical value for df, rounded DOWN to the nearest tabulated df (the stricter side)."""
+    best = _T05[0][1]
+    for d, v in _T05:
+        if d <= df:
+            best = v
+    return best
+
+
+def _resolve_reference_image(manifest: dict, rdir_hint: Path | None = None) -> Path | None:
+    """The reference photo to score against, or None.
+
+    A photo the scaffolder fetched by itself (`reference_explicit: false`) is only a modelling
+    hint: nobody confirmed it shows the wanted subject, so it must not move scores or block a
+    promotion. Manifests without the flag predate it and are treated as user-supplied.
+    """
+    rel = str((manifest or {}).get("reference_image") or "").strip()
+    if not rel or manifest.get("reference_explicit") is False:
+        return None
+    candidates: list[Path] = []
+    if rdir_hint is not None:
+        candidates.append(Path(rdir_hint) / rel)
+    rp = Path(rel)
+    candidates.append(rp if rp.is_absolute() else (ROOT / rel))
+    for c in candidates:
+        if c.is_file():
+            return c
+    return None
+
+
+def _ref_quality_adjustment(
+    reference_match: float | None,
+    same_subject_and_style: bool | None = None,
+) -> float:
+    if reference_match is None or isinstance(reference_match, bool):
+        return 0.0
+    ref_frac = max(0.0, min(1.0, float(reference_match) / 100.0))
+    adj = (ref_frac - 0.65) * 14.0
+    if same_subject_and_style is False:
+        adj -= 6.0
+    return adj
+
+
+def _compare_ref_metrics(
+    provider,
+    manifest: dict,
+    imgs: list[Path],
+    ref_img: Path,
+    *,
+    out_sheet: Path | None = None,
+    timeout: int = 60,
+) -> dict:
+    subj = str(manifest.get("kind") or manifest.get("id") or "asset").split("/")[0].replace("_", " ").strip() or "asset"
+    return prov.compare_reference_with(
+        provider,
+        ref_img,
+        imgs,
+        subj,
+        brief=str(manifest.get("brief") or ""),
+        out_sheet=out_sheet,
+        timeout=timeout,
+    )
+
+
+def _judged_points(
+    pass_frac: float,
+    craft: float | None,
+    craft_weight: float,
+    *,
+    ref_match: float | None = None,
+    same_subject: bool | None = None,
+) -> float:
+    """The judge-dependent part of quality_score(): the terms that change between repeats."""
+    pts = (
+        60.0 * pass_frac
+        if craft is None
+        else 45.0 * pass_frac + craft_weight * max(0.0, min(1.0, float(craft) / 100.0))
+    )
+    return pts + _ref_quality_adjustment(ref_match, same_subject)
+
+
+def _rejudge_points(provider, manifest: dict, imgs: list, timeout: int, *,
+                    with_craft: bool, craft_weight: float,
+                    part_names: list[str] | None = None,
+                    with_ref: bool = False, ref_img: Path | None = None,
+                    out_sheet: Path | None = None) -> float | None:
+    """One fresh judge pass (and critique/reference check, when base had them) -> judged points.
+    None when a required call gave no usable result; the caller treats that as NOT confirmed."""
+    ratio = _rejudge_ratio(provider, manifest, imgs, timeout)
+    if ratio is None:
+        return None
+    craft = None
+    if with_craft:
+        try:
+            crit = prov.critique_with(provider, manifest, imgs, timeout=timeout, part_names=part_names)
+        except Exception:  # noqa: BLE001 - no result is not a pass
+            return None
+        craft = (crit or {}).get("craftsmanship_score")
+        if isinstance(craft, bool) or not isinstance(craft, (int, float)) or craft != craft:
+            return None
+    ref_match = None
+    same_subj = None
+    if with_ref and ref_img is not None and ref_img.is_file():
+        try:
+            rc = _compare_ref_metrics(provider, manifest, imgs, ref_img, out_sheet=out_sheet, timeout=timeout)
+        except Exception:  # noqa: BLE001
+            return None
+        rm = (rc or {}).get("reference_match_score")
+        if isinstance(rm, bool) or not isinstance(rm, (int, float)) or rm != rm:
+            return None
+        ref_match = float(rm)
+        same_subj = (rc or {}).get("same_subject_and_style")
+    return _judged_points(ratio, craft, craft_weight, ref_match=ref_match, same_subject=same_subj)
+
+
+def confirm_gain(top_fresh: list[float], base_draws: list[float], fixed_delta: float,
+                 *, min_margin: float = BEST_QUALITY_MARGIN) -> dict:
+    """Decide whether the winner is better than the base beyond the judge's own noise.
+
+    top_fresh:   judged points of the winner from re-scores made AFTER it was selected.
+    base_draws:  judged points of the base from re-scores made in the same batch.
+    fixed_delta: winner minus base on the terms that do not change between repeats.
+    """
+    nt, nb = len(top_fresh), len(base_draws)
+    if nt < 2 or nb < 2:
+        return {"ok": False, "reason": "too few repeat scores to estimate judge noise"}
+    mt, mb = sum(top_fresh) / nt, sum(base_draws) / nb
+    ss = sum((x - mt) ** 2 for x in top_fresh) + sum((x - mb) ** 2 for x in base_draws)
+    sd = (ss / (nt + nb - 2)) ** 0.5
+    margin = max(float(min_margin), _t05(nt + nb - 2) * sd * (1.0 / nt + 1.0 / nb) ** 0.5)
+    gain = fixed_delta + mt - mb
+    return {"ok": bool(gain >= margin), "gain": round(gain, 3), "margin": round(margin, 3),
+            "noise_sd": round(sd, 3), "top_mean": round(mt, 3), "base_mean": round(mb, 3),
+            "top_runs": nt, "base_runs": nb}
+
+
+def confirm_is_hopeless(top_fresh: list[float], base_draws: list[float], fixed_delta: float,
+                        planned: int) -> bool:
+    """True when the remaining confirmation pair cannot turn this into a confirmed gain.
+
+    Exact for 3 planned pairs. Let X be how far the third difference lies above the mean of the
+    first two. With no gain after two, the final gain is at most X/3, while the noise X adds
+    raises the margin to at least 0.50 X. Other repeat counts need their own proof.
+    """
+    if planned != 3 or len(top_fresh) != 2 or len(base_draws) != 2:
+        return False
+    return fixed_delta + sum(top_fresh) / 2 - sum(base_draws) / 2 <= 0.0
+
+
+def suspect_questions(variants: list[dict]) -> list[str]:
+    """Questions failed by the base and by every judged variant (at least two of them).
+
+    When nothing can pass a question, the question or the judge may be wrong rather than the asset.
+    """
+    judged = [v for v in variants if v.get("total") and v.get("judge_status") != "INCONCLUSIVE"]
+    base = next((v for v in judged if v.get("name") == "base"), None)
+    others = [v for v in judged if v.get("name") != "base"]
+    if base is None or len(others) < 2:
+        return []
+
+    def failed(v: dict) -> list[str]:
+        return [str(f["id"]) for f in v.get("failures") or [] if isinstance(f, dict) and f.get("id")]
+
+    return [q for q in dict.fromkeys(failed(base)) if all(q in failed(v) for v in others)]
+
+
+def resolve_workers(requested: int, model_is_local: bool) -> int:
+    """`requested`, or for 0 (auto): 1 for a local model, 3 for a hosted one.
+
+    The local server answers one request at a time, so extra workers only queue behind it.
+    """
+    if int(requested) > 0:
+        return int(requested)
+    return 1 if model_is_local else 3
 
 
 def _regressed_passing_question(base_rec: dict, cand_rec: dict) -> bool:
@@ -212,6 +443,7 @@ def detect_scaffold_request(
     return {"scaffold_recipe": "", "scaffold_name": "", "slug": "", "archetype": ""}
 
 
+@perf_log.timed("logic")
 def run_gate(recipe_dir: Path, outdir: Path, report: Path) -> tuple[int, dict, float]:
     """Export + structural gate, no judge. One process per variant, no shared state.
 
@@ -267,12 +499,19 @@ def variant_exports(outdir: Path) -> list[Path]:
 def renders_of(outdir: Path) -> list[Path]:
     if not outdir.is_dir():
         return []
+    comp = outdir / "renders" / "composite_inspection.png"
     beauty = outdir / "renders" / "beauty.contact.png"
     shots = sorted((outdir / "renders" / "shots").glob("*.png")) if (outdir / "renders" / "shots").is_dir() else []
+    wb = sorted((outdir / "renders" / "workbench").glob("*.png")) if (outdir / "renders" / "workbench").is_dir() else []
     pngs = [p for p in outdir.iterdir() if p.suffix == ".png"]
     raw = sorted(pngs, key=lambda p: ("contact" not in p.name, p.name))
+    ordered: list[Path] = []
+    if comp.exists():
+        ordered.append(comp)
     if beauty.exists():
-        return [beauty] + shots + raw
+        ordered.append(beauty)
+    if ordered or shots or wb:
+        return ordered + shots + wb + raw
     return raw
 
 
@@ -315,7 +554,7 @@ def _blueprint_audit_defects(recipe_dir: Path | None, manifest: dict | None = No
     return out
 
 
-def _score_suggestions(verdict: dict) -> list[dict]:
+def _score_suggestions(verdict: dict, *, preserve_source_mesh: bool = False) -> list[dict]:
     """Extract every deterministic score-affecting suggestion from a gate verdict.
 
     Every item returned here maps directly to a term in `quality_score()`:
@@ -363,7 +602,7 @@ def _score_suggestions(verdict: dict) -> list[dict]:
                 "fix_hint": "increase surface detail or enable subdiv_levels=1..2 and smooth_passes=3..6 for smoother curvature",
                 "source": "score_hint",
             })
-        if 0 < meshes < 16:
+        if 0 < meshes < 16 and not preserve_source_mesh:
             out.append({
                 "part": "silhouette",
                 "severity": "minor",
@@ -456,7 +695,9 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
                   defects: list[dict] | None = None,
                   silhouette_match: float | None = None,
                   reward_score: float | None = None,
-                  tri_budget: int | None = None) -> float:
+                  tri_budget: int | None = None,
+                  reference_match: float | None = None,
+                  same_subject_and_style: bool | None = None) -> float:
     """Continuous 0..100 score supporting incremental hill-climbing up to 99-100."""
     j_frac = (passed / total) if (passed is not None and total) else 0.0
     gate_ok = verdict.get("status") == "PASS"
@@ -509,12 +750,14 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
         major_defects = sum(1 for d in vis_defects if d.get("severity") == "major")
         minor_defects = sum(1 for d in vis_defects if d.get("severity") == "minor")
         defect_penalty = min(10.0, 2.5 * major_defects + 0.5 * minor_defects)
+        ref_adj = _ref_quality_adjustment(reference_match, same_subject_and_style)
         raw = (
             45.0 * j_frac
             + (10.0 if gate_ok else 0.0)
             + 10.0 * (0.85 * critic_frac + 0.15 * rich_frac)
             + 30.0 * craft_frac
             + ab_pts
+            + ref_adj
             - defect_penalty
             - total_penalty
         )
@@ -524,7 +767,8 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
     gate_pts = 20.0 if gate_ok else 0.0
     rich_pts = 15.0 * (0.5 * critic_frac + 0.5 * rich_frac if kit_critic else rich_frac)
     rew_adj = ((float(reward_score) - 50.0) * 0.10) if reward_score is not None else 0.0
-    return round(max(0.0, min(100.0, j_pts + gate_pts + rich_pts + ab_pts + rew_adj - total_penalty)), 2)
+    ref_adj = _ref_quality_adjustment(reference_match, same_subject_and_style)
+    return round(max(0.0, min(100.0, j_pts + gate_pts + rich_pts + ab_pts + rew_adj + ref_adj - total_penalty)), 2)
 
 
 def _read_png_rgb(path: Path) -> np.ndarray | None:
@@ -729,13 +973,15 @@ def _log(verbose: bool, msg: str) -> None:
 
 def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: int,
                    verbose: bool = True, judge_timeout: int = 180,
-                   providers_path: Path | None = None, workers: int = 3,
+                   providers_path: Path | None = None, workers: int = 0,
                    skill_lessons: str = "") -> dict:
-    workers = max(1, int(workers))
+    requested_workers = max(0, int(workers))
     kind, _, version = recipe_id.partition("/")
     rdir = recipe_dir(recipe_id)
     manifest = yaml.safe_load((rdir / "manifest.yml").read_text(encoding="utf-8"))
-    base_text = rdir.joinpath(manifest.get("script", f"{version}.bd")).read_text(encoding="utf-8")
+    _scr_rel = manifest.get("script")
+    _bd_p = (rdir / str(_scr_rel)) if _scr_rel else None
+    base_text = _bd_p.read_text(encoding="utf-8") if (_bd_p is not None and _bd_p.exists()) else ""
 
     result: dict = {"recipe": recipe_id, "variants": [], "rounds_run": 0,
                     "judge": {"provider": None, "probes": [], "spend": 0},
@@ -744,6 +990,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     # Round 0: judge the shipped pack first, both to give the report a reference
     # and because its failures are the only feedback a rewrite can act on.
     _configure_live_io()
+    perf_log.RECORDER.stage("base gate")
     _log(verbose, f"[{recipe_id}] gating shipped base pack...")
     base_out = workdir / "variants" / "base"
     rc, verdict, base_secs = run_gate(rdir, base_out, base_out / "verdict.json")
@@ -757,6 +1004,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     probes: list[dict] = []
     imgs = renders_of(base_out)
     if imgs:
+        perf_log.RECORDER.stage("judge probe")
         _log(verbose, f"[{recipe_id}] base gate passed ({base_secs:.1f}s); probing vision judge...")
         provider, probes = prov.choose_judge(manifest, imgs[0], timeout=judge_timeout,
                                              providers_path=providers_path)
@@ -780,6 +1028,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         ]
         _log(verbose, f"[{recipe_id}] vision judge probes failed ({len(probes)}): " + " | ".join(summary_bits))
     base_judge = {"status": "not judged", "checks": []}
+    perf_log.RECORDER.stage("judge base")
     if provider is not None:
         sec_tag = f" (2nd VLM: {secondary_provider.id})" if secondary_provider else ""
         _log(verbose, f"[{recipe_id}] judging shipped base pack via {provider.id}{sec_tag}...")
@@ -800,6 +1049,10 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         result["judge"]["spend"] += len(manifest.get("judge_questions") or [])
     else:
         result["judge"]["note"] = "no provider answered the canary; judging is advisory-only"
+
+    workers = resolve_workers(
+        requested_workers, provider is None or not judge_vision.is_remote_endpoint(provider.base_url))
+    result["workers"] = workers
 
     base_inconclusive = base_judge.get("status") == "INCONCLUSIVE"
     passed, total, base_failures = (
@@ -834,8 +1087,37 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         )
         if base_critique.get("image"):
             result["judge"]["spend"] += 1
-    base_suggestions = _merge_defects(_score_suggestions(verdict), _blueprint_audit_defects(rdir, manifest))
+    _is_preserved_mesh = bool(manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb"))
+    base_suggestions = _merge_defects(
+        _score_suggestions(verdict, preserve_source_mesh=_is_preserved_mesh),
+        _blueprint_audit_defects(rdir, manifest),
+    )
     base_defects = _merge_defects(base_suggestions, list(base_critique.get("defects") or []))
+    ref_img = _resolve_reference_image(manifest, rdir)
+    base_ref_cmp: dict[str, Any] = {}
+    if provider is not None and imgs and ref_img is not None:
+        ref_to = (
+            max(judge_timeout, 300)
+            if not judge_vision.is_remote_endpoint(provider.base_url)
+            else min(judge_timeout, 60)
+        )
+        base_ref_cmp = _compare_ref_metrics(
+            provider, manifest, imgs, ref_img,
+            out_sheet=base_out / "ref_vs_render.png",
+            timeout=ref_to,
+        )
+        if base_ref_cmp.get("reference_match_score") is None and secondary_provider is not None:
+            alt_rc = _compare_ref_metrics(
+                secondary_provider, manifest, imgs, ref_img,
+                out_sheet=base_out / "ref_vs_render.png",
+                timeout=min(judge_timeout, 60),
+            )
+            if alt_rc.get("reference_match_score") is not None:
+                base_ref_cmp = alt_rc
+        if base_ref_cmp.get("reference_match_score") is not None:
+            result["judge"]["spend"] += 1
+    base_ref_match = base_ref_cmp.get("reference_match_score") if isinstance(base_ref_cmp, dict) else None
+    base_ref_same = base_ref_cmp.get("same_subject_and_style") if isinstance(base_ref_cmp, dict) else None
     base_craft = base_critique.get("craftsmanship_score")
     base_sil = base_critique.get("silhouette_match")
     base_ledger = part_climb.update_ledger(
@@ -845,6 +1127,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     result["discovered_parts"] = discovered_parts
     result["part_lock_threshold"] = part_lock_threshold
     result["part_ledger"] = base_ledger
+    base_reward_score, base_reward_signals, base_siglip2 = _local_reward_eval(imgs, manifest)
     base = {"name": "base", "origin": "shipped", "changes": [], "status": "judged",
             "score": passed, "total": total, "failures": base_failures,
             "second_opinion": base_sec_opinion,
@@ -853,15 +1136,28 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             "aesthetic_score": base_critique.get("aesthetic_score"),
             "craftsmanship_score": base_craft,
             "silhouette_match": base_sil,
+            "reference_match_score": base_ref_match,
+            "ref_silhouette_match": base_ref_cmp.get("silhouette_match"),
+            "ref_color_match": base_ref_cmp.get("color_match"),
+            "same_subject_and_style": base_ref_same,
+            "reference_comparison": base_ref_cmp or None,
             "perceived_subject": base_critique.get("perceived_subject") or "",
             "vision_guidance": list(base_critique.get("guidance") or []),
             "part_scores": base_critique.get("part_scores") or {},
             "part_ledger": base_ledger,
+            "reward_score": base_reward_score,
+            "reward_signals": base_reward_signals,
+            "siglip2": base_siglip2,
+            "quality_verdict_ctx": _compact_verdict_ctx(verdict),
             "ab_wins": 0,
             "quality_score": quality_score(
                 verdict, passed, total,
                 craftsmanship_score=base_craft, defects=base_defects,
                 silhouette_match=base_sil,
+                reward_score=base_reward_score,
+                tri_budget=manifest.get("tri_budget"),
+                reference_match=base_ref_match,
+                same_subject_and_style=base_ref_same,
             ),
             "judge_status": base_judge.get("status"), "exports": [p.name for p in variant_exports(base_out)],
             "structural": _structural(verdict)}
@@ -878,6 +1174,13 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             aes = base_critique.get("aesthetic_score")
             dtxt = "; ".join(f"{d['part']}: {d['issue']}" for d in base_defects[:3]) or base_critique.get("summary", "clean")
             print(f"[{recipe_id}] visual scan (aesthetic={aes}/10): {dtxt[:160]}", flush=True)
+        if base_ref_match is not None:
+            print(
+                f"[{recipe_id}] reference comparison vs {ref_img.name}: "
+                f"match={base_ref_match}/100 sil={base_ref_cmp.get('silhouette_match')} "
+                f"col={base_ref_cmp.get('color_match')} same_subject={base_ref_same}",
+                flush=True,
+            )
         if base_ledger:
             l_names = part_climb.locked_part_names(base_ledger)
             f_parts = part_climb.select_focus_parts(base_ledger, lock_threshold=part_lock_threshold)
@@ -903,6 +1206,11 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     best_name = "base"
     active_ledger = base_ledger
     round_notes: list[str] = list(base.get("vision_guidance") or [])
+    if isinstance(base_ref_cmp, dict) and base_ref_cmp.get("mismatches") and (base_ref_match is None or float(base_ref_match) < 85.0):
+        for _rm in list(base_ref_cmp.get("mismatches") or [])[:4]:
+            _rms = str(_rm).strip()
+            if _rms:
+                round_notes.append(f"[Reference Comparison mismatch] {_rms[:200]}")
     # Inject Stage-1 design spec & Stage-5 unresolved saved-point gaps so Round 1+ closes every missed checkpoint
     for _g in (manifest.get("stage5_gaps") or []):
         _gs = str(_g).strip()
@@ -916,8 +1224,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 _hds = str(_hd).strip()
                 if _hds and _hds not in round_notes:
                     round_notes.append(_hds)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            print(f"[{recipe_id}] warning: stage-5 notes unreadable ({type(e).__name__}: {e})", file=sys.stderr)
     _spec_path = rdir / str(manifest.get("design_spec") or "design_spec.yml")
     if _spec_path.is_file():
         try:
@@ -928,8 +1236,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             _skin_note = str((_spec_doc.get("skin_and_tone") or {}).get("contrast_notes") or "").strip()
             if _skin_note:
                 round_notes.append(f"[Skin & Tone target] {_skin_note[:220]}")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            print(f"[{recipe_id}] warning: design spec unreadable ({type(e).__name__}: {e})", file=sys.stderr)
     for _ad in base_suggestions:
         if _ad.get("source") == "blueprint_audit" and _ad.get("fix_hint"):
             round_notes.append(f"[{_ad['part']}] {_ad['issue']} -> {_ad['fix_hint']}")
@@ -938,12 +1246,18 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     decider_model = None
     for round_no in range(1, rounds + 1):
         result["rounds_run"] = round_no
+        perf_log.RECORDER.stage(f"round {round_no}")
         # Seed both grid sweeps and LLM rewrites from the best scripts found so far
-        # so Round 2+ never discards Round 1's winning .bd or mesh.py edits.
+        # so Round 2+ never discards Round 1's winning blueprint.yml or mesh.py edits.
         best_script = _script_for_variant(rdir, workdir, manifest, best_name)
         best_mesh_script = _mesh_script_for_variant(rdir, workdir, manifest, best_name)
         best_defects = _defects_for(result["variants"], best_name) or base_defects
-        locked_parts = part_climb.locked_part_names(active_ledger)
+        raw_locked = part_climb.locked_part_names(active_ledger)
+        locked_parts, reconciled_parts, reconcile_why = part_climb.reconcile_locked_parts(
+            active_ledger, best_defects, round_no=round_no,
+        )
+        if reconciled_parts:
+            _log(verbose, f"[{recipe_id}] temporarily unlocking {reconciled_parts} from {len(raw_locked)} locked ({reconcile_why})")
         focus_parts = part_climb.select_focus_parts(active_ledger, lock_threshold=part_lock_threshold)
         focus_names = [str(p["name"]) for p in focus_parts]
         part_directive = part_climb.format_part_directive(active_ledger, lock_threshold=part_lock_threshold)
@@ -974,7 +1288,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                                 providers_path=providers_path, round_no=round_no,
                                 base_text_override=best_script,
                                 mesh_text_override=best_mesh_script, defects=best_defects,
-                                verbose=verbose, workers=workers, skill_lessons=skill_lessons,
+                                verbose=verbose, workers=requested_workers, skill_lessons=skill_lessons,
                                 part_directive=part_directive, locked_parts=locked_parts)
         for lv in raw_llm:
             lfp = _recipe_source_fingerprint(lv.recipe_dir, manifest)
@@ -991,6 +1305,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         for v in candidates:
             tried.add(v.name)
 
+        result.setdefault("rounds", []).append({"round": round_no, "variants": [v.name for v in candidates]})
         round_ledger_snap = active_ledger
 
         def _eval_candidate(item: tuple[int, sweep.Variant]) -> None:
@@ -1001,7 +1316,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 v, manifest, provider, workdir, result, verbose, judge_timeout,
                 lock=state_lock, part_names=discovered_parts,
                 base_ledger=round_ledger_snap, focus_parts=focus_names,
-                lock_threshold=part_lock_threshold,
+                lock_threshold=part_lock_threshold, ref_img=ref_img,
             )
             # One repair retry: feed the engine's own error back to the model that
             # wrote the rejected variant. The judge is never involved.
@@ -1028,7 +1343,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                     fixed, manifest, provider, workdir, result, verbose, judge_timeout,
                     lock=state_lock, part_names=discovered_parts,
                     base_ledger=round_ledger_snap, focus_parts=focus_names,
-                    lock_threshold=part_lock_threshold,
+                    lock_threshold=part_lock_threshold, ref_img=ref_img,
                 )
             with state_lock:
                 for cand in (v, fixed):
@@ -1039,9 +1354,10 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                             _log(verbose, f"[{recipe_id}] {cand.name}: locked part(s) regressed ({prog.get('locked_regressed')}) — holding {best_name}")
                             continue
                         cand_q = float((cand_rec or {}).get("quality_score") or 0.0)
-                        focus_gain = (float(prog.get("focus_delta") or 0.0) >= 1.0 or bool(prog.get("improved_parts"))) and cand_q >= best_quality - 0.1
-                        if cand.score > best_score or (cand.score == best_score and (cand_q > best_quality + 0.1 or focus_gain)):
-                            best_score, best_quality, best_name = cand.score, cand_q, cand.name
+                        focus_gain = (float(prog.get("focus_delta") or 0.0) >= 1.0 or bool(prog.get("improved_parts")))
+                        if beats_running_best(cand_q, int(cand.score), best_quality, int(best_score),
+                                              focus_gain=focus_gain):
+                            best_score, best_quality, best_name = int(cand.score), max(best_quality, cand_q), cand.name
                             if (cand_rec or {}).get("part_ledger"):
                                 active_ledger = cand_rec["part_ledger"]
 
@@ -1114,20 +1430,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 if applied_mesh and merged_mesh != base_mesh_text0:
                     (merged_dir / str(mesh_rel0)).write_text(merged_mesh, encoding="utf-8")
                     applied_all.update(applied_mesh)
-            # Also splice any improved .bd components
-            script_rel_m = str(manifest.get("script") or "pack.bd")
-            cand_bd_texts: dict[str, str] = {}
-            for vn in winner_variants:
-                bp = workdir / "variants" / vn / script_rel_m
-                if bp.is_file():
-                    cand_bd_texts[vn] = bp.read_text(encoding="utf-8")
-            merged_bd, applied_bd = part_climb.merge_promoted_components(
-                base_text, cand_bd_texts, promoted_components, kind="bd",
-            )
-            if applied_bd and merged_bd != base_text:
-                (merged_dir / script_rel_m).write_text(merged_bd, encoding="utf-8")
-                for k_p, v_info in applied_bd.items():
-                    applied_all.setdefault(k_p, v_info)
+
 
             distinct_applied_variants = {str(info["variant"]) for info in applied_all.values()}
             if len(applied_all) >= 2 and len(distinct_applied_variants) >= 2:
@@ -1239,8 +1542,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     ranked = sorted(
         (v for v in result["variants"] if v.get("score") is not None),
         key=lambda v: (_locked_regressed(v),
-                       -v["score"], -int(v.get("ab_wins") or 0),
                        -float(v.get("quality_score") or 0.0),
+                       -v["score"], -int(v.get("ab_wins") or 0),
                        len(v.get("failures") or []), v["name"] != "base"))
     result["ranking"] = [v["name"] for v in ranked]
     top = ranked[0] if ranked else None
@@ -1286,7 +1589,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     top_q = float((top or {}).get("quality_score") or 0.0)
     top_total = int((top or {}).get("total") or 0)
     top_pct = (100.0 * float((top or {}).get("score") or 0) / float(top_total)) if top_total > 0 else 0.0
-    meets_quality_floor = bool(top_q >= MIN_PROMOTION_QUALITY and (top_total == 0 or top_pct >= 50.0))
+    meets_quality_floor = bool(top_q >= MIN_PROMOTION_QUALITY and (top_total == 0 or top_pct >= (MIN_PROMOTION_VISION_RATIO * 100.0)))
     no_q_regression = bool(top is not None and not _regressed_passing_question(base, top))
     base_craft_v = base.get("craftsmanship_score")
     top_craft_v = (top or {}).get("craftsmanship_score")
@@ -1319,6 +1622,21 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         and not _lost_ab_unanimously(top)
     )
     promo_blocked_reason = ""
+    suspects = suspect_questions(result["variants"])
+    if suspects:
+        result["suspect_questions"] = suspects
+        _log(verbose, f"[{recipe_id}] warning: the base and every judged variant failed {suspects}; "
+                      "check the question and the judge")
+    # Checks that need no model come first: a variant they reject is never re-scored.
+    if not promo_blocked_reason and top is not None and top["name"] != "base" and isinstance(base_ref_match, (int, float)):
+        cand_rm = top.get("reference_match_score")
+        if base_ref_same is True and top.get("same_subject_and_style") is False:
+            promo_blocked_reason = f"candidate {top['name']} drifted off reference subject/style"
+        elif isinstance(cand_rm, (int, float)) and float(cand_rm) < float(base_ref_match) - 10.0:
+            promo_blocked_reason = (
+                f"candidate {top['name']} regressed reference match "
+                f"({cand_rm:.0f} < base {float(base_ref_match):.0f} - 10)"
+            )
     if top is not None and top["name"] != "base":
         top_dir = workdir / "variants" / str(top["name"])
         if top_dir.is_dir():
@@ -1341,6 +1659,90 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                             f"candidate {top['name']} did not edit {mesh_rel0} and renders nearly identically "
                             f"to base (SSIM={vdiff['ssim']}, dE={vdiff['mean_delta_e']})"
                         )
+    perf_log.RECORDER.stage("confirm")
+    # The judge is non-deterministic and the winner is the best of several noisy draws, so
+    # base and winner are re-scored CONFIRM_RUNS times each and the gain must exceed the noise
+    # measured on those repeats (see confirm_gain). A re-score that returns nothing counts as
+    # NOT confirmed: no result is never a pass.
+    confirm_ok = True
+    if (provider is not None and top is not None and top["name"] != "base" and total and passed is not None
+            and not promo_blocked_reason):
+        confirm_ok = False
+        with_craft = isinstance(base_craft_v, (int, float))
+        top_first_craft = top_craft_v if isinstance(top_craft_v, (int, float)) else base_craft_v
+        with_ref = isinstance(base_ref_match, (int, float)) and ref_img is not None
+        top_ref_v = top.get("reference_match_score")
+        top_same_v = top.get("same_subject_and_style")
+        top_first_ref = float(top_ref_v) if isinstance(top_ref_v, (int, float)) else base_ref_match
+        top_first_same = top_same_v if isinstance(top_ref_v, (int, float)) else base_ref_same
+
+        def _cw(rec: dict) -> float:
+            return 24.0 if rec.get("reward_score") is not None else 30.0
+
+        top_imgs = renders_of(workdir / "variants" / str(top["name"]) / "out")
+        base_imgs = renders_of(base_out)
+        top_fresh: list[float] = []
+        base_draws: list[float] = []
+        base_first = _judged_points(
+            float(passed) / float(total),
+            base_craft_v if with_craft else None,
+            _cw(base),
+            ref_match=(base_ref_match if with_ref else None),
+            same_subject=(base_ref_same if with_ref else None),
+        )
+        fixed_delta: float | None = None
+        if top.get("total"):
+            top_first = _judged_points(
+                float(top["score"]) / float(top["total"]),
+                top_first_craft if with_craft else None,
+                _cw(top),
+                ref_match=(top_first_ref if with_ref else None),
+                same_subject=(top_first_same if with_ref else None),
+            )
+            fixed_delta = (top_q - top_first) - (base_q - base_first)
+        failed_rescore = False
+        for repeat in range(CONFIRM_RUNS):
+            with judge_vision.resampled(repeat):
+                pt = _rejudge_points(
+                    provider, manifest, top_imgs, judge_timeout, with_craft=with_craft,
+                    craft_weight=_cw(top), part_names=discovered_parts,
+                    with_ref=with_ref, ref_img=ref_img,
+                    out_sheet=workdir / "variants" / str(top["name"]) / "out" / "ref_vs_render.png",
+                )
+                pb = _rejudge_points(
+                    provider, manifest, base_imgs, judge_timeout, with_craft=with_craft,
+                    craft_weight=_cw(base), part_names=discovered_parts,
+                    with_ref=with_ref, ref_img=ref_img,
+                    out_sheet=base_out / "ref_vs_render.png",
+                )
+            result["judge"]["spend"] += 2 * (
+                len(manifest.get("judge_questions") or []) + (1 if with_craft else 0) + (1 if with_ref else 0)
+            )
+            if pt is None or pb is None:
+                failed_rescore = True
+                break
+            top_fresh.append(pt)
+            base_draws.append(pb)
+            if fixed_delta is not None and confirm_is_hopeless(top_fresh, base_draws, fixed_delta, CONFIRM_RUNS):
+                break
+        if failed_rescore or fixed_delta is None:
+            top["confirm"] = {"ok": False, "reason": "a confirmation re-score returned no result"}
+        else:
+            top["confirm"] = confirm_gain(top_fresh, base_draws, fixed_delta)
+            top["confirm"].update({
+                "planned_runs": CONFIRM_RUNS, "stopped_early": len(top_fresh) < CONFIRM_RUNS,
+                "fixed_delta": round(fixed_delta, 3),
+                "top_scores": [round(x, 3) for x in top_fresh], "base_scores": [round(x, 3) for x in base_draws],
+            })
+            confirm_ok = bool(top["confirm"]["ok"])
+        _log(verbose, f"[{recipe_id}] confirm re-score {top['name']}: {top['confirm']} "
+                      f"-> {'confirmed' if confirm_ok else 'NOT confirmed'}")
+    if not confirm_ok:
+        c = top.get("confirm") or {}
+        promo_blocked_reason = (
+            f"candidate {top['name']} not confirmed on re-score "
+            + (f"({c['reason']})" if c.get("reason")
+               else f"(gain {c.get('gain')} < margin {c.get('margin')}, judge noise sd {c.get('noise_sd')})"))
     beats_base = bool(
         top and top["name"] != "base" and not _locked_regressed(top)
         and not _lost_ab_unanimously(top)
@@ -1361,6 +1763,31 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         result["winner"] = "base"
         result["part_ledger"] = base_ledger
         result["note"] = promo_blocked_reason or "no variant scored better than the shipped pack"
+    result["base_quality"] = base_q
+    # Work-in-progress ratchet: a variant that is genuinely better than this run's base but
+    # below the 70/75% promotion floor is still real progress. Record it as a checkpoint so
+    # the next run resumes from it instead of throwing it away and starting over (the floor
+    # keeps gating showcase/README promotion, not progress).
+    if (
+        not result.get("promoted")
+        and top is not None and top["name"] != "base"
+        and top.get("status") == "judged"
+        and not promo_blocked_reason
+        and not _locked_regressed(top)
+        and no_q_regression
+        and (top.get("score") or 0) >= (base.get("score") or 0)
+        and top_q >= base_q + CHECKPOINT_MIN_GAIN
+        and _major_defects(top) <= _major_defects(base)
+        and not _lost_ab_unanimously(top)
+    ):
+        result["checkpoint"] = {
+            "variant": top["name"], "quality_score": top_q, "base_quality": base_q,
+            "score": top.get("score"), "total": top.get("total"),
+            "meets_floor": meets_quality_floor, "confirm": top.get("confirm"),
+        }
+        _log(verbose, f"[{recipe_id}] checkpoint: {top['name']} quality {top_q} beats base {base_q} "
+                      f"(below promotion floor; saved as work-in-progress)")
+    perf_log.RECORDER.stage("explain")
     if decider_model is None:
         d_models = prov.text_models("decider", providers_path=providers_path)
         decider_model = d_models[0] if d_models else None
@@ -1378,8 +1805,8 @@ def _norm_source_text(path: Path | None) -> str:
 
 def _recipe_source_fingerprint(rdir: Path, manifest: dict) -> str:
     """Stable SHA-256 over a recipe's geometry & pack sources (ignoring parts_state.json / manifest id)."""
-    script_rel = str(manifest.get("script") or "pack.bd")
-    bd_txt = _norm_source_text(rdir / script_rel)
+    script_rel = manifest.get("script")
+    bd_txt = _norm_source_text(rdir / str(script_rel)) if script_rel else ""
     mesh_rel, _ = sweep.resolve_mesh_source(manifest, rdir)
     mesh_txt = _norm_source_text(rdir / str(mesh_rel)) if mesh_rel else ""
     h = hashlib.sha256()
@@ -1387,6 +1814,16 @@ def _recipe_source_fingerprint(rdir: Path, manifest: dict) -> str:
     h.update(bd_txt.encode("utf-8"))
     h.update(b"\0MESH\0")
     h.update(mesh_txt.encode("utf-8"))
+    nf_rel = manifest.get("neural_full_glb")
+    if nf_rel:
+        nf_p = rdir / str(nf_rel)
+        if nf_p.is_file():
+            h.update(b"\0NEURAL_GLB\0")
+            h.update(hashlib.sha256(nf_p.read_bytes()).digest())
+        rfx = manifest.get("render_fx")
+        if rfx:
+            h.update(b"\0RFX\0")
+            h.update(json.dumps(rfx, sort_keys=True).encode("utf-8"))
     return h.hexdigest()
 
 
@@ -1441,12 +1878,51 @@ def _compare_candidate_visual_diff(workdir: Path, cand_name: str) -> dict | None
     try:
         metrics = image_metrics.compare_images(base_imgs[0], cand_imgs[0])
         return {
-            "ssim": round(float(metrics.get("ssim", 1.0)), 4),
-            "mean_delta_e": round(float(metrics.get("mean_delta_e", 0.0)), 3),
-            "pct_changed": round(float(metrics.get("pct_changed", 0.0)), 3),
+            # No defaults: a missing field must not read as "identical".
+            "ssim": round(float(metrics["ssim"]), 4),
+            "mean_delta_e": round(float(metrics["delta_e"]), 3),
+            "pct_changed": round(100.0 * float(metrics["diff_pixel_ratio"]), 3),
         }
     except Exception:  # noqa: BLE001
         return None
+
+
+def _local_reward_eval(imgs: list[Path], manifest: dict) -> tuple[float | None, dict[str, float], dict[str, Any] | None]:
+    """Compute fast local CPU reward signals (SigLIP-2 ONNX, plus PickScore if enabled in-process)."""
+    if not imgs:
+        return None, {}, None
+    try:
+        import reward_models  # type: ignore[import-not-found]
+    except Exception:  # noqa: BLE001
+        return None, {}, None
+    subj = str(manifest.get("kind") or manifest.get("id") or "3D game asset").strip()
+    sig_res = reward_models.score_with_siglip2(imgs, subj)
+    ps_res = None
+    if os.environ.get("AGENTRIG_PICKSCORE_LOCAL", "0") == "1":
+        ps_res = reward_models.score_with_pickscore(imgs[0], f"a 3D game asset render of {subj}")
+    fused = reward_models.combine_reward_signals(
+        siglip2_result=sig_res if sig_res.get("status") == "OK" else None,
+        pickscore_result=ps_res if isinstance(ps_res, dict) and ps_res.get("status") == "OK" else None,
+    )
+    if fused.get("status") != "OK":
+        return None, {}, sig_res if sig_res.get("status") == "OK" else None
+    return fused.get("score_0_100"), dict(fused.get("signals") or {}), sig_res if sig_res.get("status") == "OK" else None
+
+
+def _compact_verdict_ctx(verdict: dict) -> dict:
+    glb = verdict.get("glb") if isinstance(verdict.get("glb"), dict) else {}
+    return {
+        "status": verdict.get("status"),
+        "glb": {
+            "meshes": glb.get("meshes"),
+            "anim_channel_count": glb.get("anim_channel_count"),
+            "prim_vertex_counts": list(glb.get("prim_vertex_counts") or [])[:64],
+        },
+        "scene_metrics": verdict.get("scene_metrics") if isinstance(verdict.get("scene_metrics"), dict) else {},
+        "precheck": verdict.get("precheck") if isinstance(verdict.get("precheck"), dict) else {},
+        "kit_critic": verdict.get("kit_critic") if isinstance(verdict.get("kit_critic"), dict) else None,
+        "khronos": verdict.get("khronos") if isinstance(verdict.get("khronos"), dict) else None,
+    }
 
 
 def _structural(verdict: dict) -> dict:
@@ -1477,7 +1953,8 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
              part_names: list[str] | None = None,
              base_ledger: dict | None = None,
              focus_parts: list[str] | None = None,
-             lock_threshold: float = part_climb.DEFAULT_LOCK_THRESHOLD) -> None:
+             lock_threshold: float = part_climb.DEFAULT_LOCK_THRESHOLD,
+             ref_img: Path | None = None) -> None:
     out = variant.recipe_dir / "out"
     rc, verdict, secs = run_gate(variant.recipe_dir, out, out / "verdict.json")
     if rc != 0:
@@ -1495,13 +1972,14 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
             result["variants"].append(rec)
         return
     imgs = renders_of(out)
-    jrep = (prov.judge_with(provider, manifest, imgs, timeout=judge_timeout) if imgs
+    _m_judge = (dict(manifest, _part_names=part_names) if part_names else manifest)
+    jrep = (prov.judge_with(provider, _m_judge, imgs, timeout=judge_timeout) if imgs
             else {"status": "FAIL", "checks": [], "error": "no render to judge"})
     spend_delta = len(manifest.get("judge_questions") or [])
     if jrep.get("status") == "INCONCLUSIVE":
         variant.status, variant.score, variant.judge = "inconclusive", None, jrep
         rec = _record(variant, None, None, [], _structural(verdict), 0, jrep)
-        rec["quality_score"] = quality_score(verdict, None, None)
+        rec["quality_score"] = quality_score(verdict, None, None, tri_budget=manifest.get("tri_budget"))
         passed = total = None
         failures = []
     else:
@@ -1513,24 +1991,29 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
         base_sc = (base_rec or {}).get("score") or 0
         cand_craft = None
         cand_defects: list[dict] = []
+        _cand_preserved = bool(manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb"))
         cand_suggestions = _merge_defects(
-            _score_suggestions(verdict),
+            _score_suggestions(verdict, preserve_source_mesh=_cand_preserved),
             _blueprint_audit_defects(variant.recipe_dir, manifest),
         )
         rec["score_suggestions"] = cand_suggestions
         cand_sil = None
         if (base_has_craft or part_names) and imgs and (variant.origin == "llm" or (passed is not None and passed >= base_sc)):
-            crit_to = (
-                max(judge_timeout, 300)
-                if not judge_vision.is_remote_endpoint(provider.base_url)
-                else min(judge_timeout, 60)
-            )
-            crit = prov.critique_with(
-                provider, manifest, imgs, timeout=crit_to,
-                part_names=part_names,
-            )
-            if crit.get("image"):
-                spend_delta += 1
+            cached_sp = jrep.get("single_pass_critique") if isinstance(jrep, dict) else None
+            if isinstance(cached_sp, dict) and cached_sp.get("craftsmanship_score") is not None and (not part_names or cached_sp.get("part_scores")):
+                crit = cached_sp
+            else:
+                crit_to = (
+                    max(judge_timeout, 300)
+                    if not judge_vision.is_remote_endpoint(provider.base_url)
+                    else min(judge_timeout, 60)
+                )
+                crit = prov.critique_with(
+                    provider, manifest, imgs, timeout=crit_to,
+                    part_names=part_names,
+                )
+                if crit.get("image"):
+                    spend_delta += 1
             cand_craft = crit.get("craftsmanship_score")
             cand_sil = crit.get("silhouette_match")
             cand_defects = list(crit.get("defects") or [])
@@ -1550,12 +2033,80 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
                 rec["part_progress"] = part_climb.evaluate_part_progress(
                     base_ledger, cand_ledger, focus_parts or [],
                 )
+        # quality_score() has two formulas (with / without a craftsmanship critique). Scores
+        # from different formulas are not comparable, so every candidate is scored with the
+        # SAME formula as the base: if the base was critiqued, a candidate that skipped its
+        # critique inherits the base's craft/defects/silhouette (neutral, never a free win);
+        # if the base was not critiqued, no candidate's craft score enters its quality.
+        q_craft, q_defects, q_sil = None, _merge_defects(cand_suggestions, cand_defects), cand_sil
+        if base_has_craft:
+            if isinstance(cand_craft, (int, float)):
+                q_craft = float(cand_craft)
+            else:
+                q_craft = float((base_rec or {}).get("craftsmanship_score"))
+                q_defects = _merge_defects(cand_suggestions, list((base_rec or {}).get("visual_defects") or []))
+                q_sil = (base_rec or {}).get("silhouette_match")
+                rec["craft_imputed"] = True
+        base_has_ref = (base_rec or {}).get("reference_match_score") is not None
+        cand_ref_img = _resolve_reference_image(manifest, variant.recipe_dir) or ref_img
+        cand_ref_cmp: dict[str, Any] = {}
+        cand_ref_match = None
+        cand_ref_same = None
+        if (base_has_ref or cand_ref_img is not None) and cand_ref_img is not None and imgs and (
+            base_has_ref or variant.origin == "llm" or (passed is not None and passed >= base_sc)
+        ):
+            ref_to = (
+                max(judge_timeout, 300)
+                if not judge_vision.is_remote_endpoint(provider.base_url)
+                else min(judge_timeout, 60)
+            )
+            cand_ref_cmp = _compare_ref_metrics(
+                provider, manifest, imgs, cand_ref_img,
+                out_sheet=out / "ref_vs_render.png",
+                timeout=ref_to,
+            )
+            cand_ref_match = cand_ref_cmp.get("reference_match_score") if isinstance(cand_ref_cmp, dict) else None
+            cand_ref_same = cand_ref_cmp.get("same_subject_and_style") if isinstance(cand_ref_cmp, dict) else None
+            if cand_ref_match is not None:
+                spend_delta += 1
+        rec["reference_match_score"] = cand_ref_match
+        rec["ref_silhouette_match"] = cand_ref_cmp.get("silhouette_match") if isinstance(cand_ref_cmp, dict) else None
+        rec["ref_color_match"] = cand_ref_cmp.get("color_match") if isinstance(cand_ref_cmp, dict) else None
+        rec["same_subject_and_style"] = cand_ref_same
+        rec["reference_comparison"] = cand_ref_cmp or None
+        q_ref = None
+        q_ref_same = None
+        if base_has_ref:
+            if isinstance(cand_ref_match, (int, float)):
+                q_ref = float(cand_ref_match)
+                q_ref_same = cand_ref_same
+            else:
+                q_ref = float((base_rec or {}).get("reference_match_score"))
+                q_ref_same = (base_rec or {}).get("same_subject_and_style")
+                rec["ref_imputed"] = True
+
+        cand_reward_score, cand_reward_signals, cand_siglip2 = _local_reward_eval(imgs, manifest)
+        rec["reward_score"] = cand_reward_score
+        rec["reward_signals"] = cand_reward_signals
+        if cand_siglip2 is not None:
+            rec["siglip2"] = cand_siglip2
+        rec["quality_verdict_ctx"] = _compact_verdict_ctx(verdict)
         rec["quality_score"] = quality_score(
             verdict, passed, total,
-            craftsmanship_score=cand_craft,
-            defects=_merge_defects(cand_suggestions, cand_defects),
-            silhouette_match=cand_sil,
+            craftsmanship_score=q_craft,
+            defects=q_defects,
+            silhouette_match=q_sil,
+            reward_score=cand_reward_score,
+            tri_budget=manifest.get("tri_budget"),
+            reference_match=q_ref,
+            same_subject_and_style=q_ref_same,
         )
+        rec["judge_id"] = getattr(provider, "id", None)
+        rec["judge_model"] = getattr(provider, "model", None) or "auto"
+        if rec.get("aesthetic_score") is None:
+            fallback_src = cand_craft if isinstance(cand_craft, (int, float)) else rec.get("quality_score")
+            if isinstance(fallback_src, (int, float)):
+                rec["aesthetic_score"] = max(1, min(10, int(round(float(fallback_src) / 10.0))))
     if lock is not None:
         with lock:
             result["judge"]["spend"] += spend_delta
@@ -1565,7 +2116,8 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
         result["variants"].append(rec)
     if verbose:
         print(f"[{result['recipe']}] {variant.name}: {passed}/{total} "
-              f"(quality {rec['quality_score']}, judge {jrep.get('status')}) — "
+              f"(quality {rec['quality_score']}{' [craft=base]' if rec.get('craft_imputed') else ''}, "
+              f"judge {jrep.get('status')} via {getattr(provider, 'id', '?')}) — "
               f"{'; '.join(f['id'] for f in failures) or 'clean'}", flush=True)
 
 
@@ -1593,22 +2145,35 @@ def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],
                                   grid=False, skip=tried,
                                   base_text_override=base_text_override,
                                   mesh_text_override=mesh_text_override)
-    if single or not grid:
+    if single:
         return single
-    # Once single-axis values are exhausted, explore pairwise/multi-axis combinations.
-    return sweep.build_variants(rdir, workdir / "variants", max_variants=max_variants,
-                                grid=True, skip=tried,
-                                base_text_override=base_text_override,
-                                mesh_text_override=mesh_text_override)
+    if grid:
+        combo = sweep.build_variants(rdir, workdir / "variants", max_variants=max_variants,
+                                     grid=True, skip=tried,
+                                     base_text_override=base_text_override,
+                                     mesh_text_override=mesh_text_override)
+        if combo:
+            return combo
+    mpath = Path(rdir) / "manifest.yml"
+    manifest = yaml.safe_load(mpath.read_text(encoding="utf-8")) if mpath.is_file() else {}
+    if isinstance(manifest, dict) and (manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb")):
+        if not sweep.load_axes(rdir):
+            cap = min(max_variants, 2 if not grid else max_variants)
+            return sweep.build_neural_polish_variants(
+                rdir, workdir / "variants", max_variants=max(1, cap), skip=tried, origin="grid",
+            )
+    return []
 
 
 def _script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) -> str:
-    script_name = manifest.get("script", "pack.bd")
+    script_name = manifest.get("script")
+    if not script_name:
+        return ""
     if name != "base":
-        vpath = workdir / "variants" / name / script_name
+        vpath = workdir / "variants" / name / str(script_name)
         if vpath.exists():
             return vpath.read_text(encoding="utf-8")
-    spath = rdir / script_name
+    spath = rdir / str(script_name)
     return spath.read_text(encoding="utf-8") if spath.exists() else ""
 
 
@@ -1638,6 +2203,103 @@ def _defects_for(variants: list[dict], name: str) -> list[dict]:
     return []
 
 
+
+def _propose_neural_polish_llm_variants(
+    rdir: Path,
+    workdir: Path,
+    manifest: dict,
+    *,
+    failures: list[dict],
+    max_new: int,
+    skip: set[str],
+    notes: list[str],
+    providers_path: Path | None = None,
+    round_no: int = 1,
+    defects: list[dict] | None = None,
+    verbose: bool = True,
+    skill_lessons: str = "",
+) -> list[sweep.Variant]:
+    """Generate LLM-guided PBR material + render_fx look-dev variants for `preserve_source_mesh` neural_full_glb recipes."""
+    if not manifest.get("neural_full_glb"):
+        return []
+    models = prov.text_models("text", index=max(0, round_no - 1), providers_path=providers_path)
+    specs: list[dict] = []
+    if models:
+        m = models[0]
+        fail_txt = "; ".join(f"{f.get('id')}: {f.get('note') or f.get('got')}" for f in (failures or [])[:6]) or "none"
+        def_txt = "; ".join(f"{d.get('part')}: {d.get('issue')}" for d in (defects or [])[:5]) or "none"
+        note_txt = "; ".join(str(n)[:140] for n in (notes or [])[:4]) or "none"
+        cur_rfx = manifest.get("render_fx") or {}
+        prompt = (
+            f"You are tuning PBR texture maps (albedo contrast/luma, Sobel normal relief, cavity AO, ORM roughness) "
+            f"and Three.js render_fx for `{manifest.get('id')}` (brief: {manifest.get('brief') or manifest.get('id')}).\n"
+            f"Current render_fx: {json.dumps(cur_rfx)}\n"
+            f"Judge failures: {fail_txt}\nVisual defects: {def_txt}\nNotes: {note_txt}\n"
+            + (f"Skill lessons: {skill_lessons[:300]}\n" if skill_lessons else "")
+            + f"Propose up to {max(1, min(2, int(max_new)))} JSON look-dev variants inside "
+            '{"variants": [{"name": "llm_pbr_...", "changes": ["..."], '
+            '"polish": {"normal_strength": 3.0, "normal_scale": 1.0, "ao_floor": 0.36, "ao_strength": 0.90, '
+            '"roughness_base": 0.80, "roughness_range": 0.16, "roughness_factor": 0.54, "metallic_factor": 0.04, '
+            '"contrast_boost": 1.08, "luma_gain": 1.04}, '
+            '"render_fx": {"rim_light": true, "contact_shadows": true, "subsurface_scattering": true, "bloom": true}}]}. '
+            "Respond ONLY with strict JSON."
+        )
+        try:
+            _log(verbose, f"[{manifest.get('id')}] proposing neural PBR/FX look-dev via {m.model}...")
+            raw = m.complete(
+                [{"role": "user", "content": prompt}],
+                max_tokens=900,
+                temperature=0.35,
+                timeout=45,
+                retries=0,
+                response_format={"type": "json_object"},
+            )
+            parsed = json.loads(raw) if isinstance(raw, str) else {}
+            raw_list = parsed.get("variants") if isinstance(parsed, dict) else []
+            if isinstance(raw_list, list):
+                def _clamp(v: object, lo: float, hi: float, default: float) -> float:
+                    try:
+                        return max(lo, min(hi, float(v)))  # type: ignore[arg-type]
+                    except Exception:
+                        return default
+                for idx, item in enumerate(raw_list[:max(1, int(max_new))]):
+                    if not isinstance(item, dict):
+                        continue
+                    pol = item.get("polish") if isinstance(item.get("polish"), dict) else {}
+                    vname = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(item.get("name") or f"llm_pbr_r{round_no}_{idx + 1}")).strip("_")
+                    if not vname.startswith("llm_"):
+                        vname = f"llm_{vname}"
+                    rfx_in = item.get("render_fx") if isinstance(item.get("render_fx"), dict) else {}
+                    rfx_clean = {str(k): bool(v) for k, v in rfx_in.items() if k in (
+                        "cascaded_shadows", "albedo_maps", "roughness_maps", "ao_maps", "rim_light",
+                        "bloom", "subsurface_scattering", "contact_shadows", "volumetric_fog",
+                        "screen_space_reflection", "motion_blur",
+                    )}
+                    specs.append({
+                        "name": vname,
+                        "changes": [str(c)[:80] for c in (item.get("changes") or ["llm_pbr_polish"])][:4],
+                        "polish": {
+                            "normal_strength": _clamp(pol.get("normal_strength"), 1.2, 4.5, 3.0),
+                            "normal_scale": _clamp(pol.get("normal_scale"), 0.5, 1.4, 1.0),
+                            "ao_floor": _clamp(pol.get("ao_floor"), 0.22, 0.70, 0.36),
+                            "ao_strength": _clamp(pol.get("ao_strength"), 0.4, 1.0, 0.90),
+                            "roughness_base": _clamp(pol.get("roughness_base"), 0.40, 0.95, 0.80),
+                            "roughness_range": _clamp(pol.get("roughness_range"), 0.05, 0.30, 0.16),
+                            "roughness_factor": _clamp(pol.get("roughness_factor"), 0.18, 0.95, 0.54),
+                            "metallic_factor": _clamp(pol.get("metallic_factor"), 0.0, 0.35, 0.04),
+                            "contrast_boost": _clamp(pol.get("contrast_boost"), 0.92, 1.22, 1.08),
+                            "luma_gain": _clamp(pol.get("luma_gain"), 0.88, 1.18, 1.04),
+                        },
+                        "render_fx": rfx_clean,
+                    })
+        except Exception:  # noqa: BLE001
+            specs = []
+    if not specs:
+        return []
+    return sweep.build_neural_polish_variants(
+        rdir, workdir / "variants", max_variants=max_new, skip=skip, specs=specs, origin="llm",
+    )
+
 def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                   max_new: int, skip: set[str], notes: list[str],
                   providers_path: Path | None = None,
@@ -1649,10 +2311,23 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                   skill_lessons: str = "",
                   part_directive: str = "",
                   locked_parts: list[str] | None = None) -> list[sweep.Variant]:
+    if str(manifest.get("pipeline_mode") or "").strip().lower() == "direct_mesh" and (
+        manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb")
+    ):
+        return _propose_neural_polish_llm_variants(
+            rdir, workdir, manifest, failures=failures, max_new=max_new,
+            skip=skip, notes=notes, providers_path=providers_path,
+            round_no=round_no, defects=defects, verbose=verbose,
+            skill_lessons=skill_lessons,
+        )
     models = prov.text_models("text", index=max(0, round_no - 1), providers_path=providers_path)
     if not models:
         return []
-    base_text = base_text_override or rdir.joinpath(manifest.get("script", "pack.bd")).read_text(encoding="utf-8")
+    _scr_rel = manifest.get("script")
+    base_text = base_text_override or (
+        rdir.joinpath(str(_scr_rel)).read_text(encoding="utf-8")
+        if _scr_rel and rdir.joinpath(str(_scr_rel)).exists() else ""
+    )
     mesh_rel, is_blueprint = sweep.resolve_mesh_source(manifest, rdir)
     mesh_text = mesh_text_override or (
         rdir.joinpath(str(mesh_rel)).read_text(encoding="utf-8")
@@ -1665,26 +2340,44 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
         isinstance(d, dict) and str(d.get("source") or "").lower() == "socket"
         for d in (defects or [])
     )
+    coord_guidance_text = ""
+    if is_blueprint and mesh_text and not has_rig_or_socket_defect:
+        try:
+            import yaml as _yaml
+            import coordinate_audit as _coord_audit
+            _cur_bp = _yaml.safe_load(mesh_text)
+            if isinstance(_cur_bp, dict) and isinstance(_cur_bp.get("parts"), list):
+                _ca = _coord_audit.audit_coordinates_with_architect(
+                    _cur_bp,
+                    name=str(manifest.get("id") or "asset"),
+                    archetype=str(manifest.get("rig") or ""),
+                    brief=str(manifest.get("brief") or manifest.get("description") or ""),
+                    models=models,
+                    visual_defects=defects,
+                )
+                coord_guidance_text = _coord_audit.format_architect_prompt_block(_ca, compact=False)
+                _log(
+                    verbose,
+                    f"[{manifest.get('id')}] coordinate architect ({_ca.get('model')}): "
+                    f"score={_ca.get('overall_coordinate_score')}/100"
+                    + (f" ({_ca.get('perceived_shape_from_coords')[:110]})" if _ca.get("perceived_shape_from_coords") else ""),
+                )
+        except Exception:  # noqa: BLE001
+            coord_guidance_text = ""
+
+    if not mesh_text or manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb"):
+        return []
 
     def _propose_one(i: int) -> tuple[int, str, str, str | None, str]:
-        # Blueprint recipes put all geometry in blueprint.yml; focus all LLM slots there unless a socket/rig defect exists.
-        # For mesh.py recipes, keep slot 0 on .bd (rig/cloth/sockets) and dedicate ALL remaining slots (i >= 1)
-        # to surgical mesh.py geometry edits so multi-slot runs spend the majority of LLM budget on 3D mesh sculpting.
-        edit_mesh = bool(
-            mesh_text
-            and (
-                (is_blueprint and not has_rig_or_socket_defect)
-                or (i >= 1)
-            )
-        )
-        kind = ("blueprint" if is_blueprint else "mesh.py") if edit_mesh else ".bd"
+        edit_mesh = True
+        kind = "blueprint" if is_blueprint else "mesh.py"
         remote_ms = [m for m in models if getattr(m, "provider", None) and prov.judge_vision.is_remote_endpoint(m.provider.base_url)]
         local_ms = [m for m in models if getattr(m, "provider", None) and not prov.judge_vision.is_remote_endpoint(m.provider.base_url)]
         if local_ms and (not remote_ms or models[0] in local_ms):
             # Already in local-only mode or cloud-timeout circuit breaker promoted local first
             slot_models = local_ms[:1] + remote_ms[:1]
         elif remote_ms and local_ms:
-            # Try up to 2 primary cloud models -> smoke-tested fastest free cloud model -> local CPU Gemma (short & detailed)
+            # Try up to 2 primary cloud models -> smoke-tested fastest free cloud model -> local CPU Qwen3-VL-8B (short & detailed)
             r_start = i % len(remote_ms)
             r_pair = [remote_ms[(r_start + off) % len(remote_ms)] for off in range(min(len(remote_ms), 2))]
             quick_m = prov.smoke_test_quick_model(models, exclude_models={m.model for m in r_pair})
@@ -1701,7 +2394,9 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                     script, why = rw.propose_blueprint(
                         mesh_text, base_text, manifest, failures, model,
                         defects=defects, notes=notes, skill_lessons=skill_lessons,
-                        part_directive=part_directive, rescue_models=models,
+                        part_directive=part_directive,
+                        coordinate_guidance=coord_guidance_text,
+                        rescue_models=models,
                     )
                 else:
                     script, why = rw.propose_mesh(
@@ -1711,14 +2406,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                     )
                 if script is not None:
                     return i, model.model, "mesh", script, why
-            else:
-                script, why = rw.propose(
-                    base_text, manifest, failures, model,
-                    defects=defects, notes=notes, skill_lessons=skill_lessons,
-                    part_directive=part_directive, rescue_models=models,
-                )
-                if script is not None:
-                    return i, model.model, "bd", script, why
+
             last_why = why
             low_why = str(why).lower()
             retriable_decline = any(k in low_why for k in (
@@ -1728,13 +2416,16 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                 "must be an object",
                 "empty content",
                 "still reasoning",
+                "exceed_context",
             ))
             if not retriable_decline:
                 break
             _log(verbose, f"[{manifest.get('id')}] {model.model} failed ({why}); rotating to next fallback model...")
-        return i, last_mid, ("mesh" if edit_mesh else "bd"), None, last_why
+        return i, last_mid, "mesh", None, last_why
 
-    pool_size = min(max(1, int(workers)), n_tries)
+    text_is_local = not judge_vision.is_remote_endpoint(models[0].provider.base_url) if (
+        getattr(models[0], "provider", None)) else True
+    pool_size = min(resolve_workers(workers, text_is_local), n_tries)
     if pool_size <= 1:
         proposals = [_propose_one(i) for i in range(n_tries)]
     else:
@@ -1761,18 +2452,7 @@ def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict
                 rdir, workdir / "variants", max_variants=1, include_axes=False,
                 base_text_override=base_text,
                 mesh_rewrites=[(name, script, changes)], skip=set())
-        else:
-            changes = [f"rewrite by {model_id}"]
-            if locked_parts and base_text:
-                script, restored = part_climb.enforce_locked_parts(
-                    base_text, script, locked_parts, kind="bd",
-                )
-                if restored:
-                    changes.append(f"preserved locked parts: {', '.join(restored)}")
-            out += sweep.build_variants(
-                rdir, workdir / "variants", max_variants=1, include_axes=False,
-                mesh_text_override=mesh_text,
-                rewrites=[(name, script, changes)], skip=set())
+
     return out
 
 
@@ -1792,67 +2472,34 @@ def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
     name = f"{rejected.name}_fix"
     if name in skip:
         return None
-    if rejected.mesh_script:
-        _, is_blueprint = sweep.resolve_mesh_source(manifest, rdir)
-        offending_mesh = sweep.read_variant_mesh_script(rejected, manifest)
-        pack_text = sweep.read_variant_script(rejected, manifest)
-        proposer = rw.propose_blueprint if is_blueprint else rw.propose_mesh
-        for i in range(len(models)):
-            model = models[i % len(models)]
-            if is_blueprint:
-                code, why = rw.propose_blueprint(
-                    offending_mesh, pack_text, manifest, failures, model,
-                    defects=defects, notes=notes, repair_error=rejected.detail,
-                    skill_lessons=skill_lessons, part_directive=part_directive,
-                    rescue_models=models,
-                )
-            else:
-                code, why = proposer(
-                    offending_mesh, pack_text, manifest, failures, model,
-                    defects=defects, notes=notes, repair_error=rejected.detail,
-                    skill_lessons=skill_lessons, part_directive=part_directive,
-                    rescue_models=models,
-                )
-            if code is None:
-                continue
-            changes = [f"mesh repair of {rejected.name} by {model.model}"]
-            if locked_parts and base_mesh_text:
-                enforce_kind = "blueprint" if is_blueprint else "python"
-                code, restored = part_climb.enforce_locked_parts(
-                    base_mesh_text, code, locked_parts, kind=enforce_kind,
-                )
-                if restored:
-                    changes.append(f"preserved locked parts: {', '.join(restored)}")
-            written = sweep.build_variants(
-                rdir, workdir / "variants", max_variants=1, include_axes=False,
-                base_text_override=pack_text,
-                mesh_rewrites=[(name, code, changes)],
-                skip=set())
-            if written:
-                return written[0]
+    mesh_rel, is_blueprint = sweep.resolve_mesh_source(manifest, rdir)
+    if not (rejected.mesh_script or mesh_rel):
         return None
-
-    offending = sweep.read_variant_script(rejected, manifest)
+    offending_mesh = sweep.read_variant_mesh_script(rejected, manifest)
+    pack_text = sweep.read_variant_script(rejected, manifest)
+    proposer = rw.propose_blueprint if is_blueprint else rw.propose_mesh
     for i in range(len(models)):
         model = models[i % len(models)]
-        script, why = rw.propose(offending, manifest, failures, model,
-                                 defects=defects, notes=notes, repair_error=rejected.detail,
-                                 skill_lessons=skill_lessons, part_directive=part_directive,
-                                 rescue_models=models)
-        if script is None:
+        code, why = proposer(
+            offending_mesh, pack_text, manifest, failures, model,
+            defects=defects, notes=notes, repair_error=rejected.detail,
+            skill_lessons=skill_lessons, part_directive=part_directive,
+            rescue_models=models,
+        )
+        if code is None:
             continue
-        changes = [f"repair of {rejected.name} by {model.model}"]
-        if locked_parts and base_pack_text:
-            script, restored = part_climb.enforce_locked_parts(
-                base_pack_text, script, locked_parts, kind="bd",
+        changes = [f"mesh repair of {rejected.name} by {model.model}"]
+        if locked_parts and base_mesh_text:
+            enforce_kind = "blueprint" if is_blueprint else "python"
+            code, restored = part_climb.enforce_locked_parts(
+                base_mesh_text, code, locked_parts, kind=enforce_kind,
             )
             if restored:
                 changes.append(f"preserved locked parts: {', '.join(restored)}")
-        offending_mesh_opt = sweep.read_variant_mesh_script(rejected, manifest) or None
         written = sweep.build_variants(
             rdir, workdir / "variants", max_variants=1, include_axes=False,
-            mesh_text_override=offending_mesh_opt,
-            rewrites=[(name, script, changes)],
+            base_text_override=pack_text,
+            mesh_rewrites=[(name, code, changes)],
             skip=set())
         if written:
             return written[0]
@@ -1908,6 +2555,22 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "report.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     (dest / "report.md").write_text(render_markdown(result), encoding="utf-8")
+    sc_dir = dest / "scorecard_renders"
+    for vrec in result.get("variants") or []:
+        vname = str(vrec.get("name") or "")
+        if not vname or str(vrec.get("status") or "") != "judged":
+            continue
+        vdir = workdir / "variants" / vname
+        if not vdir.is_dir() and vname == "base":
+            vdir = workdir / "base"
+        v_imgs = renders_of(vdir / "out") or renders_of(vdir)
+        hero = next(
+            (img for img in v_imgs if img.name == "three_quarter.png"),
+            next((img for img in v_imgs if "contact" not in img.name and not img.name.startswith("opposite_")), v_imgs[0] if v_imgs else None),
+        )
+        if hero is not None and Path(hero).is_file():
+            sc_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(hero, sc_dir / f"{vname}.png")
     winner = result.get("winner") or "base"
     src = workdir / "variants" / winner
     if src.exists():
@@ -1923,6 +2586,8 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
                     shutil.copy2(p, best / p.name)
             if (src_out / "renders").is_dir():
                 shutil.copytree(src_out / "renders", best / "renders", dirs_exist_ok=True)
+        elif (src / "renders").is_dir():
+            shutil.copytree(src / "renders", best / "renders", dirs_exist_ok=True)
         (best / "variant.name").write_text(winner + "\n", encoding="utf-8")
         if result.get("part_ledger"):
             part_climb.save_ledger(
@@ -1930,6 +2595,24 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
                 result["part_ledger"],
                 lock_threshold=float(result.get("part_lock_threshold") or part_climb.DEFAULT_LOCK_THRESHOLD),
             )
+    ckpt = result.get("checkpoint")
+    if ckpt:
+        # A complete, resumable recipe tree (sources + manifest + part ledger, no build output).
+        csrc = workdir / "variants" / str(ckpt.get("variant"))
+        if csrc.is_dir():
+            cdst = dest / "checkpoint"
+            if cdst.exists():
+                shutil.rmtree(cdst)
+            shutil.copytree(csrc, cdst, ignore=shutil.ignore_patterns(
+                "out", "__pycache__", "*.pyc", ".pytest_cache", "verdict.json"))
+            crec = next((v for v in (result.get("variants") or []) if v.get("name") == ckpt.get("variant")), {})
+            if crec.get("part_ledger"):
+                part_climb.save_ledger(
+                    cdst / part_climb.LEDGER_FILENAME,
+                    crec["part_ledger"],
+                    lock_threshold=float(result.get("part_lock_threshold") or part_climb.DEFAULT_LOCK_THRESHOLD),
+                )
+            (dest / "checkpoint.json").write_text(json.dumps(ckpt, indent=2), encoding="utf-8")
     return dest
 
 
@@ -1988,6 +2671,9 @@ def render_markdown(result: dict) -> str:
         defs = "; ".join(f"[{d.get('severity')}] {d.get('part')}: {d.get('issue')}"
                          for d in (base_v.get("visual_defects") or [])[:4]) or "clean"
         lines += [f"> visual scan (aesthetic={aes}/10): {defs}", ""]
+    if result.get("suspect_questions"):
+        lines += [f"> **Check these questions:** `{'`, `'.join(result['suspect_questions'])}`. The base and every "
+                  "judged variant failed them, so the question or the judge may be wrong.", ""]
     ledger = result.get("part_ledger") or {}
     if ledger:
         l_names = part_climb.locked_part_names(ledger)
@@ -1999,6 +2685,7 @@ def render_markdown(result: dict) -> str:
         lines += [f"> part hill-climb: locked=[{l_str}] | focus=[{f_str}]", ""]
     lines += ["Rejected variants carry their engine error in the table above and in "
               "`report.json`; every artifact was produced on a GitHub runner.", ""]
+    lines += perf_log.summary_lines(result.get("perf") or {})
     return "\n".join(lines)
 
 
@@ -2039,7 +2726,8 @@ def run_castle(workdir: Path, *, providers_path: Path | None = None,
         repair_models = [author_model] + [m for m in models if m is not author_model][:2]
         for attempt_idx, rmodel in enumerate(repair_models, 1):
             err = "; ".join(map(str, verdict.get("problems") or [f"gate exit {rc}"]))
-            print(f"[{kind}] gate rejected attempt {attempt_idx - 1} ({err[:140]}); "
+
+            print(f"[{kind}] gate rejected attempt {attempt_idx - 1} ({err.splitlines()[0][:140]}); "
                   f"repairing via {rmodel.model}...", flush=True)
             repaired, why_r = castle.author(
                 rmodel, lessons=lessons, repair_error=err,
@@ -2147,8 +2835,8 @@ def main(argv: list[str]) -> int:
                     help="where the ranked reports and best exports go")
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--max-variants", type=int, default=6)
-    ap.add_argument("--workers", type=int, default=3,
-                    help="parallel variant workers per round (default: 3)")
+    ap.add_argument("--workers", type=int, default=0,
+                    help="parallel variant workers per round (default: 0 = auto: 1 with a local model, 3 with a hosted one)")
     ap.add_argument("--max-rpm", type=float, default=34.0,
                     help="max remote NVIDIA NIM HTTP requests per 60s (default: 36)")
     ap.add_argument("--judge-timeout", type=int, default=180)
@@ -2162,8 +2850,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--benchmark-brief", default="",
                     help="optional custom natural-language brief for the graduation benchmark")
     ap.add_argument("--castle-out", help="write the graduation benchmark report JSON here")
+    ap.add_argument("--split-cloud-local", action="store_true",
+                    help="Delegate Cloud reasoning plans to local execution worker (llama.cpp / NeuralSplice :18092)")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
+    if args.split_cloud_local:
+        os.environ["AGENTRIG_SPLIT_CLOUD_LOCAL"] = "1"
 
     import signal
     def _on_sigterm(_signum, _frame):
@@ -2180,7 +2872,6 @@ def main(argv: list[str]) -> int:
     providers_path = Path(args.providers) if args.providers else None
 
     if args.skill_state:
-        import os
         os.environ["AGENTRIG_SKILL_STATE"] = str(Path(args.skill_state).resolve())
     lessons_text = Path(args.lessons).read_text(encoding="utf-8") if args.lessons and Path(args.lessons).exists() else ""
 
@@ -2207,6 +2898,7 @@ def main(argv: list[str]) -> int:
     has_blind = False
     any_promoted = False
     for rid in selected:
+        perf_log.RECORDER.reset()
         try:
             result = improve_recipe(rid, workdir / rid.replace("/", "_"),
                                     rounds=args.rounds, max_variants=args.max_variants,
@@ -2218,6 +2910,7 @@ def main(argv: list[str]) -> int:
                       "variants": [], "winner": None, "promoted": False,
                       "judge": {"provider": None, "probes": [], "spend": 0}}
             print(f"[{rid}] FAILED: {result['error']}")
+        result["perf"] = perf_log.RECORDER.summary()
         publish(result, publish_dir / rid.replace("/", "_"), workdir / rid.replace("/", "_"))
         if not args.quiet:
             print(f"[{rid}] published (winner={result.get('winner')}, "

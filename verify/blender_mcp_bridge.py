@@ -3,14 +3,27 @@
 
 Provides an `mcp-for-blender`-compatible local tool interface (100% local GPU/CPU,
 zero remote SaaS proxies) so any MCP-capable coding agent can inspect scenes,
-execute AST-sandboxed Blender Python scripts, capture renders, run PBR/LOD baking,
-or auto-rig imported meshes over standard MCP transport.
+execute Blender Python scripts, capture renders, run PBR/LOD baking, or auto-rig imported
+meshes over standard MCP transport.
+
+Trust model. Whoever can send a message to this bridge can make it run code, and that sender
+may be an agent steered by text it read somewhere. So:
+
+  * `execute_blender_code` runs inside an OS sandbox (`verify/sandbox_exec.py`): no network,
+    no API keys or tokens in the environment, the home directory unreadable, writes confined
+    to a temp directory plus the folder of the requested `out_glb`. With no working sandbox
+    the call is refused unless the owner set AGENTRIG_ALLOW_UNSANDBOXED_CODE=1.
+  * The AST check below is a first, cheap rejection of obviously unsafe code. It is a name
+    filter and is NOT the control; do not rely on it alone.
+  * Every path argument must resolve inside an allowed root: AGENTRIG_MCP_ROOT (a list
+    separated like PATH), default the directory the bridge was started in.
 """
 
 from __future__ import annotations
 
 import ast
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -23,14 +36,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "improve"))
 
 import blender_asset_pipeline as bap  # noqa: E402
 import local_gen3d  # noqa: E402
+import sandbox_exec  # noqa: E402
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 
 _SAFE_BLENDER_IMPORTS = frozenset({
-    "__future__", "bpy", "bmesh", "mathutils", "math", "json", "pathlib",
+    "__future__", "bpy", "bmesh", "mathutils", "math", "json",
     "random", "itertools", "collections", "dataclasses", "typing", "numpy",
 })
-_FORBIDDEN_CALLS = frozenset({"eval", "exec", "compile", "__import__", "breakpoint", "input"})
+# Names that reach code execution, the filesystem or the interpreter's internals. Blocked as
+# calls AND as bare references, so `f = open` or `getattr(x, 'ex' + 'ec')` is rejected too.
+_FORBIDDEN_NAMES = frozenset({
+    "eval", "exec", "compile", "__import__", "breakpoint", "input", "open", "getattr", "setattr",
+    "delattr", "globals", "locals", "vars", "memoryview", "__builtins__", "__loader__", "__spec__",
+})
+_FORBIDDEN_ATTRS = frozenset({
+    "system", "popen", "Popen", "check_output", "check_call", "run_path", "run_module", "environ",
+    "getenv", "putenv", "os", "_os", "sys", "_sys", "subprocess", "modules", "ctypeslib", "f2py",
+    "read_text", "read_bytes", "write_text", "write_bytes", "fromfile", "tofile", "memmap",
+    "load", "save", "savez", "loadtxt", "savetxt", "genfromtxt",
+})
+
+
+def allowed_roots() -> list[Path]:
+    """Directories the bridge may read inputs from and write outputs to."""
+    raw = os.environ.get("AGENTRIG_MCP_ROOT", "").strip()
+    roots = [Path(p).expanduser().resolve() for p in raw.split(os.pathsep) if p.strip()] if raw else []
+    return roots or [Path.cwd().resolve()]
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -49,7 +81,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "execute_blender_code",
-        "description": "Execute AST-sandboxed Blender Python code headlessly and optionally export a GLB.",
+        "description": "Execute Blender Python code headlessly inside an OS sandbox (no network, no secrets, writes confined) and optionally export a GLB.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -92,7 +124,8 @@ TOOLS: list[dict[str, Any]] = [
 
 
 def validate_blender_code_ast(code: str) -> tuple[bool, str]:
-    """AST sandbox for MCP-submitted Blender Python code (blocks shell/network/fs abuse)."""
+    """First-pass rejection of obviously unsafe code. A name filter, not a sandbox: the OS
+    sandbox in `sandbox_exec.run_untrusted` is what actually confines the code."""
     try:
         tree = ast.parse(code or "")
     except SyntaxError as e:
@@ -109,16 +142,29 @@ def validate_blender_code_ast(code: str) -> tuple[bool, str]:
                 return False, f"blocked unsafe import-from `{node.module}`"
         elif isinstance(node, ast.Call):
             fn = node.func
-            if isinstance(fn, ast.Name) and fn.id in _FORBIDDEN_CALLS:
+            if isinstance(fn, ast.Name) and fn.id in _FORBIDDEN_NAMES:
                 return False, f"blocked unsafe call `{fn.id}()`"
-            if isinstance(fn, ast.Attribute) and fn.attr in ("system", "popen", "Popen", "check_output", "check_call"):
-                return False, f"blocked unsafe `.{fn.attr}()`"
+        elif isinstance(node, ast.Name):
+            if node.id in _FORBIDDEN_NAMES or (node.id.startswith("__") and node.id != "__name__"):
+                return False, f"blocked unsafe name `{node.id}`"
+        elif isinstance(node, ast.Attribute):
+            if node.attr in _FORBIDDEN_ATTRS:
+                return False, f"blocked unsafe `.{node.attr}`"
+            if node.attr.startswith("__") and node.attr.endswith("__"):
+                return False, f"blocked dunder attribute `.{node.attr}`"
     return True, "ok"
 
 
 def dispatch_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
     """Execute one MCP tool call locally and return a structured result payload."""
     args = arguments or {}
+    roots = allowed_roots()
+    try:
+        for key in ("filepath", "in_mesh", "out_glb", "bvh_path"):
+            if args.get(key):
+                args = dict(args, **{key: str(sandbox_exec.confine(str(args[key]), roots))})
+    except PermissionError as e:
+        return {"ok": False, "error": str(e)}
     if name == "detect_local_compute":
         return {"ok": True, "result": local_gen3d.detect_local_compute().to_dict()}
 
@@ -141,19 +187,29 @@ def dispatch_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[st
         if not blender_bin:
             return {"ok": False, "error": "blender binary not installed"}
         with tempfile.TemporaryDirectory() as td:
-            script = Path(td) / "mcp_script.py"
+            workdir = Path(td).resolve()
+            script = workdir / "mcp_script.py"
             body = code
+            write_paths: list[Path] = []
             if args.get("out_glb"):
-                out_p = Path(str(args["out_glb"])).resolve()
+                out_p = Path(str(args["out_glb"]))          # already confined to the allowed roots
+                write_paths.append(out_p.parent)
                 body += f"\nimport bpy\nbpy.ops.export_scene.gltf(filepath={str(out_p)!r}, export_format='GLB', export_yup=True)\n"
             script.write_text(body, encoding="utf-8")
-            proc = subprocess.run(
-                [blender_bin, "--background", "--factory-startup", "--python", str(script)],
-                capture_output=True, text=True, timeout=180, check=False,
-            )
+            try:
+                proc, sandbox_kind = sandbox_exec.run_untrusted(
+                    [blender_bin, "--background", "--factory-startup", "--python", str(script)],
+                    workdir, timeout=180,
+                    read_paths=[Path(blender_bin).resolve().parent, *roots], write_paths=write_paths,
+                )
+            except sandbox_exec.SandboxUnavailable as e:
+                return {"ok": False, "error": str(e)}
+            except subprocess.TimeoutExpired:
+                return {"ok": False, "error": "blender timed out after 180s"}
             return {
                 "ok": proc.returncode == 0,
                 "returncode": proc.returncode,
+                "sandbox": sandbox_kind,
                 "stdout": proc.stdout[-1500:],
                 "stderr": proc.stderr[-1500:],
             }

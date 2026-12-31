@@ -1,0 +1,34 @@
+version: 1
+asset:
+  name: wizard
+  display_name: Wizard
+  ground_z: 0.0
+  units: m
+  scale: 1.0
+  notes: 'Companion manifest wrapper for neural_full_glb ([Reference guidance (url):
+    front swatches #d4d3d0, #12336b, #2b518f; front width)'
+materials:
+  neural_pbr:
+    base_color:
+    - 0.7
+    - 0.68
+    - 0.64
+    roughness: 0.72
+    metallic: 0.05
+parts:
+- name: neural_sculpt_bounds
+  kind: box
+  material: neural_pbr
+  at:
+  - 0.0
+  - 0.0
+  - 0.509
+  size:
+  - 0.476
+  - 0.77
+  - 1.019
+  rot:
+  - 0.0
+  - 0.0
+  - 0.0
+  subdiv_levels: 0

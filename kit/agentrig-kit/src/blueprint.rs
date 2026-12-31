@@ -80,8 +80,58 @@ pub struct PartSpec {
     pub smooth_passes: u8,
     #[serde(default)]
     pub attach_to: Option<String>,
+    #[serde(default)]
+    pub repeat: Option<RepeatSpec>,
     #[serde(flatten)]
     pub shape: PrimitiveSpec,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepeatSpec {
+    pub count: usize,
+    #[serde(default)]
+    pub offset: [f32; 3],
+    #[serde(default)]
+    pub rot: [f32; 3],
+    #[serde(default = "default_vec3_one")]
+    pub scale_step: [f32; 3],
+    #[serde(default)]
+    pub radial_axis: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum SdfOp {
+    Sphere {
+        #[serde(default)]
+        at: [f32; 3],
+        r: f32,
+        #[serde(default)]
+        subtract: bool,
+        #[serde(default)]
+        smooth_k: Option<f32>,
+    },
+    Capsule {
+        a: [f32; 3],
+        b: [f32; 3],
+        r: f32,
+        #[serde(default)]
+        subtract: bool,
+        #[serde(default)]
+        smooth_k: Option<f32>,
+    },
+    #[serde(alias = "box")]
+    Box {
+        #[serde(default)]
+        at: [f32; 3],
+        size: [f32; 3],
+        #[serde(default)]
+        bevel: f32,
+        #[serde(default)]
+        subtract: bool,
+        #[serde(default)]
+        smooth_k: Option<f32>,
+    },
 }
 
 fn default_tier() -> String {
@@ -169,6 +219,54 @@ pub enum PrimitiveSpec {
         #[serde(default = "default_tube_segs")]
         tube_segments: usize,
     },
+    #[serde(alias = "sdf")]
+    SdfBlend {
+        ops: Vec<SdfOp>,
+        #[serde(default = "default_sdf_k")]
+        smooth_k: f32,
+        #[serde(default = "default_sdf_res")]
+        resolution: usize,
+    },
+    #[serde(alias = "branch", alias = "tree_branch")]
+    BotanicalBranch {
+        points: Vec<[f32; 4]>,
+        #[serde(default = "default_branch_segs")]
+        segments: usize,
+        #[serde(default)]
+        flute_count: usize,
+        #[serde(default)]
+        flute_amp: f32,
+        #[serde(default)]
+        fork_depth: u8,
+        #[serde(default = "default_fork_count")]
+        fork_count: usize,
+        #[serde(default = "default_branch_seed")]
+        seed: u32,
+    },
+    #[serde(alias = "foliage_cluster", alias = "leaf_cluster")]
+    LeafSpray {
+        #[serde(default = "default_leaf_spread")]
+        spread: [f32; 3],
+        #[serde(default = "default_leaf_count")]
+        leaf_count: usize,
+        #[serde(default = "default_leaf_len")]
+        leaf_len: f32,
+        #[serde(default = "default_leaf_width")]
+        leaf_width: f32,
+        #[serde(default = "default_leaf_style")]
+        leaf_style: String,
+        #[serde(default = "default_twig_branches")]
+        twig_branches: usize,
+        #[serde(default = "default_leaf_seed")]
+        seed: u32,
+    },
+}
+
+fn default_sdf_k() -> f32 {
+    0.04
+}
+fn default_sdf_res() -> usize {
+    28
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -211,6 +309,36 @@ fn default_true() -> bool {
 fn default_squareness() -> f32 {
     2.0
 }
+fn default_branch_segs() -> usize {
+    14
+}
+fn default_fork_count() -> usize {
+    3
+}
+fn default_branch_seed() -> u32 {
+    1
+}
+fn default_leaf_spread() -> [f32; 3] {
+    [0.55, 0.55, 0.35]
+}
+fn default_leaf_count() -> usize {
+    140
+}
+fn default_leaf_len() -> f32 {
+    0.13
+}
+fn default_leaf_width() -> f32 {
+    0.068
+}
+fn default_leaf_style() -> String {
+    "broadleaf".to_string()
+}
+fn default_twig_branches() -> usize {
+    5
+}
+fn default_leaf_seed() -> u32 {
+    42
+}
 
 pub const PRESET_NAMES: &[&str] = &[
     "forged_steel",
@@ -223,6 +351,7 @@ pub const PRESET_NAMES: &[&str] = &[
     "woven_cloth",
     "cream_tabard",
     "polished_wood",
+    "tree_bark",
     "carved_stone",
     "ceramic_gloss",
     "skin_warm",
@@ -233,6 +362,10 @@ pub const PRESET_NAMES: &[&str] = &[
     "bone_horn",
     "brick_masonry",
     "roof_slate",
+    "translucent_leaf",
+    "cloth_banner",
+    "moat_water",
+    "translucent_crystal",
 ];
 
 /// Resolve canonical preset names plus common LLM material synonyms (e.g. `tabby_fur` -> `fur_coat`,
@@ -253,6 +386,18 @@ pub fn resolve_preset_alias(raw: &str) -> Option<&'static str> {
     if has(&["scale", "chitin", "dragon", "reptile", "carapace", "shell", "lizard", "serpent"]) {
         return Some("scales_chitin");
     }
+    if has(&["translucent_leaf", "petal", "blossom", "sakura", "flower", "subsurface_leaf"]) {
+        return Some("translucent_leaf");
+    }
+    if has(&["moat", "water", "pond", "river", "lagoon", "fountain_water"]) {
+        return Some("moat_water");
+    }
+    if has(&["stained_glass", "translucent_crystal", "arcane_crystal"]) {
+        return Some("translucent_crystal");
+    }
+    if has(&["banner", "tapestry", "pennant", "flag", "cloth_banner"]) {
+        return Some("cloth_banner");
+    }
     if has(&["leaf", "leaves", "foliage", "moss", "grass", "vine", "bush", "canopy", "fern", "ivy"]) {
         return Some("foliage_leaf");
     }
@@ -268,7 +413,10 @@ pub fn resolve_preset_alias(raw: &str) -> Option<&'static str> {
     if has(&["stone", "rock", "granite", "marble", "limestone", "concrete", "plaster", "castle", "wall", "flagstone"]) {
         return Some("carved_stone");
     }
-    if has(&["wood", "oak", "timber", "pine", "bark", "plank", "log", "mahogany", "walnut", "bamboo"]) {
+    if has(&["bark", "trunk", "bough", "twig", "branch", "root"]) {
+        return Some("tree_bark");
+    }
+    if has(&["wood", "oak", "timber", "pine", "plank", "log", "mahogany", "walnut", "bamboo"]) {
         return Some("polished_wood");
     }
     if has(&["chain", "mail", "mesh_metal"]) {
@@ -359,17 +507,39 @@ impl Blueprint {
             if part.name.trim().is_empty() {
                 errs.push(format!("parts[{idx}]: name must be non-empty"));
             }
-            if part.mirror_y {
-                let l = format!("{}_L", part.name);
-                let r = format!("{}_R", part.name);
-                if !names.insert(l.clone()) {
-                    errs.push(format!("duplicate part name '{l}'"));
+            let rep_count = match &part.repeat {
+                Some(rep) => {
+                    if rep.count == 0 || rep.count > 64 {
+                        errs.push(format!("part '{}': repeat.count must be 1..=64 (got {})", part.name, rep.count));
+                    }
+                    if let Some(ax) = &rep.radial_axis {
+                        let a = ax.trim().to_ascii_lowercase();
+                        if !matches!(a.as_str(), "x" | "y" | "z") {
+                            errs.push(format!("part '{}': repeat.radial_axis must be x|y|z", part.name));
+                        }
+                    }
+                    rep.count.clamp(1, 64)
                 }
-                if !names.insert(r.clone()) {
-                    errs.push(format!("duplicate part name '{r}'"));
+                None => 1,
+            };
+            for ri in 0..rep_count {
+                let base_nm = if part.repeat.is_some() {
+                    format!("{}_{}", part.name, ri)
+                } else {
+                    part.name.clone()
+                };
+                if part.mirror_y {
+                    let l = format!("{base_nm}_L");
+                    let r = format!("{base_nm}_R");
+                    if !names.insert(l.clone()) {
+                        errs.push(format!("duplicate part name '{l}'"));
+                    }
+                    if !names.insert(r.clone()) {
+                        errs.push(format!("duplicate part name '{r}'"));
+                    }
+                } else if !names.insert(base_nm.clone()) {
+                    errs.push(format!("duplicate part name '{base_nm}'"));
                 }
-            } else if !names.insert(part.name.clone()) {
-                errs.push(format!("duplicate part name '{}'", part.name));
             }
             for c in part.at.iter().chain(part.rot.iter()).chain(part.scale.iter()) {
                 if !c.is_finite() {
@@ -463,6 +633,71 @@ impl Blueprint {
                         errs.push(format!("part '{}': torus needs major_r > 0 and minor_r > 0", part.name));
                     }
                 }
+                PrimitiveSpec::SdfBlend { ops, smooth_k, resolution } => {
+                    if ops.is_empty() {
+                        errs.push(format!("part '{}': sdf_blend needs at least 1 op", part.name));
+                    }
+                    if !ops.iter().any(|op| match op {
+                        SdfOp::Sphere { subtract, .. }
+                        | SdfOp::Capsule { subtract, .. }
+                        | SdfOp::Box { subtract, .. } => !subtract,
+                    }) {
+                        errs.push(format!("part '{}': sdf_blend needs at least 1 additive op", part.name));
+                    }
+                    if !smooth_k.is_finite() || *smooth_k < 0.0 {
+                        errs.push(format!("part '{}': sdf_blend smooth_k must be >= 0", part.name));
+                    }
+                    if *resolution < 10 || *resolution > 64 {
+                        errs.push(format!("part '{}': sdf_blend resolution must be 10..=64", part.name));
+                    }
+                    for (oi, op) in ops.iter().enumerate() {
+                        match op {
+                            SdfOp::Sphere { r, .. } | SdfOp::Capsule { r, .. } => {
+                                if !r.is_finite() || *r <= 0.0 {
+                                    errs.push(format!("part '{}': sdf_blend op[{oi}] radius must be > 0", part.name));
+                                }
+                            }
+                            SdfOp::Box { size, bevel, .. } => {
+                                if size.iter().any(|&v| !v.is_finite() || v <= 0.0) || *bevel < 0.0 {
+                                    errs.push(format!("part '{}': sdf_blend box op[{oi}] invalid size/bevel", part.name));
+                                }
+                            }
+                        }
+                    }
+                }
+                PrimitiveSpec::BotanicalBranch { points, flute_amp, fork_depth, fork_count, .. } => {
+                    if points.len() < 2 {
+                        errs.push(format!("part '{}': botanical_branch needs >= 2 points", part.name));
+                    }
+                    if !flute_amp.is_finite() {
+                        errs.push(format!("part '{}': botanical_branch flute_amp must be finite", part.name));
+                    }
+                    if *fork_depth > 3 {
+                        errs.push(format!("part '{}': botanical_branch fork_depth must be 0..=3", part.name));
+                    }
+                    if *fork_count > 8 {
+                        errs.push(format!("part '{}': botanical_branch fork_count must be 0..=8", part.name));
+                    }
+                    for (pi, pt) in points.iter().enumerate() {
+                        if pt.iter().any(|&v| !v.is_finite()) || pt[3] <= 0.0 {
+                            errs.push(format!("part '{}': botanical_branch point[{pi}] invalid coord/radius", part.name));
+                        }
+                    }
+                }
+                PrimitiveSpec::LeafSpray { spread, leaf_count, leaf_len, leaf_width, twig_branches, .. } => {
+                    if spread.iter().any(|&v| !v.is_finite() || v <= 0.0) {
+                        errs.push(format!("part '{}': leaf_spray spread must be > 0", part.name));
+                    }
+                    if *leaf_count == 0 || *leaf_count > 1000 {
+                        errs.push(format!("part '{}': leaf_spray leaf_count must be 1..=1000", part.name));
+                    }
+                    if !leaf_len.is_finite() || *leaf_len <= 0.0 || !leaf_width.is_finite() || *leaf_width <= 0.0 {
+                        errs.push(format!("part '{}': leaf_spray leaf_len/leaf_width must be > 0", part.name));
+                    }
+                    if *twig_branches > 16 {
+                        errs.push(format!("part '{}': leaf_spray twig_branches must be 0..=16", part.name));
+                    }
+                }
             }
         }
         if !errs.is_empty() {
@@ -487,7 +722,7 @@ Top-level keys:
     - name: <unique_mesh_name>
       tier: primary|secondary|tertiary
       material: <mat_name>
-      primitive: beveled_box|loft|lathe|extrude_poly|capsule|sphere|cone|torus
+      primitive: beveled_box|loft|lathe|extrude_poly|capsule|sphere|cone|torus|sdf_blend|botanical_branch|leaf_spray
       at: [x, y, z]       # meters
       rot: [rx, ry, rz]   # Euler XYZ degrees
       mirror_y: true|false # emits <name>_L and <name>_R with outward winding
@@ -500,10 +735,14 @@ Primitives:
   loft:         stations: [{{ z, rx, ry, ox, oy, squareness }}], segments: 20
   lathe:        profile: [[r, z], ...], segments: 20
   extrude_poly: points: [[x, y], ...], depth: 0.04, bevel: 0.008  (front face is +Z_local)
-  capsule:      r: 0.06, len: 0.25, axis: x|y|z
+  capsule:      r: 0.06, len: 0.25, axis: x|y|z   # centered at 'at' (-len/2..+len/2) along axis; keep axis:z when using rot, or rot:[0,0,0] when axis!=z
   sphere:       r: 0.12
   cone:         r_bottom: 0.12, r_top: 0.04, h: 0.30
   torus:        major_r: 0.14, minor_r: 0.025
+  sdf_blend:    smooth_k: 0.04, resolution: 28, ops: [{{ op: sphere|capsule|box, subtract: false, ... }}]
+  botanical_branch: points: [[x,y,z,r], ...], segments: 14, flute_count: 6, flute_amp: 0.22, fork_depth: 2, fork_count: 3
+  leaf_spray:   spread: [0.55,0.55,0.35], leaf_count: 140, leaf_len: 0.13, leaf_width: 0.068, leaf_style: broadleaf|lanceolate|needle|blossom, twig_branches: 5
+  repeat:       count: 4, offset: [0,0,0], rot: [0,0,90], radial_axis: z  # optional parametric array
 
 Built-in PBR presets:
   {}
@@ -557,7 +796,7 @@ pub fn json_schema() -> serde_json::Value {
                         "material": { "type": "string" },
                         "primitive": {
                             "type": "string",
-                            "enum": ["beveled_box", "loft", "lathe", "extrude_poly", "capsule", "sphere", "cone", "torus"]
+                            "enum": ["beveled_box", "loft", "lathe", "extrude_poly", "capsule", "sphere", "cone", "torus", "sdf_blend", "botanical_branch", "leaf_spray"]
                         },
                         "at": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
                         "rot": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },

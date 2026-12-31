@@ -1,6 +1,6 @@
 ---
 name: agentrig
-description: 100% local GPU/CPU 3D asset authoring, rigging, PBR/LOD baking, auto-rigging, and multi-metric verification skill (BoneDry + Rust `agentrig-kit` + headless Blender + Open Agent Skills behavioral evals).
+description: 100% local GPU/CPU 3D asset authoring, rigging, PBR/LOD baking, auto-rigging, and multi-metric verification skill (`direct_mesh` + Rust `agentrig-kit` + headless Blender + Open Agent Skills behavioral evals).
 ---
 
 # AgentRig — 3D Asset Creation, Rigging & Verification Skill
@@ -15,52 +15,57 @@ AgentRig builds verified, game-ready `.glb` 3D assets using **100% local GPU/CPU
 
 ---
 
-## Core Architecture (5-Stage Studio Asset Creation & Verification Pipeline)
+## Crisp Assets, Not Blobs (Hard Law)
 
-### Designer-Grade Claude Code Playbook
-Follow the 5-stage contract below for any complex brief; see [references/five_stage_workflow.md](references/five_stage_workflow.md) for the full design checklist.
+Assets ship into a game engine. The acceptance bar: **survive a 2m close-up (camera at 1.5m height) in three.js with an environment map.** Evaluate every recipe at that distance before promoting — a smooth mass that only reads from far away fails, whatever its judge score.
 
-Every new 3D asset follows a strict 5-stage contract before promotion:
-1. **Stage 1 — Vision & Understanding (`design_spec.yml`):** Lock silhouette cues, `bounds_target`, `structural_parts`, `skin_and_tone` PBR contrast, `anti_patterns`, and 4+ multi-view `saved_points`.
-2. **Stage 2 — Skeleton & Structural Blocking (`skeleton_blueprint.yml`):** Build the bare structural skeleton/chassis first and pass structural audit + `agentrig-kit critic` (zero floating parts, zero inverted tails/wings, `Z = 0` grounding). Repair failures via `verify/improve/surgical_repair.py`.
-3. **Stage 3 — Covering Mesh & Sculpting (`blueprint.yml` -> `mesh.glb`):** Layer sculpted anatomy, armor, or mechanical geometry over the Stage-2 skeleton via `agentrig-kit sculpt` and `agentrig-kit graft` onto BoneDry rigs.
-4. **Stage 4 — Skin, Tone & PBR Contrast:** Combine >= 3 distinct PBR material classes (matte/satin/metallic), clean `TEXCOORD_0` UVs, and optional headless Blender Cycles PBR texture baking.
-5. **Stage 5 — Multi-View Comparison (`stage_comparison.json`):** Gate deterministically with `verify/scene_precheck.py` (Khronos `glTF-Validator`) and `verify/image_metrics.py` (`SSIM`, `PSNR`, `Lab ΔE`, `IoU`), then score with `verify/improve/reward_models.py` (Cosmos Reason + optional local GPU `HPSv2`).
+1. **No single-primitive torsos.** Never put a hero's torso on one unbroken `lathe`/`sphere` blob. Express character torsos as segmented anatomy (`pelvis`, `waist`, `abdomen`, `spine`, `ribcage`, `chest`), vehicles as sculpted layered coachwork, and trees as organic multi-fork `botanical_branch` + `leaf_spray` crowns.
+2. **Rich multi-part density:** hero characters >= 35–55 parts, hero props/vehicles >= 15–30 sculpted parts, and botanical trees >= 14+ bough & leaf-spray clusters. Never ship boxes/cylinders/sphere blobs for real-world organics, cars, or trees.
+3. **3+ silhouette layers at 25% zoom** and **>= 3 distinct PBR material contrasts** (`ceramic_gloss` clearcoat, `forged_steel`, `matte_rubber`, `stitched_leather`, `tree_bark`, `foliage_leaf`, `carved_stone`). One flat material across an asset is a defect.
+4. **Render/texture minimums:** texture bakes `>= 512px` (`mesh_tex_size: 512`, never blurry `<=256px`); studio renders `>= 1280px` with `scene.environment` set and supersampling.
+5. **Blob-guard judge question:** Add discriminative count/presence checks (e.g., `"Count distinct surface details (plates, folds, trim, leaf veins, vents) visible in view 2: 4+ for real geometry, 0-2 for a blob."`).
 
 ---
 
-## Authoring Paid-Asset Quality 3D Models (Any AI Model)
+## Core Architecture (5-Stage Pipeline: Direct-Mesh & Skinned Rig)
 
-1. **Law 1 — Silhouette First:** Every hero asset must be unmistakably recognizable from front, side, back, and three-quarter silhouettes before adding micro-detail.
-2. **Law 2 — No Box Blobs:** Use `loft`, `lathe`, `sweep`, and `bevel_box` with organic taper and bevels; reserve raw boxes for crisp architectural/mechanical trim.
-3. **Law 3 — Strict Grounding (`Z = 0`):** Feet, hooves, wheels, or plinths rest cleanly at `ground_z = 0.0` (`±0.015m`).
-4. **Law 4 — Symmetry Hygiene:** Paired `_L` parts sit at `at[1] > 0` with `mirror_y: true` (never also emit `_R`). Midline (`y = 0`) parts always keep `mirror_y: false`.
-5. **Law 5 — PBR Material Contrast:** Pair matte organic surfaces (`roughness 0.72–0.92`) against satin leather/paint (`0.45–0.65`) and metallic hardware (`metallic >= 0.72, roughness 0.25–0.42`).
-6. **Law 6 — Skeleton-First Structural Blocking & Exact Euler XYZ Direction Laws:** All cylindrical/tapered primitives (`capsule`, `cone`, `cylinder`, `loft`, `lathe`) extend along local `+Z`:
-   - Upright (`+Z`): `[0.0, 0.0, 0.0]` | Forward (`+X`): `[0.0, 90.0, 0.0]` | Backward tail (`-X`): `[0.0, -90.0, 0.0]`
-   - Left wing/arm (`+Y`, `_L` + `mirror_y: true`): `[-90.0, 0.0, 0.0]` | Right asymmetric (`-Y`): `[90.0, 0.0, 0.0]`
-   - See [references/sculpting_and_euler_laws.md](references/sculpting_and_euler_laws.md) for angled poses and socket math.
+### Designer-Grade Claude Code Playbook
+Follow the 5-stage contract below; see [references/five_stage_workflow.md](references/five_stage_workflow.md) for full details:
+
+1. **Stage 1 — Reasoning Vision & Spec (`design_spec.yml`):** Route to the largest reasoning model (`_rank_reasoning_models`) to lock silhouette cues, real-world `bounds_target`, coordinate proportions, `structural_parts`, `skin_and_tone` PBR contrast, and 4+ multi-view `saved_points`.
+2. **Stage 2 — Micro-Zone Spatial Assembly & Vision-Critic Loop (`skeleton_blueprint.yml`):** Decompose **any asset archetype** (characters, quadrupeds, trees, cars/craft, architecture, props) into parallel spatial micro-zones (`verify/improve/assembly_line.py`), injecting Stage-1 `bounds_m` + Z-band/keyword `skeleton_landmarks` into each small worker before socket welding, `surgical_repair.py`, `agentrig-kit critic`, and **`vision_improve_blueprint_with_critic`** (`pipeline_mode: direct_mesh` exports directly via `agentrig-kit` with zero BoneDry).
+3. **Stage 3 — Default High-Poly 8k Sculpting (`blueprint.yml` -> `mesh.glb`):** Default every new asset to **8k smooth detail (`tri_budget: 8000`; `lowpoly` only when requested)** using sculpted `loft`, `lathe`, `extrude_poly`, `beveled_box`, `botanical_branch`, and `leaf_spray` with Loop `subdiv_levels: 1..2` + Taubin `smooth_passes: 2..3`, exported directly via `direct_mesh`.
+4. **Stage 4 — Smooth Clearcoat, Veined Foliage & PBR Contrast:** Combine `>= 3` PBR classes with `TEXCOORD_0` UVs. Use smooth zero-ripple `ceramic_gloss` clearcoat on vehicles, fluted `tree_bark` + double-sided veined `foliage_leaf` on trees, and `stitched_leather` / `scales_chitin` on creature wings (NEVER `woven_cloth` plaid).
+5. **Stage 5 — Multi-View & Reference Comparison (`stage_comparison.json`, `ref_vs_render.png`):** Gate with `verify/scene_precheck.py` (`glTF-Validator`), `verify/image_metrics.py` (foreground match, `SSIM`, `IoU`), 3-panel slate-matted `[REF | FRONT | 3/4]` fidelity (`fail_reference_mismatch` if subject/palette diverge; explicit `--reference-image` URLs must resolve), and `verify/improve/reward_models.py`.
+
+---
+
+## Authoring Paid-Asset Quality 3D Models (8k Smoothness, Botanical & Euler Laws)
+
+1. **Law 1 — Silhouette First:** Every hero asset must read clearly from front (`+X`), side (`+Y`), back (`-X`), and 3/4 turnaround silhouettes.
+2. **Law 2 — 8k Smoothness vs Hard Edge Creasing (`crease_deg`):** On smooth 8k curves, vehicles, and organic forms, keep `segments: 24..36`, `subdiv_levels: 1..2`, `smooth_passes: 2..3`, and **omit low `crease_deg`** so curved silhouettes look mirror-smooth without faceting. Reserve `crease_deg: 35–55` strictly for hard armor plates, bevels, and architecture.
+3. **Law 3 — Real-World Botanical Trees:** Build trees ONLY with `botanical_branch` (flared roots, fluted spline boughs, recursive forks) and `leaf_spray` (clustered 3D twigs + hundreds of curved veined leaves). Never emit `box`/`beveled_box`/`capsule` trunks or sphere/cone canopies; filter out voxel/minecraft/clipart refs.
+4. **Law 4 — Grounding & Symmetry (`attach_to`):** Feet, hooves, tires, or root collars rest at `ground_z = 0.0` (`±0.015m`). Paired `_L` parts sit at `at[1] > 0` with `mirror_y: true` (never also emit `_R`). Midline (`y = 0`) parts keep `mirror_y: false`. Every child declares `attach_to: <parent>` with `5–10%` overlap (`gap <= 0.004m`, zero floating parts under `agentrig-kit critic`).
+5. **Law 5 — Crisp `512px+` PBR Textures:** Bake `512px+` PBR maps (`mesh_tex_size: 512`). Pair `ceramic_gloss` clearcoat (vehicles), `tree_bark` + `foliage_leaf`, `stitched_leather` / `scales_chitin` wing membranes, and metallic hardware (`metallic >= 0.72`).
+6. **Law 6 — Skeleton-First Structural Blocking & Exact Euler XYZ Direction Laws:** All tubular/tapered primitives extend along local `+Z`:
+   - Up (`+Z`): `[0.0, 0.0, 0.0]` | Down (`-Z`): `[0.0, 180.0, 0.0]` | Vertical legs **LOCK** at `[0.0, 0.0, 0.0]` (`±15°`, NEVER `[0.0, 90.0, 0.0]`)
+   - Forward (`+X`): `[0.0, 90.0, 0.0]` (up-forward neck: `[0.0, 55.0, 0.0]`) | Backward tail (`-X`): `[0.0, -90.0, 0.0]`
+   - Left (`+Y`, `_L` + `mirror_y: true`): `[-90.0, 0.0, 0.0]` | Right asymmetric (`-Y`): `[90.0, 0.0, 0.0]`
+   - See [references/sculpting_and_euler_laws.md](references/sculpting_and_euler_laws.md) for blueprint primitive params and socket rules.
 
 ---
 
 ## Rust Companion (`agentrig-kit`) & Local GPU/CPU Pipeline
 
-- **Local Compute Routing (`verify/improve/local_gen3d.py`):** Probes CUDA/MPS/CPU, Blender, Khronos `gltf-validator`, and local open-weight 3D generators (`TRELLIS.2`, `Hunyuan3D 2.1`, `Step1X-3D`, `InstantMesh`, `TripoSR`, `MeshAnything`); falls back cleanly to local CPU Blender + BoneDry + `agentrig-kit`.
-- **Headless Blender PBR/LOD/Auto-Rig (`verify/blender_asset_pipeline.py`) & MCP (`verify/blender_mcp_bridge.py`):**
-  - Enforces explicit **triangle budget** decimation (`LOD0`, `LOD1`, `LOD2`), Smart-UV unwrapping, and Cycles PBR baking.
-  - **Local Auto-Rigging (`--auto-rig`):** Uses local GPU **UniRig** when installed, or **morphology-aware medial-axis skeleton fitting** (`Mixamo` humanoid, `quadruped`, `winged_biped`, `mechanical_prop`, with T-pose/A-pose detection and guaranteed non-zero skinned/rigid joint weights + BVH/idle animation).
-- **Deterministic Pre-Check & Multi-Signal Judging:**
-  - `verify/scene_precheck.py` (programmatic GLB checks + official **Khronos `glTF-Validator`**)
-  - `verify/image_metrics.py` (`SSIM`, `PSNR`, `CIE76 Lab ΔE`, `IoU`)
-  - `verify/improve/reward_models.py` (**Cosmos Reason** binary visual-physics rubric + optional local GPU **HPSv2**) + UV/budget anti-inflation scoring in `verify/improve/run_improve.py`.
-- **Behavioral Skill Evals & `/hillclimb` (`verify/improve/skill_eval.py`):**
-  - Evaluates `SKILL.md` against `docs/agentrig/evals/evals.json` (static contract + behavioral rollouts + blind A/B grading), updates the Pareto frontier, and auto-retracts regressions.
+- **Local Compute Routing & Neural Mesh Preservation (`verify/improve/local_gen3d.py`, `hybrid_front.py`):** Probes CUDA/MPS/CPU, Blender, `gltf-validator`, and open-weight generators (`TRELLIS.2`, `Hunyuan3D 2.1`, `Step1X-3D`, `InstantMesh`, `TripoSR`). Full neural sculpts (`assets/neural_full.glb`) are grounded (`Y=0`), tangent-equipped, PBR texture-baked (`512px`), flagged `preserve_source_mesh: true`, and fast-pathed to Stage 5 + `agentrig-kit critic` (`inverted_volume` & manifold checks) without procedural YAML overwrites.
+- **Headless Blender PBR/LOD/Auto-Rig (`verify/blender_asset_pipeline.py`) & MCP (`verify/blender_mcp_bridge.py`):** Enforces explicit **triangle budget** decimation (`LOD0`, `LOD1`, `LOD2`), Smart-UV unwrapping, Cycles PBR baking, and **local auto-rigging (`--auto-rig`)** via GPU **UniRig** or morphology-aware medial-axis skeleton fitting (`Mixamo` humanoid, `quadruped`, `winged_biped`, `mechanical_prop`).
+- **Deterministic Pre-Check, Visual Rewards & `/hillclimb`:** Gate with `verify/scene_precheck.py` (Khronos **glTF-Validator**) and `verify/image_metrics.py`, score with `verify/improve/reward_models.py` (**Cosmos Reason** + **HPSv2**), and keep `SKILL.md` regressions blocked via `verify/improve/skill_eval.py` against `docs/agentrig/evals/evals.json` and `references/`.
 
 ## Running Verification
 
 ```bash
-python3 verify/run_pipeline.py --recipe biped/v8 --out out/biped_v8
-python3 verify/scene_precheck.py docs/assets/models/biped_v8.glb
+python3 verify/run_pipeline.py --recipe oak_tree/v1 --out out/oak_tree_v1
+python3 verify/scene_precheck.py docs/assets/models/oak_tree_v1.glb
 python3 verify/improve/skill_eval.py --self-test
 python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --evals docs/agentrig/evals/evals.json
 ```
@@ -70,44 +75,26 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **27** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **16** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `biped` | skinned | 8 | 94.6/100 | 0/24 | `biped/v10`, `biped/v11`, `biped/v12` | Verified `skinned` rig pipeline with 8 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `cat` | skinned/rigid | — | — | — | `Cat` | Z=0 grounded, +X forward, positive +Z limb sockets |
-| `prop_creature` | skinned | 1 | 92.6/100 | 0/40 | `dragon/v1`, `dragon/v2`, `dragon/v3` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `quadruped` | rigid | 5 | 94.6/100 | 0/66 | `cat/v1`, `cat/v2`, `cat/v3` | Verified `skinned` rig pipeline with 3 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `biped` | rigid | 1 | 88.8/100 | 0/1 | `goblin/v1`, `wizard/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `creature` | skinned/rigid | — | 91.0 | — | — | Z=0 grounded, +X forward, positive +Z limb sockets |
+| `prop_creature` | rigid | 1 | 82.2/100 | 0/17 | `medussa_head/v1`, `oak_tree/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `quadruped` | rigid | 1 | 86.3/100 | 0/1 | `unicorn/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
-- **Head, Headwear & Crown:**
-  - (helmet_brow_band-type part) Proactively include: beveled edge and slight overhang over visor
-  - (horn_brow_L-type part) Proactively include: better integration with head
-- **Torso, Outerwear & Layering:**
-  - (neck_col-type part) Proactively include: defined collar thickness where neck meets cuirass
-  - (tabard_back-type part) Proactively include: hem fold, side split, and cloth drape; back tabard hangs as a flat pink rectangle with no hem fold or side split -> add bottom hem
-- **Limbs, Joints & Footwear:**
-  - (tail_spade-type part) Proactively include: distinct spade shape; tail tip is not clearly defined as a spade -> sculpt a distinct spade shape at tail end
-  - (wing_membrane_L-type part) Proactively include: texture and thickness; membrane appears thin and lacks detailed texture -> add texture and thickness to wing membrane
-- **Held Props, Sockets & Attachments:**
-  - (helmet_bevor-type part) Proactively include: Clear chin/neck guard separation
-  - (helmet_nasal-type part) Proactively include: Defined nasal guard protrusion
 - **Materials, PBR Contrast & Surface Detail:**
-  - GLB has no embedded PBR textures (albedo/metallicRoughness/normal). -> Sculpt via agentrig-kit or graft baked PBR maps from mesh.glb
-  - (helmet_bevor-type part) Proactively include: defined chin plate seam and throat overlap
-- **Rigging, Grounding & Silhouette Hygiene:**
-  - (wing_arm_L-type part) Proactively include: joint definition
-  - (knight-type part) Proactively include: tighter joint weighting at elbows and knees for cleaner deformation
-- **General Multi-Part Geometry:**
-  - (torso_loft-type part) Proactively include: more defined muscle structure
-  - (wing_finger_4_L-type part) Proactively include: segment detail
+  - Proactively include: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions, silhouette, or seam attachment
+  - Avoid part 'neural_sculpt_bounds' failed visual check — Refine 'neural_sculpt_bounds' proportions, silhouette, or seam attachment
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- [biped/v12 belt_buckle] missing for 100/100: tongue and frame depth
-- [biped/v11 helmet_visor] The visor is a flat white rectangle with no sculpted geometry or depth, making the face appear as a blank mask rather than a human face
-- [biped/v11 helmet_crest] The crest is a simple red cone shape with no taper or attachment detail, appearing as a floating sticker
-- [biped/v11 cuirass_shell] The chest plate is a flat, untextured white oval with no curvature, seams, or articulation, making it look like a raw block rather than armor
-- [biped/v11 waist_belt] The belt is a thin, flat band with no buckle detail or texture, appearing as a simple line. -> Add a textured belt with a visible buckle and slight
+- vision judge: interior_room expected 'yes', got 'no'
+- no walkable doorway connecting exterior to a >=3m interior room
+- engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: parts[0]: missing field `primitive` at line 61 column 3
+- engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: materials: invalid type: sequence, expected a map at line 14 column 1
+- [unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

@@ -1,0 +1,22 @@
+{
+  "file": "wizard_mesh.glb",
+  "ok": true,
+  "mode": "character",
+  "views": [
+    "three_quarter",
+    "front",
+    "side_profile",
+    "back",
+    "upper_closeup",
+    "pose_walk",
+    "pose_action",
+    "opposite_three_quarter"
+  ],
+  "clips": [],
+  "size_m": [
+    0.47568923234939575,
+    1.0187454223632812,
+    0.7699519991874695
+  ],
+  "contact_sheet": "/__w/agentrig/agentrig/recipes/wizard/v1/stage5_renders/beauty.contact.png"
+}

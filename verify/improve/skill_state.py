@@ -61,9 +61,56 @@ MAX_INLINE_LESSONS = 5
 _NOISY_ONEOFF_RE = re.compile(
     r"(?:has\s+\d+\s+degenerate\s+triangles"
     r"|Floating/disconnected\s+part\s+'[^']+'\s+is\s+[\d.]+m\s+away"
-    r"|Translate\s+'[^']+'\s+by\s+\[)",
+    r"|Translate\s+'[^']+'\s+by\s+\["
+    r"|Previous\s+attempt\s+for\s+.+?\s+scored\s+[\d.]+/100"
+    r"|Failed\s+<50\s+quality\s+gate\s+for\s+)",
     re.I,
 )
+
+
+def _retract_subject_failure_lessons(state: dict[str, Any], name: str) -> int:
+    """Remove prior `<50` per-attempt failure echoes for `name` so stale logs never accumulate."""
+    subj = re.escape(str(name or "").strip())
+    if not subj:
+        return 0
+    pat = re.compile(
+        rf"(?:Failed\s+<50\s+quality\s+gate\s+for\s+{subj}\b"
+        rf"|Previous\s+attempt\s+for\s+{subj}\s+scored\b)",
+        re.I,
+    )
+    removed = 0
+    kept = []
+    for item in state.get("lessons") or []:
+        if pat.search(str(item)):
+            removed += 1
+        else:
+            kept.append(item)
+    state["lessons"] = kept
+    pcr = state.get("part_craft_rules") or {}
+    for z, rules in list(pcr.items()):
+        if not isinstance(rules, list):
+            continue
+        k_rules = [r for r in rules if not pat.search(str(r))]
+        removed += len(rules) - len(k_rules)
+        pcr[z] = k_rules
+    return removed
+
+
+# A difference from one recipe's reference photo says nothing about other assets. It stays in that
+# recipe's own `stage5_gaps` / `stage_comparison.json`.
+_REFERENCE_SPECIFIC_RE = re.compile(
+    r"match\s+reference\s+image\s*:|reference\s+(?:image\s+)?mismatch", re.I)
+
+
+def _drop_reference_specific(state: dict[str, Any]) -> None:
+    """Remove reference-photo differences that earlier runs stored as shared rules."""
+    state["lessons"] = [x for x in state.get("lessons") or [] if not _REFERENCE_SPECIFIC_RE.search(str(x))]
+    pcr = state.get("part_craft_rules") or {}
+    for zone, rules in list(pcr.items()):
+        if isinstance(rules, list):
+            pcr[zone] = [r for r in rules if not _REFERENCE_SPECIFIC_RE.search(str(r))]
+            if not pcr[zone]:
+                del pcr[zone]
 
 
 def _is_noisy_oneoff(text: str) -> bool:
@@ -160,8 +207,62 @@ def load(path: Path, *, strict: bool = False) -> dict[str, Any]:
     return merged
 
 
-def lessons_text(state: dict[str, Any], limit: int = 40) -> str:
-    lines = [f"- {l}" for l in (state.get("lessons") or [])[-limit:]]
+def _canon_domain(archetype: str = "", subject: str = "") -> str:
+    blob = f"{archetype} {subject}".lower()
+    if any(w in blob for w in ("vehicle", "car", "lamborghini", "ferrari", "porsche", "supercar", "bus", "truck", "tank", "train", "ship", "plane", "mech")):
+        return "vehicle"
+    if any(w in blob for w in ("tree", "oak", "pine", "maple", "birch", "willow", "sakura", "redwood", "bonsai", "banyan", "cedar", "spruce")) and "house" not in blob:
+        return "botanical"
+    if "architecture" in blob or any(w in blob for w in ("castle", "tower", "building", "house", "bridge", "temple")):
+        return "architecture"
+    if "quadruped" in blob:
+        return "quadruped"
+    if "biped" in blob or "human" in blob:
+        return "biped"
+    return (archetype or "").strip().lower()
+
+
+def _lesson_matches_domain(text: str, domain: str, subject: str = "") -> bool:
+    if not domain:
+        return True
+    s = str(text or "").lower()
+    # Filter out irrelevant character/costume cross-contamination when building vehicles or different archetypes
+    if domain == "vehicle":
+        if re.search(r"\b(?:hat_brim|broom|witch|wizard|knight|cuirass|greave|tabard|cape|cloak|goblin|dragon|biped|quadruped|paw|muzzle|tail|diaper)\b", s):
+            return False
+    elif domain == "botanical":
+        if re.search(r"\b(?:hat_brim|broom|witch|cuirass|greave|lamborghini|windshield|bumper|wheelbase|paw|muzzle|diaper|biped|quadruped)\b", s):
+            return False
+    elif domain in ("quadruped", "architecture"):
+        if re.search(r"\b(?:hat_brim|broom|witch|cuirass|greave|lamborghini|windshield|bumper)\b", s) and not any(w in subject.lower() for w in ("witch", "knight", "car")):
+            return False
+    elif domain == "biped":
+        low_subj = subject.lower()
+        if ("hat_brim" in s or "broom" in s) and not any(w in low_subj for w in ("witch", "wizard", "mage")):
+            return False
+        if ("cuirass" in s or "chainmail" in s) and not any(w in low_subj for w in ("knight", "warrior", "paladin", "soldier", "samurai", "viking")):
+            return False
+        if any(w in s for w in ("bumper", "windshield", "headlight", "wheelbase")) and "car" not in low_subj:
+            return False
+    m = re.match(r"^\[([a-z0-9_/-]+)\]", s)
+    if m:
+        tag = m.group(1)
+        if tag in ("biped", "quadruped", "architecture", "vehicle", "botanical") and tag != domain:
+            return False
+    return True
+
+
+def lessons_text(
+    state: dict[str, Any],
+    limit: int = 40,
+    *,
+    archetype: str = "",
+    subject: str = "",
+) -> str:
+    dom = _canon_domain(archetype, subject)
+    raw = [str(l) for l in (state.get("lessons") or [])]
+    filtered = [l for l in raw if _lesson_matches_domain(l, dom, subject)] if dom else raw
+    lines = [f"- {l}" for l in filtered[-limit:]]
     return "\n".join(lines)
 
 
@@ -619,12 +720,13 @@ def extract_evolved_section(skill_doc_text: str) -> str:
     return ""
 
 
-def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "") -> str:
-    """Compact cross-asset prompt block for rewrite.py / castle.py filtered by skeleton family."""
+def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "", subject: str = "") -> str:
+    """Compact cross-asset prompt block filtered by skeleton family and subject domain."""
+    dom = _canon_domain(rig_family, subject)
     chunks: list[str] = []
     arches = state.get("skeleton_archetypes") or {}
     fam = (rig_family or "").strip().lower()
-    if fam and fam in arches:
+    if fam and fam in arches and _lesson_matches_domain(f"[{fam}]", dom, subject):
         a = arches[fam]
         rules = "; ".join((a.get("skeleton_rules") or [])[:3])
         chunks.append(
@@ -634,7 +736,9 @@ def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "") -> s
     part_rules = state.get("part_craft_rules") or {}
     rule_lines: list[str] = []
     for zone, label in ZONE_LABELS.items():
-        zrules = (part_rules.get(zone) or [])[-2:]
+        if dom == "vehicle" and zone in ("head_and_crown", "limbs_and_footwear", "held_props_and_attachments"):
+            continue
+        zrules = [r for r in (part_rules.get(zone) or []) if _lesson_matches_domain(str(r), dom, subject)][-2:]
         for r in zrules:
             rule_lines.append(f"- [{label}] {r}")
     if rule_lines:
@@ -707,13 +811,17 @@ def record_design_spec_knowledge(
 
     # 3. Record Stage-5 comparison results (what passed, what failed <50, & what needed repair)
     if isinstance(comparison_report, dict):
+        # Always replace stale `<50` failure echoes for this subject rather than piling them up across runs.
+        _retract_subject_failure_lessons(state, name)
+        _drop_reference_specific(state)
         passed_n = int(comparison_report.get("passed") or 0)
         total_n = int(comparison_report.get("total") or 0)
         ov_score = comparison_report.get("overall_score")
-        if total_n > 0:
-            pct = float(ov_score) if isinstance(ov_score, (int, float)) else round(100.0 * passed_n / total_n, 1)
-            if pct >= 50.0:
-                arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), pct)
+        pct: float | None = float(ov_score) if isinstance(ov_score, (int, float)) else (
+            round(100.0 * passed_n / total_n, 1) if total_n > 0 else None
+        )
+        if pct is not None and pct >= 50.0:
+            arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), pct)
         if (isinstance(ov_score, (int, float)) and ov_score < 50.0) or comparison_report.get("status") in ("fail_below_threshold", "failed_quality_gate"):
             perceived = str(comparison_report.get("perceived_subject") or "").strip()
             fail_msg = f"[{fam}] Failed <50 quality gate for {name} (score={ov_score}/100"
@@ -723,13 +831,15 @@ def record_design_spec_knowledge(
             new_lessons.append(_trim_word_boundary(fail_msg, limit=260))
             for fl in (comparison_report.get("learned_lessons") or [])[:4]:
                 fls = str(fl).strip()
-                if fls:
-                    new_lessons.append(_trim_word_boundary(f"[{fam}] Failure lesson: {fls}", limit=260))
-                    zone = _classify_zone(fam, fls)
-                    pr = state.setdefault("part_craft_rules", {})
-                    pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [fls], cap=12)
+                if (not fls or re.search(r"previous\s+attempt\s+for\s+", fls, re.I)
+                        or _REFERENCE_SPECIFIC_RE.search(fls)):
+                    continue
+                new_lessons.append(_trim_word_boundary(f"[{fam}] Failure lesson: {fls}", limit=260))
+                zone = _classify_zone(fam, fls)
+                pr = state.setdefault("part_craft_rules", {})
+                pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [fls], cap=12)
         for missed in (comparison_report.get("missed_points") or [])[:4]:
-            if isinstance(missed, dict):
+            if isinstance(missed, dict) and missed.get("id") != "reference_fidelity":
                 q = str(missed.get("question") or missed.get("id") or "").strip()
                 cat = str(missed.get("category") or "visual").strip()
                 if q:
@@ -739,6 +849,44 @@ def record_design_spec_knowledge(
                     pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [f"Ensure {cat}: {q}"], cap=12)
     state["lessons"] = _dedupe_rules(list(state.get("lessons") or []) + new_lessons, cap=60)
     return state
+
+
+def _gate_skill_edit(doc_path: Path, original: str, updated: str, state: dict[str, Any],
+                     *, repo_root: Path = ROOT) -> dict[str, Any]:
+    """A/B-evaluate an evolved SKILL.md against the current one before it is written.
+
+    The edit is applied only when the candidate shows no regression against the baseline on
+    `docs/agentrig/evals/evals.json` (same rule the video sub-skill uses). Every decision is
+    logged in `state["eval_history"]`. Without an evals file there is nothing to gate against;
+    that is recorded as `skipped`, never as a pass.
+    """
+    evals_path = repo_root / "docs" / "agentrig" / "evals" / "evals.json"
+    if not evals_path.is_file():
+        return {"apply": True, "verdict": "SKIPPED", "reason": f"no evals file at {evals_path}"}
+    import tempfile
+
+    import skill_eval  # noqa: E402 - lazy: skill_eval imports heavy verifiers
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="agentrig_skill_gate_") as td:
+            cand = Path(td) / "SKILL.md"
+            cand.write_text(updated, encoding="utf-8")
+            base_rep = skill_eval.evaluate_skill(doc_path, evals_path, repo_root=repo_root)
+            cand_rep = skill_eval.evaluate_skill(cand, evals_path, repo_root=repo_root)
+            cmp_res = skill_eval.compare_skill_versions(
+                base_rep, cand_rep, baseline_text=original, candidate_text=updated)
+    except Exception as exc:  # noqa: BLE001 - an evaluation that crashes is not a pass
+        return {"apply": False, "verdict": "ERROR", "reason": f"skill eval failed: {exc}"[:300]}
+    skill_eval.retract_on_regression(state, original, cmp_res, skill_path=None)
+    return {
+        "apply": not cmp_res["regression_detected"],
+        "verdict": cmp_res["verdict"],
+        "pass_rate": cand_rep["pass_rate"],
+        "baseline_pass_rate": base_rep["pass_rate"],
+        "regressed_cases": cmp_res["regressed_cases"],
+        "content_retention": cmp_res.get("content_retention"),
+        "token_estimate": cand_rep["token_estimate"],
+    }
 
 
 def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
@@ -760,8 +908,14 @@ def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
 
     changed = False
     if updated != original:
-        doc_path.write_text(updated, encoding="utf-8")
-        changed = True
+        gate = _gate_skill_edit(doc_path, original, updated, state, repo_root=repo_root)
+        state["skill_gate"] = gate
+        if gate["apply"]:
+            doc_path.write_text(updated, encoding="utf-8")
+            changed = True
+        else:
+            # Rejected edit: SKILL.md and its mirror keep the last accepted text.
+            updated = original
 
     # Mirror to Claude Code's native `.claude/skills/agentrig/SKILL.md` discovery path
     claude_path = repo_root / CLAUDE_SKILL_REL

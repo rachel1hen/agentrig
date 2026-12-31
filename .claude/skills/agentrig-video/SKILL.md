@@ -70,4 +70,5 @@ python3 verify/video/test_video_skill.py
 - Anchor every short to a 2-sentence causal arc ('this happens, so that happens') and establish visible motion in frame one.
 - Verify character attack/slash clips sweep forward (+X) across camera on decoded motion frames, never backward behind the shoulder.
 - Inspect first frame, last frame, every shot join, and peak motion frames on a fast workprint before rendering the master.
+- Run a fast low-res workprint pass with Step 4 camera/HDRI critique before rendering master so staging fixes land cleanly.
 <!-- AGENTRIG_VIDEO_SKILL_EVOLVED:END -->

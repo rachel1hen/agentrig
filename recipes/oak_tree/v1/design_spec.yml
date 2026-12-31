@@ -1,0 +1,111 @@
+version: 1
+subject:
+  name: Oak Tree
+  slug: oak_tree
+  archetype: prop_creature
+  brief: 'Real world mature oak tree with gnarled bark trunk, flared roots, branching
+    boughs, twigs, and thousands of 3D oak leaves — no boxes, no bare cylinders [Reference
+    guidance (openverse): front swatches #0b0b0b, #717173, #4f4f52; front width/height
+    ~1.0]'
+  space: Z-up meters, +X forward, +Y left, -Y right, Z=0.0 ground
+visual_understanding:
+  summary: Recognizable 3D Oak Tree (prop_creature) with grounded posture and layered
+    silhouette.
+bounds_target: {}
+skeleton_landmarks: []
+skin_and_tone: {}
+look_dev_style:
+  label: Furrowed Bark, Living Wood & Veined Botanical Foliage
+  inspiration: 'Botanical hero tree look-dev: deeply fissured matte bark + translucent
+    sun-dappled veined leaves'
+  stage2_cast_note: Verify root buttress flare, curved tapering trunk, and asymmetric
+    multi-tier boughs in matte plaster before adding leaf sprays.
+  materials:
+    trunk_bark:
+      preset: tree_bark
+      tint:
+      - 0.34
+      - 0.24
+      - 0.16
+      roughness: 0.91
+      metallic: 0.0
+      wear: 0.26
+    branch_wood:
+      preset: tree_bark
+      tint:
+      - 0.38
+      - 0.28
+      - 0.19
+      roughness: 0.88
+      metallic: 0.0
+      wear: 0.22
+    canopy_leaves:
+      preset: foliage_leaf
+      tint:
+      - 0.22
+      - 0.48
+      - 0.19
+      roughness: 0.72
+      metallic: 0.0
+      wear: 0.16
+    sunlit_leaves:
+      preset: foliage_leaf
+      tint:
+      - 0.34
+      - 0.58
+      - 0.22
+      roughness: 0.68
+      metallic: 0.0
+      wear: 0.14
+    blossom_accent:
+      preset: foliage_leaf
+      tint:
+      - 0.92
+      - 0.66
+      - 0.74
+      roughness: 0.64
+      metallic: 0.0
+      wear: 0.08
+  look_dev_rules:
+  - Keep bark deeply furrowed and matte (roughness ~0.90, metallic 0.0) from root
+    buttress through primary boughs and twigs.
+  - Layer 2-3 slightly varied foliage greens (deep shaded inner canopy + sunlit outer
+    shoots, or cherry blossom pink) on `foliage_leaf` double-sided leaf sprays.
+  id: botanical_bark_foliage
+anti_patterns: []
+saved_points:
+- id: subject_identity
+  category: silhouette
+  view: three_quarter
+  q: 'Looking strictly at the 3D silhouette, is this unmistakably a recognizable Oak
+    Tree (Real world mature oak tree with gnarled bark trunk, flared roots, branching
+    boughs, twigs, and thousands of 3D oak leaves — no boxes, no bare cylinders [Reference
+    guidance (openverse): front swatches #0b0b0b, #717173, #4f4f52; front width/height
+    ~1.0]) rather than an unrelated creature, round egg/blob, or primitive block?'
+  want: 'yes'
+- id: side_profile_layout
+  category: skeleton
+  view: side_profile
+  q: In side profile, does the Oak Tree show accurate front-to-back structural proportions
+    (distinct front/head separated from the main body, and any rear/tail extending
+    cleanly backward rather than truncated or folded inside)?
+  want: 'yes'
+- id: appendage_orientation
+  category: skeleton
+  view: three_quarter
+  q: Are the Oak Tree's major appendages or structural modules (such as limbs, wings,
+    arms, fins, turrets, or spars) clearly extended, properly oriented, and well-proportioned
+    rather than stubby, buried inside the body, or pointing in the wrong direction?
+  want: 'yes'
+- id: ground_and_clearance
+  category: skeleton
+  view: side_profile
+  q: Is the Oak Tree grounded cleanly on the floor with realistic under-body leg/support
+    clearance (not a fat belly scraping the ground with tiny stub feet)?
+  want: 'yes'
+- id: sculpted_silhouette
+  category: mesh
+  view: front
+  q: Does the Oak Tree show accurate sculpted primary focal geometry (head/snout/facade)
+    plus contrasting PBR materials rather than mismatched cones or noisy blobs?
+  want: 'yes'

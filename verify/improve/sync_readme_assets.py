@@ -21,9 +21,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SHOWCASE_RECIPES = ("biped/v7", "quadruped/v4", "cat/v2", "dragon/v3")
+SHOWCASE_RECIPES = ("oak_tree/v1",)
 DEFAULT_KEEP_VERSIONS = 3
-MIN_PROMOTION_QUALITY = 50.0
+MIN_PROMOTION_QUALITY = 70.0
+MIN_PROMOTION_VISION_RATIO = 0.75
 START_MARK = "<!-- AGENTRIG_SHOWCASE:START -->"
 END_MARK = "<!-- AGENTRIG_SHOWCASE:END -->"
 
@@ -232,6 +233,12 @@ def collect_showcase(
         )
         qual_s = f"{wrec['quality_score']:.1f}" if wrec.get("quality_score") else "n/a"
         aes = wrec.get("aesthetic_score")
+        if aes is None:
+            cal_src = wrec.get("craftsmanship_score")
+            if cal_src is None:
+                cal_src = wrec.get("quality_score")
+            if isinstance(cal_src, (int, float)):
+                aes = max(1, min(10, int(round(float(cal_src) / 10.0))))
         aes_s = f"{aes}/10" if aes is not None else "n/a"
 
         meta = {
@@ -567,7 +574,7 @@ def apply_promoted_recipes(
         w_qual = float(raw_qual) if raw_qual is not None else (100.0 * w_score / max(1, w_total))
         if wrec.get("status") not in (None, "judged") or w_total <= 0:
             continue
-        if w_qual < MIN_PROMOTION_QUALITY or (w_score / max(1, w_total)) < 0.50:
+        if w_qual < MIN_PROMOTION_QUALITY or (w_score / max(1, w_total)) < MIN_PROMOTION_VISION_RATIO:
             print(
                 f"[sync_readme_assets] skipping {rid} winner {winner}: "
                 f"below quality floor ({w_qual:.1f}/100, {w_score}/{w_total})",
@@ -583,7 +590,7 @@ def apply_promoted_recipes(
         if not manifest_path.exists():
             continue
         manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
-        source_candidates = [manifest.get("script") or "pack.bd"]
+        source_candidates = [str(manifest["script"])] if manifest.get("script") else []
         if manifest.get("mesh_script"):
             source_candidates.append(str(manifest["mesh_script"]))
         if manifest.get("mesh_blueprint"):
@@ -597,7 +604,7 @@ def apply_promoted_recipes(
         if (best_dir / "parts_state.json").is_file():
             candidates.append("parts_state.json")
 
-        # Check whether at least one *source* file (.bd / mesh.py / blueprint) actually differs
+        # Check whether at least one *source* file (blueprint.yml / mesh.py) actually differs
         # (never bump a version if only parts_state.json score history changed).
         changed_files: list[tuple[str, bytes]] = []
         source_changed = False
@@ -680,7 +687,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--apply-docs-if-promoted", action="store_true",
                     help="update docs/assets/ and README showcase table only when a variant is promoted")
     ap.add_argument("--apply-recipes-if-promoted", action="store_true",
-                    help="promote winning recipe source scripts (.bd / mesh.py) into recipes/")
+                    help="promote winning recipe sources (blueprint.yml / mesh.py) into recipes/")
     ap.add_argument("--bump-version", action="store_true",
                     help="create a new version directory (vN+1) on promotion instead of overwriting vN in place")
     ap.add_argument("--keep-versions", type=int, default=DEFAULT_KEEP_VERSIONS,

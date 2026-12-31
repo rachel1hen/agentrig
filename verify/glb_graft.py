@@ -241,6 +241,11 @@ def graft_glb(source_glb: Path, target_glb: Path) -> dict:
                     nt = copy_texture(src_mat["normalTexture"].get("index"))
                     if nt is not None:
                         tmat["normalTexture"] = {"index": nt}
+                if "occlusionTexture" in src_mat and isinstance(src_mat["occlusionTexture"], dict):
+                    ot = copy_texture(src_mat["occlusionTexture"].get("index"))
+                    if ot is not None:
+                        strength = src_mat["occlusionTexture"].get("strength")
+                        tmat["occlusionTexture"] = {"index": ot, **({"strength": strength} if strength is not None else {})}
                 if "emissiveTexture" in src_mat and isinstance(src_mat["emissiveTexture"], dict):
                     nt = copy_texture(src_mat["emissiveTexture"].get("index"))
                     if nt is not None:

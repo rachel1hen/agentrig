@@ -26,36 +26,41 @@ judge:
     model: auto_nvidia
     api_key_env: NVIDIA_API_KEY
     prefer:
+      - qwen/qwen3.5-122b-a10b
+      - meta/llama-4-maverick-17b-128e-instruct
       - nvidia/nemotron-3.5-super-vl-120b-a12b
+      - google/gemma-3-27b-it
+      - mistralai/mistral-small-3.1-24b-instruct-2503
       - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-      - nvidia/nemotron-3.5-bolt-e4b
       - moonshotai/kimi-k3.1-pro
-      - google/gemma-3-12b-it
-      - google/gemma-3-4b-it
-    patterns: [vl, vision, omni, kimi, bolt, gemma, cosmos-reason, pixtral, neva]
+      - nvidia/cosmos-reason2-8b
+    patterns: [qwen3.5, qwen3-vl, qwen2.5-vl, llama-4, vl, vision, kimi, mistral-small-3, gemma-4, gemma-3, omni, cosmos-reason, pixtral, internvl, neva]
     exclude: [embed, nvclip, guard, safety, parakeet, canary, riva, reward, parse, ocr, deplot, kosmos, paddleocr, diffusion, flux, tts, asr]
-    max_probe: 8
+    max_probe: 14
     extra_body:
       chat_template_kwargs: {thinking: false}
     note: >-
       Dynamic NIM vision fallback discovered from /v1/models and canary-probed
       when the primary NIM vision model is unprovisioned or degraded.
 
-  - id: llamacpp_gemma
+  - id: llamacpp_qwen3vl
     kind: openai
     base_url: http://127.0.0.1:8080/v1
-    model: gemma-local
+    model: qwen3-vl-local
     setup: llamacpp
     extra_body:
       chat_template_kwargs: {enable_thinking: false, thinking: false}
     note: >-
       Runs on the CI runner itself: CPU, no API key, no network dependency.
       The improve-loop job builds llama.cpp's latest release and fetches
-      Gemma 3/4 GGUF (default ggml-org/gemma-4-E4B-it-GGUF, Q4_0) plus its mmproj from Hugging Face
+      Qwen3-VL GGUF (default Qwen/Qwen3-VL-4B-Instruct-GGUF, Q4_K_M) plus its mmproj from Hugging Face
       through verify/improve/setup_llamacpp.sh, which resolves both by API
       rather than by hard-coded URL. `verify/improve/start_llamacpp.sh`
       starts llama-server on 127.0.0.1:8080. A llama-server already running on
-      that port is used as-is.
+      that port is used as-is. When NeuralSplice (`splice up` on 127.0.0.1:18092/v1
+      or AGENTRIG_NEURALSPLICE_URL) is running and AGENTRIG_SPLIT_CLOUD_LOCAL=1 is
+      set, `cloud_local_handoff.py` routes cloud reasoning plans to the local
+      execution worker with strict zero-CoT instructions.
 
   - id: ollama_vision
     kind: openai
@@ -80,21 +85,24 @@ judge:
 # generative (calibration probes, embedders, rerankers, safety classifiers).
 text:
   prefer:
-    - nvidia/nemotron-3-ultra-550b-a55b
-    - nvidia/nemotron-3.5-lightning-30b-a3b
-    - nvidia/nemotron-3.5-bolt-e4b
-    - google/gemma-3-12b-it
-    - stepfun-ai/step-5-preview
-    - mistralai/mistral-large-4-1t-a52b
-    - minimaxai/minimax-m3.1-flash
+    - deepseek-ai/deepseek-v3.2
+    - deepseek-ai/deepseek-v3.1
+    - qwen/qwen3-235b-a22b
+    - qwen/qwen3.5-122b-a10b
+    - nvidia/llama-3.1-nemotron-ultra-253b-v1
+    - meta/llama-3.3-70b-instruct
+    - mistralai/mistral-large-2-instruct
+    - stepfun-ai/step-3.5-flash
     - z-ai/glm-5.3-flash
+    - minimaxai/minimax-m3.1-flash
+    - qwen/qwen4-35b-a3b
+    - nvidia/nemotron-3.5-lightning-30b-a3b
     - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-    - google/gemma-3-4b-it
-  patterns: [step, nemotron, mistral, gemma-3, minimax, glm, qwen, llama]
+  patterns: [deepseek, qwen, step, glm, minimax, kimi, llama, mistral, nemotron]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
-            asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr]
+            asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr, detector, synthetic-video, decider]
   discover: true
   rotate: true
   repair_retries: 1
@@ -103,18 +111,21 @@ text:
 # advisory — the report's ordering always comes from the numeric score.
 decider:
   prefer:
-    - nvidia/nemotron-3-ultra-550b-a55b
-    - nvidia/nemotron-3.5-lightning-30b-a3b
-    - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-    - stepfun-ai/step-5-preview
+    - deepseek-ai/deepseek-v3.2
+    - qwen/qwen3-235b-a22b
+    - qwen/qwen3.5-122b-a10b
+    - nvidia/llama-3.1-nemotron-ultra-253b-v1
     - stepfun-ai/step-3.5-flash
     - z-ai/glm-5.3-flash
     - minimaxai/minimax-m3.1-flash
-  patterns: [step, nemotron, glm, minimax, qwen, llama, mistral]
+    - qwen/qwen4-35b-a3b
+    - nvidia/nemotron-3.5-lightning-30b-a3b
+    - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+  patterns: [deepseek, qwen, step, glm, minimax, kimi, llama, mistral, nemotron]
   exclude: [calibration, ising, embed, rerank, nvclip, vila, guard, safety,
             cosmos, parakeet, canary, riva, reward, parse, ocr, retriever,
             shield, neva, pixtral, paligemma, diffusion, flux, image, tts,
-            asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr]
+            asr, 3d, trellis, translate, starcoder, gliner, pii, extract, ner, bge, e5, deplot, kosmos, paddleocr, detector, synthetic-video, decider]
   discover: true
   rotate: false
 

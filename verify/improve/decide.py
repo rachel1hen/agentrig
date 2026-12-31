@@ -125,6 +125,26 @@ Write two concise sentences: which variant won and the biggest measurable reason
 (judge checks, structural detail/quality score, or dual-VLM A/B tie-break).
 No preamble, no hedging, no restating the full table."""
     import providers as _prov
+    handoff = _prov._handoff_mod()
+    if handoff.split_cloud_local_enabled():
+        m_prov = getattr(model, "provider", None)
+        if m_prov is not None and _prov.judge_vision.is_remote_endpoint(m_prov.base_url):
+            workers = _prov.local_worker_models()
+            if workers:
+                try:
+                    out_txt, _meta = handoff.handoff_reason_then_local(
+                        planner=model,
+                        local_worker=workers[0],
+                        task_prompt=prompt,
+                        output_kind="text",
+                        schema_hint="Two concise plain-text sentences summarizing which variant won and why.",
+                        plan_tokens=768,
+                        worker_tokens=512,
+                    )
+                    if out_txt:
+                        return out_txt.strip()
+                except Exception:  # noqa: BLE001
+                    pass
     try:
         return model.complete([{"role": "user", "content": prompt}], max_tokens=900).strip()
     except ProviderError as e:
@@ -169,8 +189,30 @@ Answer with JSON only:
     import providers as _prov
     _arb_hint = 'JSON object with keys: "decision" ("promote" or "hold"), "confidence" ("high"|"medium"|"low"), "rationale" (string).'
     raw = ""
+    handoff = _prov._handoff_mod()
+    if handoff.split_cloud_local_enabled():
+        m_prov = getattr(model, "provider", None)
+        if m_prov is not None and _prov.judge_vision.is_remote_endpoint(m_prov.base_url):
+            workers = _prov.local_worker_models()
+            if workers:
+                try:
+                    out_txt, _meta = handoff.handoff_reason_then_local(
+                        planner=model,
+                        local_worker=workers[0],
+                        task_prompt=prompt,
+                        output_kind="json",
+                        schema_hint=_arb_hint,
+                        plan_tokens=768,
+                        worker_tokens=512,
+                        validate_fn=lambda s: bool(_as_json(s)),
+                    )
+                    if out_txt and _as_json(out_txt):
+                        raw = out_txt
+                except Exception:  # noqa: BLE001
+                    raw = ""
     try:
-        raw = model.complete([{"role": "user", "content": prompt}], max_tokens=700, retries=1)
+        if not raw:
+            raw = model.complete([{"role": "user", "content": prompt}], max_tokens=700, retries=1)
     except ProviderError as e:
         partial = (getattr(e, "partial_text", "") or "").strip()
         if len(partial) >= 30:
@@ -214,8 +256,30 @@ def _run(prompt: str, model: TextModel) -> dict:
     import providers as _prov
     _dec_hint = 'JSON object with keys: "keep" (list of strings), "changes" (list of strings), "continue" (bool), "rationale" (string).'
     raw = ""
+    handoff = _prov._handoff_mod()
+    if handoff.split_cloud_local_enabled():
+        m_prov = getattr(model, "provider", None)
+        if m_prov is not None and _prov.judge_vision.is_remote_endpoint(m_prov.base_url):
+            workers = _prov.local_worker_models()
+            if workers:
+                try:
+                    out_txt, _meta = handoff.handoff_reason_then_local(
+                        planner=model,
+                        local_worker=workers[0],
+                        task_prompt=prompt,
+                        output_kind="json",
+                        schema_hint=_dec_hint,
+                        plan_tokens=1024,
+                        worker_tokens=1024,
+                        validate_fn=lambda s: bool(_as_json(s)),
+                    )
+                    if out_txt and _as_json(out_txt):
+                        raw = out_txt
+                except Exception:  # noqa: BLE001
+                    raw = ""
     try:
-        raw = model.complete([{"role": "user", "content": prompt}], max_tokens=1600)
+        if not raw:
+            raw = model.complete([{"role": "user", "content": prompt}], max_tokens=1600)
     except ProviderError as e:
         partial = (getattr(e, "partial_text", "") or "").strip()
         if len(partial) >= 40:

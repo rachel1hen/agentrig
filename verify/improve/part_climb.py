@@ -1,7 +1,7 @@
 """Generic, zero-hardcoding part-by-part hill-climbing and automatic part locking.
 
 Discovers logical parts dynamically from any asset (YAML/JSON blueprint parts,
-Python mesh.py builder functions/mesh names, BoneDry .bd part declarations, or
+Python mesh.py builder functions/mesh names or
 exported GLB/critic names), tracks per-part 0-100 craftsmanship scores and
 "what is missing to reach 100" across rounds and runs, automatically locks
 parts once they reach >= lock_threshold (default 99/100) with zero major
@@ -18,6 +18,8 @@ from typing import Any
 import yaml
 
 DEFAULT_LOCK_THRESHOLD = 99.0
+# A locked part is released when a later score falls this far below the lock threshold.
+UNLOCK_DROP = 5.0
 LEDGER_FILENAME = "parts_state.json"
 MAX_DISCOVERED_PARTS = 24
 
@@ -25,17 +27,6 @@ _PY_NAME_RE = re.compile(
     r"""(?:add_part|Part|mesh_name|part_name|box_beveled|lathe|loft|extrude_poly|sphere|cone|torus|capsule|cylinder|tube)\s*\(\s*["']([A-Za-z0-9_.-]{2,48})["']"""
     r"""|(?:name|part)\s*=\s*["']([A-Za-z0-9_.-]{2,48})["']"""
 )
-_BD_PART_RE = re.compile(
-    r"""\b(?:part_[a-z0-9_]+|equip|cloth|hair|weapon|shield)\s*\(\s*["']([A-Za-z0-9_.-]{2,48})["']"""
-    r"""|\bpart_([a-z0-9_]{2,48})\s*\(""",
-    re.IGNORECASE,
-)
-
-
-def _bd_match_name(m: re.Match[str]) -> str:
-    return m.group(1) or m.group(2) or ""
-
-
 def _norm_key(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
 
@@ -108,14 +99,8 @@ def discover_parts(
             if val and not val.endswith((".glb", ".png", ".yml", ".json")):
                 found.append(val)
 
-    # 4. BoneDry .bd named part/equip/cloth/hair calls
-    if pack_text:
-        for m in _BD_PART_RE.finditer(pack_text):
-            nm = _bd_match_name(m)
-            if nm:
-                found.append(nm)
-
-    # 5. Exported GLB mesh names & deterministic Rust kit_critic part names
+    _ = pack_text
+    # 4. Exported GLB mesh names & deterministic Rust kit_critic part names
     if isinstance(verdict, dict):
         glb = verdict.get("glb")
         if isinstance(glb, dict):
@@ -296,10 +281,83 @@ def update_ledger(
         # keep previously locked parts locked unless a major defect regressed them.
         if score is not None and score >= lock_threshold and maj == 0:
             rec["locked"] = True
-        elif rec.get("locked") and maj > 0:
+        elif rec.get("locked") and (
+            maj > 0 or (score is not None and float(score) < lock_threshold - UNLOCK_DROP)
+        ):
+            # A lock earned on one high (possibly lucky) score must not be permanent: a later
+            # score clearly below the threshold releases the part for further work.
             rec["locked"] = False
 
     return ledger
+
+
+_JOINT_RECONCILE_KEYWORDS = (
+    "gap", "floating", "detach", "attach", "seam", "proportion",
+    "scale", "oversize", "undersize", "intersect", "clip", "penetrat",
+    "alignment", "offset", "ground", "disconnect",
+)
+
+
+def reconcile_locked_parts(
+    ledger: dict[str, dict[str, Any]] | None,
+    defects: list[dict[str, Any]] | None = None,
+    *,
+    round_no: int = 1,
+    reconcile_interval: int = 3,
+) -> tuple[list[str], list[str], str]:
+    """Guard against greedy part-locking trapping global proportions or socket joints.
+
+    Returns `(effective_locked, temporarily_unlocked, reason)`.
+    - Unlocks specific locked parts referenced by socket/gap/proportion defects.
+    - Every `reconcile_interval` rounds when unlocked work remains, opens a global
+      proportion-reconciliation pass across locked structural hubs if needed.
+    """
+    locked = locked_part_names(ledger)
+    if not locked:
+        return [], [], ""
+
+    unlocked_norms: set[str] = set()
+    reasons: list[str] = []
+    for d in defects or []:
+        if not isinstance(d, dict):
+            continue
+        part_s = str(d.get("part") or "").strip()
+        txt = f"{part_s} {d.get('issue') or ''} {d.get('fix_hint') or ''}".lower()
+        if not any(kw in txt for kw in _JOINT_RECONCILE_KEYWORDS):
+            continue
+        matched = False
+        pnk = _norm_key(part_s)
+        for lp in locked:
+            lnk = _norm_key(lp)
+            if (pnk and (pnk == lnk or lnk in pnk or pnk in lnk)) or (lp.lower() in txt) or (lnk.replace("_", " ") in txt):
+                unlocked_norms.add(lnk)
+                matched = True
+        if not matched and ("proportion" in txt or "floating" in txt or "gap" in txt):
+            # Whole-asset junction/proportion issue: allow anchor hubs to adjust
+            for lp in locked:
+                lnk = _norm_key(lp)
+                if any(hub in lnk for hub in ("torso", "pelvis", "chest", "root", "body", "spine", "head")):
+                    unlocked_norms.add(lnk)
+            reasons.append("global proportion/socket defect")
+
+    if unlocked_norms:
+        reasons.append("joint/proportion defect overlap")
+    elif reconcile_interval > 0 and round_no >= reconcile_interval and (round_no % reconcile_interval == 0):
+        has_unlocked = any(
+            isinstance(v, dict) and not v.get("locked")
+            for v in (ledger or {}).values()
+        )
+        if has_unlocked:
+            for lp in locked[:2]:
+                unlocked_norms.add(_norm_key(lp))
+            reasons.append(f"periodic global harmony pass (round {round_no})")
+
+    if not unlocked_norms:
+        return locked, [], ""
+
+    eff_locked = [p for p in locked if _norm_key(p) not in unlocked_norms]
+    reconciled = [p for p in locked if _norm_key(p) in unlocked_norms]
+    return eff_locked, reconciled, "; ".join(dict.fromkeys(reasons))
 
 
 def locked_part_names(ledger: dict[str, dict[str, Any]] | None) -> list[str]:
@@ -818,46 +876,6 @@ def enforce_python_locks(
     return splice_python_parts(cand_text, base_text, locked_parts)
 
 
-def enforce_bd_locks(
-    base_text: str,
-    cand_text: str,
-    locked_parts: list[str],
-) -> tuple[str, list[str]]:
-    """Copy exact `.bd` call lines for `locked_parts` from `base_text` into `cand_text`."""
-    if not locked_parts:
-        return cand_text, []
-    locked_norms = {_norm_key(p) for p in locked_parts}
-    base_by_norm: dict[str, str] = {}
-    for line in base_text.splitlines():
-        m = _BD_PART_RE.search(line)
-        if m:
-            nm = _bd_match_name(m)
-            nk = _norm_key(nm)
-            if nk in locked_norms and nk not in base_by_norm:
-                base_by_norm[nk] = line
-
-    if not base_by_norm:
-        return cand_text, []
-
-    restored: list[str] = []
-    out_lines: list[str] = []
-    for line in cand_text.splitlines():
-        m = _BD_PART_RE.search(line)
-        if m:
-            nm = _bd_match_name(m)
-            nk = _norm_key(nm)
-            if nk in base_by_norm and line != base_by_norm[nk]:
-                out_lines.append(base_by_norm[nk])
-                restored.append(nm)
-                continue
-        out_lines.append(line)
-
-    if not restored:
-        return cand_text, []
-    trailing = "\n" if cand_text.endswith("\n") else ""
-    return "\n".join(out_lines) + trailing, restored
-
-
 def splice_parts(
     target_text: str,
     source_text: str,
@@ -870,8 +888,6 @@ def splice_parts(
         return enforce_blueprint_locks(source_text, target_text, part_names)
     if kind in ("mesh", "python"):
         return splice_python_parts(target_text, source_text, part_names)
-    if kind == "bd":
-        return enforce_bd_locks(source_text, target_text, part_names)
     return target_text, []
 
 
@@ -882,7 +898,7 @@ def enforce_locked_parts(
     *,
     kind: str,
 ) -> tuple[str, list[str]]:
-    """Dispatch hard lock restoration by source kind (`blueprint`, `mesh`, or `bd`)."""
+    """Dispatch hard lock restoration by source kind (`blueprint` or `mesh`)."""
     return splice_parts(cand_text, base_text, locked_parts, kind=kind)
 
 

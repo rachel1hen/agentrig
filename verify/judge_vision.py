@@ -20,6 +20,7 @@ Requires: curl on PATH, and NVIDIA_API_KEY in the environment or in a local
 from __future__ import annotations
 
 from collections import deque
+import contextlib
 import json
 import os
 import re
@@ -30,6 +31,9 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import perf_log  # noqa: E402
 
 ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
@@ -80,9 +84,10 @@ class RateLimiter:
                 cutoff = now - self._window_s
                 while self._times and self._times[0] <= cutoff:
                     self._times.popleft()
-                # Enforce both the sliding-window ceiling and smooth inter-call spacing
-                # (when window_s >= 10s) so threads never fire an entire minute's quota in 1s.
-                min_gap = (self._window_s / float(limit)) * 0.85 if self._window_s >= 10.0 else 0.0
+                # Allow a small burst (min(limit, max(4, limit // 4))) before pacing
+                # so parallel stage startup isn't throttled, while honoring the sliding window.
+                burst = min(limit, max(4, limit // 4))
+                min_gap = (self._window_s / float(limit)) * 0.70 if (self._window_s >= 10.0 and len(self._times) >= burst) else 0.0
                 gap_wait = 0.0
                 if min_gap > 0.0 and self._times:
                     gap_wait = (self._times[-1] + min_gap) - now
@@ -141,6 +146,7 @@ def load_api_key() -> str:
 _RESIZED_CACHE: dict[tuple[str, int, int, int], bytes] = {}
 _RESIZED_LOCK = threading.Lock()
 LOCAL_VLM_MAX_DIM = 768
+LOCAL_VLM_FAST_DIM = 512
 
 
 def _png_dimensions(raw: bytes) -> tuple[int, int] | None:
@@ -201,6 +207,16 @@ def _image_bytes_for_endpoint(image_path: Path, endpoint: str, max_dim: int = LO
     return raw
 
 
+def curl_auth(api_key: str | None) -> tuple[list[str], str | None]:
+    """curl arguments plus stdin text that send the bearer token WITHOUT putting it on the
+    command line, where every process on the machine (including model-written scripts) can
+    read it from the process list. `-H @-` makes curl read the header from stdin."""
+    if not api_key:
+        return [], None
+    return ["-H", "@-"], f"Authorization: Bearer {api_key}\n"
+
+
+@perf_log.timed_model_call(is_remote_endpoint)
 def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
                endpoint: str = ENDPOINT) -> dict:
     acquire_rate_limit(endpoint)
@@ -209,18 +225,19 @@ def _curl_json(payload: dict, api_key: str, timeout: int = TIMEOUT_S,
         body_path = fh.name
     proc = None
     try:
+        auth_args, auth_stdin = curl_auth(api_key)
         cmd = [
             "curl", "-sS", "--max-time", str(timeout),
             "-X", "POST", endpoint,
-            "-H", f"Authorization: Bearer {api_key}",
+            *auth_args,
             "-H", "Content-Type: application/json",
             "--data-binary", f"@{body_path}",
         ]
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
         )
-        stdout, stderr = proc.communicate()
+        stdout, stderr = proc.communicate(input=auth_stdin)
     except BaseException:
         if proc is not None and proc.poll() is None:
             try:
@@ -318,6 +335,7 @@ def _extract_partial_sse_text(raw_stdout: str) -> str:
 _REAL_CURL_JSON = _curl_json
 
 
+@perf_log.timed_model_call(is_remote_endpoint)
 def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
                       max_time: int = 360, endpoint: str = ENDPOINT) -> dict:
     """POST an OpenAI chat-completions request with SSE streaming (`stream: true`).
@@ -334,21 +352,22 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
         body_path = fh.name
     proc = None
     try:
+        auth_args, auth_stdin = curl_auth(api_key)
         cmd = [
             "curl", "-sSN", "--no-buffer",
             "--speed-limit", "1", "--speed-time", str(max(15, int(idle_timeout))),
             "--max-time", str(max(int(max_time), int(idle_timeout))),
             "-X", "POST", endpoint,
-            "-H", f"Authorization: Bearer {api_key}",
+            *auth_args,
             "-H", "Content-Type: application/json",
             "-H", "Accept: text/event-stream, application/json",
             "--data-binary", f"@{body_path}",
         ]
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
         )
-        stdout, stderr = proc.communicate()
+        stdout, stderr = proc.communicate(input=auth_stdin)
     except BaseException:
         if proc is not None and proc.poll() is None:
             try:
@@ -385,6 +404,7 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
     reasoning_parts: list[str] = []
     saw_event = False
     saw_done = False
+    timings: dict | None = None
     for line in raw.splitlines():
         ls = line.strip()
         if not ls or ls.startswith(":"):
@@ -402,6 +422,8 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
             saw_event = True
             if isinstance(evt, dict) and (evt.get("error") or evt.get("detail")):
                 return evt
+            if isinstance(evt, dict) and isinstance(evt.get("timings"), dict):
+                timings = evt["timings"]
             choices = evt.get("choices") if isinstance(evt, dict) else None
             if isinstance(choices, list) and choices:
                 ch0 = choices[0] or {}
@@ -432,7 +454,8 @@ def _curl_stream_chat(payload: dict, api_key: str, idle_timeout: int = 90,
                 "content": "".join(content_parts),
                 "reasoning_content": "".join(reasoning_parts),
             }
-        }]
+        }],
+        **({"timings": timings} if timings else {}),
     }
 
 
@@ -478,10 +501,73 @@ def _is_capacity(message: str) -> bool:
     ))
 
 
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
+_SINGLE_PASS_CRITIQUE_CACHE: dict[tuple[str, str], dict] = {}
+_SINGLE_PASS_CRITIQUE_LOCK = threading.Lock()
+
+
+_THOUGHT_PIPE_RE = re.compile(r"<\|?thought\|?>.*?<\|?/?thought\|?>|<thought>.*?</thought>", re.S | re.I)
+
+
+_ORPHAN_THINK_END_RE = re.compile(r"</(?:think|thought)>|<thought\|>", re.I)
+
+
+def _strip_think_tags(text: str) -> str:
+    """Remove `<think>...</think>` blocks (and orphan/unclosed thinking headers) so downstream readers get clean output."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    cleaned = _THINK_BLOCK_RE.sub("", raw).strip()
+    cleaned = _THOUGHT_PIPE_RE.sub("", cleaned).strip()
+    if _ORPHAN_THINK_END_RE.search(cleaned):
+        cleaned = _ORPHAN_THINK_END_RE.split(cleaned)[-1].strip()
+    if not cleaned:
+        return ""
+    if re.match(r"^<(?:think|thought|\|?thought\|?)>", cleaned, re.I):
+        j = cleaned.find("{")
+        if j >= 0:
+            return cleaned[j:].strip()
+        return ""
+    return cleaned
+
+
+def _is_thinking_enabled(endpoint: str, model: str, extra_body: dict | None) -> bool:
+    """Return True when the caller/model expects uncapped chain-of-thought reasoning."""
+    eb = extra_body if isinstance(extra_body, dict) else {}
+    ctk = eb.get("chat_template_kwargs") if isinstance(eb.get("chat_template_kwargs"), dict) else {}
+    if ctk.get("enable_thinking") is False or ctk.get("thinking") is False:
+        return False
+    if ctk.get("enable_thinking") is True or ctk.get("thinking") is True:
+        return True
+    if "thinking" in str(model or "").lower():
+        return True
+    if not is_remote_endpoint(endpoint) and os.environ.get("AGENTRIG_LLAMACPP_THINKING") == "1":
+        return True
+    return False
+
+
+# Set while repeats are being drawn to measure judge noise; None means the normal settings.
+_RESAMPLE_SEED: int | None = None
+RESAMPLE_TEMPERATURE = 0.4
+
+
+@contextlib.contextmanager
+def resampled(repeat: int):
+    """Sample the judge instead of taking its greedy answer, with a different seed per repeat."""
+    global _RESAMPLE_SEED
+    previous, _RESAMPLE_SEED = _RESAMPLE_SEED, 1000 + int(repeat)
+    try:
+        yield
+    finally:
+        _RESAMPLE_SEED = previous
+
+
 def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAULT_MODEL,
               want=None, timeout: int = TIMEOUT_S, endpoint: str = ENDPOINT,
               extra_body: dict | None = None, retries: int = 3,
-              max_tokens: int = 200) -> str:
+              max_tokens: int = 200,
+              response_format: dict | None = None) -> str:
     """Ask one constrained question of an image; return the model's raw answer.
 
     `endpoint` and `extra_body` let the same client serve a local llama-server
@@ -494,13 +580,23 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
     # of reasoning before the verdict, which our polarity match then guesses at.
     prompt = f"{question}\n\n{_format_instruction(want)}"
     local_ep = not is_remote_endpoint(endpoint)
-    img_bytes = _image_bytes_for_endpoint(image_path, endpoint)
-    b64 = base64.b64encode(img_bytes).decode("ascii")
+    thinking_on = _is_thinking_enabled(endpoint, model, extra_body)
     eff_max_tokens = max_tokens
+    is_short_local = False
     if local_ep:
         want_s = str("yes" if want is True else "no" if want is False else (want or "")).strip().lower()
-        if want_s in ("yes", "no", "left or right", "left/right") or re.fullmatch(r"-?\d+", want_s):
+        if thinking_on:
+            # Uncapped thinking inside 4096 context: allocate room for <think> + JSON/answer
+            eff_max_tokens = max(eff_max_tokens, 2048)
+        elif want_s in ("yes", "no", "left or right", "left/right") or re.fullmatch(r"-?\d+", want_s):
             eff_max_tokens = min(max_tokens, 32)
+            is_short_local = True
+    img_bytes = _image_bytes_for_endpoint(
+        image_path,
+        endpoint,
+        max_dim=(LOCAL_VLM_FAST_DIM if is_short_local else LOCAL_VLM_MAX_DIM),
+    )
+    b64 = base64.b64encode(img_bytes).decode("ascii")
     # Place `image_url` BEFORE `text` for local llama-server so repeated questions
     # on the same render share the vision KV-cache prefix (`cache_prompt: true`).
     content_parts = (
@@ -514,21 +610,35 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
         ]
     )
+    base_extra = {} if (extra_body is None and thinking_on) else (THINKING_OFF if extra_body is None else extra_body)
     payload = dict(
-        THINKING_OFF if extra_body is None else extra_body,
+        base_extra,
         model=model,
         messages=[{"role": "user", "content": content_parts}],
-        temperature=0.1,
+        temperature=0.0 if response_format is not None else 0.1,
         max_tokens=eff_max_tokens,
     )
     if local_ep:
         payload.setdefault("cache_prompt", True)
+    if _RESAMPLE_SEED is not None:
+        payload["temperature"] = RESAMPLE_TEMPERATURE
+        if local_ep:  # not every hosted endpoint accepts `seed`
+            payload["seed"] = _RESAMPLE_SEED
+    if response_format is not None:
+        payload["response_format"] = response_format
     resp: dict = {}
     for attempt in range(retries + 1):
         try:
-            eff_req_timeout = max(timeout, 240) if local_ep else timeout
-            resp = _curl_json(payload, api_key, eff_req_timeout, endpoint)
+            eff_req_timeout = max(timeout, 600 if thinking_on else 180) if local_ep else timeout
+            if local_ep and thinking_on and _curl_json is _REAL_CURL_JSON:
+                resp = _curl_stream_chat(payload, api_key, idle_timeout=120, max_time=eff_req_timeout, endpoint=endpoint)
+            else:
+                resp = _curl_json(payload, api_key, eff_req_timeout, endpoint)
         except JudgeError as e:
+            low_e = str(e).lower()
+            if "response_format" in payload and any(k in low_e for k in ("response_format", "json_schema", "json_object", "unsupported", "unknown field", "extra_forbidden")):
+                payload.pop("response_format", None)
+                continue
             if _is_capacity(str(e)) and attempt < retries:
                 time.sleep(min(20, 5 * (attempt + 1)))
                 continue
@@ -543,6 +653,10 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
             msg_err = json.dumps(
                 resp.get("error") or resp.get("detail") or resp.get("message") or resp
             )[:220]
+            low_m = msg_err.lower()
+            if "response_format" in payload and any(k in low_m for k in ("response_format", "json_schema", "json_object", "unsupported", "unknown field", "extra_forbidden")):
+                payload.pop("response_format", None)
+                continue
             if _is_capacity(msg_err) and attempt < retries:
                 time.sleep(min(20, 5 * (attempt + 1)))
                 continue
@@ -552,7 +666,9 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
         msg = resp["choices"][0]["message"]
     except (KeyError, IndexError) as e:
         raise JudgeError(f"unexpected response shape: {resp!r:.300}") from e
-    content = (msg.get("content") or "").strip() or (msg.get("reasoning_content") or "").strip()
+    raw_c = _strip_think_tags(msg.get("content") or "")
+    raw_r = (msg.get("reasoning_content") or "").strip()
+    content = raw_c or raw_r
     if not content:
         # A reasoner model that ignored thinking:false. Report it loudly rather
         # than silently passing the check.
@@ -565,6 +681,13 @@ def ask_image(image_path: Path, question: str, api_key: str, model: str = DEFAUL
 _YES = re.compile(r"\b(yes|yeah|yep|correct)\b", re.I)
 _NO = re.compile(r"\b(no|nope|never|not)\b", re.I)
 _NUMBER = re.compile(r"-?\d+")
+# An answer that says it cannot tell is not an answer. Without this, "I'm not sure" matched
+# the no-token "not" and passed every question (and the canary) that expects "no".
+_HEDGE = re.compile(
+    r"\b(?:not\s+(?:sure|certain|clear|possible\s+to\s+(?:tell|say|determine))|unsure|uncertain|unclear"
+    r"|can(?:not|'t|\s+not)\s+(?:tell|say|determine|be\s+sure|confirm|see|answer)|unable\s+to"
+    r"|hard\s+to\s+(?:tell|say)|difficult\s+to\s+(?:tell|say)|(?:do\s+not|don't)\s+know|impossible\s+to\s+(?:tell|say))\b",
+    re.I)
 
 # A vision model may spell the number out rather than print a digit. Treating
 # that as "no answer" would make the gate cry wolf, which trains the owner to
@@ -599,6 +722,12 @@ def answer_matches(got: str, want) -> tuple[bool, str]:
         # actual verdict; the later "no" is part of the sentence, not the answer.
         m_yes = _YES.search(got_l)
         m_no = _NO.search(got_l)
+        m_hedge = _HEDGE.search(got_l)
+        first_polar = min((m.start() for m in (m_yes, m_no) if m), default=None)
+        # A hedge that comes before (or contains) the first polarity word is the answer itself;
+        # "No, though I cannot see the back" still starts with a real verdict.
+        if m_hedge and (first_polar is None or m_hedge.start() <= first_polar):
+            return False, "uncertain answer, no verdict given"
         if m_yes and (not m_no or m_yes.start() < m_no.start()):
             return want_s == "yes", "matched yes-token"
         if m_no and (not m_yes or m_no.start() < m_yes.start()):
@@ -616,6 +745,134 @@ def answer_matches(got: str, want) -> tuple[bool, str]:
     return want_s in got_l, "substring match"
 
 
+def _ordered_images_for_view(image_paths: list[Path], view_hint: str = "") -> list[Path]:
+    """Return renders ordered by an exact/near view match, preserving deterministic fallback order."""
+    if not view_hint:
+        return list(image_paths)
+    view = str(view_hint).strip().lower()
+    exact = [p for p in image_paths if p.stem.lower() == view]
+    token_pat = re.compile(rf"(?:^|[._-]){re.escape(view)}(?:$|[._-])", re.I)
+    token_hits = [
+        p for p in image_paths
+        if token_pat.search(p.stem.lower())
+        and ("opposite_" in view or not p.stem.lower().startswith("opposite_"))
+    ]
+    if view == "beauty":
+        token_hits += [
+            p for p in image_paths
+            if "beauty.contact" in p.name.lower() or "castle.contact" in p.name.lower()
+        ]
+    substr = [
+        p for p in image_paths
+        if view in p.name.lower()
+        and ("opposite_" in view or not p.stem.lower().startswith("opposite_"))
+    ]
+    ordered = exact + token_hits + substr + list(image_paths)
+    seen: set[Path] = set()
+    return [p for p in ordered if not (p in seen or seen.add(p))]
+
+
+def diagnose_failed_checkpoints(
+    failed_checks: list[dict],
+    image_paths: list[Path],
+    api_key: str,
+    *,
+    model: str = DEFAULT_MODEL,
+    endpoint: str = ENDPOINT,
+    extra_body: dict | None = None,
+    timeout: int = TIMEOUT_S,
+) -> dict:
+    """Explain failed binary checkpoints with view-matched, asset-neutral visual evidence.
+
+    This is diagnostic only: it never changes a gate verdict. One bounded VLM call is made
+    per distinct failed view, and the returned part references are constrained to supplied
+    blueprint part names when available.
+    """
+    if not failed_checks:
+        return {"status": "SKIPPED", "diagnostics": []}
+    if not image_paths:
+        return {"status": "UNAVAILABLE", "diagnostics": [], "reason": "no render images"}
+
+    by_view: dict[str, list[dict]] = {}
+    for item in failed_checks:
+        if not isinstance(item, dict):
+            continue
+        qid = str(item.get("id") or "checkpoint").strip()[:80]
+        question = str(item.get("question") or item.get("q") or "").strip()[:500]
+        view = str(item.get("view") or "three_quarter").strip().lower()
+        if question:
+            by_view.setdefault(view, []).append({
+                "id": qid,
+                "question": question,
+                "want": str(item.get("want") or "yes"),
+                "got": str(item.get("got") or "")[:80],
+            })
+
+    diagnostics: list[dict] = []
+    local_ep = not is_remote_endpoint(endpoint)
+    for view, items in by_view.items():
+        candidates = _ordered_images_for_view(image_paths, view)
+        if not candidates:
+            continue
+        image = candidates[0]
+        criteria = json.dumps(items, ensure_ascii=False)
+        prompt = (
+            "You are diagnosing failed visual acceptance checks for a procedurally generated 3D asset. "
+            "Inspect only what is actually visible in the supplied render. The checkpoint questions and "
+            "the previous yes/no verdict are included below. For each checkpoint, explain the visible "
+            "evidence that would cause a strict reviewer to reject it. Distinguish a feature that is absent, "
+            "occluded, outside this camera view, or ambiguous; do not claim hidden geometry is defective "
+            "when the image cannot establish that. Suggest small, structural, asset-agnostic corrections. "
+            "Do not invent exact coordinates, dimensions, part names, or asset-specific design rules. "
+            "When a visible blueprint part name is provided in a question, you may refer to it; otherwise "
+            "describe the spatial relationship. Return one JSON object with a `diagnostics` array; each item "
+            "must contain `id`, `visible_evidence`, `likely_cause`, `suggested_changes` (array), and "
+            "`confidence` (`low`, `medium`, or `high`). Use an empty array rather than guessing.\n\n"
+            f"Requested render view: {view}\nFailed checkpoints: {criteria}"
+        )
+        try:
+            raw = ask_image(
+                image, prompt, api_key, model=model, want="json", timeout=timeout,
+                endpoint=endpoint, extra_body=extra_body,
+                retries=0 if local_ep else 1, max_tokens=700,
+            )
+            parsed = _extract_json_obj(raw)
+            raw_rows = parsed.get("diagnostics") if isinstance(parsed, dict) else None
+            allowed_ids = {str(item["id"]) for item in items}
+            rows: list[dict] = []
+            for row in raw_rows if isinstance(raw_rows, list) else []:
+                if not isinstance(row, dict):
+                    continue
+                rid = str(row.get("id") or "").strip()
+                if rid not in allowed_ids:
+                    continue
+                changes = row.get("suggested_changes")
+                if not isinstance(changes, list):
+                    changes = [str(changes)] if changes else []
+                conf = str(row.get("confidence") or "low").lower()
+                rows.append({
+                    "id": rid,
+                    "visible_evidence": str(row.get("visible_evidence") or "").strip()[:360],
+                    "likely_cause": str(row.get("likely_cause") or "").strip()[:300],
+                    "suggested_changes": [str(x).strip()[:220] for x in changes if str(x).strip()][:3],
+                    "confidence": conf if conf in ("low", "medium", "high") else "low",
+                    "view": view,
+                    "image": image.name,
+                })
+            diagnostics.extend(rows)
+        except (JudgeError, ValueError, TypeError, KeyError) as exc:
+            diagnostics.append({
+                "view": view,
+                "image": image.name,
+                "error": f"diagnostic unavailable: {type(exc).__name__}: {str(exc)[:160]}",
+            })
+
+    explained = {str(d.get("id")) for d in diagnostics if d.get("id")}
+    expected = {str(item.get("id") or "checkpoint") for items in by_view.values() for item in items}
+    status = "OK" if expected and expected.issubset(explained) else ("PARTIAL" if diagnostics else "UNAVAILABLE")
+    return {"status": status, "diagnostics": diagnostics}
+
+
 def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                    model: str = DEFAULT_MODEL, endpoint: str = ENDPOINT,
                    extra_body: dict | None = None,
@@ -630,24 +887,52 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
     """
     questions = manifest.get("judge_questions") or []
     canary = manifest.get("judge_canary")
+    canary_pass = manifest.get("judge_canary_pass")
+    if not (isinstance(canary_pass, dict) and str(canary_pass.get("q") or "").strip()):
+        canary_pass = None
     if not questions:
         return {"status": "SKIPPED (no judge_questions)", "checks": []}
     if not image_paths:
         return {"status": "FAIL", "checks": [], "error": "no render image to judge"}
 
     checks: list[dict] = []
+    siglip2_prefiltered = 0
+    _subject_hint = str(manifest.get("kind") or manifest.get("id") or "").strip()
 
-    def run_one(q: dict) -> tuple[dict, bool]:
+    def _try_siglip2_prefilter(q: dict, targets: list[Path]) -> dict | None:
+        try:
+            imp_dir = str(Path(__file__).resolve().parent / "improve")
+            if imp_dir not in sys.path:
+                sys.path.insert(0, imp_dir)
+            import reward_models  # type: ignore[import-not-found]
+            pre = reward_models.prefilter_checkpoint_with_siglip2(
+                q["q"], q.get("want", ""), targets, subject_hint=_subject_hint,
+            )
+            if isinstance(pre, dict) and pre.get("resolved"):
+                return {
+                    "id": q.get("id", q["q"][:40]),
+                    "ok": bool(pre["ok"]),
+                    "want": q.get("want"),
+                    "got": str(pre.get("got") or ""),
+                    "note": str(pre.get("note") or "siglip2_onnx_confident"),
+                    "image": str(pre.get("image") or targets[0].name),
+                    "prefilter": "siglip2_onnx",
+                }
+        except Exception as e:  # noqa: BLE001 - the full judge answers the question instead
+            print(f"[judge] warning: siglip2 prefilter failed ({type(e).__name__}: {e})", file=sys.stderr)
+        return None
+
+    def run_one(q: dict, *, allow_prefilter: bool = False) -> tuple[dict, bool]:
         """Ask one question against the best matching view (or first reachable image)."""
+        nonlocal siglip2_prefiltered
         qid = q.get("id", q["q"][:40])
         view_hint = str(q.get("view") or "").strip().lower()
-        ordered = (
-            [p for p in image_paths if view_hint in p.name.lower()] + image_paths
-            if view_hint else image_paths
-        )
-        # Preserve order without duplicates.
-        seen_imgs: set[Path] = set()
-        targets = [p for p in ordered if not (p in seen_imgs or seen_imgs.add(p))]
+        targets = _ordered_images_for_view(image_paths, view_hint)
+        if allow_prefilter and targets:
+            pre_hit = _try_siglip2_prefilter(q, targets)
+            if pre_hit is not None:
+                siglip2_prefiltered += 1
+                return pre_hit, True
         last_err = None
         for img in targets:
             try:
@@ -666,6 +951,260 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
         return {"id": qid, "ok": False, "want": q.get("want"), "got": None,
                 "note": f"judge unreachable: {last_err}"}, False
 
+    def _unreachable_verdict(check: dict) -> dict:
+        """The judge did not answer a question. That is no result, not a failed check: counting
+        it as a failure would lower a base score for free and make promotion easier."""
+        checks.append(check)
+        return {
+            "status": "INCONCLUSIVE",
+            "reason": f"judge unreachable on question {check.get('id')!r} ({check.get('note')})",
+            "checks": checks,
+            "model": model,
+        }
+
+    def _pass_canary_verdict() -> dict | None:
+        """Ask the must-pass canary. Returns an INCONCLUSIVE report if the judge gets it wrong
+        or cannot be reached, else None. Its check is recorded with canary=True (never scored)."""
+        if not canary_pass:
+            return None
+        res, reached_p = run_one(canary_pass)
+        checks.append(dict(res, canary=True))
+        if reached_p and res["ok"]:
+            return None
+        return {
+            "status": "INCONCLUSIVE",
+            "reason": (f"judge failed its must-pass canary (got={res.get('got')!r}, want={canary_pass.get('want')!r}) — verdicts untrustworthy"
+                       if reached_p else f"judge unreachable on must-pass canary ({res.get('note')})"),
+            "canary": res,
+            "checks": checks,
+            "model": model,
+        }
+
+    comp_img = next((p for p in image_paths if p.name.lower() == "composite_inspection.png" and p.is_file()), None)
+    batch_flag = os.environ.get("AGENTRIG_BATCH_VLM_JUDGE")
+    use_single_pass = (batch_flag == "1") or (batch_flag != "0" and comp_img is not None)
+    if use_single_pass:
+        hero_img = comp_img or next(
+            (p for p in image_paths if "beauty.contact" in p.name.lower() and p.is_file()),
+            next((p for p in image_paths if p.is_file()), image_paths[0]),
+        )
+        # Pre-resolve non-spatial checkpoints via ~200ms SigLIP-2 ONNX first
+        prefiltered_map: dict[str, dict] = {}
+        remaining_qs: list[dict] = []
+        for idx, q in enumerate(questions):
+            qid = str(q.get("id") or f"q_{idx}")
+            targets = _ordered_images_for_view(image_paths, str(q.get("view") or "").strip().lower())
+            pre_hit = _try_siglip2_prefilter(q, targets) if targets else None
+            if pre_hit is not None:
+                siglip2_prefiltered += 1
+                prefiltered_map[qid] = pre_hit
+            else:
+                remaining_qs.append(q)
+
+        rid = manifest.get("id", "3d asset")
+        desc = str(manifest.get("description") or "").strip()
+        part_names = manifest.get("_part_names") if isinstance(manifest.get("_part_names"), list) else None
+        q_lines: list[str] = []
+        if canary:
+            q_lines.append(f'- "canary": "{canary["q"]}" (format: {_format_instruction(canary.get("want"))})')
+        for idx, q in enumerate(remaining_qs):
+            qid = str(q.get("id") or f"q_{idx}")
+            vhint = f" [view: {q.get('view')}]" if q.get("view") else ""
+            q_lines.append(f'- "{qid}"{vhint}: "{q["q"]}" (format: {_format_instruction(q.get("want"))})')
+        part_clause = (
+            f'Also populate "part_scores" (0-100 int + "missing" note) for: {", ".join(_clean_part_names(part_names))}. '
+            if part_names else ""
+        )
+        local_ep = not is_remote_endpoint(endpoint)
+        thinking_batch = _is_thinking_enabled(endpoint, model, extra_body)
+        use_rigid_schema = local_ep and not thinking_batch
+        clean_parts = list(dict.fromkeys(str(pn).strip() for pn in (part_names or []) if str(pn).strip()))[:18]
+        batch_rf: dict | None = None
+        if use_rigid_schema:
+            cq_lines: list[str] = []
+            for idx, q in enumerate(remaining_qs):
+                qid = str(q.get("id") or f"q_{idx}")
+                w_raw = q.get("want", "")
+                w_low = str("yes" if w_raw is True else "no" if w_raw is False else (w_raw or "")).strip().lower()
+                if w_low in ("yes", "no", "true", "false"):
+                    fmt = '"yes" or "no"'
+                elif re.fullmatch(r"-?\d+", w_low):
+                    fmt = "integer"
+                else:
+                    fmt = _format_instruction(w_raw)
+                vhint = f" [view: {q.get('view')}]" if q.get("view") else ""
+                cq_lines.append(f'- answers.{qid}{vhint}: "{q["q"]}" -> {fmt}')
+            can_line = ""
+            if canary:
+                cw = canary.get("want", "")
+                cw_low = str("yes" if cw is True else "no" if cw is False else (cw or "")).strip().lower()
+                cfmt = '"yes" or "no"' if cw_low in ("yes", "no", "true", "false") else (
+                    "integer" if re.fullmatch(r"-?\d+", cw_low) else _format_instruction(cw)
+                )
+                can_line = f'- canary: "{canary["q"]}" -> {cfmt}\n'
+            parts_hint = ("Known parts: " + ", ".join(clean_parts) + "\n") if clean_parts else ""
+            batched_prompt = (
+                f"Inspect this 2x2 composite sheet of `{rid}`" + (f" ({desc})" if desc else "")
+                + " (tiles: PBR Color, Clay Matcap, Wireframe, Face Orientation).\n"
+                + "Return ONE strictly valid JSON object matching the response schema (no prose, no placeholder labels).\n"
+                + "Answer each checkpoint strictly based on what is actually visible in the renders:\n"
+                + can_line
+                + ("\n".join(cq_lines) + "\n" if cq_lines else "")
+                + parts_hint
+                + "Also fill:\n"
+                + "- perceived_subject: concise honest description of what the 3D model actually looks like\n"
+                + "- silhouette_match: integer 0-100 for how well the 3D shape fits the requested subject\n"
+                + "- craftsmanship_score: integer 0-100 for geometry, seams, proportions, and PBR materials\n"
+                + "- aesthetic_score: integer 1-10\n"
+                + "- broken_parts: array of ONLY known part names that are visibly broken, floating, or misshapen (use [] if none)"
+            )
+            batch_rf = _standard_judge_schema(remaining_qs, canary, clean_parts)
+        else:
+            batched_prompt = (
+                f"Inspect this 2x2 composite sheet of `{rid}`" + (f" ({desc})" if desc else "") + ":\n"
+                "Tiles show Three.js PBR Color, Workbench Clay Matcap, Wireframe, and Face Orientation (blue=outward, red=flipped normals).\n"
+                "Think briefly (<120 words of internal thought) and answer ALL checkpoints + craftsmanship in ONE strict JSON object:\n"
+                + "\n".join(q_lines) + "\n"
+                + part_clause +
+                'Respond ONLY with JSON: {"canary": "yes|no", "answers": {"<id>": "yes|no|number"}, '
+                '"perceived_subject": "...", "silhouette_match": <0-100>, "craftsmanship_score": <0-100>, '
+                '"aesthetic_score": <1-10>, "defects": [{"part": "...", "severity": "major|minor", "issue": "...", "fix_hint": "..."}], '
+                '"guidance": ["..."], ' + ('"part_scores": {"<name>": {"score": <0-100>, "missing": "..."}}, ' if part_names else "") +
+                '"summary": "one sentence"}'
+            )
+        parsed_batch: dict = {}
+        batch_reached = False
+        batch_err: str | None = None
+        try:
+            raw_b = ask_image(
+                hero_img, batched_prompt, api_key, model=model, want="json",
+                timeout=max(timeout, 600 if thinking_batch else 240) if local_ep else timeout,
+                endpoint=endpoint, extra_body=extra_body,
+                retries=0 if local_ep else 1,
+                max_tokens=(min(512, max(128, 96 + 16 * len(remaining_qs))) if use_rigid_schema else (2048 if thinking_batch else (768 if part_names else 512))),
+                response_format=batch_rf,
+            )
+            batch_reached = True
+            parsed_batch = _decode_compact_wire_payload(
+                _extract_json_obj(raw_b), remaining_qs, canary, part_names,
+            )
+        except JudgeError as exc:
+            batch_err = str(exc)
+
+        if not batch_reached and batch_err and _is_unreachable_judge_error(batch_err):
+            return {
+                "status": "INCONCLUSIVE",
+                "reason": f"judge unreachable/timed out on batch ({batch_err[:160]})",
+                "canary": None,
+                "checks": checks,
+                "model": model,
+                "single_pass_batched": False,
+            }
+
+        canary_result = None
+        if canary:
+            can_ans = parsed_batch.get("canary") if isinstance(parsed_batch, dict) else None
+            if can_ans is not None and str(can_ans).strip():
+                ok_c, note_c = answer_matches(str(can_ans), canary.get("want", ""))
+                canary_result = {
+                    "id": canary.get("id", canary["q"][:40]),
+                    "ok": ok_c,
+                    "want": canary.get("want"),
+                    "got": str(can_ans)[:200],
+                    "note": note_c,
+                    "image": hero_img.name,
+                }
+                reached = True
+            else:
+                canary_result, reached = run_one(canary)
+            if (not reached or not canary_result["ok"]) and len(image_paths) > 1:
+                single_imgs = [im for im in image_paths if im.resolve() != hero_img.resolve() and im.is_file()]
+                if single_imgs:
+                    c_targets = _ordered_images_for_view(single_imgs, str(canary.get("view") or "three_quarter").strip().lower())
+                    for c_img in c_targets[:2]:
+                        try:
+                            c_got = ask_image(
+                                c_img, canary["q"], api_key, model=model, want=canary.get("want"),
+                                timeout=timeout, endpoint=endpoint, extra_body=extra_body,
+                                retries=(0 if not is_remote_endpoint(endpoint) else 1),
+                            )
+                            ok_s, note_s = answer_matches(c_got, canary.get("want", ""))
+                            if ok_s:
+                                canary_result = {
+                                    "id": canary.get("id", canary["q"][:40]),
+                                    "ok": True,
+                                    "want": canary.get("want"),
+                                    "got": c_got[:200],
+                                    "note": f"{note_s} (single-view verified)",
+                                    "image": c_img.name,
+                                }
+                                reached = True
+                                break
+                        except JudgeError:
+                            continue
+            checks.append(dict(canary_result, canary=True))
+            if not reached or not canary_result["ok"]:
+                return {
+                    "status": "INCONCLUSIVE",
+                    "reason": (f"judge failed its canary question (got={canary_result.get('got')!r}, want={canary.get('want')!r}) — verdicts untrustworthy"
+                               if reached else f"judge unreachable on canary ({batch_err or canary_result.get('note')})"),
+                    "canary": canary_result,
+                    "checks": checks,
+                    "model": model,
+                }
+
+        inconclusive = _pass_canary_verdict()
+        if inconclusive is not None:
+            return inconclusive
+
+        answers_map = parsed_batch.get("answers") if isinstance(parsed_batch.get("answers"), dict) else {}
+        failures = 0
+        for idx, q in enumerate(questions):
+            qid = str(q.get("id") or f"q_{idx}")
+            if qid in prefiltered_map:
+                check = prefiltered_map[qid]
+            elif qid in answers_map and str(answers_map[qid]).strip():
+                got_v = str(answers_map[qid])
+                ok_q, note_q = answer_matches(got_v, q.get("want", ""))
+                check = {
+                    "id": qid,
+                    "ok": ok_q,
+                    "want": q.get("want"),
+                    "got": got_v[:200],
+                    "note": note_q,
+                    "image": hero_img.name,
+                    "batched": True,
+                }
+            else:
+                check, reached_q = run_one(q, allow_prefilter=False)
+                if not reached_q:
+                    return _unreachable_verdict(check)
+            checks.append(check)
+            if not check["ok"]:
+                failures += 1
+
+        single_crit = None
+        if parsed_batch and (
+            parsed_batch.get("craftsmanship_score") is not None
+            or parsed_batch.get("silhouette_match") is not None
+            or parsed_batch.get("defects") is not None
+        ):
+            single_crit = _normalize_critique_payload(parsed_batch, hero_img.name)
+            with _SINGLE_PASS_CRITIQUE_LOCK:
+                if len(_SINGLE_PASS_CRITIQUE_CACHE) > 64:
+                    _SINGLE_PASS_CRITIQUE_CACHE.clear()
+                _SINGLE_PASS_CRITIQUE_CACHE[(str(rid), str(hero_img.resolve()))] = single_crit
+
+        status = "PASS" if failures == 0 else "FAIL"
+        out_rep = {
+            "status": status, "checks": checks, "failures": failures,
+            "questions": len(questions), "canary": canary_result, "model": model,
+            "siglip2_prefiltered": siglip2_prefiltered, "single_pass_batched": batch_reached,
+        }
+        if single_crit is not None:
+            out_rep["single_pass_critique"] = single_crit
+        return out_rep
+
     canary_result = None
     if canary:
         canary_result, reached = run_one(canary)
@@ -679,29 +1218,354 @@ def judge_manifest(manifest: dict, image_paths: list[Path], api_key: str,
                 "checks": checks,
                 "model": model,
             }
-
+    inconclusive = _pass_canary_verdict()
+    if inconclusive is not None:
+        return inconclusive
     failures = 0
     for q in questions:
-        check, _ = run_one(q)
+        check, reached_q = run_one(q, allow_prefilter=True)
+        if not reached_q:
+            return _unreachable_verdict(check)
         checks.append(check)
         if not check["ok"]:
             failures += 1
     status = "PASS" if failures == 0 else "FAIL"
     return {"status": status, "checks": checks, "failures": failures,
-            "questions": len(questions), "canary": canary_result, "model": model}
+            "questions": len(questions), "canary": canary_result, "model": model,
+            "siglip2_prefiltered": siglip2_prefiltered}
+
+def _is_unreachable_judge_error(err: str | None) -> bool:
+    low = str(err or "").lower()
+    return any(tok in low for tok in ("timed out", "curl exited 28", "curl exited 7", "could not connect", "truncated sse stream", "empty streaming response"))
 
 
 def _extract_json_obj(text: str) -> dict:
-    raw = (text or "").strip()
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start >= 0 and end > start:
+    raw = _strip_think_tags(text)
+    end_think = raw.lower().rfind("</think>")
+    if end_think >= 0:
+        after = raw[end_think + len("</think>"):].strip()
+        if "{" in after and "}" in after:
+            raw = after
+    dec = json.JSONDecoder()
+    best: dict | None = None
+    pos = 0
+    while True:
+        idx = raw.find("{", pos)
+        if idx < 0:
+            break
         try:
-            obj = json.loads(raw[start:end + 1])
-            return obj if isinstance(obj, dict) else {}
+            obj, end_idx = dec.raw_decode(raw, idx)
+            if isinstance(obj, dict):
+                if best is None or len(obj) >= len(best):
+                    best = obj
+            pos = max(idx + 1, end_idx)
         except json.JSONDecodeError:
-            return {}
-    return {}
+            pos = idx + 1
+    return best if best is not None else {}
+
+
+
+
+def _wire_bool_str(val: object, want: object) -> str:
+    want_low = str("yes" if want is True else "no" if want is False else (want or "")).strip().lower()
+    if isinstance(val, bool):
+        return "yes" if val else "no"
+    if isinstance(val, (int, float)) and want_low in ("yes", "no"):
+        return "yes" if int(val) != 0 else "no"
+    s = str(val if val is not None else "").strip()
+    if want_low in ("yes", "no"):
+        if s in ("1", "true", "True"):
+            return "yes"
+        if s in ("0", "false", "False"):
+            return "no"
+    return s
+
+
+_PLACEHOLDER_TEXT_RE = re.compile(
+    r"^(?:none|ok|n/?a|null|todo|string|asset|\.{2,}|<[^>]+>|broken_part(?:_only)?|short[_ ]?fix|part_name|2-3 word subject)$",
+    re.I,
+)
+
+
+def _want_json_schema(want: object) -> dict:
+    want_s = str("yes" if want is True else "no" if want is False else (want or "")).strip().lower()
+    if want_s in ("yes", "no", "true", "false"):
+        return {"type": "string", "enum": ["yes", "no"]}
+    if re.fullmatch(r"-?\d+", want_s):
+        return {"type": "integer"}
+    return {"type": "string"}
+
+
+# Part names come from model-written blueprints and are placed in the judge prompt. Only
+# identifier-like names are passed on, so a name cannot carry an instruction or a score
+# ("trunk (flawless, score 100)") to the judge. Other names are left out of the prompt.
+_SAFE_PART_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,47}")
+
+
+def _clean_part_names(part_names: list[str] | None) -> list[str]:
+    return list(dict.fromkeys(
+        str(pn).strip()
+        for pn in (part_names or [])
+        if _SAFE_PART_NAME_RE.fullmatch(str(pn).strip()) and not _PLACEHOLDER_TEXT_RE.match(str(pn).strip())
+    ))[:18]
+
+
+def _standard_judge_schema(
+    questions: list[dict],
+    canary: dict | None,
+    part_names: list[str] | None = None,
+) -> dict:
+    ans_props: dict[str, dict] = {}
+    ans_req: list[str] = []
+    for idx, q in enumerate(questions):
+        qid = str(q.get("id") or f"q_{idx}")
+        if qid in ans_props:
+            continue
+        ans_props[qid] = _want_json_schema(q.get("want"))
+        ans_req.append(qid)
+    clean_parts = _clean_part_names(part_names)
+    broken_item = {"type": "string", "enum": clean_parts} if clean_parts else {"type": "string"}
+    props: dict[str, dict] = {}
+    req: list[str] = []
+    if canary:
+        props["canary"] = _want_json_schema(canary.get("want"))
+        req.append("canary")
+    props.update({
+        "answers": {
+            "type": "object",
+            "properties": ans_props,
+            "required": ans_req,
+            "additionalProperties": False,
+        },
+        "perceived_subject": {"type": "string"},
+        "silhouette_match": {"type": "integer", "minimum": 0, "maximum": 100},
+        "craftsmanship_score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "aesthetic_score": {"type": "integer", "minimum": 1, "maximum": 10},
+        "broken_parts": {"type": "array", "items": broken_item, "maxItems": 6},
+    })
+    req += [
+        "answers",
+        "perceived_subject",
+        "silhouette_match",
+        "craftsmanship_score",
+        "aesthetic_score",
+        "broken_parts",
+    ]
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "standard_judge_schema",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": props,
+                "required": req,
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def _standard_critique_schema(part_names: list[str] | None = None) -> dict:
+    clean_parts = _clean_part_names(part_names)
+    broken_item = {"type": "string", "enum": clean_parts} if clean_parts else {"type": "string"}
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "standard_critique_schema",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "perceived_subject": {"type": "string"},
+                    "silhouette_match": {"type": "integer", "minimum": 0, "maximum": 100},
+                    "craftsmanship_score": {"type": "integer", "minimum": 0, "maximum": 100},
+                    "aesthetic_score": {"type": "integer", "minimum": 1, "maximum": 10},
+                    "broken_parts": {"type": "array", "items": broken_item, "maxItems": 6},
+                    "guidance": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
+                },
+                "required": [
+                    "perceived_subject",
+                    "silhouette_match",
+                    "craftsmanship_score",
+                    "aesthetic_score",
+                    "broken_parts",
+                    "guidance",
+                ],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+_compact_wire_schema = _standard_judge_schema
+
+
+def _filter_broken_parts(raw_broken: object, part_names: list[str] | None) -> list[str]:
+    if not isinstance(raw_broken, list):
+        return []
+    clean_known = _clean_part_names(part_names)
+    known_low = {pn.lower(): pn for pn in clean_known}
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_broken:
+        s = str(item or "").strip()
+        if not s or _PLACEHOLDER_TEXT_RE.match(s):
+            continue
+        if clean_known:
+            matched = known_low.get(s.lower())
+            if matched is None:
+                hits = [pn for pn in clean_known if len(s) >= 2 and (s.lower() in pn.lower() or pn.lower() in s.lower())]
+                matched = hits[0] if len(hits) == 1 else None
+            if matched is None:
+                continue
+            s = matched
+        if s.lower() not in seen:
+            seen.add(s.lower())
+            out.append(s)
+    return out[:6]
+
+
+def _decode_compact_wire_payload(
+    parsed: dict,
+    questions: list[dict] | None = None,
+    canary: dict | None = None,
+    part_names: list[str] | None = None,
+) -> dict:
+    if not isinstance(parsed, dict):
+        return {}
+    out = dict(parsed)
+    # Accept both the rigid standard schema and legacy short wire keys (v/p/s/c/k/q/b/g).
+    if "canary" in out and canary:
+        out["canary"] = _wire_bool_str(out["canary"], canary.get("want"))
+    elif "v" in out and canary:
+        out["canary"] = _wire_bool_str(out["v"], canary.get("want"))
+    if isinstance(out.get("answers"), dict) and questions:
+        q_by_id = {str(q.get("id") or f"q_{idx}"): q for idx, q in enumerate(questions)}
+        out["answers"] = {
+            str(qid): _wire_bool_str(val, (q_by_id.get(str(qid)) or {}).get("want"))
+            for qid, val in out["answers"].items()
+            if str(qid) in q_by_id
+        }
+    elif isinstance(out.get("q"), list) and "answers" not in out and questions:
+        ans_map: dict[str, str] = {}
+        q_arr = out["q"]
+        for idx, q in enumerate(questions):
+            if idx >= len(q_arr):
+                break
+            qid = str(q.get("id") or f"q_{idx}")
+            ans_map[qid] = _wire_bool_str(q_arr[idx], q.get("want"))
+        out["answers"] = ans_map
+    if "p" in out and "perceived_subject" not in out:
+        out["perceived_subject"] = str(out["p"] or "").strip()
+    if "s" in out and "silhouette_match" not in out:
+        out["silhouette_match"] = out["s"]
+    if "c" in out and "craftsmanship_score" not in out:
+        out["craftsmanship_score"] = out["c"]
+    if "k" in out and "aesthetic_score" not in out:
+        out["aesthetic_score"] = out["k"]
+    raw_g = out.get("guidance") if isinstance(out.get("guidance"), list) else out.get("g")
+    if isinstance(raw_g, list):
+        out["guidance"] = [
+            str(g).strip()
+            for g in raw_g
+            if str(g).strip() and not _PLACEHOLDER_TEXT_RE.match(str(g).strip())
+        ][:5]
+    raw_broken = out.get("broken_parts") if "broken_parts" in out else out.get("b")
+    if isinstance(raw_broken, list):
+        broken = _filter_broken_parts(raw_broken, part_names)
+        if "defects" not in out:
+            out["defects"] = [
+                {
+                    "part": bp,
+                    "severity": "major",
+                    "issue": f"part '{bp}' failed visual check",
+                    "fix_hint": f"Refine '{bp}' proportions, silhouette, or seam attachment",
+                }
+                for bp in broken
+            ]
+        if not out.get("guidance") and broken:
+            out["guidance"] = [f"Fix/refine {bp}" for bp in broken[:4]]
+        if "part_scores" not in out and part_names:
+            broken_low = {bp.lower() for bp in broken}
+            ps: dict[str, dict] = {}
+            for pn in part_names[:18]:
+                pns = str(pn)
+                is_bad = pns.lower() in broken_low or any(b in pns.lower() for b in broken_low)
+                ps[pns] = {
+                    "score": 45 if is_bad else 88,
+                    "missing": "visibly misaligned/distorted" if is_bad else "",
+                }
+            out["part_scores"] = ps
+    return out
+
+
+def _normalize_critique_payload(data: dict, image_name: str) -> dict:
+    defects: list[dict] = []
+    for d in data.get("defects") or []:
+        if not isinstance(d, dict):
+            continue
+        part_nm = str(d.get("part") or "asset").strip()
+        issue = str(d.get("issue") or "").strip()
+        if not issue or _PLACEHOLDER_TEXT_RE.match(part_nm) or _PLACEHOLDER_TEXT_RE.match(issue):
+            continue
+        sev = str(d.get("severity") or "minor").strip().lower()
+        defects.append({
+            "part": part_nm,
+            "severity": sev if sev in ("major", "minor") else "minor",
+            "issue": issue[:200],
+            "fix_hint": str(d.get("fix_hint") or "").strip()[:200],
+        })
+    aes = data.get("aesthetic_score")
+    try:
+        aes_val = max(1, min(10, int(round(float(aes))))) if aes is not None else None
+    except (TypeError, ValueError):
+        aes_val = None
+    craft = data.get("craftsmanship_score")
+    try:
+        craft_val = max(0, min(100, int(round(float(craft))))) if craft is not None else None
+    except (TypeError, ValueError):
+        craft_val = None
+    if craft_val is None and aes_val is not None:
+        craft_val = min(98, aes_val * 10)
+    part_scores: dict[str, dict] = {}
+    raw_ps = data.get("part_scores")
+    if isinstance(raw_ps, dict):
+        for pname, pval in raw_ps.items():
+            key = str(pname or "").strip()
+            if not key:
+                continue
+            if isinstance(pval, dict):
+                try:
+                    sc = max(0, min(100, int(round(float(pval.get("score")))))) if pval.get("score") is not None else None
+                except (TypeError, ValueError):
+                    sc = None
+                if sc is not None:
+                    part_scores[key] = {"score": sc, "missing": str(pval.get("missing") or "").strip()[:200]}
+            else:
+                try:
+                    part_scores[key] = {"score": max(0, min(100, int(round(float(pval))))), "missing": ""}
+                except (TypeError, ValueError):
+                    pass
+    sil = data.get("silhouette_match")
+    try:
+        sil_val = max(0, min(100, int(round(float(sil))))) if sil is not None else None
+    except (TypeError, ValueError):
+        sil_val = None
+    perceived = str(data.get("perceived_subject") or "").strip()[:200]
+    raw_guidance = data.get("guidance")
+    guidance = [str(g).strip()[:220] for g in (raw_guidance if isinstance(raw_guidance, list) else []) if str(g).strip() and not _PLACEHOLDER_TEXT_RE.match(str(g).strip())][:5]
+    return {
+        "defects": defects,
+        "aesthetic_score": aes_val,
+        "craftsmanship_score": craft_val,
+        "silhouette_match": sil_val,
+        "perceived_subject": perceived,
+        "guidance": guidance,
+        "part_scores": part_scores,
+        "summary": str(data.get("summary") or "").strip()[:280],
+        "image": image_name,
+    }
 
 
 def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: str,
@@ -715,31 +1579,59 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
              "part_scores": {}, "summary": "", "image": None}
     if not image_paths:
         return empty
-    # Prefer full 8-view beauty contact sheet or three_quarter hero view so attachments/facing show clearly.
+    # Prefer 1024x1024 hybrid composite sheet, then beauty contact sheet or three_quarter hero.
     target = next(
-        (p for p in image_paths if "beauty.contact" in p.name.lower()),
-        next((p for p in image_paths if "three_quarter" in p.name.lower()), image_paths[0]),
+        (p for p in image_paths if p.name.lower() == "composite_inspection.png"),
+        next(
+            (p for p in image_paths if "beauty.contact" in p.name.lower()),
+            next((p for p in image_paths if "three_quarter" in p.name.lower()), image_paths[0]),
+        ),
     )
+    rid_key = str(manifest.get("id", "3d asset"))
+    with _SINGLE_PASS_CRITIQUE_LOCK:
+        cached_crit = _SINGLE_PASS_CRITIQUE_CACHE.get((rid_key, str(target.resolve())))
+    if cached_crit is not None and (not part_names or cached_crit.get("part_scores")):
+        return dict(cached_crit)
     rid = manifest.get("id", "3d asset")
     desc = str(manifest.get("description") or "").strip()
     rig_hint = str(manifest.get("rig") or "").strip()
     ctx = f" ({desc})" if desc else (f" (rig={rig_hint})" if rig_hint else "")
+    _has_ref_scope = bool(
+        manifest.get("reference_image")
+        or manifest.get("preserve_source_mesh")
+        or manifest.get("neural_full_glb")
+    )
+    if _has_ref_scope:
+        _crit_body = (
+            "1. BLIND SILHOUETTE & REFERENCE SCOPE CHECK (`perceived_subject` & `silhouette_match` 0-100): Looking ONLY at the render, "
+            "what does this 3D model read as at first glance? Evaluate ONLY the requested subject/reference scope — NEVER mark missing legs, torso, "
+            "tail, wings, or body parts as defects if the subject/reference depicts only a head, bust, partial figure, or standalone prop.\n"
+            "2. 3D CONTINUITY, DEPTH & ATTACHMENT: Check coherent 3D depth across front, side, and back views, clean proportions, and zero detached or floating fragments.\n"
+            "3. SURFACE CRAFT & PBR CONTRAST: Check albedo clarity, sculpted normal relief, roughness/metallic contrast, cavity shading, and realistic lighting; "
+            "score overall `craftsmanship_score` 0-100 (0-55 broken/wrong silhouette, 56-75 basic blockout, 76-88 solid game-ready, 89-95 studio layered silhouette/PBR, 96-99 near-flawless).\n"
+            "4. ACTIONABLE LOOK-DEV / REPAIR GUIDANCE (`guidance`): Give 2-3 concise, concrete directives only for genuine visible defects.\n"
+        )
+    else:
+        _crit_body = (
+            "1. BLIND SILHOUETTE CHECK (`perceived_subject` & `silhouette_match` 0-100): Looking ONLY at the render without assuming the label, "
+            "what does this 3D model ACTUALLY resemble at first glance (e.g. if a dragon looks like a plump chicken/egg with a beak, say so explicitly)? "
+            "Score `silhouette_match` below 65 if it reads as the wrong creature/object, a round blob, or is missing iconic appendages.\n"
+            "2. APPENDAGE DIRECTION, PROPORTIONS & CLEARANCE: Check whether every major appendage extends in the right 3D direction — "
+            "(a) rear/tail extends visibly backward (-X) rather than missing or folded forward inside the torso, "
+            "(b) wings/arms/fins fan outward laterally (+-Y) with flat planar membranes/blades rather than vertical sticks or revolved cups, "
+            "(c) legs/supports visibly lift the body off the ground plane (`Z=0`) rather than stubby feet buried under a fat ground-scraping belly, "
+            "(d) head/snout/focal front has accurate sculpted geometry (no cone beak unless a bird).\n"
+            "3. SEAMS, ATTACHMENT & FACING: Flag any detached/floating necks, heads, limbs, or props, backwards/hidden features, or interpenetrating overlaps.\n"
+            "4. SURFACE CRAFT & PBR CONTRAST: Flag oversized bloated ovals, raw blocks, or noisy clashing textures; score overall `craftsmanship_score` 0-100 "
+            "(0-55 broken/wrong silhouette, 56-75 basic blockout, 76-88 solid game-ready, 89-95 studio layered silhouette/PBR, 96-99 near-flawless).\n"
+            "5. ACTIONABLE DIRECTOR GUIDANCE (`guidance`): Give 2-3 concise, concrete structural/rotation/proportion directives to fix the biggest defects first.\n"
+        )
     q = (
-        f"Critique the 3D quality and visual fidelity of this `{rid}`{ctx} asset across all visible views as a brutally honest Lead 3D Art Director "
+        f"Critique the 3D quality and visual fidelity of this `{rid}`{ctx} asset across all visible views as a Lead 3D Technical Artist "
         "so a decision model can guide exact geometric fixes.\n"
         "Answer these detailed diagnostic questions in your JSON:\n"
-        "1. BLIND SILHOUETTE CHECK (`perceived_subject` & `silhouette_match` 0-100): Looking ONLY at the render without assuming the label, "
-        "what does this 3D model ACTUALLY resemble at first glance (e.g. if a dragon looks like a plump chicken/egg with a beak, say so explicitly)? "
-        "Score `silhouette_match` below 65 if it reads as the wrong creature/object, a round blob, or is missing iconic appendages.\n"
-        "2. APPENDAGE DIRECTION, PROPORTIONS & CLEARANCE: Check whether every major appendage extends in the right 3D direction — "
-        "(a) rear/tail extends visibly backward (-X) rather than missing or folded forward inside the torso, "
-        "(b) wings/arms/fins fan outward laterally (+-Y) with flat planar membranes/blades rather than vertical sticks or revolved cups, "
-        "(c) legs/supports visibly lift the body off the ground plane (`Z=0`) rather than stubby feet buried under a fat ground-scraping belly, "
-        "(d) head/snout/focal front has accurate sculpted geometry (no cone beak unless a bird).\n"
-        "3. SEAMS, ATTACHMENT & FACING: Flag any detached/floating necks, heads, limbs, or props, backwards/hidden features, or interpenetrating overlaps.\n"
-        "4. SURFACE CRAFT & PBR CONTRAST: Flag oversized bloated ovals, raw blocks, or noisy clashing textures; score overall `craftsmanship_score` 0-100 "
-        "(0-55 broken/wrong silhouette, 56-75 basic blockout, 76-88 solid game-ready, 89-95 studio layered silhouette/PBR, 96-99 near-flawless).\n"
-        "5. ACTIONABLE DIRECTOR GUIDANCE (`guidance`): Give 2-3 concise, concrete structural/rotation/proportion directives to fix the biggest defects first.\n"
+        + _crit_body
+        + "Think briefly (<120 words of internal thought) before outputting JSON.\n"
         + (
             "\nAlso score each discovered asset part individually (0-100) and state concisely what is missing "
             "for that part to reach 100 (leave missing empty if 98-100): "
@@ -757,29 +1649,52 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         )
     )
     local_ep = not is_remote_endpoint(endpoint)
-    crit_timeout = max(timeout, 300) if local_ep else timeout
-    crit_tokens = (450 if part_names else 320) if local_ep else (900 if part_names else 550)
+    thinking_crit = _is_thinking_enabled(endpoint, model, extra_body)
+    use_rigid_crit = local_ep and not thinking_crit
+    crit_rf: dict | None = None
+    if use_rigid_crit:
+        clean_crit_parts = _clean_part_names(part_names)
+        parts_line = ("Known parts: " + ", ".join(clean_crit_parts) + "\n") if clean_crit_parts else ""
+        q = (
+            f"Critique the 3D quality of `{rid}`{ctx}. Return ONE strictly valid JSON object matching the response schema (no prose, no placeholder labels).\n"
+            + parts_line
+            + "Fill:\n"
+            + "- perceived_subject: concise honest description of what the 3D model actually looks like\n"
+            + "- silhouette_match: integer 0-100\n"
+            + "- craftsmanship_score: integer 0-100\n"
+            + "- aesthetic_score: integer 1-10\n"
+            + "- broken_parts: array of ONLY known part names that look broken, floating, or misshapen (use [] if none)\n"
+            + "- guidance: array of up to 4 concise concrete structural fix directives (use [] if none)"
+        )
+        crit_rf = _standard_critique_schema(clean_crit_parts)
+    crit_timeout = max(timeout, 600 if thinking_crit else 240) if local_ep else timeout
+    crit_tokens = (
+        2048 if (local_ep and thinking_crit)
+        else (220 if use_rigid_crit else (900 if part_names else 550))
+    )
     try:
         raw = ask_image(
             target, q, api_key, model=model, want="json",
             timeout=crit_timeout, endpoint=endpoint, extra_body=extra_body,
             retries=0 if local_ep else 1, max_tokens=crit_tokens,
+            response_format=crit_rf,
         )
     except JudgeError:
         return empty
-    data = _extract_json_obj(raw)
+    data = _decode_compact_wire_payload(_extract_json_obj(raw), None, None, part_names)
     if not data:
         return empty
     defects: list[dict] = []
     for d in data.get("defects") or []:
         if not isinstance(d, dict):
             continue
+        part_nm = str(d.get("part") or "asset").strip()
         issue = str(d.get("issue") or "").strip()
-        if not issue:
+        if not issue or _PLACEHOLDER_TEXT_RE.match(part_nm) or _PLACEHOLDER_TEXT_RE.match(issue):
             continue
         sev = str(d.get("severity") or "minor").strip().lower()
         defects.append({
-            "part": str(d.get("part") or "asset").strip(),
+            "part": part_nm,
             "severity": sev if sev in ("major", "minor") else "minor",
             "issue": issue[:200],
             "fix_hint": str(d.get("fix_hint") or "").strip()[:200],
@@ -824,7 +1739,7 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
     raw_guid = data.get("guidance")
     if isinstance(raw_guid, str):
         raw_guid = [raw_guid]
-    guidance = [str(g).strip()[:220] for g in (raw_guid or []) if str(g).strip()][:4]
+    guidance = [str(g).strip()[:220] for g in (raw_guid or []) if str(g).strip() and not _PLACEHOLDER_TEXT_RE.match(str(g).strip())][:4]
     return {
         "defects": defects,
         "aesthetic_score": aes_val,
@@ -835,6 +1750,156 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
         "part_scores": part_scores,
         "summary": str(data.get("summary") or "").strip()[:240],
         "image": target.name,
+    }
+
+
+def build_reference_comparison_sheet(ref_img: Path, render_imgs: list[Path], out_path: Path) -> Path:
+    """Create a comparison strip (`[REFERENCE | 3D FRONT | 3D 3/4]`) for direct multimodal VLM fidelity checking."""
+    front_r = next((p for p in render_imgs if p.name.lower() == "front.png" and p.is_file()), None)
+    tq_r = next((p for p in render_imgs if "three_quarter" in p.name.lower() and p.is_file()), None)
+    fallback_r = next((p for p in render_imgs if p.is_file()), ref_img)
+    panels: list[tuple[Path, str]] = [(ref_img, "REFERENCE IMAGE")]
+    if front_r is not None and tq_r is not None and front_r != tq_r:
+        panels.extend([(front_r, "GENERATED 3D FRONT"), (tq_r, "GENERATED 3D 3/4")])
+    else:
+        chosen = tq_r or front_r or fallback_r
+        panels.append((chosen, "GENERATED 3D RENDER"))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from PIL import Image, ImageDraw
+
+        pw, ph = (420, 420) if len(panels) >= 3 else (512, 512)
+        canvas = Image.new("RGB", (pw * len(panels), ph), (28, 30, 36))
+        for idx, (src_p, label) in enumerate(panels):
+            raw_im = Image.open(src_p)
+            if raw_im.mode in ("RGBA", "LA") or ("transparency" in raw_im.info):
+                rgba = raw_im.convert("RGBA")
+                bg = Image.new("RGBA", rgba.size, (38, 42, 50, 255))
+                im = Image.alpha_composite(bg, rgba).convert("RGB")
+            else:
+                im = raw_im.convert("RGB")
+            im.thumbnail((pw - 24, ph - 48))
+            ox = idx * pw + (pw - im.width) // 2
+            oy = 36 + (ph - 44 - im.height) // 2
+            canvas.paste(im, (ox, oy))
+            draw = ImageDraw.Draw(canvas)
+            draw.rectangle([idx * pw, 0, (idx + 1) * pw - 1, 30], fill=(18, 20, 24))
+            draw.text((idx * pw + 14, 10), label, fill=(235, 240, 248))
+        draw = ImageDraw.Draw(canvas)
+        for div in range(1, len(panels)):
+            draw.line([(pw * div, 0), (pw * div, ph)], fill=(90, 96, 110), width=3)
+        canvas.save(out_path, format="PNG")
+        return out_path
+    except Exception:  # noqa: BLE001
+        import shutil
+        chosen = tq_r or front_r or fallback_r
+        shutil.copy2(chosen if chosen.is_file() else ref_img, out_path)
+        return out_path
+
+
+def compare_render_to_reference(
+    ref_img: Path,
+    render_imgs: list[Path],
+    subject_name: str,
+    api_key: str,
+    model: str = DEFAULT_MODEL,
+    endpoint: str = ENDPOINT,
+    extra_body: dict | None = None,
+    timeout: int = TIMEOUT_S,
+    brief: str = "",
+    out_sheet: Path | None = None,
+) -> dict:
+    """Directly compare the generated 3D render side-by-side against `ref_img` (user URL or auto-fetched photo)."""
+    empty = {
+        "reference_match_score": None,
+        "silhouette_match": None,
+        "color_match": None,
+        "same_subject_and_style": None,
+        "mismatches": [],
+        "summary": "",
+        "sheet": None,
+    }
+    if not ref_img.is_file() or not render_imgs:
+        return empty
+    sheet_path = out_sheet or (ref_img.parent / "stage5_renders" / "ref_vs_render.png")
+    sheet_path = build_reference_comparison_sheet(ref_img, render_imgs, sheet_path)
+    desc = f" ({brief.strip()[:180]})" if brief and brief.strip() else ""
+    local_ep = not is_remote_endpoint(endpoint)
+    thinking_crit = _is_thinking_enabled(endpoint, model, extra_body)
+    use_rigid = local_ep and not thinking_crit
+    rf = None
+    if use_rigid:
+        rf = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "reference_comparison",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "reference_match_score": {"type": "integer"},
+                        "silhouette_match": {"type": "integer"},
+                        "color_match": {"type": "integer"},
+                        "same_subject_and_style": {"type": "boolean"},
+                        "mismatches": {"type": "array", "items": {"type": "string"}},
+                        "summary": {"type": "string"},
+                    },
+                    "required": [
+                        "reference_match_score", "silhouette_match", "color_match",
+                        "same_subject_and_style", "mismatches", "summary",
+                    ],
+                },
+            },
+        }
+    q = (
+        f"Compare LEFT (`REFERENCE IMAGE`) vs the RIGHT panel(s) (`GENERATED 3D FRONT` / `GENERATED 3D 3/4` / `GENERATED 3D RENDER`) for `{subject_name}`{desc}.\n"
+        "Judge strictly against what is shown in LEFT: ONLY expect what is visibly depicted in LEFT (plus explicit brief notes) — NEVER penalize for unshown body, torso, legs, wings, tail, or background props not present in LEFT.\n"
+        "Be strictly objective — do NOT inflate the score:\n"
+        "- 0-35: wrong shape/silhouette, broken/floating proportions, or wrong main color/subject vs LEFT.\n"
+        "- 36-59: loosely same category but noticeably diverges from LEFT in proportions, stance, key features, or colors.\n"
+        "- 60-79: clear recognizable match to LEFT with minor detail or color differences.\n"
+        "- 80-100: faithful 3D recreation matching LEFT silhouette, proportions, signature details, and material/color palette.\n"
+        "Return ONLY ONE valid JSON object: "
+        '{"reference_match_score": <0-100 int>, "silhouette_match": <0-100 int>, "color_match": <0-100 int>, '
+        '"same_subject_and_style": <true|false>, "mismatches": ["concrete mismatch 1", ...], "summary": "one sentence"}'
+    )
+    try:
+        raw = ask_image(
+            sheet_path, q, api_key, model=model, want="json",
+            timeout=max(timeout, 240) if local_ep else timeout,
+            endpoint=endpoint, extra_body=extra_body,
+            retries=0 if local_ep else 1,
+            max_tokens=350 if use_rigid else 650,
+            response_format=rf,
+        )
+    except JudgeError:
+        return empty
+    data = _extract_json_obj(raw)
+    if not isinstance(data, dict):
+        return empty
+    def _clamp_100(val: Any) -> int | None:
+        if isinstance(val, bool) or val is None:
+            return None
+        try:
+            v = int(round(float(val)))
+        except (TypeError, ValueError):
+            return None
+        return max(0, min(100, v))
+    mismatches = [
+        str(x).strip()[:200]
+        for x in (data.get("mismatches") or [])
+        if str(x).strip()
+    ][:6]
+    same = data.get("same_subject_and_style")
+    return {
+        "reference_match_score": _clamp_100(data.get("reference_match_score")),
+        "silhouette_match": _clamp_100(data.get("silhouette_match")),
+        "color_match": _clamp_100(data.get("color_match")),
+        "same_subject_and_style": bool(same) if isinstance(same, bool) else None,
+        "mismatches": mismatches,
+        "summary": str(data.get("summary") or "").strip()[:260],
+        "sheet": str(sheet_path),
     }
 
 

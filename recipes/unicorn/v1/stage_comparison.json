@@ -1,0 +1,120 @@
+{
+  "status": "pass",
+  "passed": 5,
+  "total": 5,
+  "pass_rate": 1.0,
+  "overall_score": 89.5,
+  "threshold": 50.0,
+  "threshold_passed": true,
+  "perceived_subject": "A stylized unicorn with a colorful mane, pink and white body, and a golden horn, standing on a circular base with floating bone-like fragments around it.",
+  "silhouette_match": 95,
+  "aesthetic_score": 7,
+  "renders": [
+    "recipes/unicorn/v1/stage5_renders/composite_inspection.png",
+    "recipes/unicorn/v1/stage5_renders/beauty.contact.png",
+    "recipes/unicorn/v1/stage5_renders/shots/back.png",
+    "recipes/unicorn/v1/stage5_renders/shots/front.png",
+    "recipes/unicorn/v1/stage5_renders/shots/opposite_three_quarter.png",
+    "recipes/unicorn/v1/stage5_renders/shots/pose_action.png",
+    "recipes/unicorn/v1/stage5_renders/shots/pose_walk.png",
+    "recipes/unicorn/v1/stage5_renders/shots/side_profile.png",
+    "recipes/unicorn/v1/stage5_renders/shots/three_quarter.png",
+    "recipes/unicorn/v1/stage5_renders/shots/upper_closeup.png",
+    "recipes/unicorn/v1/stage5_renders/workbench/workbench_clay.png",
+    "recipes/unicorn/v1/stage5_renders/workbench/workbench_wire.png",
+    "recipes/unicorn/v1/stage5_renders/workbench/workbench_normals.png"
+  ],
+  "checkpoints": [
+    {
+      "id": "subject_identity",
+      "category": "silhouette",
+      "view": "three_quarter",
+      "question": "Does the 3D render match the exact subject, silhouette, and proportions shown in the reference image for Unicorn without inventing unrequested extra body parts?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "reference_features",
+      "category": "skeleton",
+      "view": "front",
+      "question": "From the primary front view, does the Unicorn preserve the defining sculptural forms, contours, and visible features shown in the reference image?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "side_profile_layout",
+      "category": "skeleton",
+      "view": "side_profile",
+      "question": "In side profile, does the Unicorn show coherent 3D depth and natural back/side continuation consistent with the reference image rather than a flattened sheet or distorted rear?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "ground_and_clearance",
+      "category": "skeleton",
+      "view": "side_profile",
+      "question": "Does the Unicorn rest cleanly on the ground plane with intact silhouette proportions and no stray floating fragments?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "sculpted_silhouette",
+      "category": "mesh",
+      "view": "three_quarter",
+      "question": "Does the Unicorn show crisp sculpted relief and realistic PBR albedo, normal, roughness, and cavity shading matching the reference image?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    }
+  ],
+  "missed_points": [],
+  "guidance": [],
+  "handoff_directives": [],
+  "reference_metrics": {
+    "ssim": 0.2678,
+    "psnr_db": 9.36,
+    "delta_e": 25.78,
+    "silhouette_iou": 0.2554,
+    "diff_pixel_ratio": 0.9961,
+    "similarity_score_0_100": 30.68
+  },
+  "fg_reference_metrics": {
+    "fg_ssim": 0.4184,
+    "fg_delta_e": 24.01,
+    "fg_silhouette_iou": 0.3774,
+    "render_aspect_w_over_h": 1.022,
+    "ref_aspect_w_over_h": 1.0,
+    "aspect_match": 0.978,
+    "fg_similarity_score_0_100": 67.36,
+    "matched_view": "front.png"
+  },
+  "reference_comparison": {
+    "reference_match_score": 85,
+    "silhouette_match": 85,
+    "color_match": 85,
+    "same_subject_and_style": true,
+    "mismatches": [],
+    "summary": "The 3D renders faithfully replicate the unicorn's silhouette, proportions, and color palette from the reference image with minor rendering variations.",
+    "sheet": "recipes/unicorn/v1/stage5_renders/ref_vs_render.png"
+  },
+  "repairs_run": [],
+  "generations": [
+    {
+      "generation": 1,
+      "overall_score": 89.5,
+      "saved_points": "5/5",
+      "status": "pass",
+      "perceived_subject": "A stylized unicorn with a colorful mane, pink and white body, and a golden horn, standing on a circular base with floating bone-like fragments around it.",
+      "missed_points": []
+    }
+  ]
+}

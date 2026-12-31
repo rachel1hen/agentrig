@@ -26,6 +26,129 @@ import storyboard as sb  # noqa: E402
 import video_skill_state as vss  # noqa: E402
 
 
+def _write_minimal_glb(dest: Path, *, anim_name: str = "run") -> Path:
+    """Emit a tiny but valid GLB (stdlib only) so cast tests never depend on
+    bot-churned `docs/assets/models/*` showcase filenames being present or
+    un-pruned. One grounded box (8 verts / 12 tris, y >= 0) + one rotation
+    clip, enough to pass `scene_precheck.programmatic_precheck`."""
+    import struct
+
+    positions = [
+        [-0.5, 0.0, -0.5], [0.5, 0.0, -0.5], [0.5, 0.0, 0.5], [-0.5, 0.0, 0.5],
+        [-0.5, 1.7, -0.5], [0.5, 1.7, -0.5], [0.5, 1.7, 0.5], [-0.5, 1.7, 0.5],
+    ]
+    # Build the 36 indices of the box by hand (two orientation-safe faces per side).
+    indices = [
+        0, 1, 2, 0, 2, 3,  # bottom (-Y)
+        4, 6, 5, 4, 7, 6,  # top (+Y)
+        0, 5, 1, 0, 4, 5,  # back (-Z)
+        1, 6, 2, 1, 5, 6,  # right (+X)
+        2, 7, 3, 2, 6, 7,  # front (+Z)
+        3, 4, 0, 3, 7, 4,  # left (-X)
+    ]
+
+    def pack_f32(rows: list) -> bytes:
+        out = bytearray()
+        for row in rows:
+            for v in row:
+                out += struct.pack("<f", float(v))
+        return bytes(out)
+
+    pos_bin = pack_f32(positions)
+    idx_u16 = struct.pack("<%dH" % len(indices), *indices)
+    times_bin = struct.pack("<2f", 0.0, 0.5)
+    quats = [[0.0, 0.0, 0.259, 0.966], [0.0, 0.0, 0.0, 1.0]]  # unit XYZW pair
+    quat_bin = pack_f32(quats)
+
+    buf = bytearray()
+    views = []
+    for blob, target in ((pos_bin, 34962), (idx_u16, 34963), (times_bin, None), (quat_bin, 34962)):
+        pad = (-len(blob)) % 4
+        offset = len(buf)
+        buf += blob + b"\x00" * pad
+        views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(blob),
+                      **({"target": target} if target else {})})
+    bin_bytes = bytes(buf)
+
+    accessors = [
+        {"bufferView": 0, "componentType": 5126, "count": len(positions), "type": "VEC3",
+         "min": [-0.5, 0.0, -0.5], "max": [0.5, 1.7, 0.5]},
+        {"bufferView": 1, "componentType": 5123, "count": len(indices), "type": "SCALAR",
+         "min": [0], "max": [7]},
+        {"bufferView": 2, "componentType": 5126, "count": 2, "type": "SCALAR",
+         "min": [0.0], "max": [0.5]},
+        {"bufferView": 3, "componentType": 5126, "count": 2, "type": "VEC4",
+         "min": [0.0, 0.0, 0.0, 0.966], "max": [0.0, 0.0, 0.259, 1.0]},
+    ]
+    gltf = {
+        "asset": {"version": "2.0", "generator": "agentrig-video-test-fixture"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [
+            {"name": Path(dest).stem, "translation": [0.0, 0.0, 0.0], "mesh": 0},
+        ],
+        "meshes": [{"name": "fx_box", "primitives": [{
+            "attributes": {"POSITION": 0}, "indices": 1, "mode": 4,
+        }]}],
+        "animations": [{"name": anim_name,
+                        "samplers": [{"input": 2, "output": 3, "interpolation": "LINEAR"}],
+                        "channels": [{"sampler": 0, "target": {"node": 0, "path": "rotation"}}]}],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(bin_bytes)}],
+    }
+    js = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    js_pad = b" " * ((-len(js)) % 4)
+    total = 12 + 8 + len(js) + len(js_pad) + 8 + len(bin_bytes)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("wb") as fh:
+        fh.write(struct.pack("<III", 0x46546C67, 2, total))
+        fh.write(struct.pack("<II", len(js) + len(js_pad), 0x4E4F534A))
+        fh.write(js)
+        fh.write(js_pad)
+        fh.write(struct.pack("<II", len(bin_bytes), 0x004E4942))
+        fh.write(bin_bytes)
+    return dest
+
+
+def _check_custom_film_sandbox(custom_film, tmp: Path) -> None:
+    """A custom script never executes in this process, and is refused when no sandbox works."""
+    import os
+    import sandbox_exec
+    good = ("def render_frame(t, duration, width, height, meta):\n"
+            "    return bytes((x * 7 + y * 3) % 256 for y in range(height) for x in range(width * 3))\n")
+    spec = {"duration_s": 1.0, "fps": 12, "aspect": "16:9"}
+
+    def render(code: str, name: str) -> dict:
+        return custom_film.render_custom_film(spec, tmp / name, custom_code=code, scale=0.1)
+
+    real_backend, real_load = sandbox_exec.backend, custom_film._load_sandboxed_module
+    saved_env = os.environ.pop(sandbox_exec.ALLOW_UNSANDBOXED_ENV, None)
+    loaded: list[str] = []
+    try:
+        custom_film._load_sandboxed_module = lambda src: (loaded.append(src), real_load(src))[1]
+        sandbox_exec.backend = lambda: None
+        rep = render(good, "film_refused")
+        assert rep["status"] == "PASS" and rep["used_fallback"], rep
+        assert "SandboxUnavailable" in rep["fallback_reason"], rep["fallback_reason"]
+        sandbox_exec.backend = real_backend
+        if real_backend() is None:
+            print("SKIP custom film under the OS sandbox: none works on this machine")
+        else:
+            rep = render(good, "film_ok")
+            assert rep["status"] == "PASS" and not rep["used_fallback"], rep
+            rep = render(good.replace("    return", "    raise ValueError('boom')\n    return"), "film_boom")
+            assert rep["status"] == "PASS" and rep["used_fallback"] and "boom" in rep["fallback_reason"], rep
+            late = good.replace("    return", "    if t > 0.6: raise ValueError('late')\n    return")
+            rep = render(late, "film_late")
+            assert rep["status"] == "PASS" and rep["used_fallback"] and "late" in rep["fallback_reason"], rep
+        assert good not in loaded, "custom film code was executed in the parent process"
+    finally:
+        custom_film._load_sandboxed_module, sandbox_exec.backend = real_load, real_backend
+        if saved_env is not None:
+            os.environ[sandbox_exec.ALLOW_UNSANDBOXED_ENV] = saved_env
+
+
 def main() -> int:
     # 1. Verify Open Agent Skills eval suite for BOTH core `agentrig` AND sub-skill `agentrig-video`
     v_skill = ROOT / "docs" / "agentrig-video" / "SKILL.md"
@@ -125,10 +248,14 @@ def main() -> int:
         movie_wf = ROOT / ".github" / "workflows" / "agentrig-movie.yml"
         assert movie_wf.is_file(), "missing .github/workflows/agentrig-movie.yml"
         wf_raw = movie_wf.read_text(encoding="utf-8")
-        for tok in ("workflow_dispatch", "plan_movie.py", "llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf", "output.mp4", "custom_code", "workprint", "video_skill_state.py"):
+        for tok in ("workflow_dispatch", "plan_movie.py", "llamacpp-vlm-v1-Qwen/Qwen3-VL-4B-Instruct-GGUF", "pickscore-v1-hf-v1", "output.mp4", "custom_code", "workprint", "video_skill_state.py"):
             assert tok in wf_raw, f"agentrig-movie.yml missing {tok}"
-        kind_d, glb_d = plan_movie.resolve_cast_glb("auto", "A crimson fire dragon soars above sunset peaks", repo_root=ROOT)
-        assert kind_d == "dragon" and glb_d.endswith(".glb") and (ROOT / glb_d).is_file(), (kind_d, glb_d)
+        dragon_fx = _write_minimal_glb(tmp / "cast_fx" / "dragon_fx.glb", anim_name="run")
+        kind_d, glb_d = plan_movie.resolve_cast_glb(str(dragon_fx), "A crimson fire dragon soars above sunset peaks", repo_root=ROOT)
+        assert kind_d == "dragon" and glb_d.endswith(".glb") and Path(glb_d).is_file(), (kind_d, glb_d)
+        if "dragon" in plan_movie.discover_available_casts(repo_root=ROOT):
+            kind_a, _glb_a = plan_movie.resolve_cast_glb("auto", "A crimson fire dragon soars above sunset peaks", repo_root=ROOT)
+            assert kind_a == "dragon", (kind_a, _glb_a)
         assert plan_movie.infer_hdri("auto", "A neon cyber knight at twilight") == "neon_tech_studio"
         movie_out = tmp / "out_plan_movie"
         rc_movie = plan_movie.main([
@@ -153,6 +280,7 @@ def main() -> int:
         # 7. Verify custom_code AST sandbox rejects unsafe code + falls back cleanly
         bad_ast_ok, bad_ast_errs = custom_film.validate_film_code_ast("import os\ndef render_frame(t,d,w,h,m): return os.system('id')")
         assert not bad_ast_ok and bad_ast_errs, "AST sandbox must block import os"
+        _check_custom_film_sandbox(custom_film, tmp)
         custom_movie_out = tmp / "out_custom_movie"
         rc_custom = plan_movie.main([
             "--prompt", "A luminous pendulum strikes a crystal core so rings cascade into light.",
@@ -195,6 +323,80 @@ def main() -> int:
             "data: [DONE]",
         ]
         assert plan_movie._parse_sse_stream(sse_sample) == '{"title": "Knight"}'
+
+        # 11. Verify parallel rendering wiring across 3D/Blender/2D/custom/delivery/workflow
+        assert "workers" in wf_raw and "--workers" in wf_raw, "agentrig-movie.yml missing --workers input"
+        assert mrep.get("timings_s") and "total_s" in mrep["timings_s"], mrep.get("timings_s")
+        assert (movie_out / "blender_render_3d.py").is_file()
+        bscript = (movie_out / "blender_render_3d.py").read_text(encoding="utf-8")
+        for btok in ("FRAME_START", "FRAME_END", "BLENDER_THREADS", "BLENDER_WORKERS"):
+            assert btok in bscript, f"blender_render_3d.py missing {btok}"
+        r3_js = (ROOT / "verify" / "web" / "render_video_3d.mjs").read_text(encoding="utf-8")
+        assert "--workers" in r3_js and "Promise.all" in r3_js, "render_video_3d.mjs missing parallel worker pool"
+        par_out = tmp / "out_parallel_2d"
+        par_rep = run_video.run_video_pipeline(sb.demo_storyboard("2d_explainer"), par_out, diagnostic_only=True, workers=2)
+        assert par_rep["status"] == "PASS" and (par_rep.get("render") or {}).get("workers_used") == 2, par_rep
+
+        # 12. Verify parallel multi-actor + procedural environment scene builder & workflow fan-out
+        import scene_builder
+        for tok in ("plan-scene:", "prep-actors:", "prep-environment:", "prep-audio:", "extra_cast:", "environment:"):
+            assert tok in wf_raw, f"agentrig-movie.yml missing parallel scene job/input {tok}"
+        # Fixture-driven multi-actor manifest: hermetic against bot-churned
+        # `docs/assets/models/*` showcase filenames (the CI failure was the
+        # enemy silently dropped when a referenced showcase GLB was missing).
+        hero_fx = _write_minimal_glb(tmp / "cast_fx" / "biped_fx.glb", anim_name="run")
+        enemy_fx = _write_minimal_glb(tmp / "cast_fx" / "orc_fx.glb", anim_name="attack")
+        forest_manifest = scene_builder.plan_scene_manifest(
+            "A knight runs through a sunlit forest grassland and slashes attacking monsters",
+            duration_s=10.0,
+            hero_cast=str(hero_fx),
+            extra_cast=str(enemy_fx),
+            repo_root=ROOT,
+        )
+        assert forest_manifest["environment"] == "forest", forest_manifest
+        assert len(forest_manifest["actors"]) >= 2, forest_manifest["actors"]
+        assert forest_manifest["actors"][0]["kind"] == "biped"
+        assert any(a["role"] == "enemy" for a in forest_manifest["actors"])
+        assert len(forest_manifest["impacts"]) >= 1
+        # Production auto path: showcase-dependent content is asserted only when
+        # the corresponding cast family is actually shipped on disk.
+        avail_casts = scene_builder.discover_available_casts(ROOT)
+        auto_manifest = scene_builder.plan_scene_manifest(
+            "A knight runs through a sunlit forest grassland and slashes attacking monsters",
+            duration_s=10.0,
+            repo_root=ROOT,
+        )
+        assert auto_manifest["environment"] == "forest", auto_manifest
+        # A knight is a biped when that cast is shipped; otherwise any shipped cast may stand in.
+        hero_kinds = {"biped"} if "biped" in avail_casts or not avail_casts else set(avail_casts)
+        assert auto_manifest["actors"] and auto_manifest["actors"][0]["kind"] in hero_kinds, auto_manifest["actors"]
+        if any(k in avail_casts for k in ("orc", "dragon", "dog")):
+            assert any(a["role"] == "enemy" for a in auto_manifest["actors"]), auto_manifest["actors"]
+        prep_bundle = scene_builder.run_parallel_scene_prep(forest_manifest, tmp / "scene_prep", repo_root=ROOT)
+        assert prep_bundle["status"] == "PASS", prep_bundle
+        assert (prep_bundle["environment"]["counts"]["trees"] or 0) > 20
+        assert Path(prep_bundle["audio"]["audio_wav"]).is_file()
+
+        forest_out = tmp / "out_forest_movie"
+        rc_forest = plan_movie.main([
+            "--prompt", "A sovereign knight sprints across a forest trail and slashes attacking monsters.",
+            "--mode", "3d_storyboard",
+            "--environment", "forest",
+            "--cast", str(hero_fx),
+            "--extra-cast", str(enemy_fx),
+            "--duration", "8",
+            "--fps", "24",
+            "--scale", "0.5",
+            "--provider-mode", "deterministic",
+            "--diagnostic-only",
+            "--outdir", str(forest_out),
+        ])
+        assert rc_forest == 0
+        shot_plan = json.loads((forest_out / "shot_plan.json").read_text(encoding="utf-8"))
+        assert shot_plan["environment_spec"]["biome"] == "forest"
+        assert len(shot_plan["actors"]) >= 2 and len(shot_plan["impacts"]) >= 1
+        stage_js = (ROOT / "verify" / "web" / "video_stage_page.mjs").read_text(encoding="utf-8")
+        assert "buildProceduralEnvironment" in stage_js and "impactVfx" in stage_js
 
     print(json.dumps({
         "test_video_skill": "PASS",

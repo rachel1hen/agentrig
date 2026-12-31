@@ -1,16 +1,24 @@
 mod blueprint;
+mod caveman;
+mod codegraph;
 mod critic;
 mod geom;
 mod glb;
+mod imgmetrics;
 mod pbr;
 
 use crate::blueprint::{compact_schema_prompt, json_schema, Blueprint};
+use crate::caveman::{compress as caveman_compress, CavemanMode};
+use crate::codegraph::{build_index as build_codegraph, query_index as query_codegraph, render_agent_map};
 use crate::critic::critic_glb;
 use crate::geom::sculpt_blueprint;
-use crate::glb::{graft_glb, write_sculpted_glb};
+use crate::glb::{graft_glb, polish_glb, write_sculpted_glb};
+use crate::imgmetrics::{compare_foreground_png_files, compare_png_files};
 use crate::pbr::{bake_material, BakedPbr};
 use std::collections::HashMap;
 use std::env;
+use std::fs;
+use std::io::Read;
 use std::path::PathBuf;
 use std::process;
 
@@ -18,13 +26,17 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn print_help() {
     eprintln!(
-        "agentrig-kit {} — Procedural sculptor, PBR baker, UV/tangent grafter, and geometric critic\n\
+        "agentrig-kit {} — Rust sculptor, PBR baker, UV grafter, critic, CodeGraph, Caveman & PNG metrics\n\
          \n\
          USAGE:\n\
-           agentrig-kit sculpt --in <blueprint.yml|json> --out <mesh.glb> [--tex-size 256] [--json]\n\
-           agentrig-kit graft  --source <mesh.glb> --target <variant.glb> [--target <v2.glb>...] [--json]\n\
-           agentrig-kit critic --in <asset.glb> [--blueprint <bp.yml>] [--ground-z 0.0] [--json]\n\
-           agentrig-kit schema [--compact | --json-schema]\n\
+           agentrig-kit sculpt  --in <blueprint.yml|json> --out <mesh.glb> [--tex-size 512] [--json]\n\
+           agentrig-kit graft   --source <mesh.glb> --target <variant.glb> [--target <v2.glb>...] [--json]\n\
+           agentrig-kit polish  --in <mesh.glb> --out <polished.glb> [--taubin-passes 3] [--sharpen 0.22] [--crease-deg 45] [--json]\n\
+           agentrig-kit critic  --in <asset.glb> [--blueprint <bp.yml>] [--ground-z 0.0] [--json]\n\
+           agentrig-kit schema  [--compact | --json-schema]\n\
+           agentrig-kit graph   <index|query|stats> [flags]\n\
+           agentrig-kit caveman [--in <file> | --text <str>] [--out <file>] [--mode lite|full|ultra] [--json]\n\
+           agentrig-kit metrics --a <img_a.png> --b <img_b.png> [--pixel-tol 12.0] [--foreground] [--fg-size 128] [--json]\n\
            agentrig-kit --version | --help",
         VERSION
     );
@@ -33,7 +45,7 @@ fn print_help() {
 fn cmd_sculpt(args: &[String]) -> Result<(), String> {
     let mut in_path: Option<PathBuf> = None;
     let mut out_path: Option<PathBuf> = None;
-    let mut tex_size: usize = 256;
+    let mut tex_size: usize = 512;
     let mut as_json = false;
 
     let mut i = 0;
@@ -57,8 +69,8 @@ fn cmd_sculpt(args: &[String]) -> Result<(), String> {
                 tex_size = s
                     .parse::<usize>()
                     .map_err(|_| format!("invalid --tex-size '{}'", s))?;
-                if !(32..=1024).contains(&tex_size) {
-                    return Err(format!("--tex-size {} out of range 32..=1024", tex_size));
+                if !(32..=2048).contains(&tex_size) {
+                    return Err(format!("--tex-size {} out of range 32..=2048", tex_size));
                 }
             }
             "--json" => as_json = true,
@@ -242,6 +254,366 @@ fn cmd_schema(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+
+fn cmd_polish(args: &[String]) -> Result<(), String> {
+    let mut in_path: Option<PathBuf> = None;
+    let mut out_path: Option<PathBuf> = None;
+    let mut taubin_passes: u8 = 3;
+    let mut sharpen: f32 = 0.22;
+    let mut crease_deg: Option<f32> = Some(45.0);
+    let mut as_json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--in" | "-i" => {
+                i += 1;
+                in_path = Some(PathBuf::from(args.get(i).ok_or("--in requires a path")?));
+            }
+            "--out" | "-o" => {
+                i += 1;
+                out_path = Some(PathBuf::from(args.get(i).ok_or("--out requires a path")?));
+            }
+            "--taubin-passes" => {
+                i += 1;
+                let s = args.get(i).ok_or("--taubin-passes requires an integer")?;
+                taubin_passes = s
+                    .parse::<u8>()
+                    .map_err(|_| format!("invalid --taubin-passes '{}'", s))?;
+            }
+            "--sharpen" => {
+                i += 1;
+                let s = args.get(i).ok_or("--sharpen requires a float")?;
+                sharpen = s
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid --sharpen '{}'", s))?;
+            }
+            "--crease-deg" => {
+                i += 1;
+                let s = args.get(i).ok_or("--crease-deg requires a float or 'none'")?;
+                if s.eq_ignore_ascii_case("none") {
+                    crease_deg = None;
+                } else {
+                    crease_deg = Some(
+                        s.parse::<f32>()
+                            .map_err(|_| format!("invalid --crease-deg '{}'", s))?,
+                    );
+                }
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown polish flag '{}'", other)),
+        }
+        i += 1;
+    }
+    let in_path = in_path.ok_or("polish requires --in <mesh.glb>")?;
+    let out_path = out_path.ok_or("polish requires --out <polished.glb>")?;
+    let summary = polish_glb(&in_path, &out_path, taubin_passes, sharpen, crease_deg)?;
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "polished {} ({} meshes, {} verts, {} -> {} tris, {} degenerates removed) -> {}",
+            summary.file,
+            summary.meshes_polished,
+            summary.vertices,
+            summary.triangles_in,
+            summary.triangles_out,
+            summary.degenerates_removed,
+            summary.out_path
+        );
+    }
+    Ok(())
+}
+
+
+fn cmd_graph(args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("stats");
+    let rest = if args.is_empty() { &[][..] } else { &args[1..] };
+    let mut root = PathBuf::from(".");
+    let mut out_json: Option<PathBuf> = None;
+    let mut out_map: Option<PathBuf> = None;
+    let mut term: Option<String> = None;
+    let mut limit: usize = 20;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--root" | "-r" => {
+                i += 1;
+                root = PathBuf::from(rest.get(i).ok_or("--root requires a path")?);
+            }
+            "--out" | "-o" => {
+                i += 1;
+                out_json = Some(PathBuf::from(rest.get(i).ok_or("--out requires a path")?));
+            }
+            "--map" => {
+                i += 1;
+                out_map = Some(PathBuf::from(rest.get(i).ok_or("--map requires a path")?));
+            }
+            "--limit" => {
+                i += 1;
+                let s = rest.get(i).ok_or("--limit requires an integer")?;
+                limit = s.parse::<usize>().map_err(|_| format!("invalid --limit '{}'", s))?;
+            }
+            "--json" => as_json = true,
+            other if !other.starts_with('-') && term.is_none() => {
+                term = Some(other.to_string());
+            }
+            other => return Err(format!("unknown graph flag '{}'", other)),
+        }
+        i += 1;
+    }
+
+    let idx = build_codegraph(&root)?;
+    match sub {
+        "index" => {
+            let json_path = out_json.unwrap_or_else(|| root.join("docs").join("CODEGRAPH.json"));
+            let map_path = out_map.unwrap_or_else(|| root.join("docs").join("AGENT_MAP.md"));
+            if let Some(p) = json_path.parent() {
+                fs::create_dir_all(p).map_err(|e| format!("mkdir {}: {}", p.display(), e))?;
+            }
+            if let Some(p) = map_path.parent() {
+                fs::create_dir_all(p).map_err(|e| format!("mkdir {}: {}", p.display(), e))?;
+            }
+            let payload = serde_json::to_string_pretty(&idx).map_err(|e| e.to_string())?;
+            fs::write(&json_path, payload).map_err(|e| format!("write {}: {}", json_path.display(), e))?;
+            let md = render_agent_map(&idx);
+            fs::write(&map_path, md).map_err(|e| format!("write {}: {}", map_path.display(), e))?;
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "repo_files": idx.repo_files,
+                        "total_loc": idx.total_loc,
+                        "rust_loc": idx.rust_loc,
+                        "rust_loc_pct": idx.rust_loc_pct,
+                        "edges": idx.edges.len(),
+                        "codegraph_json": json_path.display().to_string(),
+                        "agent_map_md": map_path.display().to_string(),
+                    }))
+                    .map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "indexed {} files ({} LOC, Rust {:.1}%, {} edges) -> {}, {}",
+                    idx.repo_files,
+                    idx.total_loc,
+                    idx.rust_loc_pct,
+                    idx.edges.len(),
+                    json_path.display(),
+                    map_path.display()
+                );
+            }
+            Ok(())
+        }
+        "query" => {
+            let q = term.ok_or("graph query requires <symbol_or_path>")?;
+            let res = query_codegraph(&idx, &q, limit);
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&res).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!("query '{}' -> {} match(es)", res.term, res.total_matches);
+                for m in &res.matches {
+                    let syms: Vec<String> = m
+                        .matched_symbols
+                        .iter()
+                        .map(|s| format!("{} {}@{}", s.kind, s.name, s.line))
+                        .collect();
+                    println!(
+                        "  {} ({}, {}L) [{}] in={} out={}",
+                        m.path,
+                        m.lang,
+                        m.loc,
+                        syms.join(", "),
+                        m.imported_by.len(),
+                        m.imports_resolved.len()
+                    );
+                }
+            }
+            Ok(())
+        }
+        "stats" => {
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "repo_files": idx.repo_files,
+                        "total_loc": idx.total_loc,
+                        "rust_loc": idx.rust_loc,
+                        "rust_loc_pct": idx.rust_loc_pct,
+                        "edges": idx.edges.len(),
+                        "languages": idx.languages,
+                    }))
+                    .map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "codegraph: {} files, {} LOC (Rust {:.1}%), {} edges",
+                    idx.repo_files, idx.total_loc, idx.rust_loc_pct, idx.edges.len()
+                );
+                for l in &idx.languages {
+                    println!("  {:<12} {:>4} files {:>7} LOC ({:>5.1}%)", l.lang, l.files, l.loc, l.pct);
+                }
+            }
+            Ok(())
+        }
+        other => Err(format!("unknown graph subcommand '{}' (expected index|query|stats)", other)),
+    }
+}
+
+fn cmd_caveman(args: &[String]) -> Result<(), String> {
+    let mut in_path: Option<PathBuf> = None;
+    let mut out_path: Option<PathBuf> = None;
+    let mut inline_text: Option<String> = None;
+    let mut mode = CavemanMode::Full;
+    let mut as_json = false;
+    let mut stats_only = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--in" | "-i" => {
+                i += 1;
+                in_path = Some(PathBuf::from(args.get(i).ok_or("--in requires a path")?));
+            }
+            "--out" | "-o" => {
+                i += 1;
+                out_path = Some(PathBuf::from(args.get(i).ok_or("--out requires a path")?));
+            }
+            "--text" | "-t" => {
+                i += 1;
+                inline_text = Some(args.get(i).ok_or("--text requires a string")?.clone());
+            }
+            "--mode" | "-m" => {
+                i += 1;
+                mode = CavemanMode::parse(args.get(i).ok_or("--mode requires lite|full|ultra")?)?;
+            }
+            "--stats" => stats_only = true,
+            "--json" => as_json = true,
+            other => return Err(format!("unknown caveman flag '{}'", other)),
+        }
+        i += 1;
+    }
+
+    let raw = if let Some(t) = inline_text {
+        t
+    } else if let Some(p) = in_path {
+        fs::read_to_string(&p).map_err(|e| format!("read {}: {}", p.display(), e))?
+    } else {
+        let mut buf = String::new();
+        std::io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| format!("read stdin: {}", e))?;
+        buf
+    };
+
+    let res = caveman_compress(&raw, mode);
+    if let Some(op) = &out_path {
+        if let Some(p) = op.parent() {
+            fs::create_dir_all(p).map_err(|e| format!("mkdir {}: {}", p.display(), e))?;
+        }
+        fs::write(op, &res.text).map_err(|e| format!("write {}: {}", op.display(), e))?;
+    }
+
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&res).map_err(|e| e.to_string())?
+        );
+    } else if stats_only {
+        println!(
+            "caveman[{}]: {} -> {} chars (~{} -> ~{} tok, saved {:.1}%)",
+            res.stats.mode,
+            res.stats.orig_chars,
+            res.stats.comp_chars,
+            res.stats.orig_est_tokens,
+            res.stats.comp_est_tokens,
+            res.stats.saved_pct
+        );
+    } else if out_path.is_none() {
+        print!("{}", res.text);
+    } else {
+        println!(
+            "caveman[{}]: {} -> {} chars ({:.1}% saved) -> {}",
+            res.stats.mode,
+            res.stats.orig_chars,
+            res.stats.comp_chars,
+            res.stats.saved_pct,
+            out_path.unwrap().display()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_metrics(args: &[String]) -> Result<(), String> {
+    let mut path_a: Option<PathBuf> = None;
+    let mut path_b: Option<PathBuf> = None;
+    let mut pixel_tol: f64 = 12.0;
+    let mut foreground = false;
+    let mut fg_size: usize = 128;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--a" | "-a" => {
+                i += 1;
+                path_a = Some(PathBuf::from(args.get(i).ok_or("--a requires a PNG path")?));
+            }
+            "--b" | "-b" => {
+                i += 1;
+                path_b = Some(PathBuf::from(args.get(i).ok_or("--b requires a PNG path")?));
+            }
+            "--pixel-tol" => {
+                i += 1;
+                let s = args.get(i).ok_or("--pixel-tol requires a float")?;
+                pixel_tol = s.parse::<f64>().map_err(|_| format!("invalid --pixel-tol '{}'", s))?;
+            }
+            "--foreground" => foreground = true,
+            "--fg-size" => {
+                i += 1;
+                let s = args.get(i).ok_or("--fg-size requires an integer")?;
+                fg_size = s.parse::<usize>().map_err(|_| format!("invalid --fg-size '{}'", s))?.clamp(16, 512);
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown metrics flag '{}'", other)),
+        }
+        i += 1;
+    }
+
+    let pa = path_a.ok_or("metrics requires --a <img_a.png>")?;
+    let pb = path_b.ok_or("metrics requires --b <img_b.png>")?;
+
+    if foreground {
+        let fg = compare_foreground_png_files(&pa, &pb, fg_size)?;
+        if as_json {
+            println!("{}", serde_json::to_string_pretty(&fg).map_err(|e| e.to_string())?);
+        } else {
+            println!(
+                "fg_metrics: score={:.2}/100 ssim={:.4} iou={:.4} dE={:.2} aspect_match={:.3}",
+                fg.fg_similarity_score_0_100, fg.fg_ssim, fg.fg_silhouette_iou, fg.fg_delta_e, fg.aspect_match
+            );
+        }
+    } else {
+        let m = compare_png_files(&pa, &pb, pixel_tol)?;
+        if as_json {
+            println!("{}", serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?);
+        } else {
+            println!(
+                "metrics: score={:.2}/100 ssim={:.4} psnr={:.2}dB dE={:.2} iou={:.4} diff={:.4}",
+                m.similarity_score_0_100, m.ssim, m.psnr_db, m.delta_e, m.silhouette_iou, m.diff_pixel_ratio
+            );
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -251,8 +623,12 @@ fn main() {
     let res = match args[1].as_str() {
         "sculpt" => cmd_sculpt(&args[2..]),
         "graft" => cmd_graft(&args[2..]),
+        "polish" => cmd_polish(&args[2..]),
         "critic" => cmd_critic(&args[2..]),
         "schema" => cmd_schema(&args[2..]),
+        "graph" => cmd_graph(&args[2..]),
+        "caveman" => cmd_caveman(&args[2..]),
+        "metrics" => cmd_metrics(&args[2..]),
         "--version" | "-V" => {
             println!("agentrig-kit {}", VERSION);
             Ok(())
@@ -777,5 +1153,508 @@ parts:
         assert!(bp.parts[1].mirror_y);
         assert_eq!(bp.parts[0].subdiv_levels, 1);
         assert_eq!(bp.parts[0].smooth_passes, 2);
+    }
+
+    #[test]
+    fn test_graft_reindexes_permuted_vertices_and_rejects_mismatch() {
+        let bp = Blueprint::parse(SAMPLE_YAML, Some("yml")).expect("parse sample");
+        let meshes = sculpt_blueprint(&bp);
+        let mut baked = HashMap::new();
+        for (name, spec) in &bp.materials {
+            baked.insert(name.clone(), bake_material(name, spec, 32));
+        }
+        let src_glb = tmp_path("graft_perm_src.glb");
+        write_sculpted_glb(&src_glb, &bp, &meshes, &baked).expect("write src");
+
+        // Create target GLB where mesh 0 keeps same vertex count & geometry, but reverses vertex order
+        let torso = meshes.iter().find(|m| m.name == "torso").expect("torso mesh");
+        let n = torso.positions.len();
+        let mut rev_pos: Vec<[f32; 3]> = torso.positions.iter().map(|p| [p[0], p[2], -p[1]]).collect();
+        let mut rev_nrm: Vec<[f32; 3]> = torso.normals.iter().map(|n| [n[0], n[2], -n[1]]).collect();
+        rev_pos.reverse();
+        rev_nrm.reverse();
+        let mut bin = Vec::new();
+        for p in &rev_pos {
+            for c in p {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let nrm_off = bin.len();
+        for nv in &rev_nrm {
+            for c in nv {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        // Also rename with Blender-style .001 suffix
+        let tgt_doc = json!({
+            "asset": {"version": "2.0"},
+            "nodes": [{"name": "torso.001", "mesh": 0}],
+            "meshes": [{"name": "torso.001", "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}}]}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": n, "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5126, "count": n, "type": "VEC3"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": nrm_off},
+                {"buffer": 0, "byteOffset": nrm_off, "byteLength": bin.len() - nrm_off}
+            ],
+            "buffers": [{"byteLength": bin.len()}]
+        });
+        let tgt_glb = tmp_path("graft_perm_tgt.glb");
+        write_glb(&tgt_glb, &tgt_doc, &bin, &[]).expect("write tgt");
+
+        let g = graft_glb(&src_glb, &tgt_glb).expect("graft permuted");
+        assert_eq!(g.reindexed_meshes, 1, "expected spatial reindexing for reversed vertex buffer");
+        assert_eq!(g.rejected_mismatches, 0);
+
+        // Now test mismatch rejection: feed pedestal geometry named "torso" -> must reject instead of scrambling UVs
+        let pedestal = meshes.iter().find(|m| m.name == "pedestal").expect("pedestal mesh");
+        let ped_pos: Vec<[f32; 3]> = pedestal.positions.iter().map(|p| [p[0], p[2], -p[1]]).collect();
+        let mut pbin = Vec::new();
+        for p in &ped_pos {
+            for c in p {
+                pbin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let bad_doc = json!({
+            "asset": {"version": "2.0"},
+            "nodes": [{"name": "torso", "mesh": 0}],
+            "meshes": [{"name": "torso", "primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": ped_pos.len(), "type": "VEC3"}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": pbin.len()}],
+            "buffers": [{"byteLength": pbin.len()}]
+        });
+        let bad_glb = tmp_path("graft_bad_tgt.glb");
+        write_glb(&bad_glb, &bad_doc, &pbin, &[]).expect("write bad tgt");
+        let g_bad = graft_glb(&src_glb, &bad_glb).expect("graft mismatch");
+        assert_eq!(g_bad.rejected_mismatches, 1, "expected mismatch rejection for wrong geometry");
+
+        let _ = fs::remove_file(&src_glb);
+        let _ = fs::remove_file(&tgt_glb);
+        let _ = fs::remove_file(&bad_glb);
+    }
+
+    #[test]
+    fn test_sdf_blend_smooth_union_and_csg_subtract_plus_repeat() {
+        let bp_yaml = r#"
+version: 1
+asset: { name: sdf_creature, category: creature, ground_z: 0.0 }
+materials:
+  chitin: { preset: scales_chitin }
+parts:
+  - name: body_core
+    material: chitin
+    primitive: sdf_blend
+    smooth_k: 0.05
+    resolution: 22
+    ops:
+      - op: capsule
+        a: [0.0, 0.0, 0.14]
+        b: [0.0, 0.0, 0.52]
+        r: 0.14
+      - op: sphere
+        at: [0.0, 0.0, 0.65]
+        r: 0.13
+      - op: box
+        at: [0.16, 0.0, 0.42]
+        size: [0.16, 0.16, 0.16]
+        bevel: 0.01
+        subtract: true
+  - name: dorsal_spine
+    material: chitin
+    primitive: cone
+    at: [0.0, 0.0, 0.30]
+    r_bottom: 0.03
+    r_top: 0.004
+    h: 0.09
+    repeat:
+      count: 4
+      offset: [0.0, 0.0, 0.08]
+      scale_step: [0.92, 0.92, 0.95]
+"#;
+        let bp = Blueprint::parse(bp_yaml, Some("yml")).expect("parse sdf+repeat blueprint");
+        let meshes = sculpt_blueprint(&bp);
+        assert_eq!(meshes.len(), 5, "1 SDF core + 4 repeated dorsal spines");
+        assert!(meshes[0].indices.len() >= 180, "SDF surface nets mesh should be dense watertight");
+
+        let mut baked = HashMap::new();
+        for (name, spec) in &bp.materials {
+            baked.insert(name.clone(), bake_material(name, spec, 32));
+        }
+        let glb_p = tmp_path("sdf_repeat_test.glb");
+        write_sculpted_glb(&glb_p, &bp, &meshes, &baked).expect("write sdf glb");
+        let rep = critic_glb(&glb_p, Some(&bp), None).expect("critic sdf glb");
+        assert!(rep.ok, "SDF+repeat glb failed critic: {:?}", rep.findings);
+        let _ = fs::remove_file(&glb_p);
+    }
+
+    #[test]
+    fn test_ceramic_gloss_is_smooth_clearcoat() {
+        let spec = blueprint::MaterialSpec {
+            preset: "ceramic_gloss".to_string(),
+            tint: Some([0.92, 0.68, 0.04]),
+            roughness: Some(0.12),
+            metallic: Some(0.45),
+            wear: Some(0.01),
+            emissive: None,
+            tiling: None,
+        };
+        let baked = pbr::bake_material("lambo_paint", &spec, 64);
+        assert!(!baked.normal_png.is_empty());
+        assert!(!baked.mr_png.is_empty());
+        assert!(!baked.double_sided);
+    }
+
+    #[test]
+    fn test_botanical_branch_and_leaf_spray_sculpt_and_critic() {
+        let yaml = r#"
+version: 1
+asset:
+  name: oak_tree_test
+  category: prop
+  ground_z: 0.0
+materials:
+  bark:
+    preset: tree_bark
+    tint: [0.35, 0.25, 0.16]
+    roughness: 0.90
+  leaves:
+    preset: foliage_leaf
+    tint: [0.22, 0.48, 0.18]
+    roughness: 0.72
+parts:
+  - name: trunk_and_roots
+    tier: primary
+    material: bark
+    primitive: botanical_branch
+    at: [0.0, 0.0, 0.0]
+    points: [[0.0, 0.0, 0.0, 0.32], [0.04, 0.02, 0.85, 0.21], [0.08, -0.02, 1.80, 0.15]]
+    segments: 16
+    flute_count: 6
+    flute_amp: 0.22
+    fork_depth: 1
+    fork_count: 3
+  - name: bough_north
+    tier: secondary
+    material: bark
+    primitive: botanical_branch
+    at: [0.0, 0.0, 0.0]
+    points: [[0.06, -0.01, 1.55, 0.13], [0.45, 0.25, 2.25, 0.08], [0.95, 0.55, 2.75, 0.03]]
+    segments: 12
+    fork_depth: 2
+    fork_count: 3
+  - name: crown_leaves_north
+    tier: tertiary
+    material: leaves
+    primitive: leaf_spray
+    at: [0.90, 0.50, 2.70]
+    spread: [0.55, 0.55, 0.36]
+    leaf_count: 90
+    leaf_len: 0.14
+    leaf_width: 0.07
+    leaf_style: broadleaf
+    twig_branches: 5
+"#;
+        let bp = blueprint::Blueprint::parse(yaml, Some("yml")).expect("tree parse");
+        let meshes = sculpt_blueprint(&bp);
+        assert_eq!(meshes.len(), 3);
+        let mut baked = std::collections::HashMap::new();
+        for (k, mspec) in &bp.materials {
+            baked.insert(k.clone(), pbr::bake_material(k, mspec, 64));
+        }
+        assert!(baked["leaves"].double_sided);
+        let glb_p = tmp_path("oak_tree_test.glb");
+        let sum = write_sculpted_glb(&glb_p, &bp, &meshes, &baked).expect("write tree glb");
+        assert!(sum.triangle_count > 1000);
+        let rep = critic::critic_glb(&glb_p, Some(&bp), Some(0.0)).expect("critic tree");
+        assert!(rep.ok, "tree glb failed critic: {:?}", rep.findings);
+        let _ = fs::remove_file(&glb_p);
+    }
+
+    #[test]
+    fn test_concave_lathe_wheel_hub_outward_volume_and_critic_inverted_check() {
+        // Reproduce the exact concave recessed wheel_hub_FL lathe profile that gave -0.0148 m^3 before outward repair
+        let yaml = r#"version: 1
+asset:
+  name: hub_winding_test
+  category: prop
+  ground_z: 0.0
+materials:
+  alloy:
+    preset: brushed_titanium
+    tint: [0.55, 0.55, 0.58]
+    roughness: 0.28
+    metallic: 0.85
+parts:
+  - name: wheel_hub_FL
+    tier: secondary
+    material: alloy
+    primitive: lathe
+    at: [0.0, 0.85, 0.34]
+    rot: [-90.0, 0.0, 0.0]
+    mirror_y: true
+    segments: 24
+    subdiv_levels: 1
+    smooth_passes: 1
+    profile:
+      - [0.005, -0.10]
+      - [0.08, -0.02]
+      - [0.22, -0.14]
+      - [0.04, -0.04]
+      - [0.22, 0.14]
+      - [0.08, 0.02]
+      - [0.005, 0.10]"#;
+        let bp = blueprint::Blueprint::parse(yaml, Some("yml")).expect("hub parse");
+        let meshes = sculpt_blueprint(&bp);
+        assert_eq!(meshes.len(), 2);
+        let mut baked = std::collections::HashMap::new();
+        baked.insert("alloy".to_string(), pbr::bake_material("alloy", &bp.materials["alloy"], 32));
+        let glb_p = tmp_path("hub_winding_ok.glb");
+        write_sculpted_glb(&glb_p, &bp, &meshes, &baked).expect("write hub glb");
+        let rep = critic::critic_glb(&glb_p, Some(&bp), Some(0.0)).expect("critic hub");
+        assert!(
+            !rep.findings.iter().any(|f| f.code == "inverted_volume"),
+            "concave lathe hub should have positive outward volume: {:?}",
+            rep.findings
+        );
+        let _ = fs::remove_file(&glb_p);
+
+        // Now deliberately invert triangle winding on a closed box and verify critic flags inverted_volume
+        let box_yaml = r#"version: 1
+asset:
+  name: flipped_box_test
+  category: prop
+  ground_z: 0.0
+materials:
+  steel:
+    preset: forged_steel
+parts:
+  - name: hull
+    material: steel
+    primitive: beveled_box
+    at: [0.0, 0.0, 0.25]
+    size: [0.5, 0.5, 0.5]
+    bevel: 0.04"#;
+        let bp2 = blueprint::Blueprint::parse(box_yaml, Some("yml")).expect("box parse");
+        let mut meshes2 = sculpt_blueprint(&bp2);
+        for tri in meshes2[0].indices.chunks_exact_mut(3) {
+            tri.swap(1, 2);
+        }
+        let mut baked2 = std::collections::HashMap::new();
+        baked2.insert("steel".to_string(), pbr::bake_material("steel", &bp2.materials["steel"], 32));
+        let glb_bad = tmp_path("flipped_box_bad.glb");
+        write_sculpted_glb(&glb_bad, &bp2, &meshes2, &baked2).expect("write bad box glb");
+        let rep2 = critic::critic_glb(&glb_bad, Some(&bp2), Some(0.0)).expect("critic bad box");
+        assert!(!rep2.ok && rep2.findings.iter().any(|f| f.code == "inverted_volume"), "expected inverted_volume finding: {:?}", rep2.findings);
+        let _ = fs::remove_file(&glb_bad);
+    }
+
+    #[test]
+    fn test_polish_glb_smooths_jitter_removes_degenerates_and_preserves_colors() {
+        let yaml = r#"version: 1
+asset:
+  name: polish_sphere_test
+  category: prop
+  ground_z: 0.0
+materials:
+  clay:
+    preset: painted_wood
+    tint: [0.7, 0.5, 0.4]
+parts:
+  - name: bust
+    material: clay
+    primitive: sphere
+    at: [0.0, 0.0, 0.5]
+    r: 0.5
+    segments: 16
+    rings: 12"#;
+        let bp = blueprint::Blueprint::parse(yaml, Some("yml")).expect("parse sphere");
+        let mut meshes = sculpt_blueprint(&bp);
+        assert_eq!(meshes.len(), 1);
+        // Inject high-frequency stair-step vertex noise centered around (0, 0.5, 0) in Z-up
+        let mut noisy_pos = Vec::with_capacity(meshes[0].positions.len());
+        let mut cols = Vec::with_capacity(meshes[0].positions.len());
+        for (vi, &p) in meshes[0].positions.iter().enumerate() {
+            let jitter = if vi % 2 == 0 { 0.03 } else { -0.03 };
+            let dx = p[0];
+            let dy = p[1];
+            let dz = p[2] - 0.5;
+            let len = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-5);
+            noisy_pos.push([
+                p[0] + jitter * (dx / len),
+                p[1] + jitter * (dy / len),
+                p[2] + jitter * (dz / len),
+            ]);
+            cols.push([0.8f32, 0.35, 0.25]);
+        }
+        meshes[0].positions = noisy_pos;
+        // Append one degenerate triangle referencing the same vertex twice
+        let first_v = meshes[0].indices[0];
+        meshes[0].indices.extend_from_slice(&[first_v, first_v, first_v]);
+
+        let raw_p = tmp_path("polish_raw.glb");
+        let out_p = tmp_path("polish_out.glb");
+        // Write custom raw GLB carrying COLOR_0 + TEXCOORD_0 + POSITION + indices
+        let mut bin = Vec::new();
+        let align4 = |b: &mut Vec<u8>| {
+            while b.len() % 4 != 0 {
+                b.push(0);
+            }
+        };
+        let push_f3 = |b: &mut Vec<u8>, data: &[[f32; 3]]| -> (usize, usize, [f32; 3], [f32; 3]) {
+            align4(b);
+            let off = b.len();
+            let mut mn = [f32::INFINITY; 3];
+            let mut mx = [f32::NEG_INFINITY; 3];
+            for v in data {
+                for k in 0..3 {
+                    b.extend_from_slice(&v[k].to_le_bytes());
+                    mn[k] = mn[k].min(v[k]);
+                    mx[k] = mx[k].max(v[k]);
+                }
+            }
+            (off, b.len() - off, mn, mx)
+        };
+        let push_f2 = |b: &mut Vec<u8>, data: &[[f32; 2]]| -> (usize, usize) {
+            align4(b);
+            let off = b.len();
+            for v in data {
+                b.extend_from_slice(&v[0].to_le_bytes());
+                b.extend_from_slice(&v[1].to_le_bytes());
+            }
+            (off, b.len() - off)
+        };
+        let push_u32 = |b: &mut Vec<u8>, data: &[u32]| -> (usize, usize) {
+            align4(b);
+            let off = b.len();
+            for &x in data {
+                b.extend_from_slice(&x.to_le_bytes());
+            }
+            (off, b.len() - off)
+        };
+        let (p_off, p_len, p_mn, p_mx) = push_f3(&mut bin, &meshes[0].positions);
+        let (c_off, c_len, _, _) = push_f3(&mut bin, &cols);
+        let (u_off, u_len) = push_f2(&mut bin, &meshes[0].uvs);
+        let (i_off, i_len) = push_u32(&mut bin, &meshes[0].indices);
+        let raw_doc = json!({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{
+                "name": "bust",
+                "primitives": [{
+                    "attributes": { "POSITION": 0, "COLOR_0": 1, "TEXCOORD_0": 2 },
+                    "indices": 3
+                }]
+            }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": meshes[0].positions.len(), "type": "VEC3", "min": p_mn, "max": p_mx },
+                { "bufferView": 1, "componentType": 5126, "count": cols.len(), "type": "VEC3" },
+                { "bufferView": 2, "componentType": 5126, "count": meshes[0].uvs.len(), "type": "VEC2" },
+                { "bufferView": 3, "componentType": 5125, "count": meshes[0].indices.len(), "type": "SCALAR" }
+            ],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": p_off, "byteLength": p_len, "target": 34962 },
+                { "buffer": 0, "byteOffset": c_off, "byteLength": c_len, "target": 34962 },
+                { "buffer": 0, "byteOffset": u_off, "byteLength": u_len, "target": 34962 },
+                { "buffer": 0, "byteOffset": i_off, "byteLength": i_len, "target": 34963 }
+            ],
+            "buffers": [{ "byteLength": bin.len() }]
+        });
+        write_glb(&raw_p, &raw_doc, &bin, &[]).expect("write raw polish glb");
+
+        let sum = polish_glb(&raw_p, &out_p, 3, 0.15, Some(45.0)).expect("polish glb");
+        assert_eq!(sum.meshes_polished, 1);
+        assert_eq!(sum.degenerates_removed, 1);
+        assert_eq!(sum.triangles_out + 1, sum.triangles_in);
+
+        let out_doc = load_glb(&out_p).expect("reload polished glb");
+        let prim = &out_doc.doc["meshes"][0]["primitives"][0];
+        assert!(prim["attributes"].get("POSITION").is_some());
+        assert!(prim["attributes"].get("NORMAL").is_some());
+        assert!(prim["attributes"].get("TEXCOORD_0").is_some());
+        assert!(prim["attributes"].get("TANGENT").is_some());
+        assert!(prim["attributes"].get("COLOR_0").is_some());
+
+        let p_acc = prim["attributes"]["POSITION"].as_u64().unwrap() as usize;
+        let (p_flat, _) = crate::glb::read_accessor_f32(&out_doc.doc, &out_doc.bin, p_acc).unwrap();
+        let rad_dev = |pts: &[[f32; 3]]| -> f32 {
+            let mut s = 0.0f32;
+            for p in pts {
+                let r = (p[0] * p[0] + p[1] * p[1] + (p[2] - 0.5) * (p[2] - 0.5)).sqrt();
+                s += (r - 0.5).abs();
+            }
+            s / (pts.len() as f32)
+        };
+        let polished_pts: Vec<[f32; 3]> = p_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        let before_dev = rad_dev(&meshes[0].positions);
+        let after_dev = rad_dev(&polished_pts);
+        assert!(after_dev < before_dev * 0.65, "expected jitter reduced: {} -> {}", before_dev, after_dev);
+
+        let _ = fs::remove_file(&raw_p);
+        let _ = fs::remove_file(&out_p);
+    }
+
+    #[test]
+    fn test_nextgen_pbr_presets_and_occlusion_texture() {
+        assert_eq!(blueprint::resolve_preset_alias("sakura_petal"), Some("translucent_leaf"));
+        assert_eq!(blueprint::resolve_preset_alias("royal_banner"), Some("cloth_banner"));
+        assert_eq!(blueprint::resolve_preset_alias("castle_moat_water"), Some("moat_water"));
+        assert_eq!(blueprint::resolve_preset_alias("stained_glass"), Some("translucent_crystal"));
+
+        let yaml = r#"
+version: 1
+asset:
+  name: fx_castle_props
+  category: architecture
+  ground_z: 0.0
+materials:
+  foliage:
+    preset: translucent_leaf
+  banner:
+    preset: cloth_banner
+  moat:
+    preset: moat_water
+parts:
+  - name: ivy_bush
+    primitive: beveled_box
+    material: foliage
+    at: [0.0, 0.0, 0.3]
+    size: [0.6, 0.6, 0.6]
+  - name: gate_banner
+    primitive: beveled_box
+    material: banner
+    at: [0.8, 0.0, 0.8]
+    size: [0.1, 0.4, 0.8]
+  - name: moat_surface
+    primitive: beveled_box
+    material: moat
+    at: [0.0, 1.0, 0.05]
+    size: [1.5, 0.8, 0.1]
+"#;
+        let bp = blueprint::Blueprint::parse(yaml, Some("yml")).expect("fx props parse");
+        let meshes = sculpt_blueprint(&bp);
+        let mut baked = std::collections::HashMap::new();
+        for (k, mspec) in &bp.materials {
+            baked.insert(k.clone(), pbr::bake_material(k, mspec, 64));
+        }
+        assert!(baked["foliage"].double_sided);
+        assert!(baked["banner"].double_sided);
+        assert!(!baked["moat"].double_sided);
+
+        let glb_p = tmp_path("nextgen_pbr_ao.glb");
+        write_sculpted_glb(&glb_p, &bp, &meshes, &baked).expect("write fx glb");
+        let doc = load_glb(&glb_p).expect("reload fx glb");
+        let mats = doc.doc["materials"].as_array().expect("materials");
+        assert_eq!(mats.len(), 3);
+        for m in mats {
+            let pbr = &m["pbrMetallicRoughness"];
+            assert!(pbr.get("baseColorTexture").is_some(), "missing baseColorTexture");
+            assert!(pbr.get("metallicRoughnessTexture").is_some(), "missing metallicRoughnessTexture");
+            assert!(m.get("normalTexture").is_some(), "missing normalTexture");
+            assert!(m.get("occlusionTexture").is_some(), "missing occlusionTexture");
+        }
+        let _ = fs::remove_file(&glb_p);
     }
 }

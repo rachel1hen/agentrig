@@ -1,4 +1,4 @@
-use crate::blueprint::{Blueprint, LoftStation, PartSpec, PrimitiveSpec};
+use crate::blueprint::{Blueprint, LoftStation, PartSpec, PrimitiveSpec, SdfOp};
 use std::collections::HashMap;
 use std::f32::consts::PI;
 
@@ -136,6 +136,89 @@ impl RawMesh {
         // Reflection reverses triangle winding; flip (b, c) so normals stay outward.
         for tri in self.indices.chunks_exact_mut(3) {
             tri.swap(1, 2);
+        }
+    }
+
+    pub(crate) fn closed_signed_volume(&self) -> Option<f64> {
+        let tcount = self.indices.len() / 3;
+        if tcount < 4 || self.positions.is_empty() {
+            return None;
+        }
+        let mut qmap: HashMap<(i64, i64, i64), u32> = HashMap::with_capacity(self.positions.len());
+        let mut v_to_q: Vec<u32> = Vec::with_capacity(self.positions.len());
+        let mut next_q = 0u32;
+        for p in &self.positions {
+            if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+                return None;
+            }
+            let key = (
+                (p[0] * 10000.0).round() as i64,
+                (p[1] * 10000.0).round() as i64,
+                (p[2] * 10000.0).round() as i64,
+            );
+            let qid = *qmap.entry(key).or_insert_with(|| {
+                let id = next_q;
+                next_q += 1;
+                id
+            });
+            v_to_q.push(qid);
+        }
+        let mut edge_counts: HashMap<(u32, u32), u32> = HashMap::with_capacity(tcount * 2);
+        for tri in self.indices.chunks_exact(3) {
+            let qa = v_to_q[tri[0] as usize];
+            let qb = v_to_q[tri[1] as usize];
+            let qc = v_to_q[tri[2] as usize];
+            for &(u, v) in &[(qa, qb), (qb, qc), (qc, qa)] {
+                if u == v {
+                    continue;
+                }
+                let e = if u < v { (u, v) } else { (v, u) };
+                *edge_counts.entry(e).or_insert(0) += 1;
+            }
+        }
+        if edge_counts.is_empty() || edge_counts.values().any(|&c| c != 2) {
+            return None;
+        }
+        let mut cx = 0.0f64;
+        let mut cy = 0.0f64;
+        let mut cz = 0.0f64;
+        for p in &self.positions {
+            cx += p[0] as f64;
+            cy += p[1] as f64;
+            cz += p[2] as f64;
+        }
+        let inv_n = 1.0 / (self.positions.len() as f64);
+        cx *= inv_n;
+        cy *= inv_n;
+        cz *= inv_n;
+        let mut vol6 = 0.0f64;
+        for tri in self.indices.chunks_exact(3) {
+            let pa = self.positions[tri[0] as usize];
+            let pb = self.positions[tri[1] as usize];
+            let pc = self.positions[tri[2] as usize];
+            let ax = pa[0] as f64 - cx;
+            let ay = pa[1] as f64 - cy;
+            let az = pa[2] as f64 - cz;
+            let bx = pb[0] as f64 - cx;
+            let by = pb[1] as f64 - cy;
+            let bz = pb[2] as f64 - cz;
+            let cxp = pc[0] as f64 - cx;
+            let cyp = pc[1] as f64 - cy;
+            let czp = pc[2] as f64 - cz;
+            vol6 += ax * (by * czp - bz * cyp)
+                - ay * (bx * czp - bz * cxp)
+                + az * (bx * cyp - by * cxp);
+        }
+        Some(vol6 / 6.0)
+    }
+
+    fn ensure_outward_winding_if_closed(&mut self) {
+        if let Some(vol) = self.closed_signed_volume() {
+            if vol < -1e-9 {
+                for tri in self.indices.chunks_exact_mut(3) {
+                    tri.swap(1, 2);
+                }
+            }
         }
     }
 }
@@ -306,6 +389,7 @@ fn build_loft(
             }
         }
     }
+    mesh.ensure_outward_winding_if_closed();
     mesh
 }
 
@@ -826,6 +910,202 @@ fn taubin_smooth_creased(raw: &mut RawMesh, passes: u8, crease_deg: Option<f32>)
     }
 }
 
+/// Polish an arbitrary triangle mesh (e.g. marching-cubes neural mesh or procedural asset):
+/// removes degenerate triangles, runs crease-preserving Taubin smoothing to suppress stair-step
+/// jitter, applies bounded dihedral ridge unsharp sharpening, and recomputes seam-welded normals
+/// (respecting optional `crease_deg`) plus MikkTSpace tangents while keeping vertex ordering intact
+/// so existing `COLOR_0` / `TEXCOORD_0` accessors stay aligned.
+pub fn polish_mesh_attributes(
+    positions: &mut [[f32; 3]],
+    uvs: Option<&[[f32; 2]]>,
+    indices: &[u32],
+    taubin_passes: u8,
+    sharpen_strength: f32,
+    crease_deg: Option<f32>,
+) -> (Vec<u32>, Vec<[f32; 3]>, Option<Vec<[f32; 4]>>, usize) {
+    let vcount = positions.len();
+    let total_tris = indices.len() / 3;
+    let mut valid_idx = Vec::with_capacity(indices.len());
+    let mut degenerates_removed = 0usize;
+    for tri in indices.chunks_exact(3) {
+        let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if i0 >= vcount || i1 >= vcount || i2 >= vcount || i0 == i1 || i1 == i2 || i2 == i0 {
+            degenerates_removed += 1;
+            continue;
+        }
+        let cross = v3_cross(
+            v3_sub(positions[i1], positions[i0]),
+            v3_sub(positions[i2], positions[i0]),
+        );
+        if v3_dot(cross, cross) < 1e-18 {
+            degenerates_removed += 1;
+            continue;
+        }
+        valid_idx.push(tri[0]);
+        valid_idx.push(tri[1]);
+        valid_idx.push(tri[2]);
+    }
+    if valid_idx.len() < 3 || vcount == 0 {
+        let fallback_nrm = vec![[0.0, 1.0, 0.0]; vcount];
+        let fallback_tan = uvs
+            .filter(|u| u.len() == vcount)
+            .map(|u| compute_tangents(positions, &fallback_nrm, u, &valid_idx));
+        return (valid_idx, fallback_nrm, fallback_tan, degenerates_removed);
+    }
+
+    let dummy_uvs;
+    let uv_slice: &[[f32; 2]] = match uvs.filter(|u| u.len() == vcount) {
+        Some(u) => u,
+        None => {
+            dummy_uvs = vec![[0.0, 0.0]; vcount];
+            &dummy_uvs
+        }
+    };
+
+    let mut raw = RawMesh {
+        positions: positions.to_vec(),
+        uvs: uv_slice.to_vec(),
+        indices: valid_idx.clone(),
+    };
+    if taubin_passes > 0 {
+        // Run manifold-interior Taubin relaxation first (`crease_deg = None`) so voxel /
+        // marching-cubes stair-step facets are never misclassified as hard creases and pinned.
+        // Open boundaries (`adj.len() != 2`) remain pinned automatically.
+        taubin_smooth_creased(&mut raw, taubin_passes, None);
+    }
+
+    let alpha = if sharpen_strength.is_finite() {
+        sharpen_strength.clamp(0.0, 0.55)
+    } else {
+        0.0
+    };
+    if alpha > 1e-4 {
+        let mut topo = build_canonical_topology(&raw, crease_deg);
+        let n_canon = topo.c_pos.len();
+        let mut c_nrm_acc = vec![[0.0f32; 3]; n_canon];
+        for tri in raw.indices.chunks_exact(3) {
+            let (c0, c1, c2) = (
+                topo.v_to_c[tri[0] as usize],
+                topo.v_to_c[tri[1] as usize],
+                topo.v_to_c[tri[2] as usize],
+            );
+            let fnrm = v3_cross(
+                v3_sub(topo.c_pos[c1], topo.c_pos[c0]),
+                v3_sub(topo.c_pos[c2], topo.c_pos[c0]),
+            );
+            c_nrm_acc[c0] = v3_add(c_nrm_acc[c0], fnrm);
+            c_nrm_acc[c1] = v3_add(c_nrm_acc[c1], fnrm);
+            c_nrm_acc[c2] = v3_add(c_nrm_acc[c2], fnrm);
+        }
+        let c_nrm: Vec<[f32; 3]> = c_nrm_acc.into_iter().map(v3_norm).collect();
+        let prev = topo.c_pos.clone();
+        for c in 0..n_canon {
+            let cn = &topo.crease_nbrs[c];
+            if cn.len() == 1 || cn.len() >= 3 {
+                continue;
+            }
+            let nbrs: &[usize] = if cn.len() == 2 { cn } else { &topo.all_nbrs[c] };
+            if nbrs.is_empty() {
+                continue;
+            }
+            let mut avg = [0.0f32; 3];
+            let mut edge_sum = 0.0f32;
+            let mut min_dot = 1.0f32;
+            let nc = c_nrm[c];
+            for &ni in nbrs {
+                avg = v3_add(avg, prev[ni]);
+                edge_sum += v3_len(v3_sub(prev[ni], prev[c]));
+                let d = v3_dot(nc, c_nrm[ni]);
+                if d < min_dot {
+                    min_dot = d;
+                }
+            }
+            avg = v3_scale(avg, 1.0 / (nbrs.len() as f32));
+            let mean_edge = edge_sum / (nbrs.len() as f32);
+            // Only boost gentle-to-moderate ridges (1 - dot in [0.03 .. 0.65], ~14 deg .. 70 deg)
+            let curv = 1.0 - min_dot.clamp(-1.0, 1.0);
+            let mask = if curv < 0.03 || curv > 0.72 {
+                0.0
+            } else {
+                let ramp_in = ((curv - 0.03) / 0.12).clamp(0.0, 1.0);
+                let ramp_out = ((0.72 - curv) / 0.22).clamp(0.0, 1.0);
+                ramp_in * ramp_out
+            };
+            if mask <= 1e-4 {
+                continue;
+            }
+            let delta = v3_scale(v3_sub(prev[c], avg), alpha * mask);
+            let dlen = v3_len(delta);
+            let cap = 0.25 * mean_edge;
+            let clamped = if dlen > cap && dlen > 1e-8 {
+                v3_scale(delta, cap / dlen)
+            } else {
+                delta
+            };
+            topo.c_pos[c] = v3_add(prev[c], clamped);
+        }
+        for (vi, p) in raw.positions.iter_mut().enumerate() {
+            *p = topo.c_pos[topo.v_to_c[vi]];
+        }
+    }
+
+    positions.copy_from_slice(&raw.positions);
+
+    // Recompute seam-welded normals respecting optional crease threshold without changing vertex order.
+    let n_tris = valid_idx.len() / 3;
+    let mut face_raw = Vec::with_capacity(n_tris);
+    let mut face_nrm = Vec::with_capacity(n_tris);
+    let mut vert_own_acc = vec![[0.0f32; 3]; vcount];
+    let mut pos_faces: HashMap<[i32; 3], Vec<usize>> = HashMap::with_capacity(vcount);
+    for (ti, tri) in valid_idx.chunks_exact(3).enumerate() {
+        let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        let area_nrm = v3_cross(
+            v3_sub(positions[i1], positions[i0]),
+            v3_sub(positions[i2], positions[i0]),
+        );
+        let unit_nrm = v3_norm(area_nrm);
+        face_raw.push(area_nrm);
+        face_nrm.push(unit_nrm);
+        for &vi in &[i0, i1, i2] {
+            vert_own_acc[vi] = v3_add(vert_own_acc[vi], area_nrm);
+            pos_faces.entry(quantize_pos(positions[vi])).or_default().push(ti);
+        }
+    }
+
+    let cos_thresh = crease_deg.map(|d| d.clamp(1.0, 179.0).to_radians().cos());
+    let mut normals = Vec::with_capacity(vcount);
+    for vi in 0..vcount {
+        let own = vert_own_acc[vi];
+        let own_dir = v3_norm(own);
+        let q = quantize_pos(positions[vi]);
+        let mut acc = [0.0f32; 3];
+        if let Some(nbrs) = pos_faces.get(&q) {
+            for &nti in nbrs {
+                if let Some(ct) = cos_thresh {
+                    if v3_dot(own_dir, face_nrm[nti]) < ct {
+                        continue;
+                    }
+                }
+                acc = v3_add(acc, face_raw[nti]);
+            }
+        }
+        let nrm = if v3_len(acc) > 1e-8 {
+            v3_norm(acc)
+        } else if v3_len(own) > 1e-8 {
+            own_dir
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        normals.push(nrm);
+    }
+
+    let tangents = uvs
+        .filter(|u| u.len() == vcount)
+        .map(|u| compute_tangents(positions, &normals, u, &valid_idx));
+    let _ = total_tris;
+    (valid_idx, normals, tangents, degenerates_removed)
+}
+
 /// Compute smooth or crease-angle-split normals and Mikktspace-style per-vertex tangents.
 fn finalize_mesh(name: String, material: String, raw: RawMesh, crease_deg: Option<f32>) -> MeshData {
     let n_tris = raw.indices.len() / 3;
@@ -964,6 +1244,710 @@ pub fn compute_tangents(
     out
 }
 
+
+#[inline]
+fn sdf_smin(a: f32, b: f32, k: f32) -> f32 {
+    if k <= 1e-6 {
+        return a.min(b);
+    }
+    let h = (k - (a - b).abs()).max(0.0) / k;
+    a.min(b) - h * h * k * 0.25
+}
+
+#[inline]
+fn sdf_capsule_dist(p: [f32; 3], a: [f32; 3], b: [f32; 3], r: f32) -> f32 {
+    let pa = v3_sub(p, a);
+    let ba = v3_sub(b, a);
+    let denom = v3_dot(ba, ba).max(1e-12);
+    let h = (v3_dot(pa, ba) / denom).clamp(0.0, 1.0);
+    let d = v3_sub(pa, v3_scale(ba, h));
+    v3_dot(d, d).sqrt() - r
+}
+
+#[inline]
+fn sdf_box_dist(p: [f32; 3], at: [f32; 3], size: [f32; 3], bevel: f32) -> f32 {
+    let b = bevel.min(size[0].min(size[1]).min(size[2]) * 0.45).max(0.0);
+    let hx = (size[0] * 0.5 - b).max(1e-5);
+    let hy = (size[1] * 0.5 - b).max(1e-5);
+    let hz = (size[2] * 0.5 - b).max(1e-5);
+    let qx = (p[0] - at[0]).abs() - hx;
+    let qy = (p[1] - at[1]).abs() - hy;
+    let qz = (p[2] - at[2]).abs() - hz;
+    let out_d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2) + qz.max(0.0).powi(2)).sqrt();
+    let in_d = qx.max(qy.max(qz)).min(0.0);
+    out_d + in_d - b
+}
+
+fn eval_sdf_ops(p: [f32; 3], ops: &[SdfOp], default_k: f32) -> f32 {
+    let mut d = f32::INFINITY;
+    let mut has_add = false;
+    for op in ops {
+        let (prim_d, subtract, k_opt) = match op {
+            SdfOp::Sphere { at, r, subtract, smooth_k } => {
+                let dv = v3_sub(p, *at);
+                (v3_dot(dv, dv).sqrt() - *r, *subtract, *smooth_k)
+            }
+            SdfOp::Capsule { a, b, r, subtract, smooth_k } => {
+                (sdf_capsule_dist(p, *a, *b, *r), *subtract, *smooth_k)
+            }
+            SdfOp::Box { at, size, bevel, subtract, smooth_k } => {
+                (sdf_box_dist(p, *at, *size, *bevel), *subtract, *smooth_k)
+            }
+        };
+        let k = k_opt.unwrap_or(default_k).max(0.0);
+        if subtract {
+            if has_add {
+                d = -sdf_smin(-d, prim_d, k);
+            }
+        } else if !has_add {
+            d = prim_d;
+            has_add = true;
+        } else {
+            d = sdf_smin(d, prim_d, k);
+        }
+    }
+    d
+}
+
+fn build_sdf_blend(ops: &[SdfOp], smooth_k: f32, resolution: usize) -> RawMesh {
+    let mut mn = [f32::INFINITY; 3];
+    let mut mx = [f32::NEG_INFINITY; 3];
+    for op in ops {
+        match op {
+            SdfOp::Sphere { at, r, subtract, .. } if !*subtract => {
+                for k in 0..3 {
+                    mn[k] = mn[k].min(at[k] - *r);
+                    mx[k] = mx[k].max(at[k] + *r);
+                }
+            }
+            SdfOp::Capsule { a, b, r, subtract, .. } if !*subtract => {
+                for k in 0..3 {
+                    mn[k] = mn[k].min(a[k].min(b[k]) - *r);
+                    mx[k] = mx[k].max(a[k].max(b[k]) + *r);
+                }
+            }
+            SdfOp::Box { at, size, subtract, .. } if !*subtract => {
+                for k in 0..3 {
+                    mn[k] = mn[k].min(at[k] - size[k] * 0.5);
+                    mx[k] = mx[k].max(at[k] + size[k] * 0.5);
+                }
+            }
+            _ => {}
+        }
+    }
+    let res = resolution.clamp(10, 64);
+    let span = (mx[0] - mn[0]).max(mx[1] - mn[1]).max(mx[2] - mn[2]).max(0.05);
+    let pad = (smooth_k * 0.75 + span * 0.14).max(0.02);
+    for k in 0..3 {
+        mn[k] -= pad;
+        mx[k] += pad;
+    }
+    let ext = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+    let voxel = ext[0].max(ext[1]).max(ext[2]) / (res as f32);
+    let nx = ((ext[0] / voxel).ceil() as usize).clamp(8, 64);
+    let ny = ((ext[1] / voxel).ceil() as usize).clamp(8, 64);
+    let nz = ((ext[2] / voxel).ceil() as usize).clamp(8, 64);
+    let dx = ext[0] / (nx as f32);
+    let dy = ext[1] / (ny as f32);
+    let dz = ext[2] / (nz as f32);
+
+    let sx = nx + 1;
+    let sy = ny + 1;
+    let sz = nz + 1;
+    let gidx = |x: usize, y: usize, z: usize| -> usize { (x * sy + y) * sz + z };
+    let mut vals = vec![0.0f32; sx * sy * sz];
+    for ix in 0..sx {
+        let px = mn[0] + (ix as f32) * dx;
+        for iy in 0..sy {
+            let py = mn[1] + (iy as f32) * dy;
+            for iz in 0..sz {
+                let pz = mn[2] + (iz as f32) * dz;
+                let border = ix == 0 || ix == nx || iy == 0 || iy == ny || iz == 0 || iz == nz;
+                let v = eval_sdf_ops([px, py, pz], ops, smooth_k);
+                vals[gidx(ix, iy, iz)] = if border { v.max(voxel * 0.25) } else { v };
+            }
+        }
+    }
+
+    let cidx = |x: usize, y: usize, z: usize| -> usize { (x * ny + y) * nz + z };
+    let mut cell_vert = vec![u32::MAX; nx * ny * nz];
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let edges: [(usize, usize); 12] = [
+        (0, 1), (2, 3), (4, 5), (6, 7),
+        (0, 2), (1, 3), (4, 6), (5, 7),
+        (0, 4), (1, 5), (2, 6), (3, 7),
+    ];
+    let corners: [(usize, usize, usize); 8] = [
+        (0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0),
+        (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1),
+    ];
+
+    let eps = voxel * 0.25;
+    for ix in 0..nx {
+        for iy in 0..ny {
+            for iz in 0..nz {
+                let mut cv = [0.0f32; 8];
+                let mut neg = 0u8;
+                for (ci, &(ox, oy, oz)) in corners.iter().enumerate() {
+                    let v = vals[gidx(ix + ox, iy + oy, iz + oz)];
+                    cv[ci] = v;
+                    if v < 0.0 {
+                        neg += 1;
+                    }
+                }
+                if neg == 0 || neg == 8 {
+                    continue;
+                }
+                let mut sum = [0.0f32; 3];
+                let mut cnt = 0.0f32;
+                for &(a, b) in &edges {
+                    let va = cv[a];
+                    let vb = cv[b];
+                    if (va < 0.0) != (vb < 0.0) {
+                        let t = (va / (va - vb)).clamp(0.0, 1.0);
+                        let ca = corners[a];
+                        let cb = corners[b];
+                        sum[0] += ((ix + ca.0) as f32 * (1.0 - t) + (ix + cb.0) as f32 * t) * dx + mn[0];
+                        sum[1] += ((iy + ca.1) as f32 * (1.0 - t) + (iy + cb.1) as f32 * t) * dy + mn[1];
+                        sum[2] += ((iz + ca.2) as f32 * (1.0 - t) + (iz + cb.2) as f32 * t) * dz + mn[2];
+                        cnt += 1.0;
+                    }
+                }
+                let mut p = [sum[0] / cnt, sum[1] / cnt, sum[2] / cnt];
+                // Project toward iso-surface along gradient
+                let f0 = eval_sdf_ops(p, ops, smooth_k);
+                let gx = eval_sdf_ops([p[0] + eps, p[1], p[2]], ops, smooth_k) - eval_sdf_ops([p[0] - eps, p[1], p[2]], ops, smooth_k);
+                let gy = eval_sdf_ops([p[0], p[1] + eps, p[2]], ops, smooth_k) - eval_sdf_ops([p[0], p[1] - eps, p[2]], ops, smooth_k);
+                let gz = eval_sdf_ops([p[0], p[1], p[2] + eps], ops, smooth_k) - eval_sdf_ops([p[0], p[1], p[2] - eps], ops, smooth_k);
+                let glen = (gx * gx + gy * gy + gz * gz).sqrt();
+                let (nx_u, ny_u, nz_u) = if glen > 1e-6 {
+                    let s = f0.clamp(-voxel * 0.45, voxel * 0.45) / glen;
+                    p[0] -= gx * s;
+                    p[1] -= gy * s;
+                    p[2] -= gz * s;
+                    (gx / glen, gy / glen, gz / glen)
+                } else {
+                    (0.0, 0.0, 1.0)
+                };
+                // Continuous triplanar UV matching dominant axis
+                let uv = if nx_u.abs() >= ny_u.abs() && nx_u.abs() >= nz_u.abs() {
+                    [p[1] * 2.0, p[2] * 2.0]
+                } else if ny_u.abs() >= nx_u.abs() && ny_u.abs() >= nz_u.abs() {
+                    [p[0] * 2.0, p[2] * 2.0]
+                } else {
+                    [p[0] * 2.0, p[1] * 2.0]
+                };
+                cell_vert[cidx(ix, iy, iz)] = positions.len() as u32;
+                positions.push(p);
+                uvs.push(uv);
+            }
+        }
+    }
+
+    let mut indices: Vec<u32> = Vec::new();
+    let mut emit_quad = |c0: u32, c1: u32, c2: u32, c3: u32, flip: bool| {
+        if c0 == u32::MAX || c1 == u32::MAX || c2 == u32::MAX || c3 == u32::MAX {
+            return;
+        }
+        if !flip {
+            indices.extend_from_slice(&[c0, c1, c2, c0, c2, c3]);
+        } else {
+            indices.extend_from_slice(&[c0, c2, c1, c0, c3, c2]);
+        }
+    };
+
+    for ix in 0..nx {
+        for iy in 1..ny {
+            for iz in 1..nz {
+                let s0 = vals[gidx(ix, iy, iz)] < 0.0;
+                let s1 = vals[gidx(ix + 1, iy, iz)] < 0.0;
+                if s0 != s1 {
+                    emit_quad(
+                        cell_vert[cidx(ix, iy - 1, iz - 1)],
+                        cell_vert[cidx(ix, iy, iz - 1)],
+                        cell_vert[cidx(ix, iy, iz)],
+                        cell_vert[cidx(ix, iy - 1, iz)],
+                        !s0,
+                    );
+                }
+            }
+        }
+    }
+    for ix in 1..nx {
+        for iy in 0..ny {
+            for iz in 1..nz {
+                let s0 = vals[gidx(ix, iy, iz)] < 0.0;
+                let s1 = vals[gidx(ix, iy + 1, iz)] < 0.0;
+                if s0 != s1 {
+                    emit_quad(
+                        cell_vert[cidx(ix - 1, iy, iz - 1)],
+                        cell_vert[cidx(ix - 1, iy, iz)],
+                        cell_vert[cidx(ix, iy, iz)],
+                        cell_vert[cidx(ix, iy, iz - 1)],
+                        !s0,
+                    );
+                }
+            }
+        }
+    }
+    for ix in 1..nx {
+        for iy in 1..ny {
+            for iz in 0..nz {
+                let s0 = vals[gidx(ix, iy, iz)] < 0.0;
+                let s1 = vals[gidx(ix, iy, iz + 1)] < 0.0;
+                if s0 != s1 {
+                    emit_quad(
+                        cell_vert[cidx(ix - 1, iy - 1, iz)],
+                        cell_vert[cidx(ix, iy - 1, iz)],
+                        cell_vert[cidx(ix, iy, iz)],
+                        cell_vert[cidx(ix - 1, iy, iz)],
+                        !s0,
+                    );
+                }
+            }
+        }
+    }
+
+    RawMesh { positions, uvs, indices }
+}
+
+
+#[inline]
+fn hash_u32(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+#[inline]
+fn rand01(state: &mut u32) -> f32 {
+    *state = hash_u32(state.wrapping_add(0x9e37_79b9));
+    ((*state >> 8) as f32) / 16_777_216.0
+}
+
+fn perp_basis(tan: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let t = v3_norm(tan);
+    let helper = if t[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let u = v3_norm(v3_cross(helper, t));
+    let v = v3_norm(v3_cross(t, u));
+    (u, v)
+}
+
+fn catmull_rom_v4(p0: [f32; 4], p1: [f32; 4], p2: [f32; 4], p3: [f32; 4], t: f32) -> [f32; 4] {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let mut out = [0.0f32; 4];
+    for k in 0..4 {
+        out[k] = 0.5
+            * ((2.0 * p1[k])
+                + (-p0[k] + p2[k]) * t
+                + (2.0 * p0[k] - 5.0 * p1[k] + 4.0 * p2[k] - p3[k]) * t2
+                + (-p0[k] + 3.0 * p1[k] - 3.0 * p2[k] + p3[k]) * t3);
+    }
+    out[3] = out[3].max(0.0025);
+    out
+}
+
+fn subdivide_branch_spline(pts: &[[f32; 4]], sub_steps: usize, seed: u32, gnarl_amp: f32) -> Vec<[f32; 4]> {
+    if pts.len() < 2 {
+        return pts.to_vec();
+    }
+    let steps = sub_steps.max(2);
+    let mut out = Vec::with_capacity((pts.len() - 1) * steps + 1);
+    let n = pts.len();
+    for i in 0..(n - 1) {
+        let p0 = if i == 0 {
+            [
+                2.0 * pts[0][0] - pts[1][0],
+                2.0 * pts[0][1] - pts[1][1],
+                2.0 * pts[0][2] - pts[1][2],
+                (2.0 * pts[0][3] - pts[1][3]).max(pts[0][3]),
+            ]
+        } else {
+            pts[i - 1]
+        };
+        let p1 = pts[i];
+        let p2 = pts[i + 1];
+        let p3 = if i + 2 >= n {
+            [
+                2.0 * pts[n - 1][0] - pts[n - 2][0],
+                2.0 * pts[n - 1][1] - pts[n - 2][1],
+                2.0 * pts[n - 1][2] - pts[n - 2][2],
+                (2.0 * pts[n - 1][3] - pts[n - 2][3]).max(0.0025),
+            ]
+        } else {
+            pts[i + 2]
+        };
+        let limit = if i + 2 == n { steps + 1 } else { steps };
+        for s in 0..limit {
+            let lt = s as f32 / steps as f32;
+            let mut sp = catmull_rom_v4(p0, p1, p2, p3, lt);
+            if gnarl_amp > 0.0 && !(i == 0 && s == 0) && !(i + 2 == n && s == steps) {
+                let mut st = seed ^ ((i as u32).wrapping_mul(131)) ^ ((s as u32).wrapping_mul(977));
+                let gx = (rand01(&mut st) - 0.5) * 2.0 * gnarl_amp * sp[3];
+                let gy = (rand01(&mut st) - 0.5) * 2.0 * gnarl_amp * sp[3];
+                sp[0] += gx;
+                sp[1] += gy;
+            }
+            out.push(sp);
+        }
+    }
+    out
+}
+
+fn append_swept_branch(
+    mesh: &mut RawMesh,
+    ctrl_pts: &[[f32; 4]],
+    segs: usize,
+    flute_count: usize,
+    flute_amp: f32,
+    seed: u32,
+    is_root_base: bool,
+) -> (Vec<[f32; 4]>, Vec<[f32; 3]>) {
+    let spine = subdivide_branch_spline(ctrl_pts, 4, seed, if is_root_base { 0.14 } else { 0.10 });
+    let n_st = spine.len();
+    if n_st < 2 {
+        return (spine, vec![[0.0, 0.0, 1.0]]);
+    }
+    let seg = segs.clamp(6, 40);
+
+    let mut tangents: Vec<[f32; 3]> = Vec::with_capacity(n_st);
+    for si in 0..n_st {
+        let a = if si == 0 { spine[0] } else { spine[si - 1] };
+        let b = if si + 1 == n_st { spine[n_st - 1] } else { spine[si + 1] };
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let mut tvec = v3_norm(d);
+        if is_root_base && si == 0 && tvec[2] > 0.4 {
+            tvec = [0.0, 0.0, 1.0];
+        }
+        tangents.push(tvec);
+    }
+
+    let (mut cur_u, mut cur_v) = perp_basis(tangents[0]);
+    let mut rings: Vec<Vec<u32>> = Vec::with_capacity(n_st);
+
+    for si in 0..n_st {
+        let tan = tangents[si];
+        if si > 0 {
+            let proj = v3_sub(cur_u, v3_scale(tan, v3_dot(cur_u, tan)));
+            if v3_len(proj) > 1e-4 {
+                cur_u = v3_norm(proj);
+                cur_v = v3_norm(v3_cross(tan, cur_u));
+            } else {
+                let (nu, nv) = perp_basis(tan);
+                cur_u = nu;
+                cur_v = nv;
+            }
+        }
+        let t = si as f32 / (n_st - 1) as f32;
+        let flare = if is_root_base { (1.0 - t).powf(2.2) } else { (1.0 - t) * 0.35 };
+        let rad = spine[si][3].max(0.0025);
+        let center = [spine[si][0], spine[si][1], spine[si][2]];
+        let mut ring = Vec::with_capacity(seg + 1);
+        for i in 0..=seg {
+            let u_uv = i as f32 / seg as f32;
+            let theta = u_uv * 2.0 * PI;
+            let flute = if flute_count > 0 && flute_amp != 0.0 {
+                1.0 + flute_amp * flare * (theta * flute_count as f32 + t * 1.4).cos()
+            } else {
+                1.0 + 0.05 * (theta * 3.0 + t * 4.2 + (seed as f32) * 0.1).sin() * (t * PI).sin()
+            };
+            let rr = rad * flute.max(0.35);
+            let (s, c) = theta.sin_cos();
+            let offset = v3_add(v3_scale(cur_u, c * rr), v3_scale(cur_v, s * rr));
+            let pos = v3_add(center, offset);
+            ring.push(mesh.push_vert(pos, [u_uv * 2.0, t * 4.0]));
+        }
+        rings.push(ring);
+    }
+
+    for si in 0..(n_st - 1) {
+        for i in 0..seg {
+            let a = rings[si][i];
+            let b = rings[si][i + 1];
+            let c = rings[si + 1][i + 1];
+            let d = rings[si + 1][i];
+            mesh.push_quad(a, b, c, d);
+        }
+    }
+
+    let c0 = [spine[0][0], spine[0][1], spine[0][2]];
+    let cap0 = mesh.push_vert(c0, [0.5, 0.0]);
+    for i in 0..seg {
+        mesh.push_tri(cap0, rings[0][i + 1], rings[0][i]);
+    }
+    let cn = [spine[n_st - 1][0], spine[n_st - 1][1], spine[n_st - 1][2]];
+    let cap_n = mesh.push_vert(v3_add(cn, v3_scale(tangents[n_st - 1], spine[n_st - 1][3] * 0.25)), [0.5, 1.0]);
+    for i in 0..seg {
+        mesh.push_tri(cap_n, rings[n_st - 1][i], rings[n_st - 1][i + 1]);
+    }
+
+    (spine, tangents)
+}
+
+fn emit_branch_recursive(
+    mesh: &mut RawMesh,
+    ctrl_pts: &[[f32; 4]],
+    segs: usize,
+    flute_count: usize,
+    flute_amp: f32,
+    depth: u8,
+    max_depth: u8,
+    fork_count: usize,
+    seed: u32,
+) {
+    let (spine, tangents) = append_swept_branch(
+        mesh,
+        ctrl_pts,
+        segs,
+        if depth == 0 { flute_count } else { 0 },
+        if depth == 0 { flute_amp } else { 0.0 },
+        seed,
+        depth == 0,
+    );
+    if depth >= max_depth || spine.len() < 3 || fork_count == 0 {
+        return;
+    }
+
+    let mut total_len = 0.0f32;
+    for si in 1..spine.len() {
+        let d = [
+            spine[si][0] - spine[si - 1][0],
+            spine[si][1] - spine[si - 1][1],
+            spine[si][2] - spine[si - 1][2],
+        ];
+        total_len += v3_len(d);
+    }
+    if total_len < 0.08 {
+        return;
+    }
+
+    let n_forks = if depth == 0 {
+        fork_count.clamp(1, 8)
+    } else {
+        fork_count.clamp(1, 4).min(3)
+    };
+    let mut rng = seed.wrapping_add((depth as u32 + 1) * 7919);
+
+    for fi in 0..n_forks {
+        let frac = if n_forks == 1 {
+            0.72
+        } else {
+            0.40 + 0.50 * (fi as f32 / (n_forks - 1) as f32)
+        };
+        let si = ((frac * (spine.len() - 1) as f32).round() as usize).clamp(1, spine.len() - 1);
+        let p = spine[si];
+        let p_tan = tangents[si];
+        let (u, v) = perp_basis(p_tan);
+
+        let az = (fi as f32) * 2.399_963 + (rand01(&mut rng) - 0.5) * 0.55 + (seed as f32) * 0.37;
+        let lateral = v3_norm(v3_add(v3_scale(u, az.cos()), v3_scale(v, az.sin())));
+        let tilt = 0.58 + 0.34 * rand01(&mut rng);
+        let c_dir = v3_norm(v3_add(v3_scale(p_tan, 1.0 - 0.35 * tilt), v3_scale(lateral, tilt)));
+
+        let r0 = (p[3] * (0.58 - 0.08 * (depth as f32))).max(0.008);
+        let c_len = (total_len * (0.56 - 0.14 * frac) * (0.85 + 0.25 * rand01(&mut rng))).max(0.14);
+
+        // Anchor root slightly inside parent spine so there is zero floating gap.
+        let origin = v3_sub([p[0], p[1], p[2]], v3_scale(p_tan, p[3] * 0.15));
+        let mid_lift = v3_norm(v3_add(c_dir, [0.0, 0.0, 0.28 + 0.18 * rand01(&mut rng)]));
+        let tip_dir = v3_norm(v3_add(mid_lift, [0.0, 0.0, 0.35]));
+
+        let p_mid = v3_add(origin, v3_scale(c_dir, c_len * 0.52));
+        let p_tip = v3_add(p_mid, v3_scale(tip_dir, c_len * 0.52));
+
+        let child_pts = [
+            [origin[0], origin[1], origin[2], r0],
+            [p_mid[0], p_mid[1], p_mid[2], (r0 * 0.58).max(0.006)],
+            [p_tip[0], p_tip[1], p_tip[2], (r0 * 0.24).max(0.004)],
+        ];
+        emit_branch_recursive(
+            mesh,
+            &child_pts,
+            (segs * 2 / 3).max(8),
+            0,
+            0.0,
+            depth + 1,
+            max_depth,
+            fork_count,
+            hash_u32(rng ^ ((fi as u32) * 4099)),
+        );
+    }
+}
+
+fn build_botanical_branch(
+    points: &[[f32; 4]],
+    segments: usize,
+    flute_count: usize,
+    flute_amp: f32,
+    fork_depth: u8,
+    fork_count: usize,
+    seed: u32,
+) -> RawMesh {
+    let mut mesh = RawMesh::new();
+    emit_branch_recursive(
+        &mut mesh,
+        points,
+        segments.clamp(6, 40),
+        flute_count,
+        flute_amp,
+        0,
+        fork_depth.min(3),
+        fork_count.min(8),
+        seed,
+    );
+    if let Some(first) = points.first() {
+        let min_ctrl_z = points.iter().map(|q| q[2]).fold(first[2], f32::min);
+        for pos in &mut mesh.positions {
+            if pos[2] < min_ctrl_z {
+                pos[2] = min_ctrl_z;
+            }
+        }
+    }
+    mesh
+}
+
+fn emit_leaf_blade(
+    mesh: &mut RawMesh,
+    origin: [f32; 3],
+    fwd: [f32; 3],
+    side: [f32; 3],
+    up: [f32; 3],
+    len: f32,
+    width: f32,
+) {
+    let pt = |u: f32, s: f32, lift: f32| -> [f32; 3] {
+        [
+            origin[0] + fwd[0] * u + side[0] * s + up[0] * lift,
+            origin[1] + fwd[1] * u + side[1] * s + up[1] * lift,
+            origin[2] + fwd[2] * u + side[2] * s + up[2] * lift,
+        ]
+    };
+    let hw = width * 0.5;
+    let v0 = mesh.push_vert(pt(0.0, 0.0, 0.0), [0.5, 0.0]);
+    let v1 = mesh.push_vert(pt(0.32 * len, -0.92 * hw, 0.14 * hw), [0.06, 0.32]);
+    let v2 = mesh.push_vert(pt(0.42 * len, 0.0, -0.08 * hw), [0.5, 0.42]);
+    let v3 = mesh.push_vert(pt(0.32 * len, 0.92 * hw, 0.14 * hw), [0.94, 0.32]);
+    let v4 = mesh.push_vert(pt(0.72 * len, -0.68 * hw, 0.04 * hw - 0.04 * len), [0.16, 0.72]);
+    let v5 = mesh.push_vert(pt(0.72 * len, 0.68 * hw, 0.04 * hw - 0.04 * len), [0.84, 0.72]);
+    let v6 = mesh.push_vert(pt(len, 0.0, -0.14 * len), [0.5, 1.0]);
+
+    mesh.push_tri(v0, v1, v2);
+    mesh.push_tri(v0, v2, v3);
+    mesh.push_tri(v1, v4, v2);
+    mesh.push_tri(v2, v5, v3);
+    mesh.push_tri(v4, v6, v2);
+    mesh.push_tri(v2, v6, v5);
+}
+
+fn build_leaf_spray(
+    spread: [f32; 3],
+    leaf_count: usize,
+    leaf_len: f32,
+    leaf_width: f32,
+    leaf_style: &str,
+    twig_branches: usize,
+    seed: u32,
+) -> RawMesh {
+    let mut mesh = RawMesh::new();
+    let mut rng = seed.wrapping_add(0x517c_c1b7);
+    let rx = spread[0].max(0.05);
+    let ry = spread[1].max(0.05);
+    let rz = spread[2].max(0.04);
+
+    let twig_root = [0.0, 0.0, -rz * 0.62];
+    let n_twigs = twig_branches.min(16);
+    let mut twig_tips: Vec<[f32; 3]> = Vec::with_capacity(n_twigs.max(1));
+
+    for ti in 0..n_twigs {
+        let ang = (ti as f32) * 2.399_963 + (rand01(&mut rng) - 0.5) * 0.4;
+        let rad_f = 0.48 + 0.36 * rand01(&mut rng);
+        let z_f = -0.10 + 0.62 * rand01(&mut rng);
+        let tip = [ang.cos() * rx * rad_f, ang.sin() * ry * rad_f, rz * z_f];
+        let mid = [
+            0.48 * tip[0] + (rand01(&mut rng) - 0.5) * 0.06 * rx,
+            0.48 * tip[1] + (rand01(&mut rng) - 0.5) * 0.06 * ry,
+            0.5 * (twig_root[2] + tip[2]) + 0.08 * rz,
+        ];
+        let r_base = (0.016 * (rx + ry).min(1.8)).clamp(0.006, 0.022);
+        let ctrl = [
+            [twig_root[0], twig_root[1], twig_root[2], r_base],
+            [mid[0], mid[1], mid[2], r_base * 0.62],
+            [tip[0], tip[1], tip[2], r_base * 0.28],
+        ];
+        append_swept_branch(&mut mesh, &ctrl, 6, 0, 0.0, rng ^ ((ti as u32) * 193), false);
+        twig_tips.push(tip);
+    }
+    if twig_tips.is_empty() {
+        twig_tips.push([0.0, 0.0, 0.0]);
+    }
+
+    let style = leaf_style.trim().to_ascii_lowercase();
+    let is_needle = style.contains("needle") || style.contains("pine") || style.contains("conifer") || style.contains("spruce");
+    let w_mul = if is_needle {
+        0.24
+    } else if style.contains("lance") || style.contains("willow") {
+        0.52
+    } else if style.contains("blossom") || style.contains("flower") {
+        1.32
+    } else {
+        1.0
+    };
+
+    let n_leaves = leaf_count.clamp(1, 1000);
+    for li in 0..n_leaves {
+        let anchor = twig_tips[li % twig_tips.len()];
+        let u = rand01(&mut rng);
+        let v = rand01(&mut rng);
+        let theta = (li as f32) * 2.399_963 + (u - 0.5) * 0.6;
+        let phi = (2.0 * v - 1.0).clamp(-0.82, 0.96).acos();
+        let shell_r = 0.42 + 0.58 * rand01(&mut rng).sqrt();
+
+        let dir_raw = [phi.sin() * theta.cos(), phi.sin() * theta.sin(), phi.cos()];
+        let pos = [
+            anchor[0] * 0.45 + dir_raw[0] * rx * shell_r * 0.85,
+            anchor[1] * 0.45 + dir_raw[1] * ry * shell_r * 0.85,
+            anchor[2] * 0.45 + dir_raw[2] * rz * shell_r * 0.85,
+        ];
+
+        let mut fwd = v3_norm([
+            dir_raw[0] + (rand01(&mut rng) - 0.5) * 0.5,
+            dir_raw[1] + (rand01(&mut rng) - 0.5) * 0.5,
+            dir_raw[2] + 0.35 + (rand01(&mut rng) - 0.5) * 0.35,
+        ]);
+        let (u0, v0) = perp_basis(fwd);
+        let roll = rand01(&mut rng) * 2.0 * PI;
+        let side = v3_norm(v3_add(v3_scale(u0, roll.cos()), v3_scale(v0, roll.sin())));
+        let up = v3_norm(v3_cross(fwd, side));
+        // Slight outward gravity droop
+        fwd = v3_norm(v3_sub(fwd, [0.0, 0.0, 0.14 * rand01(&mut rng)]));
+
+        let sc = 0.78 + 0.46 * rand01(&mut rng);
+        let l_len = (leaf_len * sc).max(0.015);
+        let l_w = (leaf_width * w_mul * sc).max(0.005);
+
+        if is_needle {
+            for k in 0..3 {
+                let k_ang = (k as f32) * (2.0 * PI / 3.0) + roll * 0.25;
+                let k_fwd = v3_norm(v3_add(
+                    v3_scale(fwd, 0.86),
+                    v3_add(v3_scale(side, k_ang.cos() * 0.45), v3_scale(up, k_ang.sin() * 0.45)),
+                ));
+                let k_side = v3_norm(v3_cross(k_fwd, up));
+                let k_up = v3_norm(v3_cross(k_fwd, k_side));
+                emit_leaf_blade(&mut mesh, pos, k_fwd, k_side, k_up, l_len, l_w);
+            }
+        } else {
+            emit_leaf_blade(&mut mesh, pos, fwd, side, up, l_len, l_w);
+        }
+    }
+
+    mesh
+}
+
 fn build_part_raw(part: &PartSpec) -> RawMesh {
     match &part.shape {
         PrimitiveSpec::BeveledBox { size, bevel, segments } => build_beveled_box(*size, *bevel, *segments),
@@ -1002,47 +1986,133 @@ fn build_part_raw(part: &PartSpec) -> RawMesh {
             segments,
             tube_segments,
         } => build_torus(*major_r, *minor_r, *segments, *tube_segments),
+        PrimitiveSpec::SdfBlend {
+            ops,
+            smooth_k,
+            resolution,
+        } => build_sdf_blend(ops, *smooth_k, *resolution),
+        PrimitiveSpec::BotanicalBranch {
+            points,
+            segments,
+            flute_count,
+            flute_amp,
+            fork_depth,
+            fork_count,
+            seed,
+        } => build_botanical_branch(
+            points,
+            *segments,
+            *flute_count,
+            *flute_amp,
+            *fork_depth,
+            *fork_count,
+            *seed,
+        ),
+        PrimitiveSpec::LeafSpray {
+            spread,
+            leaf_count,
+            leaf_len,
+            leaf_width,
+            leaf_style,
+            twig_branches,
+            seed,
+        } => build_leaf_spray(
+            *spread,
+            *leaf_count,
+            *leaf_len,
+            *leaf_width,
+            leaf_style,
+            *twig_branches,
+            *seed,
+        ),
     }
+}
+
+fn rot_pt_deg(p: [f32; 3], rot_deg: [f32; 3]) -> [f32; 3] {
+    let (rx, ry, rz) = (
+        rot_deg[0].to_radians(),
+        rot_deg[1].to_radians(),
+        rot_deg[2].to_radians(),
+    );
+    let (sx, cx) = rx.sin_cos();
+    let (sy, cy) = ry.sin_cos();
+    let (sz, cz) = rz.sin_cos();
+    let (x1, y1, z1) = (p[0], p[1] * cx - p[2] * sx, p[1] * sx + p[2] * cx);
+    let (x2, y2, z2) = (x1 * cy + z1 * sy, y1, -x1 * sy + z1 * cy);
+    [x2 * cz - y2 * sz, x2 * sz + y2 * cz, z2]
 }
 
 pub fn sculpt_blueprint(bp: &Blueprint) -> Vec<MeshData> {
     let mut out = Vec::new();
     let gscale = bp.asset.scale;
     for part in &bp.parts {
-        let mut raw = build_part_raw(part);
-        raw.transform(part.scale, part.rot, part.at, gscale);
-        if part.subdiv_levels > 0 {
-            subdivide_loop_creased(&mut raw, part.subdiv_levels, part.crease_deg);
-        }
-        if part.smooth_passes > 0 {
-            taubin_smooth_creased(&mut raw, part.smooth_passes, part.crease_deg);
-        }
-        if part.mirror_y {
-            let mut mirrored = RawMesh {
-                positions: raw.positions.clone(),
-                uvs: raw.uvs.clone(),
-                indices: raw.indices.clone(),
+        let rep_count = part.repeat.as_ref().map(|r| r.count.clamp(1, 64)).unwrap_or(1);
+        for ri in 0..rep_count {
+            let mut at = part.at;
+            let mut rot = part.rot;
+            let mut scale = part.scale;
+            if let Some(rep) = &part.repeat {
+                let rf = ri as f32;
+                let step_rot = [rep.rot[0] * rf, rep.rot[1] * rf, rep.rot[2] * rf];
+                for k in 0..3 {
+                    scale[k] *= rep.scale_step[k].powf(rf);
+                    rot[k] += step_rot[k];
+                    at[k] += rep.offset[k] * rf;
+                }
+                if let Some(ax) = &rep.radial_axis {
+                    let ang = 360.0 * rf / (rep_count as f32);
+                    let rvec = match ax.trim().to_ascii_lowercase().as_str() {
+                        "x" => [ang, 0.0, 0.0],
+                        "y" => [0.0, ang, 0.0],
+                        _ => [0.0, 0.0, ang],
+                    };
+                    at = rot_pt_deg(at, rvec);
+                    rot = [rot[0] + rvec[0], rot[1] + rvec[1], rot[2] + rvec[2]];
+                }
+            }
+            let inst_name = if part.repeat.is_some() {
+                format!("{}_{}", part.name, ri)
+            } else {
+                part.name.clone()
             };
-            mirrored.mirror_y();
-            out.push(finalize_mesh(
-                format!("{}_L", part.name),
-                part.material.clone(),
-                raw,
-                part.crease_deg,
-            ));
-            out.push(finalize_mesh(
-                format!("{}_R", part.name),
-                part.material.clone(),
-                mirrored,
-                part.crease_deg,
-            ));
-        } else {
-            out.push(finalize_mesh(
-                part.name.clone(),
-                part.material.clone(),
-                raw,
-                part.crease_deg,
-            ));
+            let mut raw = build_part_raw(part);
+            raw.transform(scale, rot, at, gscale);
+            raw.ensure_outward_winding_if_closed();
+            if !matches!(part.shape, PrimitiveSpec::LeafSpray { .. }) {
+                if part.subdiv_levels > 0 {
+                    subdivide_loop_creased(&mut raw, part.subdiv_levels, part.crease_deg);
+                }
+                if part.smooth_passes > 0 {
+                    taubin_smooth_creased(&mut raw, part.smooth_passes, part.crease_deg);
+                }
+            }
+            if part.mirror_y {
+                let mut mirrored = RawMesh {
+                    positions: raw.positions.clone(),
+                    uvs: raw.uvs.clone(),
+                    indices: raw.indices.clone(),
+                };
+                mirrored.mirror_y();
+                out.push(finalize_mesh(
+                    format!("{inst_name}_L"),
+                    part.material.clone(),
+                    raw,
+                    part.crease_deg,
+                ));
+                out.push(finalize_mesh(
+                    format!("{inst_name}_R"),
+                    part.material.clone(),
+                    mirrored,
+                    part.crease_deg,
+                ));
+            } else {
+                out.push(finalize_mesh(
+                    inst_name,
+                    part.material.clone(),
+                    raw,
+                    part.crease_deg,
+                ));
+            }
         }
     }
     out

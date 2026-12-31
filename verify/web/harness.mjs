@@ -95,3 +95,31 @@ export async function launchBrowser() {
   const { chromium } = await import('playwright');
   return chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 }
+export async function readManifestFx(glbPath) {
+  const candidates = [
+    join(dirname(glbPath), 'manifest.yml'),
+    join(dirname(dirname(glbPath)), 'manifest.yml'),
+  ];
+  for (const mpath of candidates) {
+    if (!existsSync(mpath)) continue;
+    try {
+      const txt = await readFile(mpath, 'utf8');
+      const sec = txt.match(/(?:^|\n)render_fx:\s*\n((?:[ \t]+[^\n]*\n?)*)/);
+      if (!sec) continue;
+      const out = {};
+      for (const line of sec[1].split('\n')) {
+        const kv = line.match(/^\s+([a-z0-9_]+)\s*:\s*([^#\n]+?)\s*(?:#.*)?$/i);
+        if (!kv) continue;
+        const k = kv[1];
+        const v = kv[2].trim().toLowerCase();
+        if (v === 'true') out[k] = true;
+        else if (v === 'false') out[k] = false;
+        else out[k] = kv[2].trim().replace(/^['"]|['"]$/g, '');
+      }
+      if (Object.keys(out).length > 0) return out;
+    } catch {
+      // Ignore unreadable manifest and fall back to default profile
+    }
+  }
+  return null;
+}

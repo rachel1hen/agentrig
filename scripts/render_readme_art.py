@@ -1136,7 +1136,7 @@ def build_rl_stack():
 
     draw_panel(img, (54, 1200, lw - 54, 1254), fill=SURFACE_1, outline=BORDER, radius=9)
     d = ImageDraw.Draw(img)
-    text_l(d, 76, 1219, "bonedry eval --out arm.puffer.py  →  PPO @ >1M SPS  →  policy_blend(\"pol.bdpol.json\")", font("Medium", 13.5), TEXT_MID)
+    text_l(d, 76, 1219, "agentrig-kit sculpt + direct_mesh  →  PBR + glTF + Godot/Unity/UE/USD", font("Medium", 13.5), TEXT_MID)
     text_r(d, lw - 76, 1219, "ZERO POSE POP", font("Bold", 13), SIG_MINT)
 
     save_retina(img, ASSETS / "readme_rl_stack.png", lw, lh)

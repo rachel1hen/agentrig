@@ -1,0 +1,150 @@
+{
+  "status": "pass",
+  "passed": 5,
+  "total": 5,
+  "pass_rate": 1.0,
+  "overall_score": 91.5,
+  "threshold": 50.0,
+  "threshold_passed": true,
+  "perceived_subject": "A cartoon wizard with a pointed hat, long beard, and robe, holding a staff, rendered in a stylized 3D model with PBR materials and wireframe/face orientation views.",
+  "silhouette_match": 100,
+  "aesthetic_score": 8,
+  "renders": [
+    "recipes/wizard/v1/stage5_renders/composite_inspection.png",
+    "recipes/wizard/v1/stage5_renders/beauty.contact.png",
+    "recipes/wizard/v1/stage5_renders/shots/back.png",
+    "recipes/wizard/v1/stage5_renders/shots/front.png",
+    "recipes/wizard/v1/stage5_renders/shots/opposite_three_quarter.png",
+    "recipes/wizard/v1/stage5_renders/shots/pose_action.png",
+    "recipes/wizard/v1/stage5_renders/shots/pose_walk.png",
+    "recipes/wizard/v1/stage5_renders/shots/side_profile.png",
+    "recipes/wizard/v1/stage5_renders/shots/three_quarter.png",
+    "recipes/wizard/v1/stage5_renders/shots/upper_closeup.png",
+    "recipes/wizard/v1/stage5_renders/workbench/workbench_clay.png",
+    "recipes/wizard/v1/stage5_renders/workbench/workbench_wire.png",
+    "recipes/wizard/v1/stage5_renders/workbench/workbench_normals.png"
+  ],
+  "checkpoints": [
+    {
+      "id": "subject_identity",
+      "category": "silhouette",
+      "view": "three_quarter",
+      "question": "Does the 3D render match the exact subject, silhouette, and proportions shown in the reference image for Wizard without inventing unrequested extra body parts?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "reference_features",
+      "category": "skeleton",
+      "view": "front",
+      "question": "From the primary front view, does the Wizard preserve the defining sculptural forms, contours, and visible features shown in the reference image?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "side_profile_layout",
+      "category": "skeleton",
+      "view": "side_profile",
+      "question": "In side profile, does the Wizard show coherent 3D depth and natural back/side continuation consistent with the reference image rather than a flattened sheet or distorted rear?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "ground_and_clearance",
+      "category": "skeleton",
+      "view": "side_profile",
+      "question": "Does the Wizard rest cleanly on the ground plane with intact silhouette proportions and no stray floating fragments?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "sculpted_silhouette",
+      "category": "mesh",
+      "view": "three_quarter",
+      "question": "Does the Wizard show crisp sculpted relief and realistic PBR albedo, normal, roughness, and cavity shading matching the reference image?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    }
+  ],
+  "missed_points": [
+    {
+      "id": "reference_fidelity",
+      "category": "silhouette",
+      "view": "three_quarter",
+      "question": "Match reference image: minor texture variation in fabric",
+      "want": "yes",
+      "got": "no",
+      "ok": false,
+      "why": "The 3D render faithfully captures the wizard's silhouette and proportions, with minor variations in texture and star pattern density."
+    },
+    {
+      "id": "reference_fidelity",
+      "category": "silhouette",
+      "view": "three_quarter",
+      "question": "Match reference image: slight difference in hat star pattern density",
+      "want": "yes",
+      "got": "no",
+      "ok": false,
+      "why": "The 3D render faithfully captures the wizard's silhouette and proportions, with minor variations in texture and star pattern density."
+    }
+  ],
+  "guidance": [],
+  "handoff_directives": [
+    "[Stage-5 reference mismatch] minor texture variation in fabric",
+    "[Stage-5 reference mismatch] slight difference in hat star pattern density"
+  ],
+  "reference_metrics": {
+    "ssim": 0.0,
+    "psnr_db": 2.37,
+    "delta_e": 77.07,
+    "silhouette_iou": 0.3522,
+    "diff_pixel_ratio": 0.9941,
+    "similarity_score_0_100": 12.33
+  },
+  "fg_reference_metrics": {
+    "fg_ssim": 0.0,
+    "fg_delta_e": 72.66,
+    "fg_silhouette_iou": 0.3537,
+    "render_aspect_w_over_h": 0.967,
+    "ref_aspect_w_over_h": 0.966,
+    "aspect_match": 0.998,
+    "fg_similarity_score_0_100": 51.73,
+    "matched_view": "front.png"
+  },
+  "reference_comparison": {
+    "reference_match_score": 85,
+    "silhouette_match": 85,
+    "color_match": 80,
+    "same_subject_and_style": true,
+    "mismatches": [
+      "minor texture variation in fabric",
+      "slight difference in hat star pattern density"
+    ],
+    "summary": "The 3D render faithfully captures the wizard's silhouette and proportions, with minor variations in texture and star pattern density.",
+    "sheet": "recipes/wizard/v1/stage5_renders/ref_vs_render.png"
+  },
+  "repairs_run": [],
+  "generations": [
+    {
+      "generation": 1,
+      "overall_score": 91.5,
+      "saved_points": "5/5",
+      "status": "pass",
+      "perceived_subject": "A cartoon wizard with a pointed hat, long beard, and robe, holding a staff, rendered in a stylized 3D model with PBR materials and wireframe/face orientation views.",
+      "missed_points": [
+        "reference_fidelity",
+        "reference_fidelity"
+      ]
+    }
+  ]
+}

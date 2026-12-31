@@ -17,9 +17,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
+import concurrent.futures
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +34,15 @@ import judge_vision  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent.parent
 PROVIDERS_YML = Path(__file__).resolve().parent / "providers.yml"
 
+
+def _handoff_mod():
+    try:
+        import cloud_local_handoff as _h  # type: ignore
+        return _h
+    except ImportError:
+        from verify.improve import cloud_local_handoff as _h  # type: ignore
+        return _h
+
 # Substrings that mark a model as vision-capable.
 VISION_PATTERNS = (
     "vl", "vision", "omni", "kimi", "bolt", "moondream",
@@ -42,7 +53,84 @@ VISION_PATTERNS = (
 # slugs. The tier's list is not the list of what it provisions, and a wrong
 # exact id is a wasted round, so preference is expressed as ordered patterns
 # that match whatever this account can actually reach.
-TEXT_PATTERNS = ("step", "minimax", "glm", "kimi", "nemotron", "qwen", "llama", "mistral")
+TEXT_PATTERNS = ("deepseek", "qwen", "step", "glm", "minimax", "kimi", "llama", "mistral", "nemotron")
+_PARAM_SIZE_RE = re.compile(r"(?:^|[-_/:])(\d+(?:\.\d+)?)([tb])(?:$|[-_/:a-z])", re.I)
+
+def _model_param_billions(slug: str) -> float:
+    """Estimate total parameter count in billions from a model slug (0.0 if unknown)."""
+    best = 0.0
+    for m in _PARAM_SIZE_RE.finditer(str(slug or "")):
+        val = float(m.group(1))
+        if m.group(2).lower() == "t":
+            val *= 1000.0
+        # Ignore active-expert MoE suffix when total count was already larger (e.g. a3b in 30b-a3b)
+        start = m.start()
+        if start > 0 and str(slug)[start - 1 : start + 2].lower().startswith("-a"):
+            continue
+        best = max(best, val)
+    if best == 0.0:
+        low = str(slug or "").lower()
+        if any(tok in low for tok in ("deepseek-v3", "deepseek-r1", "mistral-large", "kimi-k", "step-5", "glm-5", "nemotron-ultra")):
+            return 200.0
+        if re.search(r"(?:^|[-_/:])(?:xs|nano|tiny|micro)(?:$|[-_/:0-9.])", low):
+            return 4.0
+        if re.search(r"(?:^|[-_/:])mini(?:$|[-_/:0-9.])", low):
+            return 8.0
+        if re.search(r"(?:^|[-_/:])(?:small|lite)(?:$|[-_/:0-9.])", low):
+            return 12.0
+    if best < 65.0 and "maverick" in str(slug or "").lower():
+        return 400.0
+    return best
+
+
+def _is_small_text_model(slug: str, is_local: bool = False) -> bool:
+    """Return True for small/fast/local models (<65B) that must never waste tokens on <think> monologues."""
+    low = str(slug or "").lower()
+    pb = _model_param_billions(slug)
+    if pb >= 65.0:
+        return False
+    if 0.0 < pb < 65.0:
+        return True
+    if re.search(r"(?:^|[-_/:])(?:mini|small|xs|nano|tiny|lite|flash|lightning|bolt)(?:$|[-_/:0-9.])", low):
+        return True
+    return bool(is_local)
+
+
+def _strip_thinking_prose(text: str) -> str:
+    """Strip <think>...</think> / <thought> blocks and unclosed thinking headers."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    cleaned = judge_vision._strip_think_tags(raw)
+    if not cleaned:
+        return ""
+    cleaned = re.sub(r"\[MODEL_REASONING_DRAFT\].*?\[/MODEL_REASONING_DRAFT\]", " ", cleaned, flags=re.S | re.I)
+    cleaned = re.sub(r"\[PARTIAL_OUTPUT\]", " ", cleaned, flags=re.I)
+    return cleaned.strip()
+
+
+def _extract_strict_json(text: str) -> str | None:
+    """Extract ONE valid raw JSON object (`dict`) with zero thinking tags or surrounding prose."""
+    cleaned = _strip_thinking_prose(text)
+    if not cleaned:
+        return None
+    cand = _strip_json_fences(cleaned)
+    try:
+        obj = json.loads(cand)
+        if isinstance(obj, dict):
+            return cand
+    except Exception:
+        pass
+    i = cand.find("{")
+    if i >= 0:
+        dec = json.JSONDecoder()
+        try:
+            obj, end = dec.raw_decode(cand[i:])
+            if isinstance(obj, dict):
+                return cand[i : i + end].strip()
+        except Exception:
+            pass
+    return None
 
 # Names that are provably not generative text: calibration probes, embedders,
 # rerankers, reward models, OCR/parsers, safety/guard classifiers, audio/diffusion/3d.
@@ -50,7 +138,7 @@ NOT_TEXT = ("calibration", "ising", "embed", "rerank", "nvclip", "vila", "guard"
             "safety", "cosmos", "parakeet", "canary", "riva", "reward", "parse",
             "ocr", "retriever", "shield", "neva", "pixtral", "paligemma",
             "diffusion", "flux", "image", "tts", "asr", "3d", "trellis",
-            "translate", "starcoder", "nv-", "NV-")
+            "translate", "starcoder", "detector", "synthetic-video", "pplx-decider", "-decider", "nv-", "NV-")
 
 
 class ProviderError(Exception):
@@ -132,10 +220,10 @@ def load_providers(path: Path | None = None) -> dict:
 
 def _curl_json_get(url: str, api_key: str, timeout: int = 30) -> dict:
     judge_vision.acquire_rate_limit(url)
-    cmd = ["curl", "-sS", "--max-time", str(timeout), url,
-           "-H", f"Authorization: Bearer {api_key}"]
+    auth_args, auth_stdin = judge_vision.curl_auth(api_key)
+    cmd = ["curl", "-sS", "--max-time", str(timeout), url, *auth_args]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, input=auth_stdin)
     except OSError as e:
         raise ProviderError(f"could not run curl: {e}") from e
     if proc.returncode != 0:
@@ -184,6 +272,7 @@ def _vision_candidates(provider: Provider) -> list[str]:
     ]
     exact = [m for m in prefer if m in available]
     rest = [m for m in matches if m not in exact]
+    rest.sort(key=lambda m: (0 if _model_param_billions(m) >= 65 else (1 if _model_param_billions(m) >= 20 else 2), -_model_param_billions(m), m))
     return exact + rest
 
 
@@ -210,7 +299,9 @@ def resolve_judge_model(provider: Provider) -> str:
 
 
 def probe(provider: Provider, image: Path, question: str, want,
-          timeout: int = judge_vision.TIMEOUT_S) -> dict:
+          timeout: int = judge_vision.TIMEOUT_S,
+          *,
+          retries: int = 0) -> dict:
     """Ask one question of one provider. Never raises."""
     try:
         model = resolve_judge_model(provider)
@@ -220,14 +311,14 @@ def probe(provider: Provider, image: Path, question: str, want,
         got = judge_vision.ask_image(
             image, question, provider.api_key(), model=model, want=want,
             timeout=timeout, endpoint=provider.endpoint, extra_body=provider.extra_body,
-            retries=2,
+            retries=retries,
         )
         ok, note = judge_vision.answer_matches(got, want)
         return {"id": provider.id, "ok": ok, "model": model, "got": got[:120], "note": note}
     except judge_vision.JudgeError as e:
-        return {"id": provider.id, "ok": False, "error": str(e)[:200]}
+        return {"id": provider.id, "ok": False, "model": model, "error": str(e)[:200]}
     except Exception as e:  # noqa: BLE001 — a probe must never kill the run
-        return {"id": provider.id, "ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
+        return {"id": provider.id, "ok": False, "model": model, "error": f"{type(e).__name__}: {e}"[:200]}
 
 
 def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None = None,
@@ -271,23 +362,11 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
 
     candidates = [sub for p in providers for sub in expand_provider(p)]
     seen_probe_keys: set[tuple[str, str]] = set()
-    if not canary:
-        # No canary declared: fall back to the first reachable provider, but say so
-        # in the probe record — its verdicts then carry no trust signal.
-        for p in candidates:
-            if p.model.lower() in excluded:
-                continue
-            pkey = (p.base_url.rstrip("/"), p.model)
-            if pkey in seen_probe_keys:
-                continue
-            seen_probe_keys.add(pkey)
-            rec = probe(p, image, "Is this a flat rectangular mechanical plate "
-                                  "with circular holes?", "no", timeout)
-            rec["note"] = "manifest declares no canary; default probe used"
-            probes.append(rec)
-            if rec["ok"]:
-                return p, probes
-        return None, probes
+    question = "Is this a flat rectangular mechanical plate with circular holes?"
+    want = "no"
+    if canary:
+        question = canary["q"]
+        want = canary.get("want", "no")
     for p in candidates:
         if p.model.lower() in excluded:
             continue
@@ -295,11 +374,26 @@ def choose_judge(manifest: dict, image: Path, providers: list[Provider] | None =
         if pkey in seen_probe_keys:
             continue
         seen_probe_keys.add(pkey)
-        rec = probe(p, image, canary["q"], canary.get("want", "no"), timeout)
-        rec["canary"] = True
+        if _is_judge_in_cooldown(pkey):
+            with _HEALTH_LOCK:
+                is_perm = pkey in _JUDGE_PERMANENT_BAD
+            probes.append({
+                "id": p.id, "ok": False, "skipped": True,
+                "model": p.model,
+                "error": "cached permanent 404/unprovisioned" if is_perm else "cached remote cooldown",
+            })
+            continue
+        probe_to = min(int(timeout), 25) if judge_vision.is_remote_endpoint(p.base_url) else timeout
+        rec = probe(p, image, question, want, probe_to, retries=0)
+        if canary:
+            rec["canary"] = True
+        else:
+            rec["note"] = "manifest declares no canary; default probe used"
         probes.append(rec)
         if rec["ok"]:
             return p, probes
+        if rec.get("error"):
+            _mark_judge_bad(pkey, str(rec["error"]))
     return None, probes
 
 
@@ -321,11 +415,41 @@ def choose_secondary_judge(manifest: dict, image: Path, primary: Provider,
 def judge_with(provider: Provider, manifest: dict, renders: list[Path],
                timeout: int = judge_vision.TIMEOUT_S) -> dict:
     """Run a manifest's full question set through one selected provider."""
-    return judge_vision.judge_manifest(
-        manifest, renders, provider.api_key(),
-        model=resolve_judge_model(provider), endpoint=provider.endpoint,
-        extra_body=provider.extra_body, timeout=timeout,
-    )
+    model = resolve_judge_model(provider)
+    try:
+        res = judge_vision.judge_manifest(
+            manifest, renders, provider.api_key(),
+            model=model, endpoint=provider.endpoint,
+            extra_body=provider.extra_body, timeout=timeout,
+        )
+    except Exception as exc:
+        _mark_judge_bad((provider.base_url.rstrip("/"), model), str(exc))
+        raise
+    canary_note = str(((res.get("canary") or {}).get("note") or ""))
+    if res.get("status") == "INCONCLUSIVE" and "judge unreachable:" in canary_note.lower():
+        _mark_judge_bad((provider.base_url.rstrip("/"), model), canary_note)
+    return res
+
+
+def diagnose_with(provider: Provider, failed_checks: list[dict], renders: list[Path],
+                  timeout: int = judge_vision.TIMEOUT_S) -> dict:
+    """Return best-effort visual explanations for failed scaffold checkpoints.
+
+    Diagnostic output is advisory and must never turn a failed build into a pass or
+    make an otherwise successful review fail.
+    """
+    try:
+        return judge_vision.diagnose_failed_checkpoints(
+            failed_checks, renders, provider.api_key(),
+            model=resolve_judge_model(provider), endpoint=provider.endpoint,
+            extra_body=provider.extra_body, timeout=timeout,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "status": "UNAVAILABLE",
+            "diagnostics": [],
+            "reason": f"{type(exc).__name__}: {str(exc)[:160]}",
+        }
 
 
 def critique_with(provider: Provider, manifest: dict, renders: list[Path],
@@ -344,6 +468,132 @@ def critique_with(provider: Provider, manifest: dict, renders: list[Path],
                 "part_scores": {}, "summary": "", "image": None}
 
 
+def compare_reference_with(
+    provider: Provider,
+    ref_img: Path,
+    render_imgs: list[Path],
+    subject_name: str,
+    *,
+    brief: str = "",
+    out_sheet: Path | None = None,
+    timeout: int = judge_vision.TIMEOUT_S,
+) -> dict:
+    """Compare generated 3D renders side-by-side against `ref_img` via `provider`."""
+    try:
+        return judge_vision.compare_render_to_reference(
+            ref_img,
+            render_imgs,
+            subject_name,
+            provider.api_key(),
+            model=resolve_judge_model(provider),
+            endpoint=provider.endpoint,
+            extra_body=provider.extra_body,
+            timeout=timeout,
+            brief=brief,
+            out_sheet=out_sheet,
+        )
+    except Exception:  # noqa: BLE001
+        return {
+            "reference_match_score": None,
+            "silhouette_match": None,
+            "color_match": None,
+            "same_subject_and_style": None,
+            "mismatches": [],
+            "summary": "",
+            "sheet": None,
+        }
+
+
+def vision_complete_with_images(
+    provider: Provider,
+    system_prompt: str,
+    user_prompt: str,
+    images: list[Path],
+    *,
+    max_tokens: int = 8192,
+    timeout: int = 120,
+    response_format: dict | None = None,
+) -> str:
+    """Send rendered 3D turnaround image(s) + critic/blueprint prompt to a multimodal Vision Model."""
+    import base64
+
+    model_id = resolve_judge_model(provider)
+    endpoint = provider.endpoint
+    local_ep = not judge_vision.is_remote_endpoint(endpoint)
+    eff_timeout = max(timeout, 300) if local_ep else timeout
+    eff_tokens = min(max_tokens, 4096) if local_ep else max_tokens
+
+    content_parts: list[dict[str, Any]] = []
+    img_blocks: list[dict[str, Any]] = []
+    for p in images[:3]:
+        if not Path(p).is_file():
+            continue
+        img_bytes = judge_vision._image_bytes_for_endpoint(
+            Path(p),
+            endpoint,
+            max_dim=(judge_vision.LOCAL_VLM_MAX_DIM if local_ep else 1024),
+        )
+        b64 = base64.b64encode(img_bytes).decode("ascii")
+        img_blocks.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
+    if local_ep:
+        content_parts.extend(img_blocks)
+        content_parts.append({"type": "text", "text": user_prompt})
+    else:
+        content_parts.append({"type": "text", "text": user_prompt})
+        content_parts.extend(img_blocks)
+
+    extra = dict(provider.extra_body or {})
+    if "chat_template_kwargs" in extra and "nemotron" not in model_id.lower() and not local_ep:
+        extra.pop("chat_template_kwargs", None)
+    payload: dict[str, Any] = dict(
+        extra,
+        model=model_id,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": content_parts},
+        ],
+        temperature=0.1,
+        max_tokens=eff_tokens,
+    )
+    if response_format is not None:
+        payload["response_format"] = response_format
+    if local_ep:
+        payload.setdefault("cache_prompt", True)
+
+    api_key = provider.api_key()
+    judge_vision.acquire_rate_limit(endpoint)
+    resp: dict[str, Any] = {}
+    for attempt in range(2):
+        try:
+            resp = judge_vision._curl_json(payload, api_key, eff_timeout, endpoint)
+        except Exception as e:
+            low_e = str(e).lower()
+            if "response_format" in payload and any(k in low_e for k in ("response_format", "json_object", "unsupported", "unknown field")):
+                payload.pop("response_format", None)
+                continue
+            if _is_capacity(str(e)) and attempt == 0:
+                time.sleep(10)
+                continue
+            raise ProviderError(str(e)) from e
+        if isinstance(resp, dict) and (resp.get("error") or resp.get("detail")):
+            err_s = json.dumps(resp.get("error") or resp.get("detail"))[:220]
+            if "response_format" in payload and any(k in err_s.lower() for k in ("response_format", "json_object", "unsupported")):
+                payload.pop("response_format", None)
+                continue
+            raise ProviderError(err_s)
+        break
+    try:
+        msg = resp["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError) as e:
+        raise ProviderError(f"unexpected vision response shape: {str(resp)[:240]}") from e
+    content = judge_vision._strip_think_tags(msg.get("content") or "")
+    if not content:
+        content = judge_vision._strip_think_tags(msg.get("reasoning_content") or "")
+    if not content:
+        raise ProviderError("empty content from vision_complete_with_images")
+    return content
+
+
 # --------------------------------------------------------------------- text side
 
 
@@ -355,7 +605,7 @@ class TextModel:
     def complete(self, messages: list[dict], *, temperature: float = 0.25,
                  max_tokens: int = 4096, timeout: int = 120,
                  retries: int = 2, response_format: dict | None = None,
-                 stream: bool = True) -> str:
+                 stream: bool = True, thinking: bool | None = None) -> str:
         """One chat completion through curl, body to a file.
 
         Every transport failure becomes a ProviderError, including the ones this
@@ -368,8 +618,8 @@ class TextModel:
         different model on the same prompt.
         """
         extra = dict(self.provider.extra_body or {})
-        # Only forward Nemotron-specific `chat_template_kwargs` if explicitly configured
-        # on the text/decider role OR the target slug is actually a Nemotron model.
+        # Only forward inherited `chat_template_kwargs` from a judge hub to Nemotron models,
+        # while still allowing explicit `thinking=False` / small-model / JSON thinking suppression below.
         if (
             "chat_template_kwargs" in extra
             and not self.provider.id.endswith("_hub")
@@ -377,12 +627,27 @@ class TextModel:
         ):
             extra.pop("chat_template_kwargs", None)
         local_ep = not judge_vision.is_remote_endpoint(self.provider.base_url)
+        wants_json = isinstance(response_format, dict) and str(response_format.get("type") or "") == "json_object"
+        disable_thinking = (
+            thinking is False
+            or (thinking is None and (_is_small_text_model(self.model, local_ep) or wants_json))
+        )
         # Give CPU-only local GGUF models ample generation time (10 min) & room for full JSON blueprints.
         eff_timeout = max(timeout, 600) if local_ep else timeout
         eff_max_tokens = min(max_tokens, 8192) if local_ep else max_tokens
+        eff_messages = messages
+        if local_ep:
+            eff_messages = _handoff_mod().apply_local_worker_instructions(
+                list(messages or []), wants_json=wants_json,
+            )
         payload = extra
-        payload.update(model=self.model, messages=messages,
+        payload.update(model=self.model, messages=eff_messages,
                        temperature=temperature, max_tokens=eff_max_tokens)
+        if disable_thinking:
+            ctk = dict(payload.get("chat_template_kwargs") or {}) if isinstance(payload.get("chat_template_kwargs"), dict) else {}
+            ctk.setdefault("enable_thinking", False)
+            ctk.setdefault("thinking", False)
+            payload["chat_template_kwargs"] = ctk
         if response_format:
             payload["response_format"] = response_format
         if stream:
@@ -390,7 +655,8 @@ class TextModel:
         if local_ep:
             payload.setdefault("cache_prompt", True)
         resp: dict | None = None
-        for attempt in range(retries + 1):
+        ctk_stripped = False
+        for attempt in range(retries + 2):
             try:
                 resp = self._post(payload, eff_timeout)
                 if isinstance(resp, dict) and (
@@ -413,6 +679,15 @@ class TextModel:
                 if not local_ep and ("timed out" in low_e or "curl exited 28" in low_e):
                     with _HEALTH_LOCK:
                         _CLOUD_TIMEOUTS += 1
+                if (
+                    not ctk_stripped
+                    and "chat_template_kwargs" in payload
+                    and any(k in low_e for k in ("chat_template_kwargs", "enable_thinking", "thinking"))
+                    and any(k in low_e for k in ("extra_forbidden", "unknown field", "not supported", "unsupported", "invalid", "400", "422"))
+                ):
+                    payload.pop("chat_template_kwargs", None)
+                    ctk_stripped = True
+                    continue
                 if (
                     attempt < retries
                     and "response_format" in payload
@@ -452,19 +727,28 @@ class TextModel:
             msg = resp["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as e:
             raise ProviderError(f"unexpected response shape: {str(resp)[:300]}") from e
-        # Reasoners may put output in reasoning_content if they hit max_tokens.
-        # In strict JSON mode, never return pure English reasoning prose with no JSON object.
-        content = (msg.get("content") or "").strip()
-        if not content:
+        # Strip <think>...</think> blocks always; in JSON mode emit ONLY strict valid JSON (no prose/thinking garbage).
+        raw_content = (msg.get("content") or "").strip()
+        content = _strip_thinking_prose(raw_content)
+        if wants_json:
+            strict = _extract_strict_json(content) if content else None
+            if strict:
+                return strict
+            if content and "{" in content:
+                return content[content.find("{") :].strip()
             rc = (msg.get("reasoning_content") or "").strip()
-            wants_json = isinstance(response_format, dict) and str(response_format.get("type") or "") == "json_object"
-            if rc and (not wants_json or ("{" in rc and "}" in rc)):
+            rc_strict = _extract_strict_json(rc) if rc else None
+            if rc_strict:
+                return rc_strict
+            rc_partial = rc[rc.find("{") :].strip() if "{" in rc else ""
+            raise ProviderError(
+                "empty content (model spent token budget in reasoning_content without emitting valid JSON)",
+                partial_text=rc_partial,
+            )
+        if not content:
+            rc = _strip_thinking_prose(msg.get("reasoning_content") or "")
+            if rc:
                 content = rc
-            elif rc and wants_json:
-                raise ProviderError(
-                    "empty content (model spent token budget in reasoning_content without emitting JSON)",
-                    partial_text=rc,
-                )
         if not content:
             raise ProviderError("empty content (model still reasoning?)")
         return content
@@ -537,12 +821,76 @@ def _is_capacity(message: str) -> bool:
 
 
 _HEALTH: dict[tuple[str, str], str] = {}
+
+
+def is_model_healthy(model: Any) -> bool:
+    """Return False when `model` has already been marked `bad` (404 / curl-28 timeout) in `_HEALTH`."""
+    prov = getattr(model, "provider", None)
+    if prov is None:
+        return True
+    key = (prov.base_url.rstrip("/"), str(getattr(model, "model", "") or ""))
+    with _HEALTH_LOCK:
+        return _HEALTH.get(key) != "bad"
 _HEALTH_LOCK = threading.Lock()
 _ACTIVE_TEXT_MODELS: list[Any] = []
 _CLOUD_TIMEOUTS: int = 0
 _CLOUD_TIMEOUT_THRESHOLD: int = 2
 _HEALTH_LATENCY: dict[tuple[str, str], float] = {}
 _QUICK_MODEL_CACHE: dict[str, tuple[str, float]] = {}
+_JUDGE_BAD_UNTIL: dict[tuple[str, str], float] = {}
+_JUDGE_PERMANENT_BAD: set[tuple[str, str]] = set()
+JUDGE_COOLDOWN_S: float = 300.0
+
+
+def _is_permanent_judge_error(reason: str) -> bool:
+    low = reason.lower()
+    return any(tok in low for tok in (
+        "404", "not found", "does not exist", "not a chat model",
+        "unsupported model", "no such model", "not provisioned",
+        "invalid extraction",
+    ))
+
+
+def reset_judge_health() -> None:
+    """Clear cached remote vision-judge cooldown and permanent-404 state."""
+    with _HEALTH_LOCK:
+        _JUDGE_BAD_UNTIL.clear()
+        _JUDGE_PERMANENT_BAD.clear()
+
+
+def _is_judge_in_cooldown(key: tuple[str, str]) -> bool:
+    if not judge_vision.is_remote_endpoint(key[0]):
+        return False
+    now = time.monotonic()
+    with _HEALTH_LOCK:
+        if key in _JUDGE_PERMANENT_BAD:
+            return True
+        until = _JUDGE_BAD_UNTIL.get(key)
+        if until is None:
+            return False
+        if now >= until:
+            _JUDGE_BAD_UNTIL.pop(key, None)
+            return False
+        return True
+
+
+def _mark_judge_bad(key: tuple[str, str], reason: str = "") -> None:
+    if not judge_vision.is_remote_endpoint(key[0]):
+        return
+    low = reason.lower()
+    if _is_permanent_judge_error(low):
+        with _HEALTH_LOCK:
+            _JUDGE_PERMANENT_BAD.add(key)
+            _JUDGE_BAD_UNTIL.pop(key, None)
+        return
+    if not low or any(tok in low for tok in (
+        "429", "500", "502", "503", "timed out", "curl exited",
+        "capacity", "busy", "unreachable", "overload",
+        "empty content", "temporarily", "unavailable", "screening",
+        "rate limit", "service",
+    )):
+        with _HEALTH_LOCK:
+            _JUDGE_BAD_UNTIL[key] = time.monotonic() + JUDGE_COOLDOWN_S
 
 # Verified live fast free NVIDIA NIM models used for quick-cloud smoke test right before local CPU fallback.
 QUICK_CLOUD_MODELS: tuple[str, ...] = (
@@ -597,8 +945,14 @@ def _candidates(hub: Provider, cfg: dict) -> list[str]:
     by_pattern = [m for m in available if wanted(m)
                   and any(p in m.lower() for p in patterns)
                   and m not in exact]
-    by_pattern.sort(key=lambda m: min(
-        (i for i, p in enumerate(patterns) if p in m.lower()), default=len(patterns)))
+    def _pat_rank(m: str) -> tuple[int, int, float, str]:
+        pidx = min((i for i, p in enumerate(patterns) if p in m.lower()), default=len(patterns))
+        pb = _model_param_billions(m)
+        # Rank largest capable parameter tier first (65B+ > 24B-64B > unknown > mini/small),
+        # then pattern priority within each tier so flagship DeepSeek/Qwen/Llama aren't crowded out.
+        tier = 0 if pb >= 65.0 else (1 if pb >= 24.0 else (2 if pb == 0.0 else 3))
+        return (tier, pidx, -pb, m)
+    by_pattern.sort(key=_pat_rank)
     rest = [m for m in available if wanted(m) and m not in exact and m not in by_pattern]
     out = exact + by_pattern + rest
     if not out and is_local:
@@ -645,7 +999,7 @@ def text_models(role: str = "text", providers_path: Path | None = None,
             id=f"{role}_local_fallback",
             kind="openai",
             base_url=expand_env(str(local_fb)),
-            model=str(cfg.get("local_fallback_model") or "gemma-local"),
+            model=str(cfg.get("local_fallback_model") or "qwen3-vl-local"),
             api_key_env=None,
             extra_body={},
         )
@@ -703,8 +1057,12 @@ def text_models(role: str = "text", providers_path: Path | None = None,
         ("OPENROUTER_API_KEY", "openrouter_alt", "https://openrouter.ai/api/v1", "qwen/qwen-2.5-72b-instruct"),
     )
     existing_urls = {getattr(getattr(m, "provider", None), "base_url", "").rstrip("/") for m in models}
+    # These send prompts and blueprints to a hosted API that the providers file never named.
+    # A key that merely happens to be exported on the machine is not consent, and a
+    # local-only configuration must stay local: the owner opts in explicitly.
+    alt_allowed = os.environ.get("AGENTRIG_ALLOW_ALT_PROVIDERS", "").strip() == "1"
     for env_key, pid, burl, default_m in _ALT_COMMERCIAL:
-        if os.environ.get(env_key, "").strip() and burl.rstrip("/") not in existing_urls:
+        if alt_allowed and os.environ.get(env_key, "").strip() and burl.rstrip("/") not in existing_urls:
             alt_prov = Provider(
                 id=pid, kind="openai", base_url=burl,
                 api_key_env=env_key, model=default_m,
@@ -716,39 +1074,127 @@ def text_models(role: str = "text", providers_path: Path | None = None,
     return models
 
 
+def _tcp_listening(base_url: str, timeout: float = 0.25) -> bool:
+    """Fast non-blocking localhost check so unconfigured local ports cost <1ms."""
+    try:
+        from urllib.parse import urlparse
+        u = urlparse(base_url)
+        host = u.hostname or "127.0.0.1"
+        port = u.port or (443 if u.scheme == "https" else 80)
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def local_worker_models(
+    providers_path: Path | None = None,
+    *,
+    health_probe: bool = True,
+) -> list[TextModel]:
+    """Return active local OpenAI-compatible execution workers in priority order.
+
+    Discovery order:
+      1. `AGENTRIG_NEURALSPLICE_URL` (or running NeuralSplice compositor `:18092/v1`)
+      2. Configured `local_fallback_url` (e.g. `llama-server` at `127.0.0.1:8080/v1`)
+      3. Local Ollama OpenAI endpoint (`127.0.0.1:11434/v1`) if listening
+    """
+    loaded = load_providers(providers_path)
+    cfg = loaded.get("text") or {}
+    cands: list[tuple[str, str, str]] = []
+    ns_env = str(os.environ.get("AGENTRIG_NEURALSPLICE_URL") or "").strip()
+    ns_url = (ns_env or "http://127.0.0.1:18092/v1").rstrip("/")
+    if ns_env or _tcp_listening(ns_url):
+        ns_model = str(os.environ.get("AGENTRIG_NEURALSPLICE_MODEL") or "splice").strip()
+        cands.append(("neuralsplice_worker", ns_url, ns_model))
+
+    fb_url = str(cfg.get("local_fallback_url") or "http://127.0.0.1:8080/v1").strip().rstrip("/")
+    fb_model = str(cfg.get("local_fallback_model") or "qwen3-vl-local").strip()
+    if fb_url and _tcp_listening(fb_url):
+        cands.append(("llamacpp_worker", fb_url, fb_model))
+
+    ol_url = (str(os.environ.get("AGENTRIG_OLLAMA_URL") or "http://127.0.0.1:11434").strip().rstrip("/") + "/v1")
+    if _tcp_listening(ol_url):
+        cands.append(("ollama_worker", ol_url, str(os.environ.get("AGENTRIG_OLLAMA_MODEL") or "qwen2.5:7b")))
+
+    out: list[TextModel] = []
+    seen: set[str] = set()
+    for pid, burl, mod in cands:
+        key = f"{burl}|{mod}"
+        if key in seen:
+            continue
+        seen.add(key)
+        prov = Provider(
+            id=pid,
+            kind="openai",
+            base_url=burl,
+            model=mod,
+            api_key_env=None,
+            extra_body={"chat_template_kwargs": {"enable_thinking": False, "thinking": False}},
+        )
+        tm = TextModel(prov, mod)
+        if health_probe:
+            if tm.health(timeout=15) == "ok":
+                out.append(tm)
+        else:
+            out.append(tm)
+    return out
+
+
 def _healthy_first(models: list[TextModel], *, max_probe: int = 8,
                    stop_after_ok: int = 3) -> list[TextModel]:
-    """Answering models first, then unknown, then known-bad — in preference order.
-
-    Only a *known-bad* answer (404 not provisioned, or a reply that is not a
-    completion) demotes a model. A capacity or timeout failure is "unknown",
-    not "bad". Probing is bounded by `(max_probe, stop_after_ok)` so large
-    `/v1/models` catalogs do not stall CI on dozens of serial probes.
-    """
-    good: list[TextModel] = []
-    unknown: list[TextModel] = []
-    bad: list[TextModel] = []
-    probed = 0
+    """Answering models first, then unknown, then known-bad — probed in parallel."""
+    to_probe: list[TextModel] = []
+    cached: dict[tuple[str, str], str] = {}
     for m in models:
         key = (m.provider.base_url.rstrip("/"), m.model)
         with _HEALTH_LOCK:
-            state = _HEALTH.get(key)
-        if state is None:
-            if probed < max_probe and len(good) < stop_after_ok:
-                state = m.health()
+            st = _HEALTH.get(key)
+        if st is None:
+            if len(to_probe) < max_probe:
+                to_probe.append(m)
+        else:
+            cached[key] = st
+    if len(to_probe) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(to_probe))) as ex:
+            futs = {ex.submit(m.health): m for m in to_probe}
+            for fut, m in futs.items():
+                try:
+                    st = fut.result()
+                except Exception:
+                    st = "unknown"
+                key = (m.provider.base_url.rstrip("/"), m.model)
                 with _HEALTH_LOCK:
-                    _HEALTH[key] = state
-                probed += 1
-            else:
-                unknown.append(m)
-                continue
-        (good if state == "ok" else unknown if state == "unknown" else bad).append(m)
+                    _HEALTH[key] = st
+                cached[key] = st
+    elif len(to_probe) == 1:
+        m = to_probe[0]
+        st = m.health()
+        key = (m.provider.base_url.rstrip("/"), m.model)
+        with _HEALTH_LOCK:
+            _HEALTH[key] = st
+        cached[key] = st
+
+    good: list[TextModel] = []
+    unknown: list[TextModel] = []
+    bad: list[TextModel] = []
+    for m in models:
+        key = (m.provider.base_url.rstrip("/"), m.model)
+        state = cached.get(key)
+        if state is None:
+            unknown.append(m)
+        elif state == "ok":
+            good.append(m)
+        elif state == "unknown":
+            unknown.append(m)
+        else:
+            bad.append(m)
     return good + unknown + bad
 
 def smoke_test_quick_model(models: list[TextModel], *, timeout: int = 20,
                            exclude_models: set[str] | None = None) -> TextModel | None:
     """Smoke-test fast free cloud endpoints (e.g. Nemotron Lightning/Bolt, Gemma 3, MiniMax Flash)
-    and return the quickest verified responder to use as the last cloud try before local CPU Gemma."""
+    and return the quickest verified responder to use as the last cloud try before local CPU Qwen3-VL-8B."""
     excl = set(exclude_models or ())
     remotes = [
         m for m in models
@@ -769,6 +1215,19 @@ def smoke_test_quick_model(models: list[TextModel], *, timeout: int = 20,
         cands = remotes[:4]
     cands.sort(key=lambda m: quick_rank.get(m.model, 999))
     cands = cands[:5]
+
+    # First check if any quick candidate already proved healthy in the startup probe — avoid extra probes.
+    verified_ok: list[tuple[float, TextModel]] = []
+    for m in cands:
+        key = (m.provider.base_url.rstrip("/"), m.model)
+        with _HEALTH_LOCK:
+            st = _HEALTH.get(key)
+            lat = _HEALTH_LATENCY.get(key)
+        if st == "ok":
+            verified_ok.append((float(lat if lat is not None else 99.0), m))
+    if verified_ok:
+        verified_ok.sort(key=lambda item: item[0])
+        return verified_ok[0][1]
 
     best: tuple[float, TextModel] | None = None
     for m in cands:
@@ -886,8 +1345,13 @@ def try_deterministic_json_close(raw: str) -> str | None:
     return None
 
 
-def pick_formatter_models(models: list[Any], *, exclude_model: Any = None) -> list[Any]:
-    """Order available text models by speed/reliability for fast output rescue & completion."""
+def pick_formatter_models(
+    models: list[Any],
+    *,
+    exclude_model: Any = None,
+    prefer_local_worker: bool = False,
+) -> list[Any]:
+    """Order available text models for output rescue & Cloud->Local execution."""
     pool = list(models or [])
     with _HEALTH_LOCK:
         for gm in _ACTIVE_TEXT_MODELS:
@@ -906,7 +1370,9 @@ def pick_formatter_models(models: list[Any], *, exclude_model: Any = None) -> li
         mid = str(getattr(m, "model", None) or getattr(m, "id", "") or "").lower()
         is_excluded = 1 if (ex_id and mid == ex_id.lower()) else 0
         prov = getattr(m, "provider", None)
-        is_local = 1 if (prov is not None and not judge_vision.is_remote_endpoint(prov.base_url)) else 0
+        is_local_bool = bool(prov is not None and not judge_vision.is_remote_endpoint(prov.base_url))
+        # When executing after Cloud reasoning (`prefer_local_worker=True`), prioritize local worker first.
+        locality_prio = (0 if is_local_bool else 1) if prefer_local_worker else (1 if is_local_bool else 0)
         is_bad = 0
         if prov is not None:
             with _HEALTH_LOCK:
@@ -917,7 +1383,7 @@ def pick_formatter_models(models: list[Any], *, exclude_model: Any = None) -> li
             if pat in mid:
                 rank = idx
                 break
-        return (is_excluded, is_bad, is_local, rank)
+        return (is_excluded, is_bad, locality_prio, rank)
 
     ordered = sorted(models, key=_score)
     non_excluded: list[Any] = []
@@ -944,21 +1410,34 @@ def rescue_and_format_json(
     context_label: str = "output",
     max_chars: int = 24000,
     validate_fn: Any = None,
+    prefer_local_worker: bool | None = None,
 ) -> tuple[str | None, str]:
     """Send malformed, invalid-format, or mid-stream truncated LLM output to a fast text model
     to repair syntax and complete the JSON cleanly so partial work is never wasted.
 
     Returns `(valid_json_str, source_label)` or `(None, reason)`.
     """
-    snippet = (raw_text or "").strip()
+    raw_stripped = judge_vision._strip_think_tags(raw_text or "")
+    raw_stripped = re.sub(r"\[PARTIAL_OUTPUT\]", " ", raw_stripped, flags=re.I).strip()
+    snippet = raw_stripped
+    if "{" in snippet and not snippet.lstrip().startswith("{"):
+        tail_json = snippet[snippet.find("{") :].strip()
+        if len(tail_json) >= 20:
+            snippet = tail_json
     if len(snippet) < 20:
-        return None, "partial/raw text too short to rescue"
+        return None, "partial/raw text too short (or thinking-only) to rescue"
+    is_blueprint_ctx = str(context_label or "").lower().startswith(
+        ("stage", "station:", "assembly", "blueprint", "scaffold", "vision_improve")
+    )
+    if is_blueprint_ctx and "{" not in snippet and not re.search(r"^(?:asset|parts|materials):", snippet, re.M):
+        return None, "no JSON object or blueprint YAML started in raw/partial text"
     if len(snippet) > max_chars:
         head = snippet[: int(max_chars * 0.30)]
         tail = snippet[-int(max_chars * 0.68) :]
         snippet = head + "\n... [middle truncated for length] ...\n" + tail
 
-    formatters = pick_formatter_models(models, exclude_model=exclude_model)
+    use_local = _handoff_mod().split_cloud_local_enabled() if prefer_local_worker is None else bool(prefer_local_worker)
+    formatters = pick_formatter_models(models, exclude_model=exclude_model, prefer_local_worker=use_local)
     user_prompt = (
         f"Context: {context_label}\n"
         f"Target JSON schema requirements:\n{schema_hint}\n\n"
@@ -968,22 +1447,30 @@ def rescue_and_format_json(
         "<<<RAW_OUTPUT_END>>>\n\n"
         "Return ONLY the repaired, completed, valid raw JSON object."
     )
-    msgs = [
-        {"role": "system", "content": JSON_FORMAT_RESCUE_SYSTEM},
-        {"role": "user", "content": user_prompt},
-    ]
     last_err = "no formatter models available"
     for fmt_model in formatters[:2]:
         mname = str(getattr(fmt_model, "model", None) or getattr(fmt_model, "id", "formatter"))
         prov = getattr(fmt_model, "provider", None)
         is_local = bool(prov is not None and not judge_vision.is_remote_endpoint(prov.base_url))
+        sys_txt = (
+            _handoff_mod().build_local_worker_system("json", schema_hint=schema_hint)
+            if is_local
+            else JSON_FORMAT_RESCUE_SYSTEM
+        )
+        msgs = [
+            {"role": "system", "content": sys_txt},
+            {"role": "user", "content": user_prompt},
+        ]
         eff_tokens = 3072 if is_local else 12288
         print(f"[rescue:{context_label}] formatting & completing {len(snippet)} chars of raw/partial output via {mname}...")
         try:
             try:
-                reply = fmt_model.complete(msgs, max_tokens=eff_tokens, temperature=0.1, response_format={"type": "json_object"})
+                reply = fmt_model.complete(msgs, max_tokens=eff_tokens, temperature=0.1, response_format={"type": "json_object"}, thinking=False)
             except TypeError:
-                reply = fmt_model.complete(msgs, max_tokens=min(eff_tokens, 8192))
+                try:
+                    reply = fmt_model.complete(msgs, max_tokens=eff_tokens, temperature=0.1, response_format={"type": "json_object"})
+                except TypeError:
+                    reply = fmt_model.complete(msgs, max_tokens=min(eff_tokens, 8192))
         except Exception as e:  # noqa: BLE001
             last_err = f"formatter {mname} failed: {e}"
             continue
@@ -1016,13 +1503,6 @@ def rescue_and_format_json(
     return None, last_err
 
 
-BONEDRY_FORMAT_RESCUE_SYSTEM = """You are a strict BoneDry `.bd` Code Formatter & Completion Specialist for AgentRig.
-You are given raw, malformed, reasoning-wrapped, or mid-stream timed-out output from another LLM that was writing a BoneDry `.bd` 3D rig/mesh script.
-Your ONLY job is to:
-1. Preserve EVERY valid bone, joint, clip, mesh/part, and design decision already drafted in the partial output.
-2. Repair any syntax errors, unfinished blocks, or missing closing brackets/calls and complete the `.bd` script cleanly.
-3. Return ONLY the complete, valid BoneDry `.bd` script (no markdown fences, no prose, no explanations)."""
-
 PYTHON_FORMAT_RESCUE_SYSTEM = """You are a strict Python `mesh.py` Code Formatter & Completion Specialist for AgentRig.
 You are given raw, malformed, reasoning-wrapped, or mid-stream timed-out output from another LLM that was editing a Python `verify/meshkit` sculpting script.
 Your ONLY job is to:
@@ -1045,12 +1525,12 @@ def rescue_and_format_output(
     context_label: str = "output",
     max_chars: int = 24000,
     validate_fn: Any = None,
+    prefer_local_worker: bool | None = None,
 ) -> tuple[str | None, str]:
     """Universal partial/malformed LLM output rescue across ALL AgentRig workflows.
 
     Supports `output_kind`:
       - `"json"`: delegates to `rescue_and_format_json` (JSON Blueprints, specs, decider JSON)
-      - `"bonedry"`: repairs & completes BoneDry `.bd` scripts (improve loop & castle author)
       - `"python"`: repairs & completes Python `mesh.py` scripts (improve loop)
       - `"text"`: distills & completes plain-text summaries/verdicts (decider)
     """
@@ -1064,6 +1544,7 @@ def rescue_and_format_output(
             context_label=context_label,
             max_chars=max_chars,
             validate_fn=validate_fn,
+            prefer_local_worker=prefer_local_worker,
         )
 
     snippet = (raw_text or "").strip()
@@ -1074,12 +1555,12 @@ def rescue_and_format_output(
         tail = snippet[-int(max_chars * 0.68) :]
         snippet = head + "\n... [middle truncated for length] ...\n" + tail
 
-    formatters = pick_formatter_models(list(models or []), exclude_model=exclude_model)
+    use_local = _handoff_mod().split_cloud_local_enabled() if prefer_local_worker is None else bool(prefer_local_worker)
+    formatters = pick_formatter_models(list(models or []), exclude_model=exclude_model, prefer_local_worker=use_local)
     if not formatters:
         return None, "no formatter models available"
 
     sys_map = {
-        "bonedry": BONEDRY_FORMAT_RESCUE_SYSTEM,
         "python": PYTHON_FORMAT_RESCUE_SYSTEM,
         "text": TEXT_FORMAT_RESCUE_SYSTEM,
     }
@@ -1093,16 +1574,17 @@ def rescue_and_format_output(
         + "<<<RAW_OUTPUT_END>>>\n\n"
         + f"Return ONLY the repaired, completed {kind} output."
     )
-    msgs = [
-        {"role": "system", "content": sys_prompt},
-        {"role": "user", "content": user_prompt},
-    ]
 
     last_err = "no formatter succeeded"
     for fmt_model in formatters[:2]:
         mname = str(getattr(fmt_model, "model", None) or getattr(fmt_model, "id", "formatter"))
         prov = getattr(fmt_model, "provider", None)
         is_local = bool(prov is not None and not judge_vision.is_remote_endpoint(prov.base_url))
+        eff_sys = _handoff_mod().build_local_worker_system(kind, schema_hint=schema_hint) if is_local else sys_prompt
+        msgs = [
+            {"role": "system", "content": eff_sys},
+            {"role": "user", "content": user_prompt},
+        ]
         eff_tokens = 3072 if is_local else 8192
         print(f"[rescue:{context_label}] formatting & completing {len(snippet)} chars ({kind}) via {mname}...", flush=True)
         try:

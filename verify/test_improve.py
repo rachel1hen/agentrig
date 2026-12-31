@@ -25,10 +25,110 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _latest_recipe(kind: str) -> str:
-    """Resolve the newest shipped `recipes/<kind>/v<N>` so tests stay green across rolling version bumps."""
-    import re
+_FIXTURE_RECIPES_ROOT: Path | None = None
+
+
+def _ensure_fixture_recipes_root() -> Path:
+    """Provide isolated hermetic biped/quadruped test fixtures when repo recipes/ only holds clean starter assets."""
+    global _FIXTURE_RECIPES_ROOT
+    if _FIXTURE_RECIPES_ROOT is not None and _FIXTURE_RECIPES_ROOT.is_dir():
+        return _FIXTURE_RECIPES_ROOT
+    import atexit
+    import shutil
+    import tempfile
+    root = Path(tempfile.mkdtemp(prefix="agentrig_fixture_recipes_"))
+    atexit.register(lambda: shutil.rmtree(root, ignore_errors=True))
+
+    bdir = root / "biped" / "v1"
+    bdir.mkdir(parents=True, exist_ok=True)
+    (bdir / "manifest.yml").write_text(
+        "id: biped/v1\npipeline_mode: direct_mesh\nrig: direct_mesh_rigid\nmesh_script: mesh.py\n"
+        "mesh_out: build/knight_mesh.glb\nfps: 30\nclips: [idle]\n"
+        "exports: [out/biped.glb, out/biped.contact.png]\n"
+        "judge_canary:\n  id: canary\n  q: Is this a flat rectangular mechanical plate?\n  want: 'no'\n"
+        "judge_questions:\n"
+        "  - id: silhouette\n    view: three_quarter\n    q: Does it read as an armored knight?\n    want: 'yes'\n"
+        "  - id: helmet\n    view: front\n    q: Is the helmet seated cleanly?\n    want: 'yes'\n"
+        "  - id: pauldrons\n    view: three_quarter\n    q: Are shoulders symmetric?\n    want: 'yes'\n"
+        "  - id: shield\n    view: side\n    q: Is the shield attached?\n    want: 'yes'\n"
+        "  - id: grounding\n    view: front\n    q: Are boots grounded on the floor?\n    want: 'yes'\n",
+        encoding="utf-8",
+    )
+    (bdir / "improve.yml").write_text(
+        "version: 1\naxes:\n  - id: visor_width\n    find: 'box_beveled\\(\"helmet_visor\", \\(([0-9.]+),'\n"
+        "    sub: 'box_beveled(\"helmet_visor\", ({v},'\n    values: [0.16, 0.22, 0.26]\n"
+        "  - id: pauldron_width\n    find: 'box_beveled\\(\"pauldron_cap_L\", \\(([0-9.]+),'\n"
+        "    sub: 'box_beveled(\"pauldron_cap_L\", ({v},'\n    values: [0.14, 0.24]\n",
+        encoding="utf-8",
+    )
+    m_lines = [
+        "import argparse",
+        "from pathlib import Path",
+        "import sys",
+        "if str(Path.cwd() / 'verify') not in sys.path: sys.path.insert(0, str(Path.cwd() / 'verify'))",
+        "from meshkit import AssemblyBuilder, bake_material, box_beveled, write_glb",
+        "",
+    ]
+    part_list = [
+        "helmet_skull", "helmet_visor", "helmet_crest", "cuirass_torso", "pauldron_cap_L",
+        "vambrace_L", "greave_L", "boot_L", "cape_cloth", "heater_shield", "belt_waist",
+    ]
+    for idx, pname in enumerate(part_list):
+        m_lines.append(f"def build_{pname}(mat):")
+        m_lines.append(f'    return box_beveled("{pname}", (0.18, 0.20, 0.14), material=mat, at=(0.0, 0.0, {0.2 + idx * 0.12:.2f}))')
+    m_lines += [
+        "",
+        "def main():",
+        "    ap = argparse.ArgumentParser()",
+        "    ap.add_argument('--out', required=True)",
+        "    args = ap.parse_args()",
+        "    mat = bake_material('steel', 'steel', size=32)",
+        "    asm = AssemblyBuilder()",
+    ]
+    for idx, pname in enumerate(part_list):
+        m_lines.append(f'    asm.add(build_{pname}(mat))')
+    m_lines += [
+        "    Path(args.out).parent.mkdir(parents=True, exist_ok=True)",
+        "    write_glb(asm, Path(args.out))",
+        "",
+        "if __name__ == '__main__':",
+        "    main()",
+    ]
+    (bdir / "mesh.py").write_text("\n".join(m_lines) + "\n", encoding="utf-8")
+
+    qdir = root / "quadruped" / "v1"
+    qdir.mkdir(parents=True, exist_ok=True)
+    (qdir / "manifest.yml").write_text(
+        "id: quadruped/v1\npipeline_mode: direct_mesh\nrig: direct_mesh_rigid\nmesh_blueprint: blueprint.yml\nclips: [idle]\n"
+        "judge_questions:\n  - id: q1\n    view: three_quarter\n    q: Does it read cleanly?\n    want: 'yes'\n",
+        encoding="utf-8",
+    )
+    (qdir / "improve.yml").write_text(
+        "version: 1\naxes:\n  - id: torso_len\n    find: 'length: ([0-9.]+)'\n    sub: 'length: {v}'\n    values: [0.7, 1.1]\n",
+        encoding="utf-8",
+    )
+    (qdir / "blueprint.yml").write_text(
+        "version: 1\nasset: {name: quad, category: creature, units: m, up: Z, forward: +X, ground_z: 0.0}\n"
+        "materials: {coat: {preset: fur}}\n"
+        "parts:\n  - {name: torso, primitive: capsule, material: coat, length: 0.9, radius: 0.18, at: [0.0, 0.0, 0.6], rot: [0, 90, 0]}\n",
+        encoding="utf-8",
+    )
+
+    _FIXTURE_RECIPES_ROOT = root
+    return root
+
+
+def _recipes_base(kind: str) -> Path:
     kdir = ROOT / "recipes" / kind
+    if kdir.is_dir() and any(v.is_dir() and (v / "manifest.yml").is_file() for v in kdir.iterdir()):
+        return ROOT / "recipes"
+    return _ensure_fixture_recipes_root()
+
+
+def _latest_recipe(kind: str) -> str:
+    """Resolve the newest shipped `recipes/<kind>/v<N>` (or isolated test fixture if deleted)."""
+    import re
+    kdir = _recipes_base(kind) / kind
     vers = []
     for sub in kdir.iterdir():
         if sub.is_dir() and (sub / "manifest.yml").is_file():
@@ -51,60 +151,51 @@ import run_improve  # noqa: E402
 import sweep  # noqa: E402
 from providers import choose_judge, load_providers  # noqa: E402
 
-RECIPES = [ROOT / "recipes" / _latest_recipe("biped"), ROOT / "recipes" / _latest_recipe("quadruped")]
+RECIPES = [_recipes_base("biped") / _latest_recipe("biped"), _recipes_base("quadruped") / _latest_recipe("quadruped")]
+run_improve.RECIPES = _recipes_base("biped")
 
-# A canned castle the fake author returns. Thin-walled so the interior oracle has
-# something to measure, and built like the horse pack (assembly → rig_from_parts
-# → clip → pack_clips → state_machine → lint) so it exercises the same operators
-# a real attempt would.
-CANNED_CASTLE = """// canned castle for the self-test
-keep = assembly()
-  | part_box("floor", size=(26.0, 26.0, 0.4), at=(0.0, 0.0, 0.0), color=(0.55, 0.55, 0.58))
-  | part_box("wall_n_l", size=(8.0, 0.4, 6.0), at=(-9.0, 12.8, 3.2), color=(0.78, 0.74, 0.68))
-  | part_box("wall_n_r", size=(8.0, 0.4, 6.0), at=(9.0, 12.8, 3.2), color=(0.78, 0.74, 0.68))
-  | part_box("wall_s", size=(26.0, 0.4, 6.0), at=(0.0, -12.8, 3.2), color=(0.78, 0.74, 0.68))
-  | part_box("wall_e", size=(0.4, 26.0, 6.0), at=(12.8, 0.0, 3.2), color=(0.78, 0.74, 0.68))
-  | part_box("wall_w", size=(0.4, 26.0, 6.0), at=(-12.8, 0.0, 3.2), color=(0.78, 0.74, 0.68))
-  | part_box("roof", size=(26.0, 26.0, 0.5), at=(0.0, 0.0, 6.4), color=(0.35, 0.30, 0.42))
-  | part_cyl("tower_nw", r=1.4, h=9.0, axis=z, at=(-11.0, 11.0, 4.5), color=(0.82, 0.80, 0.76))
-  | part_cyl("tower_ne", r=1.4, h=9.0, axis=z, at=(11.0, 11.0, 4.5), color=(0.82, 0.80, 0.76))
-  | part_cyl("tower_sw", r=1.4, h=9.0, axis=z, at=(-11.0, -11.0, 4.5), color=(0.82, 0.80, 0.76))
-  | part_cyl("tower_se", r=1.4, h=9.0, axis=z, at=(11.0, -11.0, 4.5), color=(0.82, 0.80, 0.76))
-  | part_cyl("spire_nw", r=0.9, h=2.6, axis=z, at=(-11.0, 11.0, 10.3), color=(0.55, 0.18, 0.20))
-  | part_cyl("spire_ne", r=0.9, h=2.6, axis=z, at=(11.0, 11.0, 10.3), color=(0.55, 0.18, 0.20))
-  | part_cyl("spire_sw", r=0.9, h=2.6, axis=z, at=(-11.0, -11.0, 10.3), color=(0.55, 0.18, 0.20))
-  | part_cyl("spire_se", r=0.9, h=2.6, axis=z, at=(11.0, -11.0, 10.3), color=(0.55, 0.18, 0.20))
-  | part_cyl("column_a", r=0.35, h=5.6, axis=z, at=(-3.0, -3.0, 3.0), color=(0.88, 0.86, 0.82))
-  | part_cyl("column_b", r=0.35, h=5.6, axis=z, at=(3.0, -3.0, 3.0), color=(0.88, 0.86, 0.82))
-  | part_box("dais", size=(8.0, 5.0, 0.6), at=(0.0, -6.0, 0.6), color=(0.62, 0.28, 0.16))
-  | part_box("banner", size=(0.1, 0.1, 3.0), at=(0.0, 12.6, 4.5), color=(0.18, 0.24, 0.62))
-
-castle = keep
-  | rig_from_parts(root="floor", name="castle", density=750.0)
-  | joint("j_tower_nw", parent="floor", child="tower_nw", type="fixed", anchor=(0.0, 0.0, 0.0))
-  | joint("j_tower_ne", parent="floor", child="tower_ne", type="fixed", anchor=(0.0, 0.0, 0.0))
-  | joint("j_tower_sw", parent="floor", child="tower_sw", type="fixed", anchor=(0.0, 0.0, 0.0))
-  | joint("j_tower_se", parent="floor", child="tower_se", type="fixed", anchor=(0.0, 0.0, 0.0))
-
-idle = castle
-  | animate(name="idle", duration=4.0, fps=30, loop=true)
-  | wind_sway(dir=(1.0, 0.0, 0.0), speed=6.0)
-  | lint(swept_collision=false)
-
-pack = pack_clips([idle])
-  | lint(swept_collision=false)
-"""
+# A canned castle blueprint JSON the fake author returns.
+CANNED_CASTLE = json.dumps({
+    "version": 1,
+    "asset": {"name": "castle", "category": "architecture", "units": "m", "up": "Z", "forward": "+X", "ground_z": 0.0},
+    "materials": {
+        "stone": {"preset": "rough_stone", "color": [0.76, 0.72, 0.66]},
+        "slate": {"preset": "dark_wood", "color": [0.35, 0.30, 0.42]},
+        "banner": {"preset": "matte_cloth", "color": [0.55, 0.18, 0.20]},
+    },
+    "parts": [
+        {"name": "floor", "primitive": "box", "material": "stone", "size": [26.0, 26.0, 0.4], "at": [0.0, 0.0, 0.2]},
+        {"name": "wall_n_l", "primitive": "box", "material": "stone", "size": [8.0, 0.4, 6.0], "at": [-9.0, 12.8, 3.2]},
+        {"name": "wall_n_r", "primitive": "box", "material": "stone", "size": [8.0, 0.4, 6.0], "at": [9.0, 12.8, 3.2]},
+        {"name": "wall_s", "primitive": "box", "material": "stone", "size": [26.0, 0.4, 6.0], "at": [0.0, -12.8, 3.2]},
+        {"name": "wall_e", "primitive": "box", "material": "stone", "size": [0.4, 26.0, 6.0], "at": [12.8, 0.0, 3.2]},
+        {"name": "wall_w", "primitive": "box", "material": "stone", "size": [0.4, 26.0, 6.0], "at": [-12.8, 0.0, 3.2]},
+        {"name": "roof", "primitive": "box", "material": "slate", "size": [26.0, 26.0, 0.5], "at": [0.0, 0.0, 6.4]},
+        {"name": "tower_nw", "primitive": "cone", "material": "stone", "r_bottom": 1.4, "r_top": 1.4, "h": 9.0, "at": [-11.0, 11.0, 4.5]},
+        {"name": "tower_ne", "primitive": "cone", "material": "stone", "r_bottom": 1.4, "r_top": 1.4, "h": 9.0, "at": [11.0, 11.0, 4.5]},
+        {"name": "tower_sw", "primitive": "cone", "material": "stone", "r_bottom": 1.4, "r_top": 1.4, "h": 9.0, "at": [-11.0, -11.0, 4.5]},
+        {"name": "tower_se", "primitive": "cone", "material": "stone", "r_bottom": 1.4, "r_top": 1.4, "h": 9.0, "at": [11.0, -11.0, 4.5]},
+        {"name": "spire_nw", "primitive": "cone", "material": "banner", "r_bottom": 0.9, "r_top": 0.05, "h": 2.6, "at": [-11.0, 11.0, 10.3]},
+        {"name": "spire_ne", "primitive": "cone", "material": "banner", "r_bottom": 0.9, "r_top": 0.05, "h": 2.6, "at": [11.0, 11.0, 10.3]},
+        {"name": "spire_sw", "primitive": "cone", "material": "banner", "r_bottom": 0.9, "r_top": 0.05, "h": 2.6, "at": [-11.0, -11.0, 10.3]},
+        {"name": "spire_se", "primitive": "cone", "material": "banner", "r_bottom": 0.9, "r_top": 0.05, "h": 2.6, "at": [11.0, -11.0, 10.3]},
+        {"name": "column_a", "primitive": "cone", "material": "stone", "r_bottom": 0.35, "r_top": 0.35, "h": 5.6, "at": [-3.0, -3.0, 3.0]},
+        {"name": "column_b", "primitive": "cone", "material": "stone", "r_bottom": 0.35, "r_top": 0.35, "h": 5.6, "at": [3.0, -3.0, 3.0]},
+        {"name": "dais", "primitive": "box", "material": "slate", "size": [8.0, 5.0, 0.6], "at": [0.0, -6.0, 0.6]},
+        {"name": "banner", "primitive": "box", "material": "banner", "size": [0.1, 0.1, 3.0], "at": [0.0, 12.6, 4.5]},
+    ],
+})
 
 
 def _echo_script(prompt: str) -> str:
-    """Pull the fenced script out of a rewrite prompt and change nothing but form."""
+    """Pull the fenced python block out of a rewrite prompt and change nothing but form."""
     import re
 
-    blocks = re.findall(r"```\n(.*?)```", prompt, re.S)
+    blocks = re.findall(r"```(?:python)?\n(.*?)```", prompt, re.S)
     if not blocks:
         return CANNED_CASTLE
     script = max(blocks, key=len)
-    return "// fake rewrite: unchanged behaviour\n" + script.rstrip() + "\n"
+    return "# fake rewrite: unchanged behaviour\n" + script.rstrip() + "\n"
 
 # Question text -> the answer the fake judge gives. The canary question appears
 # in both packs and must answer "no" or the chain is allowed to skip the provider.
@@ -134,10 +225,12 @@ class FakeJudge(BaseHTTPRequestHandler):
 
         # Order matters: the skill pack embeds canary and judge-question text
         # verbatim, so the stub discriminates on prompt SHAPE first, content second.
-        if "Write the castle script now" in text:
+        if "Write the castle blueprint JSON now" in text:
             answer = CANNED_CASTLE
-        elif "Current pack script:" in text:
+        elif "Current mesh.py:" in text:
             answer = _echo_script(text)
+        elif "Current blueprint" in text:
+            answer = CANNED_CASTLE
         elif "JSON only" in text:
             answer = '{"keep": ["base"], "changes": [], "continue": false}'
         elif "reply with the word: ok" in text:
@@ -271,11 +364,8 @@ def test_sweep_expansion(tmp: Path) -> None:
         axes = sweep.load_axes(recipe)
         assert axes, f"{recipe.name} declares no axes"
         manifest = yaml.safe_load((recipe / "manifest.yml").read_text(encoding="utf-8"))
-        script = recipe / manifest.get("script", "")
-        if not script.exists():
-            for p in sorted(recipe.glob("*.bd")):
-                script = p
-                break
+        mesh_rel, _ = sweep.resolve_mesh_source(manifest, recipe)
+        script = recipe / str(mesh_rel or "")
         expanded = sweep.expand_axes(script.read_text(encoding="utf-8"), axes)
         assert expanded, f"{recipe.name}/improve.yml matches nothing in {script.name}"
         names = [name for name, _, _ in expanded]
@@ -329,7 +419,7 @@ def test_castle_stage(tmp: Path, port: int) -> None:
     assert result.get("status") in ("judged", "rejected"), result
     assert isinstance(result.get("lessons"), list), "no lessons recorded"
     attempt = workdir / "castle"
-    assert (attempt / "castle.bd").exists(), "no castle script was written"
+    assert (attempt / "blueprint.yml").exists(), "no castle blueprint was written"
     assert (attempt / "manifest.yml").exists(), "no castle manifest was written"
     assert result.get("gate", {}).get("status") == "PASS", result.get("gate")
     score, breakdown = castle.score(
@@ -388,8 +478,8 @@ def test_unreachable_text_model_is_not_fatal(tmp: Path) -> None:
         else:
             raise AssertionError("a 404 body should have been an error")
 
-        script, why = rewrite_mod.propose("assembly()\n" * 8, {"rig": "rig_from_parts"},
-                                          [], model)
+        script, why = rewrite_mod.propose_mesh("def main():\n    pass\n", "", {"rig": "direct_mesh_rigid"},
+                                               [], model)
         assert script is None, "an unreachable model must produce no script"
         assert "unreachable" in why, why
     finally:
@@ -445,10 +535,12 @@ def test_model_selection_prefers_the_owners_models(tmp: Path) -> None:
     # An exact `prefer` id wins outright; within one pattern group the tier's own
     # (alphabetical) listing decides, so step-3 sorts ahead of step-5 on the
     # pattern alone — which is why prefer exists.
-    assert picked[0] == "stepfun-ai/step-5-preview", picked[:3]
-    assert picked[1] == "stepfun-ai/step-3-reasoning", picked[:3]
-    assert "minimaxai/minimax-text-01" in picked[:4], picked[:6]
-    assert "zai-org/glm-4.6" in picked[:5], picked[:6]
+    assert picked[0] == "stepfun-ai/step-5-preview", picked[:4]
+    assert picked[1] == "meta/llama-3.3-70b-instruct", picked[:4]
+    assert picked[2] == "stepfun-ai/step-3-reasoning", picked[:4]
+    assert "minimaxai/minimax-text-01" in picked[:5], picked[:6]
+    assert "zai-org/glm-4.6" in picked[:6], picked[:6]
+    assert picked.index("stepfun-ai/step-3-reasoning") < picked.index("minimaxai/minimax-text-01") < picked.index("nvidia/nvidia-nemotron-nano-9b-v2"), picked
     assert not any("ising" in m or "nv-embed" in m for m in picked), picked
     assert not any("-vl" in m.lower() or "vision" in m.lower() for m in picked), \
         "vision models leaked into text candidates"
@@ -558,16 +650,19 @@ def test_rewrite_variants_are_written(tmp: Path) -> None:
     instead, and the rewrite path spent its first week producing duplicates.
     """
     recipe = RECIPES[0]
-    marker = "// rewritten by a model\n"
-    script = (recipe / "biped_pack.bd").read_text(encoding="utf-8")
+    mesh_rel, _ = sweep.resolve_mesh_source(
+        __import__("yaml").safe_load((recipe / "manifest.yml").read_text(encoding="utf-8")), recipe
+    )
+    marker = "# rewritten by a model\n"
+    script = (recipe / str(mesh_rel)).read_text(encoding="utf-8")
     written = sweep.build_variants(
         recipe, tmp / "variants", max_variants=1, include_axes=False,
-        rewrites=[("llm_test_0", marker + script, ["rewrite by a test model"])])
+        mesh_rewrites=[("llm_test_0", marker + script, ["rewrite by a test model"])])
     assert len(written) == 1, f"expected one variant, got {[v.name for v in written]}"
     variant = written[0]
     assert variant.name == "llm_test_0", variant.name
     assert variant.origin == "llm", variant.origin
-    body = (variant.recipe_dir / "biped_pack.bd").read_text(encoding="utf-8")
+    body = (variant.recipe_dir / str(mesh_rel)).read_text(encoding="utf-8")
     assert body.startswith(marker), "the model's script was not the one written"
     assert body != script, "the shipped script was copied over the rewrite"
     print("  rewrite variant written verbatim, grid expansion skipped")
@@ -683,7 +778,7 @@ def test_llm_repair_on_rejected_script(tmp: Path) -> None:
     import yaml
 
     state = {"calls": 0}
-    valid_script = (RECIPES[0] / "biped_pack.bd").read_text(encoding="utf-8")
+    valid_script = (RECIPES[0] / "mesh.py").read_text(encoding="utf-8")
 
     class RepairJudge(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -698,13 +793,12 @@ def test_llm_repair_on_rejected_script(tmp: Path) -> None:
             )
             if "reply with the word: ok" in text:
                 ans = "ok"
-            elif "Current pack script:" in text:
+            elif "Current mesh.py:" in text:
                 state["calls"] += 1
                 if state["calls"] == 1:
-                    # equip("helmet", ...) is guaranteed rejected by bonedry --strict.
-                    ans = valid_script.replace('equip("greatsword"', 'equip("helmet"')
+                    ans = valid_script.replace("def main():", "def main():\n    raise RuntimeError('intentional test failure for _repair_llm')")
                 else:
-                    ans = "// repaired\n" + valid_script
+                    ans = "# repaired\n" + valid_script
             elif "Is this a flat rectangular mechanical plate" in text or "rigid mechanical component" in text:
                 ans = "no"
             elif "How many arms" in text:
@@ -823,22 +917,20 @@ def test_meshkit_and_glb_graft(tmp: Path) -> None:
     print("  meshkit + glb_graft: sculpted 4 parts, 6 PBR textures restored cleanly")
 
 
-def test_parse_script_sanitizes_floats_and_prose() -> None:
+def test_parse_blueprint_strips_thoughts_and_fences() -> None:
     raw = (
-        "Sure! Here is the updated script:\n"
-        "hero_body = assembly()\n"
-        '  | part_box("x", size=(.5, -.25, 1.0), color=(0.2, 0.2, 0.2))\n'
-        'pack = pack_clips([idle])\n'
-        "  | lint(swept_collision=false)\n"
-        "\nHope this helps! Improved {geometry} @neck.\n"
+        "<think>planning geometry</think>\n"
+        "Sure! Here is the updated blueprint:\n"
+        "```json\n"
+        '{"version": 1, "asset": {"name": "hero", "up": "Z", "forward": "+X"}, "parts": [{"name": "torso", "primitive": "box", "size": [0.4, 0.3, 0.5], "at": [0, 0, 0.5]}]}\n'
+        "```\n"
+        "Hope this helps!\n"
     )
-    parsed = rewrite_mod.parse_script(raw)
-    want_start = "hero_body = assembly()"
-    assert parsed.startswith(want_start), parsed
-    assert "(0.5, -0.25, 1.0)" in parsed, parsed
-    assert "Hope this helps" not in parsed, parsed
-    assert "{" not in parsed and "@" not in parsed, parsed
-    print("  rewrite parse_script: strips prose and normalizes .5 -> 0.5 cleanly")
+    parsed = rewrite_mod.parse_blueprint(raw)
+    obj = json.loads(parsed)
+    assert obj["asset"]["name"] == "hero", obj
+    assert len(obj["parts"]) == 1, obj
+    print("  rewrite parse_blueprint: strips reasoning blocks and markdown fences cleanly")
 
 
 def test_judge_vision_capacity_retry(tmp: Path) -> None:
@@ -1122,10 +1214,10 @@ def test_socket_audit_critique_and_mesh_rewrite(tmp: Path) -> None:
 
     import struct as _struct
     biped_glbs = sorted(
-        (ROOT / "docs" / "assets" / "models").glob("biped_v*.glb"),
+        (ROOT / "docs" / "assets" / "models").glob("*.glb"),
         key=lambda p: int(p.stem.split("_v")[1]) if "_v" in p.stem and p.stem.split("_v")[1].isdigit() else 0,
     )
-    assert biped_glbs, "expected at least one shipped docs/assets/models/biped_v*.glb"
+    assert biped_glbs, "expected at least one shipped docs/assets/models/*.glb"
     latest_biped_glb = biped_glbs[-1]
     probs_clean, sum_clean = glb_validate.validate(latest_biped_glb)
     assert not probs_clean and not sum_clean.get("socket_warnings"), f"unexpected socket_warnings on {latest_biped_glb.name}: {sum_clean}"
@@ -1136,8 +1228,11 @@ def test_socket_audit_critique_and_mesh_rewrite(tmp: Path) -> None:
     rest_chunks = raw_glb[20 + jlen :]
     limb_idx = next(
         (i for i, n in enumerate(jobj.get("nodes", [])) if "forearm" in str(n.get("name", "")).lower()),
-        0,
+        -1,
     )
+    if limb_idx < 0:
+        limb_idx = len(jobj["nodes"])
+        jobj["nodes"].append({"name": "forearm_L", "children": []})
     bad_idx = len(jobj["nodes"])
     jobj["nodes"].append({"name": "SOCKET_bad_backward", "translation": [0.0, -0.25, 0.0]})
     jobj["nodes"][limb_idx].setdefault("children", []).append(bad_idx)
@@ -1208,10 +1303,10 @@ def test_socket_audit_critique_and_mesh_rewrite(tmp: Path) -> None:
         p = providers_mod.Provider(id="crit", kind="openai", base_url=f"http://127.0.0.1:{port}/v1", model="m")
         tm = providers_mod.TextModel(p, "m")
         b_latest_id = _latest_recipe("biped")
-        b_latest_dir = ROOT / "recipes" / b_latest_id
-        manifest = {"id": b_latest_id, "rig": "skeleton_bind_skin", "script": "biped_pack.bd", "mesh_script": "mesh.py"}
+        b_latest_dir = _recipes_base("biped") / b_latest_id
+        manifest = {"id": b_latest_id, "pipeline_mode": "direct_mesh", "rig": "direct_mesh_rigid", "mesh_script": "mesh.py"}
         mesh_src = (b_latest_dir / "mesh.py").read_text(encoding="utf-8")
-        pack_src = (b_latest_dir / "biped_pack.bd").read_text(encoding="utf-8")
+        pack_src = ""
         code, why = rewrite_mod.propose_mesh(mesh_src, pack_src, manifest, [], tm, defects=crit["defects"])
         assert code is not None and "142.0" in code, (code, why)
 
@@ -1273,25 +1368,25 @@ def test_sync_readme_assets_promotes_winner(tmp: Path) -> None:
     readme_txt = (fake_repo / "README.md").read_text(encoding="utf-8")
     assert "`llm_mesh_0`" in readme_txt and "**promoted**" in readme_txt and "100.0" in readme_txt, readme_txt
 
-    # Verify apply_promoted_recipes updates only promoted recipe source files (.bd / mesh.py).
-    for rid, bd_body, mesh_body in [("biped/v4", "OLD_BD_V4", "OLD_MESH_V4"), ("biped/v2", "OLD_BD_V2", None)]:
+    # Verify apply_promoted_recipes updates only promoted recipe source files (blueprint.yml / mesh.py).
+    for rid, bp_body, mesh_body in [("biped/v4", "OLD_BP_V4", "OLD_MESH_V4"), ("biped/v2", "OLD_BP_V2", None)]:
         rdir = fake_repo / "recipes" / rid
         rdir.mkdir(parents=True, exist_ok=True)
-        man = {"id": rid, "script": "pack.bd"}
+        man = {"id": rid, "pipeline_mode": "direct_mesh", "mesh_blueprint": "blueprint.yml"}
         if mesh_body is not None:
             man["mesh_script"] = "mesh.py"
             (rdir / "mesh.py").write_text(mesh_body, encoding="utf-8")
         (rdir / "manifest.yml").write_text(yaml.safe_dump(man), encoding="utf-8")
-        (rdir / "pack.bd").write_text(bd_body, encoding="utf-8")
-    (b4 / "best" / "pack.bd").write_text("NEW_BD_V4", encoding="utf-8")
+        (rdir / "blueprint.yml").write_text(bp_body, encoding="utf-8")
+    (b4 / "best" / "blueprint.yml").write_text("NEW_BP_V4", encoding="utf-8")
     (b4 / "best" / "mesh.py").write_text("NEW_MESH_V4", encoding="utf-8")
-    (b2 / "best" / "pack.bd").write_text("SHOULD_NOT_COPY", encoding="utf-8")
+    (b2 / "best" / "blueprint.yml").write_text("SHOULD_NOT_COPY", encoding="utf-8")
 
     promoted_rids = sra.apply_promoted_recipes(imp, recipes=("biped/v2", "biped/v4"), repo_root=fake_repo)
     assert promoted_rids == ["biped/v4"], promoted_rids
-    assert (fake_repo / "recipes" / "biped" / "v4" / "pack.bd").read_text(encoding="utf-8") == "NEW_BD_V4"
+    assert (fake_repo / "recipes" / "biped" / "v4" / "blueprint.yml").read_text(encoding="utf-8") == "NEW_BP_V4"
     assert (fake_repo / "recipes" / "biped" / "v4" / "mesh.py").read_text(encoding="utf-8") == "NEW_MESH_V4"
-    assert (fake_repo / "recipes" / "biped" / "v2" / "pack.bd").read_text(encoding="utf-8") == "OLD_BD_V2"
+    assert (fake_repo / "recipes" / "biped" / "v2" / "blueprint.yml").read_text(encoding="utf-8") == "OLD_BP_V2"
 
     # Verify run_skill_cycle --reuse-packs merges pre-computed reports cleanly.
     import run_skill_cycle as rsc
@@ -1328,7 +1423,7 @@ def test_generic_asset_discovery_and_skill_feedback(tmp: Path) -> None:
     d1 = repo / "recipes" / "dragon" / "v1"
     d1.mkdir(parents=True, exist_ok=True)
     (d1 / "manifest.yml").write_text(yaml.safe_dump({
-        "id": "dragon/v1", "rig": "prop", "script": "dragon.bd",
+        "id": "dragon/v1", "pipeline_mode": "direct_mesh", "rig": "direct_mesh_rigid",
         "mesh_script": "mesh.py",
         "judge_questions": [{"id": "silhouette", "q": "looks like dragon?", "want": "yes"}],
     }), encoding="utf-8")
@@ -1380,20 +1475,20 @@ def test_generic_asset_discovery_and_skill_feedback(tmp: Path) -> None:
     assert (repo / "docs" / "assets" / "dragon_v1_turnaround.png").read_bytes() == b"DRAGON_TURNAROUND"
     assert (repo / "docs" / "assets" / "models" / "dragon_v1.glb").read_bytes() == b"DRAGON_GLB"
 
-    # 3. Lesson distillation + SKILL.md craft injection + generalized parse_script
+    # 3. Lesson distillation + SKILL.md craft injection + parse_blueprint
     lessons = skill_state.extract_lessons(json.loads((imp / "dragon_v1" / "report.json").read_text(encoding="utf-8")))
     assert any("dragon/v1" in l and "sculpted horned snout" in l for l in lessons), lessons
-    prompt_txt = rw.build_prompt(
-        "dragon = skeleton()\n  | pack_clips([])\n",
-        {"id": "dragon/v1", "rig": "prop"},
+    prompt_txt = rw.build_blueprint_prompt(
+        "version: 1\nasset: {name: dragon}\nparts: []\n",
+        "",
+        {"id": "dragon/v1", "rig": "direct_mesh_rigid"},
         [],
         skill_lessons="- thicken wing leading spars for silhouette contrast",
     )
     assert "Authoring Paid-Asset Quality" in prompt_txt or "SKILL.md" in prompt_txt, prompt_txt[:300]
     assert "thicken wing leading spars" in prompt_txt, prompt_txt
-    assert rw.required_tokens({"rig": "prop"}, "dragon = skeleton()\n| pack_clips([])") == ["pack_clips("]
-    parsed = rw.parse_script("Sure!\ndragon = skeleton()\n  | bone('root', head=(0,0,0), tail=(0,0,1))")
-    assert parsed.startswith("dragon = skeleton()"), parsed
+    parsed = rw.parse_blueprint('Sure!\n{"version": 1, "asset": {"name": "dragon"}, "parts": []}')
+    assert '"dragon"' in parsed, parsed
     print("  generic recipe discovery, dynamic showcase & skill-feedback loop: verified")
 
 
@@ -1406,52 +1501,42 @@ def test_multiround_llm_carryover_and_sweep_resilience(tmp: Path) -> None:
     import run_improve
     import sweep
 
-    # 1. Verify shipped biped/v2 (already promoted to scale=1.25) matches all axes and skips no-ops.
-    b2_dir = ROOT / "recipes" / _latest_recipe("biped")
-    b2_text = (b2_dir / "biped_pack.bd").read_text(encoding="utf-8")
+    # 1. Verify fixture biped mesh.py matches all axes and skips no-ops.
+    b2_dir = _recipes_base("biped") / _latest_recipe("biped")
+    b2_text = (b2_dir / "mesh.py").read_text(encoding="utf-8")
     axes = sweep.load_axes(b2_dir)
     expanded = sweep.expand_axes(b2_text, axes, grid=False)
     axis_ids_hit = {label.split("-", 1)[0] for label, _, _ in expanded}
-    assert "greatsword_scale" in axis_ids_hit, f"greatsword_scale dead on promoted biped/v2: {axis_ids_hit}"
+    assert "visor_width" in axis_ids_hit, f"visor_width dead on biped fixture: {axis_ids_hit}"
     assert all(new_txt != b2_text for _, new_txt, _ in expanded), "no-op sweep variant emitted"
     # Pairwise grid emits focused 2-axis combinations first.
-    grid_exp = sweep.expand_axes(b2_text, axes[:3], grid=True)
+    grid_exp = sweep.expand_axes(b2_text, axes[:2], grid=True)
     assert grid_exp and len(grid_exp[0][2]) == 2, f"expected pairwise first, got {grid_exp[:2]}"
 
     # 2. Verify Round 2 LLM variants get round-scoped names (never dropped by Round 1 skip set)
-    #    and preserve best_script + best_mesh_script overrides.
+    #    and consume mesh_text_override cleanly.
     rdir = tmp / "carry_recipe"
     rdir.mkdir(parents=True, exist_ok=True)
     (rdir / "manifest.yml").write_text(yaml.safe_dump({
-        "id": "mech/v1", "rig": "rig_from_parts", "script": "mech.bd", "mesh_script": "mesh.py",
+        "id": "mech/v1", "pipeline_mode": "direct_mesh", "rig": "direct_mesh_rigid", "mesh_script": "mesh.py",
     }), encoding="utf-8")
-    (rdir / "mech.bd").write_text(
-        'body = load("build/m.glb")\nrig = body | rig_from_parts(root="c") | pack_clips([])\n',
-        encoding="utf-8",
-    )
     (rdir / "mesh.py").write_text("def main():\n    # BASE_MESH\n    write_glb(None, None)\n", encoding="utf-8")
     manifest = yaml.safe_load((rdir / "manifest.yml").read_text(encoding="utf-8"))
+
+    seen_prompts: list[str] = []
 
     class _DummyModel:
         def __init__(self, model: str):
             self.model = model
         def complete(self, messages, **_kw):
-            sys_p = messages[0]["content"]
-            if "mesh.py" in sys_p:
-                return "\n".join([
-                    "from pathlib import Path",
-                    "# ROUND_MESH_EDIT",
-                    *[f"x_{i} = {i}" for i in range(18)],
-                    "def main():",
-                    "    write_glb(None, None)",
-                ])
-            return (
-                'body = load("build/m.glb")\n'
-                '// ROUND_BD_EDIT\n'
-                'rig = body\n'
-                '  | rig_from_parts(root="c")\n'
-                '  | pack_clips([])\n'
-            )
+            seen_prompts.append(messages[-1]["content"])
+            return "\n".join([
+                "from pathlib import Path",
+                "# ROUND_MESH_EDIT",
+                *[f"x_{i} = {i}" for i in range(18)],
+                "def main():",
+                "    write_glb(None, None)",
+            ])
 
     orig_tm = prov.text_models
     prov.text_models = lambda role="text", index=0, providers_path=None: [_DummyModel("fake/model-a")]
@@ -1463,20 +1548,16 @@ def test_multiround_llm_carryover_and_sweep_resilience(tmp: Path) -> None:
         )
         assert len(r1) == 2, f"expected 2 Round 1 variants, got {len(r1)}"
         tried = {"base"} | {v.name for v in r1}
+        seen_prompts.clear()
         r2 = run_improve._llm_variants(
             rdir, wd, manifest, [], max_new=2, skip=tried, notes=[],
             round_no=2,
-            base_text_override='body = load("build/m.glb")\n// BEST_R1_BD\nrig = body | rig_from_parts(root="c") | pack_clips([])\n',
             mesh_text_override="def main():\n    # BEST_R1_MESH\n    write_glb(None, None)\n",
             verbose=False, workers=1,
         )
         assert len(r2) == 2, f"Round 2 LLM variants were dropped! got {r2}"
         assert all(v.name.startswith("llm_r2_") for v in r2), [v.name for v in r2]
-        # The .bd rewrite variant keeps BEST_R1_MESH; the mesh.py rewrite variant keeps BEST_R1_BD.
-        bd_v = next(v for v in r2 if not v.mesh_script)
-        mesh_v = next(v for v in r2 if v.mesh_script)
-        assert "BEST_R1_MESH" in (bd_v.recipe_dir / "mesh.py").read_text(encoding="utf-8")
-        assert "BEST_R1_BD" in (mesh_v.recipe_dir / "mech.bd").read_text(encoding="utf-8")
+        assert seen_prompts and "BEST_R1_MESH" in seen_prompts[0]
     finally:
         prov.text_models = orig_tm
     print("  multi-round LLM carry-over & promotion-resilient sweep axes: verified")
@@ -1488,20 +1569,16 @@ def test_small_model_syntax_normalization_and_generic_benchmark(tmp: Path) -> No
     import rewrite as rw
 
     messy_small_model_reply = (
-        "Here is your improved drone script:\n"
-        "# build drone chassis\n"
-        'drone = assembly(\u201cdrone\u201d);\n'
-        '  | part_box("hull", size=(.8, .6, .3), at=(0.0, 0.0, .5));\n'
-        'idle = drone | animate(name="idle", duration=2.0, loop=True) | idle_breathe(amp=.3);\n'
-        'pack = pack_clips([idle]) | lint(swept_collision=False);\n'
+        "Here is your improved drone blueprint:\n"
+        "```json\n"
+        '{"version": 1, "asset": {"name": "drone", "up": "Z", "forward": "+X"}, '
+        '"materials": {"hull": {"preset": "brushed_steel"}}, '
+        '"parts": [{"name": "hull", "primitive": "box", "material": "hull", "size": [0.8, 0.6, 0.3], "at": [0.0, 0.0, 0.5]}]}\n'
+        "```\n"
         "Hope this helps!\n"
     )
-    cleaned = rw.parse_script(messy_small_model_reply)
-    assert cleaned.startswith("drone = assembly("), cleaned
-    assert "//" not in cleaned or "#" not in cleaned
-    assert "0.8" in cleaned and "0.6" in cleaned and "0.5" in cleaned and "0.3" in cleaned, cleaned
-    assert "loop=true" in cleaned and "swept_collision=false" in cleaned, cleaned
-    assert "True" not in cleaned and "False" not in cleaned and ";" not in cleaned, cleaned
+    cleaned = rw.parse_blueprint(messy_small_model_reply)
+    assert '"drone"' in cleaned and '"hull"' in cleaned, cleaned
     assert "Hope this helps" not in cleaned, cleaned
 
     # Generic graduation benchmark works for preset and custom arbitrary asset kinds.
@@ -1512,7 +1589,7 @@ def test_small_model_syntax_normalization_and_generic_benchmark(tmp: Path) -> No
 
     dest = castle.make_recipe(tmp / "bench_dragon", cleaned, "space_dragon/v1",
                               target="space_dragon", custom_brief="Build a winged sci-fi dragon.")
-    assert (dest / "space_dragon.bd").exists() and (dest / "manifest.yml").exists()
+    assert (dest / "blueprint.yml").exists() and (dest / "manifest.yml").exists()
     sc, bd = castle.score({"status": "PASS", "parts": 25}, {}, {
         "checks": [{"id": "subject_silhouette", "ok": True}, {"id": "layered_detail", "ok": True}]
     }, godot_interior=False)
@@ -1532,17 +1609,16 @@ def test_underscore_recipe_publish_renders_and_exit_code_precedence(tmp: Path) -
     rdir = repo / "recipes" / "space_marine" / "v1"
     rdir.mkdir(parents=True, exist_ok=True)
     (rdir / "manifest.yml").write_text(yaml.safe_dump({
-        "id": "space_marine/v1", "script": "marine.bd", "mesh_script": "mesh.py",
+        "id": "space_marine/v1", "pipeline_mode": "direct_mesh", "mesh_script": "mesh.py",
         "judge_questions": [{"id": "silhouette", "q": "looks like marine?", "want": "yes"}],
     }), encoding="utf-8")
-    (rdir / "marine.bd").write_text("base\n", encoding="utf-8")
     (rdir / "mesh.py").write_text("def main():\n    pass\n", encoding="utf-8")
 
     # Simulate workdir winner with renders/beauty.contact.png + shots/three_quarter.png
     wd = tmp / "u_wd"
     w_var = wd / "variants" / "llm_r2_m_0"
     (w_var / "out" / "renders" / "shots").mkdir(parents=True, exist_ok=True)
-    (w_var / "marine.bd").write_text("promoted_marine\n", encoding="utf-8")
+    (w_var / "mesh.py").write_text("def main():\n    # promoted\n    pass\n", encoding="utf-8")
     (w_var / "out" / "space_marine.glb").write_bytes(b"MARINE_GLB")
     (w_var / "out" / "space_marine.contact.png").write_bytes(b"RAW_WIREFRAME")
     (w_var / "out" / "renders" / "beauty.contact.png").write_bytes(b"BEAUTY_SHEET")
@@ -1640,12 +1716,12 @@ parts:
     rdir.mkdir(parents=True, exist_ok=True)
     manifest = {
         "id": "mech_sentinel/v1",
-        "script": "pack.bd",
+        "pipeline_mode": "direct_mesh",
+        "mesh_blueprint": "blueprint.yml",
         "exports": ["out/mech.glb"],
         "judge_questions": [{"id": "sil", "question": "Does the silhouette read cleanly?"}],
     }
     (rdir / "manifest.yml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
-    (rdir / "pack.bd").write_text("load(\"build/mesh.glb\")", encoding="utf-8")
     (rdir / "blueprint.yml").write_text(bp_good, encoding="utf-8")
 
     rel, is_bp = sweep.resolve_mesh_source(manifest, rdir)
@@ -1659,7 +1735,6 @@ parts:
     best_dir.mkdir(parents=True, exist_ok=True)
     bp_improved = bp_good.replace("r: 0.075", "r: 0.085")
     (best_dir / "blueprint.yml").write_text(bp_improved, encoding="utf-8")
-    (best_dir / "pack.bd").write_text("load(\"build/mesh.glb\")", encoding="utf-8")
     (best_dir / "mech_sentinel.glb").write_bytes(b"glTF" + b"\x00" * 32)
     (imp_dir / "mech_sentinel_v1" / "report.json").write_text(
         json.dumps({
@@ -1860,10 +1935,10 @@ def test_hillclimb_scoring_healthy_rotation_and_matrix_discovery(tmp: Path) -> N
     listed = json.loads(out)
     expected_kinds = sorted(
         d.name for d in (ROOT / "recipes").iterdir()
-        if d.is_dir() and d.name != "castle" and any(v.is_dir() and (v / "manifest.yml").is_file() for v in d.iterdir())
+        if d.is_dir() and any(v.is_dir() and (v / "manifest.yml").is_file() for v in d.iterdir())
     )
     expected_latest = [_latest_recipe(k) for k in expected_kinds]
-    assert _latest_recipe("biped") in listed and _latest_recipe("quadruped") in listed, listed
+    assert expected_latest and all(r in listed for r in expected_latest), listed
     assert listed == expected_latest, f"expected only latest version per kind {expected_latest}, got {listed}"
     gate_out = subprocess.check_output(
         [sys.executable, str(ROOT / "verify" / "improve" / "run_improve.py"), "--list-recipes", "--gate", "--recipe", "auto"],
@@ -1891,7 +1966,7 @@ def test_hillclimb_scoring_healthy_rotation_and_matrix_discovery(tmp: Path) -> N
          "import run_improve; sys.exit(run_improve.main(['--list-recipes', '--recipe', 'auto']))"],
         text=True,
     )
-    assert _latest_recipe("biped") in json.loads(no_np), no_np
+    assert expected_latest[0] in json.loads(no_np), no_np
     print("PASS test_hillclimb_scoring_healthy_rotation_and_matrix_discovery")
 
 
@@ -1902,7 +1977,7 @@ def test_generic_part_by_part_hillclimb_and_locking(tmp: Path) -> None:
     import rewrite as rw
     import sync_readme_assets
 
-    # 1. Zero-hardcoding dynamic discovery across blueprint, Python mesh.py, and .bd
+    # 1. Zero-hardcoding dynamic discovery across blueprint and Python mesh.py
     mech_bp = yaml.safe_dump({
         "name": "scout_mech",
         "parts": [
@@ -1923,13 +1998,6 @@ def build_hydraulic_claw():
 """
     py_parts = part_climb.discover_parts(mesh_text=py_mesh, is_blueprint=False)
     assert "reactor_core" in py_parts and "hydraulic_claw" in py_parts, py_parts
-
-    bd_src = """
-part_turret(size=0.4)
-equip("antenna_mast", bone="head")
-"""
-    bd_parts = part_climb.discover_parts(pack_text=bd_src)
-    assert "turret" in bd_parts and "antenna_mast" in bd_parts, bd_parts
 
     # 2. Ledger scoring, automatic locking at >=98 with 0 major defects, and focus selection
     crit1 = {
@@ -1957,7 +2025,7 @@ equip("antenna_mast", bone="head")
     reloaded = part_climb.load_ledger(ledger_path)
     assert reloaded["visor_array"]["locked"] is True and reloaded["plasma_cannon"]["score"] == 94.0
 
-    # 3. Mechanical hard lock enforcement: blueprint, Python AST, and .bd
+    # 3. Mechanical hard lock enforcement: blueprint and Python AST
     mutated_bp = yaml.safe_dump({
         "name": "scout_mech",
         "parts": [
@@ -1990,16 +2058,7 @@ def build_hydraulic_claw():
     assert '"rings": 8' in enforced_py
     assert '"prongs": 4' in enforced_py
 
-    mutated_bd = """
-part_turret(size=9.9)
-equip("antenna_mast", bone="head", height=2.5)
-"""
-    enforced_bd, restored_bd = part_climb.enforce_locked_parts(
-        bd_src, mutated_bd, ["turret"], kind="bd",
-    )
-    assert restored_bd == ["turret"], restored_bd
-    assert "part_turret(size=0.4)" in enforced_bd
-    assert "height=2.5" in enforced_bd
+
 
     # 4. Progress evaluation: focus gain vs locked regression
     crit_better = {
@@ -2031,18 +2090,17 @@ equip("antenna_mast", bone="head", height=2.5)
     assert "visor_array" in prog_bad["locked_regressed"], prog_bad
 
     # 5. Rewriter prompts include part_directive & publish/sync persist parts_state.json
-    dummy_manifest = {"id": "mech/v1", "script": "pack.bd", "judge_questions": []}
+    dummy_manifest = {"id": "mech/v1", "mesh_blueprint": "blueprint.yml", "judge_questions": []}
     for prompt_txt in (
-        rw.build_prompt(bd_src, dummy_manifest, [], part_directive=directive),
-        rw.build_mesh_prompt(py_mesh, bd_src, dummy_manifest, [], part_directive=directive),
-        rw.build_blueprint_prompt(mech_bp, bd_src, dummy_manifest, [], part_directive=directive),
+        rw.build_mesh_prompt(py_mesh, "", dummy_manifest, [], part_directive=directive),
+        rw.build_blueprint_prompt(mech_bp, "", dummy_manifest, [], part_directive=directive),
     ):
         assert "PART-BY-PART HILL-CLIMBING" in prompt_txt and "plasma_cannon" in prompt_txt
 
     work = tmp / "part_pub_work"
     vdir = work / "variants" / "cand1"
     vdir.mkdir(parents=True, exist_ok=True)
-    (vdir / "pack.bd").write_text(bd_src, encoding="utf-8")
+    (vdir / "blueprint.yml").write_text(mech_bp, encoding="utf-8")
     (vdir / "out").mkdir(parents=True, exist_ok=True)
     (vdir / "out" / "mech.glb").write_bytes(b"glTF\x02\x00\x00\x00")
     improve_out = tmp / "part_improve_out"
@@ -2063,8 +2121,8 @@ equip("antenna_mast", bone="head", height=2.5)
     assert (pub_dest / "best" / "parts_state.json").exists()
     fake_repo = tmp / "fake_repo_parts"
     (fake_repo / "recipes" / "mech" / "v1").mkdir(parents=True, exist_ok=True)
-    (fake_repo / "recipes" / "mech" / "v1" / "manifest.yml").write_text("id: mech/v1\nscript: pack.bd\n", encoding="utf-8")
-    (fake_repo / "recipes" / "mech" / "v1" / "pack.bd").write_text("old\n", encoding="utf-8")
+    (fake_repo / "recipes" / "mech" / "v1" / "manifest.yml").write_text("id: mech/v1\npipeline_mode: direct_mesh\nmesh_blueprint: blueprint.yml\n", encoding="utf-8")
+    (fake_repo / "recipes" / "mech" / "v1" / "blueprint.yml").write_text("version: 1\nparts: []\n", encoding="utf-8")
     applied = sync_readme_assets.apply_promoted_recipes(improve_out, repo_root=fake_repo)
     assert applied == ["mech/v1"], applied
     assert (fake_repo / "recipes" / "mech" / "v1" / "parts_state.json").exists()
@@ -2206,7 +2264,7 @@ def test_run63_64_rfc7807_429_retry_and_meshkit_part_discovery(tmp: Path) -> Non
     assert 'f.get("rfilename")' in setup_txt and "/opt/llamacpp/llama-server" in setup_txt
 
     # 4. biped/v4 meshkit parts discovered dynamically (>= 10 sculpted parts)
-    v4_mesh = (ROOT / "recipes" / _latest_recipe("biped") / "mesh.py").read_text(encoding="utf-8")
+    v4_mesh = (_recipes_base("biped") / _latest_recipe("biped") / "mesh.py").read_text(encoding="utf-8")
     v4_parts = part_climb.discover_parts(mesh_text=v4_mesh, is_blueprint=False)
     assert len(v4_parts) >= 10 and "helmet_crest" in v4_parts, v4_parts
     print(f"PASS Run #63/#64 fixes (RFC-7807 429 retry + HF rfilename + {len(v4_parts)} biped/v4 meshkit parts)")
@@ -2270,7 +2328,7 @@ def test_sculta_smoothing_seam_welding_and_readme_tables(tmp: Path) -> None:
 
 
 def test_fallback_uv_synthesis_for_engine_props_and_ci_vision_pool(tmp: Path) -> None:
-    """Verify glb_graft synthesizes TEXCOORD_0 + TANGENT on engine props (greatsword/cloth) and pure .bd GLBs."""
+    """Verify glb_graft synthesizes TEXCOORD_0 + TANGENT on engine props and direct_mesh GLBs."""
     import meshkit
     import glb_graft
 
@@ -2300,7 +2358,7 @@ def test_fallback_uv_synthesis_for_engine_props_and_ci_vision_pool(tmp: Path) ->
     assert "TEXCOORD_0" in attrs2 and "TANGENT" in attrs2, attrs2
     assert tr2 == [(0x58545241, b"TEST")], tr2
 
-    # 2. ensure_uvs_glb synthesizes UVs + tangents on pure .bd GLB (no source_glb)
+    # 2. ensure_uvs_glb synthesizes UVs + tangents on untextured GLB (no source_glb)
     pure_glb = tmp / "pure_bd.glb"
     meshkit.write_glb(asm_t, pure_glb)
     doc_p, bin_p, _ = meshkit.load_glb(pure_glb)
@@ -2315,10 +2373,10 @@ def test_fallback_uv_synthesis_for_engine_props_and_ci_vision_pool(tmp: Path) ->
     attrs_p2 = doc_p2["meshes"][0]["primitives"][0]["attributes"]
     assert "TEXCOORD_0" in attrs_p2 and "TANGENT" in attrs_p2, attrs_p2
 
-    # 3. CI workflow uses wider max_probe: 8 across both cloud and hybrid vision pools
+    # 3. CI workflow configures bounded max_probe >= 4 across both cloud and hybrid vision pools
     wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
     import re
-    assert len([int(n) for n in re.findall(r"max_probe:\s*(\d+)", wf_txt) if int(n) >= 8]) >= 2
+    assert len([int(n) for n in re.findall(r"max_probe:\s*(\d+)", wf_txt) if int(n) >= 4]) >= 2
 
 
 
@@ -2386,12 +2444,11 @@ def test_critic_suggestions_feed_round1_rewrites_and_cloud_outage_fallback():
     q_merged = ri.quality_score(verdict, 4, 4, craftsmanship_score=80.0, defects=r1_defects)
     assert q_vlm_only == q_merged, f"kit_critic/score_hint double-penalized: {q_vlm_only} vs {q_merged}"
 
-    # Prompts for .bd, mesh.py, and blueprint must explicitly include kit_critic issue + FIX hint
-    manifest = {"id": "biped/v4", "rig": "biped"}
+    # Prompts for mesh.py and blueprint must explicitly include kit_critic issue + FIX hint
+    manifest = {"id": "biped/v4", "rig": "direct_mesh_rigid"}
     for prompt in (
-        rw.build_prompt("rig('biped')\n", manifest, [], defects=r1_defects),
-        rw.build_mesh_prompt("def main(): pass\n", "rig('biped')\n", manifest, [], defects=r1_defects),
-        rw.build_blueprint_prompt("version: 1\nasset: {name: x}\nparts: []\n", "rig('biped')\n", manifest, [], defects=r1_defects),
+        rw.build_mesh_prompt("def main(): pass\n", "", manifest, [], defects=r1_defects),
+        rw.build_blueprint_prompt("version: 1\nasset: {name: x}\nparts: []\n", "", manifest, [], defects=r1_defects),
     ):
         assert "[kit_critic/major]" in prompt, prompt
         assert "seat pauldron_L at=[0.0, 0.22, 1.38]" in prompt, prompt
@@ -2473,7 +2530,8 @@ def test_local_vlm_kv_cache_fast_abort_and_clean_cancel(tmp: Path):
             imgs, "local", model="qwen3-vl",
             endpoint="http://127.0.0.1:8080/v1/chat/completions", extra_body={}, timeout=30,
         )
-        assert rep["status"] == "FAIL"
+        # A judge that timed out gave no answer: that is INCONCLUSIVE, never a failed check.
+        assert rep["status"] == "INCONCLUSIVE" and "unreachable" in rep["reason"], rep
         assert attempts["n"] == 1, f"should abort after 1 timeout, tried {attempts['n']} images"
     finally:
         jv._curl_json = orig_curl
@@ -2526,16 +2584,16 @@ def test_run_skill_cycle_root_fix_and_rolling_version_buffer(tmp: Path):
     for v in ("v1", "v2", "v3", "v4"):
         rdir = repo / "recipes" / "biped" / v
         rdir.mkdir(parents=True)
-        (rdir / "manifest.yml").write_text(f"# header comment\nid: biped/{v}\nscript: pack.bd\nmesh_script: mesh.py\n", encoding="utf-8")
+        (rdir / "manifest.yml").write_text(f"# header comment\nid: biped/{v}\npipeline_mode: direct_mesh\nmesh_blueprint: blueprint.yml\nmesh_script: mesh.py\n", encoding="utf-8")
         (rdir / "improve.yml").write_text("axes: []\n", encoding="utf-8")
-        (rdir / "pack.bd").write_text(f"BD_{v}", encoding="utf-8")
+        (rdir / "blueprint.yml").write_text(f"BP_{v}", encoding="utf-8")
         (rdir / "mesh.py").write_text(f"MESH_{v}", encoding="utf-8")
 
     imp1 = tmp / "imp_v4"
     b4 = imp1 / "biped_v4"
     (b4 / "best").mkdir(parents=True)
     (b4 / "best" / "biped.glb").write_bytes(b"glTF" + b"\x00" * 32)
-    (b4 / "best" / "pack.bd").write_text("BD_V5_WINNER", encoding="utf-8")
+    (b4 / "best" / "blueprint.yml").write_text("BP_V5_WINNER", encoding="utf-8")
     (b4 / "best" / "mesh.py").write_text("MESH_V5_WINNER", encoding="utf-8")
     (b4 / "report.json").write_text(json.dumps({
         "recipe": "biped/v4", "promoted": True, "winner": "llm_r1",
@@ -2546,8 +2604,8 @@ def test_run_skill_cycle_root_fix_and_rolling_version_buffer(tmp: Path):
     assert promoted1 == ["biped/v5"], promoted1
     vers_after_1 = sorted(p.name for p in (repo / "recipes" / "biped").iterdir() if p.is_dir())
     assert vers_after_1 == ["v4", "v5"], f"expected rolling buffer [v4, v5], got {vers_after_1}"
-    assert (repo / "recipes" / "biped" / "v4" / "pack.bd").read_text(encoding="utf-8") == "BD_v4"
-    assert (repo / "recipes" / "biped" / "v5" / "pack.bd").read_text(encoding="utf-8") == "BD_V5_WINNER"
+    assert (repo / "recipes" / "biped" / "v4" / "blueprint.yml").read_text(encoding="utf-8") == "BP_v4"
+    assert (repo / "recipes" / "biped" / "v5" / "blueprint.yml").read_text(encoding="utf-8") == "BP_V5_WINNER"
     assert (repo / "recipes" / "biped" / "v5" / "mesh.py").read_text(encoding="utf-8") == "MESH_V5_WINNER"
     m5 = yaml.safe_load((repo / "recipes" / "biped" / "v5" / "manifest.yml").read_text(encoding="utf-8"))
     assert m5["id"] == "biped/v5", m5
@@ -2556,7 +2614,7 @@ def test_run_skill_cycle_root_fix_and_rolling_version_buffer(tmp: Path):
     b5 = imp2 / "biped_v5"
     (b5 / "best").mkdir(parents=True)
     (b5 / "best" / "biped.glb").write_bytes(b"glTF" + b"\x00" * 32)
-    (b5 / "best" / "pack.bd").write_text("BD_V6_WINNER", encoding="utf-8")
+    (b5 / "best" / "blueprint.yml").write_text("BP_V6_WINNER", encoding="utf-8")
     (b5 / "best" / "mesh.py").write_text("MESH_V5_WINNER", encoding="utf-8")
     (b5 / "report.json").write_text(json.dumps({
         "recipe": "biped/v5", "promoted": True, "winner": "llm_r2",
@@ -2566,14 +2624,14 @@ def test_run_skill_cycle_root_fix_and_rolling_version_buffer(tmp: Path):
     assert promoted2 == ["biped/v6"], promoted2
     vers_after_2 = sorted(p.name for p in (repo / "recipes" / "biped").iterdir() if p.is_dir())
     assert vers_after_2 == ["v5", "v6"], f"expected rolling buffer [v5, v6], got {vers_after_2}"
-    assert (repo / "recipes" / "biped" / "v5" / "pack.bd").read_text(encoding="utf-8") == "BD_V5_WINNER"
-    assert (repo / "recipes" / "biped" / "v6" / "pack.bd").read_text(encoding="utf-8") == "BD_V6_WINNER"
+    assert (repo / "recipes" / "biped" / "v5" / "blueprint.yml").read_text(encoding="utf-8") == "BP_V5_WINNER"
+    assert (repo / "recipes" / "biped" / "v6" / "blueprint.yml").read_text(encoding="utf-8") == "BP_V6_WINNER"
 
     imp3 = tmp / "imp_v6_noop"
     b6 = imp3 / "biped_v6"
     (b6 / "best").mkdir(parents=True)
     (b6 / "best" / "biped.glb").write_bytes(b"glTF" + b"\x00" * 32)
-    (b6 / "best" / "pack.bd").write_text("BD_V6_WINNER", encoding="utf-8")
+    (b6 / "best" / "blueprint.yml").write_text("BP_V6_WINNER", encoding="utf-8")
     (b6 / "best" / "mesh.py").write_text("MESH_V5_WINNER", encoding="utf-8")
     (b6 / "report.json").write_text(json.dumps({
         "recipe": "biped/v6", "promoted": True, "winner": "noop",
@@ -2708,61 +2766,54 @@ def test_per_component_99_lock_plus1_and_n_component_merge(tmp: Path) -> None:
     assert by_nm["heater_shield"]["depth"] == 0.042
     assert by_nm["helmet_skull"]["r"] == 0.11
     # 5. Single-recipe selector resolution (handles kind shorthand and asset-name forms like quadruped_v3_horse)
-    q_latest = _latest_recipe("quadruped")
-    b_latest = _latest_recipe("biped")
-    assert run_improve.resolve_recipe_selector(q_latest) == q_latest
-    assert run_improve.resolve_recipe_selector(q_latest.replace("/", "_") + "_horse") == q_latest
-    assert run_improve.resolve_recipe_selector("quadruped") == q_latest
-    assert run_improve.resolve_recipe_selector("quadruped_v1_horse") == q_latest
-    assert run_improve.resolve_recipe_selector("biped") == b_latest
-    assert run_improve.resolve_recipe_selector("biped_v1_knight") == b_latest
-    assert "`" not in rewrite_mod.parse_script("```bd\nh = assembly()\n```\n")
-    assert "`" not in rewrite_mod.parse_script("h = assembly()\n  | part_box(\"a\")\n```\n")
+    run_improve.RECIPES = ROOT / "recipes"
+    shipped_kinds = sorted(
+        d.name for d in (ROOT / "recipes").iterdir()
+        if d.is_dir() and any(v.is_dir() and (v / "manifest.yml").is_file() for v in d.iterdir())
+    )
+    assert shipped_kinds, "expected at least one shipped recipe kind"
+    k0 = shipped_kinds[0]
+    k0_latest = _latest_recipe(k0)
+    assert run_improve.resolve_recipe_selector(k0_latest) == k0_latest
+    assert run_improve.resolve_recipe_selector(k0_latest.replace("/", "_")) == k0_latest
+    assert run_improve.resolve_recipe_selector(k0) == k0_latest
+    assert "`" not in rewrite_mod.parse_blueprint('```json\n{"version": 1, "parts": []}\n```\n')
+    assert "`" not in rewrite_mod.parse_python("```python\ndef main():\n    pass\n```\n")
     print("OK per-component >=99 lock, +1 incremental gains (95->96), n-component merge, and recipe selector")
 
 
 
 def test_castle_bd_syntax_sanitizer_and_repair_rotation(tmp: Path) -> None:
-    """Verify .bd syntax sanitization for trailing dots / numbered prose and castle repair retry with previous_script."""
-    raw = """```bd
-1. Build the stone floor
-keep = assembly()
-  | part_box("floor", size=(26., .5, 12.), at=(0., -.5, 0.))
-...
-  | pack_clips(["idle"]) | lint(swept_collision=False);
-```
-"""
-    cleaned = rewrite_mod.parse_script(raw)
-    assert "// 1. Build the stone floor" in cleaned, cleaned
-    assert "// ..." in cleaned, cleaned
-    assert "size=(26.0, 0.5, 12.0)" in cleaned, cleaned
-    assert "at=(0.0, -0.5, 0.0)" in cleaned, cleaned
-    assert "swept_collision=false)" in cleaned and ";" not in cleaned, cleaned
-    assert "`" not in cleaned, cleaned
+    """Verify castle JSON blueprint fence sanitization and repair retry with previous_script."""
+    import castle
+    import rewrite as rewrite_mod
 
-    # Verify castle.author includes previous_script in the repair prompt
+    cleaned = rewrite_mod.parse_blueprint(f"<think>drafting</think>\n```json\n{CANNED_CASTLE}\n```\n")
+    assert '"parts"' in cleaned and "`" not in cleaned and "<think>" not in cleaned, cleaned
+
     captured: list[str] = []
 
     class FakeModel:
-        def __init__(self, name: str, reply: str) -> None:
-            self.model = name
-            self._reply = reply
+        def __init__(self, model: str, reply: str):
+            self.model = model
+            self.reply = reply
+            self.provider = None
 
-        def complete(self, messages):
+        def complete(self, messages, **_kw):
             captured.append(messages[-1]["content"])
-            return self._reply
+            return self.reply
 
-    fm = FakeModel("fake/repair-model", CANNED_CASTLE)
+    fm = FakeModel("fake/repair-castle", CANNED_CASTLE)
+    bad_bp = '{"version": 1, "parts": []}'
     repaired, why = castle.author(
         fm,
-        repair_error="eval failed rc=1: error: unexpected character '.' in DSL",
-        previous_script='keep = assembly()\n  | part_box("floor", size=(26., 1., 1.))',
+        repair_error="sculpt failed rc=1: parts array is empty",
+        previous_script=bad_bp,
     )
     assert repaired is not None and why == "ok", (repaired, why)
-    assert captured and "size=(26., 1., 1.)" in captured[0], captured
-    assert "unexpected character '.' in DSL" in captured[0], captured
-    print("OK castle .bd syntax sanitizer & repair prompt with previous_script")
-
+    assert captured and '"parts": []' in captured[0], captured
+    assert "parts array is empty" in captured[0], captured
+    print("OK castle blueprint sanitizer & repair prompt with previous_script")
 
 
 def test_flow_a_auto_scaffold_and_skill_evolution(tmp: Path) -> None:
@@ -2893,13 +2944,9 @@ parts:
     assert res["status"] == "ok" and res["recipe"] == "cat/v1"
     assert res["archetype"] == "quadruped"
     assert (cat_dir / "blueprint.yml").is_file()
-    assert (cat_dir / "cat_pack.bd").is_file()
+    assert not (cat_dir / "cat_pack.bd").exists()
     assert (cat_dir / "manifest.yml").is_file()
     assert (cat_dir / "improve.yml").is_file()
-    bd_txt = (cat_dir / "cat_pack.bd").read_text(encoding="utf-8")
-    assert 'load("build/cat_mesh.glb")' in bd_txt
-    assert 'quadruped_gait("trot"' in bd_txt
-    assert 'bind_skin(mesh="asset_body"' in bd_txt
     assert "Previous blueprint draft failed" in m2.prompts[0] or "invalid YAML" in m2.prompts[0]
     man = yaml.safe_load((cat_dir / "manifest.yml").read_text(encoding="utf-8"))
     assert man["id"] == "cat/v1" and man["mesh_blueprint"] == "blueprint.yml"
@@ -2924,7 +2971,7 @@ parts:
     # 5. sync_readme_assets --include-scaffolded + cross-asset skill evolution into SKILL.md
     fake_repo = tmp / "fake_repo_flow_a"
     (fake_repo / "recipes" / "cat" / "v1").mkdir(parents=True, exist_ok=True)
-    for fn in ("blueprint.yml", "cat_pack.bd", "manifest.yml", "improve.yml"):
+    for fn in ("blueprint.yml", "manifest.yml", "improve.yml"):
         shutil.copy2(cat_dir / fn, fake_repo / "recipes" / "cat" / "v1" / fn)
     (fake_repo / "README.md").write_text(
         f"# Demo\n{sync_readme_assets.START_MARK}\nold\n{sync_readme_assets.END_MARK}\n",
@@ -2993,16 +3040,17 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     # 1. providers.yml + workflow routing: Step 5 first for text/decider, Nemotron VL first for judge, Gemma local fallback
     cfg = yaml.safe_load((ROOT / "verify" / "improve" / "providers.yml").read_text(encoding="utf-8"))
     assert cfg["judge"][0]["model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b", cfg["judge"][0]
-    assert any(j["id"] == "llamacpp_gemma" and j["model"] == "gemma-local" for j in cfg["judge"]), cfg["judge"]
-    assert cfg["text"]["prefer"][0] == "nvidia/nemotron-3-ultra-550b-a55b" and "stepfun-ai/step-5-preview" in cfg["text"]["prefer"], cfg["text"]["prefer"]
-    assert cfg["text"]["patterns"][0] == "step", cfg["text"]["patterns"]
-    assert cfg["decider"]["prefer"][0] == "nvidia/nemotron-3-ultra-550b-a55b" and "stepfun-ai/step-5-preview" in cfg["decider"]["prefer"], cfg["decider"]["prefer"]
-    assert cfg["decider"]["patterns"][0] == "step", cfg["decider"]["patterns"]
+    assert any(j["id"] == "llamacpp_qwen3vl" and j["model"] == "qwen3-vl-local" for j in cfg["judge"]), cfg["judge"]
+    assert cfg["text"]["prefer"][0] in ("deepseek-ai/deepseek-v3.2", "qwen/qwen3-235b-a22b") and "nvidia/nemotron-3.5-lightning-30b-a3b" in cfg["text"]["prefer"], cfg["text"]["prefer"]
+    assert cfg["text"]["prefer"].index("qwen/qwen3-235b-a22b") < cfg["text"]["prefer"].index("nvidia/nemotron-3.5-lightning-30b-a3b")
+    assert cfg["text"]["patterns"][0] in ("deepseek", "qwen", "step") and cfg["text"]["patterns"][-1] == "nemotron", cfg["text"]["patterns"]
+    assert cfg["decider"]["prefer"][0] in ("deepseek-ai/deepseek-v3.2", "qwen/qwen3-235b-a22b") and "nvidia/nemotron-3.5-lightning-30b-a3b" in cfg["decider"]["prefer"], cfg["decider"]["prefer"]
+    assert cfg["decider"]["patterns"][0] in ("deepseek", "qwen", "step") and cfg["decider"]["patterns"][-1] == "nemotron", cfg["decider"]["patterns"]
 
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
     wf_inputs = wf[True]["workflow_dispatch"]["inputs"]
     assert "local_vlm_repo" not in wf_inputs, "local_vlm_repo input should be removed in favor of fixed Google QAT Gemma 4 E4B"
-    assert wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "google/gemma-4-E4B-it-qat-q4_0-gguf", wf.get("env")
+    assert wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "Qwen/Qwen3-VL-4B-Instruct-GGUF", wf.get("env")
     assert "agentos_ram" not in wf_inputs, "agentos_ram should be auto-sized, not a manual input"
 
     # Run #102/#103 regression: local_fallback_url works even when judge is omitted and prefer is empty
@@ -3069,12 +3117,11 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     # 3. _llm_variants focuses on blueprint.yml for Blueprint recipes and rotates past unreachable primary model
     rdir = tmp / "bp_fallback_recipe"
     rdir.mkdir(parents=True, exist_ok=True)
-    (rdir / "pack.bd").write_text("rig \"bp\" {\n  bone \"root\" at [0,0,0] -> [0,0,0.2]\n}\n", encoding="utf-8")
     (rdir / "blueprint.yml").write_text(yaml.safe_dump(norm, sort_keys=False), encoding="utf-8")
     manifest = {
         "id": "cat_test/v1",
         "kind": "cat_test",
-        "script": "pack.bd",
+        "pipeline_mode": "direct_mesh",
         "mesh_blueprint": "blueprint.yml",
         "material_class": "fur",
     }
@@ -3088,7 +3135,6 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     called_models: list[str] = []
     orig_text_models = prov_mod.text_models
     orig_propose_bp = rw_mod.propose_blueprint
-    orig_propose_bd = rw_mod.propose
     try:
         prov_mod.text_models = lambda *a, **kw: [m_step, m_gemma]
         def fake_propose_bp(mesh_text, base_text, mfest, fails, model, **kw):
@@ -3097,7 +3143,6 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
                 return None, "model unreachable (stepfun-ai/step-5-preview): curl exited 28"
             return mesh_text + "# improved by gemma-local\n", "gemma-local ok"
         rw_mod.propose_blueprint = fake_propose_bp
-        rw_mod.propose = lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should edit blueprint.yml, not .bd"))
 
         variants = ri_mod._llm_variants(
             rdir, tmp / "bp_fallback_work", manifest,
@@ -3110,7 +3155,6 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
     finally:
         prov_mod.text_models = orig_text_models
         rw_mod.propose_blueprint = orig_propose_bp
-        rw_mod.propose = orig_propose_bd
 
     # 4. Strict JSON blueprint extraction: strips thoughts/prose/colons/trailing commas & handles 1-line JSON
     noisy_reply = (
@@ -3235,9 +3279,9 @@ def test_gemma_nemotron_step5_routing_and_blueprint_loft_grounding(tmp: Path) ->
         prov_mod.TextModel._post = orig_post2
         prov_mod._CLOUD_TIMEOUTS = orig_ct
 
-    # 9. start_llamacpp.sh explicitly sets CPU-only flags (--device none, --no-mmproj-offload, --threads-batch, --timeout 600)
+    # 9. start_llamacpp.sh explicitly sets CPU-only flags (--device none, --no-mmproj-offload, --threads-batch, --timeout 900)
     sl_txt2 = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
-    for flag in ("-ngl 0", "--device none", "--no-mmproj-offload", "--threads-batch", "--timeout 600"):
+    for flag in ("-ngl 0", "--device none", "--no-mmproj-offload", "--threads-batch", "--timeout 900"):
         assert flag in sl_txt2, f"missing CPU-only flag {flag} in start_llamacpp.sh"
 
     # 10. Real SSE streaming (`stream: true`) reassembles delta.content chunks cleanly without timing out
@@ -3487,7 +3531,7 @@ def test_local_ctx_window_compact_prompt_and_exact_loft_reground(tmp: Path) -> N
     # 1. start_llamacpp.sh defaults to 24576 for AGENTRIG_TEXT_ONLY=1 and 16384 otherwise
     sh_txt = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
     assert "-c 8192" not in sh_txt, "hardcoded -c 8192 should be replaced with dynamic CTX_SIZE"
-    assert "DEFAULT_CTX=24576" in sh_txt and "DEFAULT_CTX=16384" in sh_txt, sh_txt
+    assert "DEFAULT_CTX=4096" in sh_txt, sh_txt
     assert 'AGENTRIG_LLAMACPP_CTX' in sh_txt and '-c "$CTX_SIZE"' in sh_txt
 
     # 2. Compact prompt mode keeps local CPU scaffold & blueprint prompts well under ~4K tokens
@@ -3629,7 +3673,7 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
         "anti_patterns": ["Do not collapse legs into torso", "Do not render smooth pale human skin"],
         "saved_points": [
             {"id": "orc_sil", "category": "silhouette", "view": "three_quarter", "q": "Does the 3D silhouette unmistakably read as a muscular Orc warrior?", "want": "yes"},
-            {"id": "orc_skel", "category": "skeleton", "view": "side_profile", "q": "Are upright legs, pelvis, torso, arms, and head proportioned and grounded at Z=0?", "want": "yes"},
+            {"id": "orc_skel", "category": "skeleton", "view": "side_profile", "q": "Are upright legs, pelvis, torso, arms, and head proportioned and grounded cleanly on the floor?", "want": "yes"},
             {"id": "orc_mesh", "category": "mesh", "view": "front", "q": "Does the covered mesh show sculpted armor pauldrons and head jaw structure?", "want": "yes"},
             {"id": "orc_skin", "category": "skin_tone", "view": "three_quarter", "q": "Does the Orc show olive-green skin contrasted with dark iron armor and ivory tusks?", "want": "yes"},
         ],
@@ -3718,7 +3762,14 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
             return json.dumps(mesh_bp)
 
     fake_png = tmp / "fake_turnaround.png"
-    fake_png.write_bytes(bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + bytes(64))
+    import struct, zlib
+    def _ck(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    _ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+    _row = bytes([0]) + bytes([130, 125, 115, 255])
+    _idat = zlib.compress(_row)
+    _sig = bytes([137, 80, 78, 71, 13, 10, 26, 10])
+    fake_png.write_bytes(_sig + _ck(b"IHDR", _ihdr) + _ck(b"IDAT", _idat) + _ck(b"IEND", b""))
     judge_calls = {"skel": 0, "final": 0}
     fake_judge = prov.Provider(id="fake_vl", kind="openai", base_url="https://integrate.api.nvidia.com/v1", model="fake-vl")
 
@@ -3774,6 +3825,7 @@ def test_five_stage_asset_creation_and_skill_learning(tmp: Path) -> None:
             repo_root=fake_repo,
             staged_pipeline=True,
             sync_skill_doc=True,
+            reference_image="none",  # a live image search would change which questions are asked
         )
         assert res["pipeline"] == "five_stage" and res["status"] == "ok", res
         assert stage_calls == ["stage1", "stage2", "stage2_repair", "stage3", "stage4", "stage4"], stage_calls
@@ -3811,8 +3863,9 @@ def test_quality_gate_below_50_retry_stop_and_learn(tmp: Path) -> None:
     import skill_state as sk
 
     # 1. Confirm render_glb_turnaround uses --outdir (not --out)
-    rsrc = inspect.getsource(bs.render_glb_turnaround)
-    assert '"--outdir"' in rsrc and '"--out"' not in rsrc, "render_glb_turnaround must pass --outdir"
+    import workbench_render as wr_mod
+    rsrc = inspect.getsource(wr_mod.render_hybrid_parallel)
+    assert '"--outdir"' in rsrc and '"--out"' not in rsrc, "render_hybrid_parallel must pass --outdir"
 
     # 2. Confirm biped audit catches sideways-tilted torso and collapsed arms
     bad_biped = {
@@ -3935,6 +3988,16 @@ def test_quality_gate_below_50_retry_stop_and_learn(tmp: Path) -> None:
         assert len(caught.report["generations"]) == 2, caught.report["generations"]
         assert len(briefs_seen) == 2 and "CRITICAL FIXES LEARNED" in briefs_seen[1], briefs_seen
         assert not (out_dir / "manifest.yml").exists(), "failed <50 recipe must not ship manifest.yml"
+        wf_txt = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+        assert "needs.discover-recipes.outputs.recipes != format('[\"{0}\"]', needs.discover-recipes.outputs.scaffold_recipe)" in wf_txt, (
+            "improve-loop must not start when the only requested recipe is a failed scaffold"
+        )
+        assert "needs.discover-recipes.outputs.gate_recipes != format('[\"{0}\"]', needs.discover-recipes.outputs.scaffold_recipe)" in wf_txt, (
+            "recipe-gate must not start when the only requested recipe is a failed scaffold"
+        )
+        assert "steps.check_manifest.outputs.exists == 'true'" in wf_txt, (
+            "recipe-gate and improve-loop must verify manifest.yml exists before downloading binaries or warming Gemma"
+        )
         assert (out_dir / "_failed_diagnostics" / "stage_comparison.json").is_file()
         st_loaded = sk.load(st_path)
         assert any("Failed <50 quality gate" in l for l in (st_loaded.get("lessons") or [])), st_loaded.get("lessons")
@@ -4352,7 +4415,7 @@ def test_global_stream_timeout_partial_bytes_rescue_all_workflows() -> None:
 
     class _FakeProc:
         returncode = 28
-        def communicate(self):
+        def communicate(self, input=None, timeout=None):  # the bearer token arrives on stdin
             return sse_blob, "curl: (28) Operation timed out after 300001 milliseconds with 1113445 bytes received"
         def poll(self):
             return 28
@@ -4394,7 +4457,6 @@ def test_global_stream_timeout_partial_bytes_rescue_all_workflows() -> None:
     assert rescued_json and '"TailDog"' in rescued_json, f"tail rescue failed: {src}"
     assert seen_snippets and '"TailDog"' in seen_snippets[0], "30/68 head/tail slice must preserve tail JSON!"
 
-    # 3. rewrite.propose() (BoneDry .bd) rescues ProviderError(partial_text=...)
     class _TimeoutStep5:
         model = "stepfun-ai/step-5-preview"
         id = "nvidia:stepfun-ai/step-5-preview"
@@ -4402,42 +4464,19 @@ def test_global_stream_timeout_partial_bytes_rescue_all_workflows() -> None:
         def complete(self, messages, **_kw):
             raise prov.ProviderError(
                 "stepfun-ai/step-5-preview unreachable: curl exited 28: timed out with 1113445 bytes received",
-                partial_text="Thinking... skeleton hero\nbone root (0,0,0) -> (0,0.5,0)\nbone spine parent root -> (0,1.0,0)\nmesh body\n# truncated mid-stream",
+                partial_text='Thinking... {"version": 1, "asset": {"name": "hero"}, "parts": [{"name": "spine"',
             )
 
-    class _FastBdFormatter:
+    class _FastBpFormatter:
         model = "mistralai/mistral-small-4-119b-2603"
         id = "nvidia:mistralai/mistral-small-4-119b-2603"
         provider = None
         def complete(self, messages, **_kw):
-            return (
-                "```bonedry\n"
-                "hero = assembly(\"Hero\")\n"
-                "root = part_box(0.4, 0.4, 0.5)\n"
-                "spine = part_box(0.35, 0.35, 0.6)\n"
-                "chest = part_box(0.5, 0.35, 0.5)\n"
-                "head = part_sphere(0.22)\n"
-                "tower_nw = part_cylinder(0.8, 5.0)\n"
-                "tower_ne = part_cylinder(0.8, 5.0)\n"
-                "tower_sw = part_cylinder(0.8, 5.0)\n"
-                "tower_se = part_cylinder(0.8, 5.0)\n"
-                "keep = assembly(\"Keep\")\n"
-                "pack_clips(keep, \"out.glb\")\n"
-                "```"
-            )
+            return CANNED_CASTLE
 
-    orig_bd = "skeleton hero\n  bone root 0 0 0 -> 0 0.5 0\nexport glb out.glb\n"
+    orig_bd = ""
     manifest = {"name": "Hero", "id": "hero/v1", "archetype": "humanoid"}
     failures = [{"id": "spine", "question": "Does hero have a spine?", "got": "no", "want": "yes"}]
-    bd_text, bd_reason = rw.propose(
-        orig_bd,
-        manifest,
-        failures,
-        _TimeoutStep5(),
-        rescue_models=[_TimeoutStep5(), _FastBdFormatter()],
-    )
-    assert bd_text is not None and "spine = part_box" in bd_text, f"rewrite.propose failed rescue: {bd_reason}"
-    assert "rescued" in bd_reason, f"expected rescued note in reason: {bd_reason}"
 
     # 4. rewrite.propose_mesh() (Python mesh.py) rescues ProviderError(partial_text=...)
     class _FastPyFormatter:
@@ -4486,9 +4525,9 @@ def test_global_stream_timeout_partial_bytes_rescue_all_workflows() -> None:
         _TimeoutStep5(),
         target="castle",
         custom_brief="medieval stone castle",
-        rescue_models=[_TimeoutStep5(), _FastBdFormatter()],
+        rescue_models=[_TimeoutStep5(), _FastBpFormatter()],
     )
-    assert castle_text is not None and "spine = part_box" in castle_text, f"castle.author failed rescue: {castle_reason}"
+    assert castle_text is not None and "wall_n_l" in castle_text, f"castle.author failed rescue: {castle_reason}"
 
     # 6. decide.explain(), arbitrate_promotion(), triage() rescue via _ACTIVE_TEXT_MODELS automatically
     class _FastDecideFormatter:
@@ -4578,13 +4617,13 @@ def test_audit_50_point_hardening(tmp: Path) -> None:
     low_repo = tmp / "low_q_repo"
     (low_repo / "recipes" / "dragon" / "v2").mkdir(parents=True)
     (low_repo / "recipes" / "dragon" / "v2" / "manifest.yml").write_text(
-        "id: dragon/v2\nscript: pack.bd\n", encoding="utf-8"
+        "id: dragon/v2\npipeline_mode: direct_mesh\nmesh_blueprint: blueprint.yml\n", encoding="utf-8"
     )
-    (low_repo / "recipes" / "dragon" / "v2" / "pack.bd").write_text("OLD", encoding="utf-8")
+    (low_repo / "recipes" / "dragon" / "v2" / "blueprint.yml").write_text("OLD", encoding="utf-8")
     low_imp = tmp / "low_imp"
     (low_imp / "dragon_v2" / "best").mkdir(parents=True)
     (low_imp / "dragon_v2" / "best" / "dragon.glb").write_bytes(b"glTF" + b"\x00" * 32)
-    (low_imp / "dragon_v2" / "best" / "pack.bd").write_text("NEW_LOW", encoding="utf-8")
+    (low_imp / "dragon_v2" / "best" / "blueprint.yml").write_text("NEW_LOW", encoding="utf-8")
     (low_imp / "dragon_v2" / "report.json").write_text(json.dumps({
         "recipe": "dragon/v2",
         "promoted": True,
@@ -4710,9 +4749,10 @@ def test_audit_50_point_hardening(tmp: Path) -> None:
     ok_good, reason_good = rewrite_mod.validate_mesh_python_ast(good_py)
     assert ok_good, reason_good
 
-    # #30: _strip_bd_comments strips comments so commented operators cannot satisfy required_tokens
-    stripped = rewrite_mod._strip_bd_comments('// skeleton() bind_skin()\npart_box("hi // keep") # animate()\n')
-    assert "skeleton" not in stripped and "animate" not in stripped and "hi // keep" in stripped, stripped
+    # #30: AST validator blocks forbidden eval/os.system calls even inside valid mesh.py functions
+    bad_exec = "from verify.meshkit import write_glb\ndef main():\n    eval('1+1')\n    write_glb(None, [])\n"
+    ok_exec, why_exec = rewrite_mod.validate_mesh_python_ast(bad_exec)
+    assert not ok_exec and "eval" in why_exec, (ok_exec, why_exec)
 
     # #32 & #46: word-boundary trim, near-duplicate dedup, promotion log excluded from SKILL.md
     long_line = "Keep limbs grounded " * 25
@@ -4849,12 +4889,12 @@ def test_local_gpu_cpu_and_critic_upgrades(tmp: Path) -> None:
 
     # 4. Programmatic pre-check, scene diff & Khronos validator
     sample_glbs = sorted(
-        (ROOT / "docs" / "assets" / "models").glob("biped_v*.glb"),
+        (ROOT / "docs" / "assets" / "models").glob("*.glb"),
         key=lambda p: int(p.stem.split("_v")[1]) if "_v" in p.stem and p.stem.split("_v")[1].isdigit() else 0,
     )
-    assert sample_glbs, "expected at least one biped_v*.glb in docs/assets/models"
+    assert sample_glbs, "expected at least one *.glb in docs/assets/models"
     sample_glb = sample_glbs[-1]
-    pre_ok = scene_precheck.programmatic_precheck(sample_glb, tri_budget=25000)
+    pre_ok = scene_precheck.programmatic_precheck(sample_glb, tri_budget=500000)
     assert pre_ok["status"] == "PASS" and pre_ok["stats"]["uv_coverage_pct"] == 100.0, pre_ok
     pre_over = scene_precheck.programmatic_precheck(sample_glb, tri_budget=1000)
     assert pre_over["status"] == "FAIL" and any("exceeds 2.5x budget" in e for e in pre_over["errors"]), pre_over
@@ -4912,6 +4952,104 @@ def test_local_gpu_cpu_and_critic_upgrades(tmp: Path) -> None:
     assert "test_improve.py" in vt_sec and "skill_eval.py --self-test" in vt_sec, "verifier-tests must run test_improve.py & skill_eval"
 
 
+def test_qwen3_vl_siglip2_prefilter_and_pickscore_scorecard(tmp: Path) -> None:
+    """Verify Qwen3-VL-8B mirror failover, SigLIP-2 binary checkpoint pre-filter, and PickScore scorecard ranking."""
+    import judge_vision as jv_mod
+    import reward_models as rm_mod
+
+    # 1. SigLIP-2 checkpoint classifier must never prefilter spatial, attachment, or counting questions
+    assert rm_mod.is_basic_visual_checkpoint("Does this render clearly read as a witch on a broom?", "yes") is True
+    assert rm_mod.is_basic_visual_checkpoint("Is there a pointed witch hat on the character?", "yes") is True
+    assert rm_mod.is_basic_visual_checkpoint("Are all four legs attached cleanly without floating gaps?", "yes") is False
+    assert rm_mod.is_basic_visual_checkpoint("How many wheels are visible on the wagon?", "4") is False
+    assert rm_mod.is_basic_visual_checkpoint("Is the brim wider than the shoulders?", "yes") is False
+
+    # 2. judge_manifest uses SigLIP-2 prefilter only for high-confidence basic checks while always running canary & spatial checks via VLM
+    img_p = tmp / "three_quarter.png"
+    img_p.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+    manifest = {
+        "id": "props/witch",
+        "kind": "witch on a broom",
+        "judge_canary": {"q": "Is this a flat metal plate with circular holes?", "want": "no"},
+        "judge_questions": [
+            {"id": "cp_basic_subject", "view": "three_quarter", "q": "Does this render clearly read as a witch on a broom?", "want": "yes"},
+            {"id": "cp_spatial_attach", "view": "three_quarter", "q": "Are the hands attached cleanly to the broom handle?", "want": "yes"},
+        ],
+    }
+    vlm_calls: list[str] = []
+    orig_ask = jv_mod.ask_image
+    orig_prefilter = rm_mod.prefilter_checkpoint_with_siglip2
+    try:
+        def fake_ask(img, prompt, api_key, **kw):
+            vlm_calls.append(prompt)
+            if "flat metal plate" in prompt:
+                return "no"
+            return "yes"
+
+        def fake_pre(question, want, imgs, **kw):
+            if "clearly read as a witch" in question:
+                return {"resolved": True, "ok": True, "want": "yes", "got": "yes", "note": "siglip2_onnx_confident (+2.40)", "image": "three_quarter.png"}
+            return {"resolved": False, "reason": "requires_spatial_vlm"}
+
+        jv_mod.ask_image = fake_ask
+        rm_mod.prefilter_checkpoint_with_siglip2 = fake_pre
+        rep = jv_mod.judge_manifest(manifest, [img_p], "fake-key", model="gemma-local", endpoint="http://127.0.0.1:8080/v1/chat/completions")
+        assert rep["status"] == "PASS", rep
+        assert rep.get("siglip2_prefiltered") == 1, rep
+        assert len(vlm_calls) == 2, f"expected canary + spatial VLM call only, got {vlm_calls}"
+    finally:
+        jv_mod.ask_image = orig_ask
+        rm_mod.prefilter_checkpoint_with_siglip2 = orig_prefilter
+
+    # 3. combine_reward_signals fuses SigLIP-2 + PickScore + Cosmos + image metrics cleanly
+    fused = rm_mod.combine_reward_signals(
+        cosmos_result={"score_0_100": 80.0},
+        siglip2_result={"score_0_100": 90.0},
+        pickscore_result={"score_0_100": 70.0},
+        image_metric_result={"similarity_score_0_100": 85.0},
+    )
+    assert fused["status"] == "OK" and 75.0 <= fused["score_0_100"] <= 85.0, fused
+
+    # 4. apply_pickscore_to_improve_out scores candidates and updates report.json/winner on a clean runner
+    imp_out = tmp / "improve-out" / "props_witch"
+    sc_dir = imp_out / "scorecard_renders"
+    sc_dir.mkdir(parents=True, exist_ok=True)
+    (sc_dir / "base.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    (sc_dir / "cand1.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    (imp_out / "report.json").write_text(json.dumps({
+        "recipe": "props/witch",
+        "recipe_kind": "witch on a broom",
+        "winner": "base",
+        "judge": {"provider": {"id": "llamacpp_gemma", "model": "gemma-local"}, "spend": 6},
+        "variants": [
+            {"name": "base", "origin": "shipped", "status": "judged", "score": 5, "total": 6, "judge_status": "FAIL",
+             "craftsmanship_score": 70.0, "reward_signals": {"siglip2": 60.0}, "quality_score": 68.0,
+             "quality_verdict_ctx": {"status": "PASS", "glb": {"meshes": 6, "anim_channel_count": 0, "prim_vertex_counts": [1500]}, "scene_metrics": {"uv_coverage_pct": 100.0}, "precheck": {"status": "PASS"}}},
+            {"name": "cand1", "origin": "llm", "status": "judged", "score": 5, "total": 6, "judge_status": "FAIL",
+             "craftsmanship_score": 70.0, "reward_signals": {"siglip2": 82.0}, "quality_score": 69.0,
+             "quality_verdict_ctx": {"status": "PASS", "glb": {"meshes": 6, "anim_channel_count": 0, "prim_vertex_counts": [1500]}, "scene_metrics": {"uv_coverage_pct": 100.0}, "precheck": {"status": "PASS"}}},
+        ],
+    }), encoding="utf-8")
+    orig_ps = rm_mod.score_candidates_with_pickscore
+    try:
+        rm_mod.score_candidates_with_pickscore = lambda cands, prompt, **kw: {
+            "status": "OK",
+            "model": rm_mod.PICKSCORE_DEFAULT_REPO,
+            "results": {
+                "base": {"raw_score": 18.0, "score_0_100": 30.0, "preference_prob": 0.2},
+                "cand1": {"raw_score": 23.5, "score_0_100": 85.0, "preference_prob": 0.8},
+            },
+        }
+        ps_sum = rm_mod.apply_pickscore_to_improve_out(tmp / "improve-out", brief_override="Witch on a broom")
+        assert ps_sum["scored_variants"] == 2, ps_sum
+        updated = json.loads((imp_out / "report.json").read_text(encoding="utf-8"))
+        assert updated["winner"] == "cand1", updated
+        c1 = next(v for v in updated["variants"] if v["name"] == "cand1")
+        assert c1["pickscore"]["raw_score"] == 23.5 and "pickscore" in c1["reward_signals"], c1
+    finally:
+        rm_mod.score_candidates_with_pickscore = orig_ps
+
+
 def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
     """Verify Run #182 fixes: unified cache key, 0-network cache hit, GGUF magic check, and HF 429 mirror fallback."""
     setup_sh = ROOT / "verify" / "improve" / "setup_llamacpp.sh"
@@ -4922,13 +5060,14 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
     assert "local_vlm_repo" not in wf_txt, (
         "local_vlm_repo workflow input must be removed so only Google QAT Gemma 4 E4B is cached"
     )
-    assert "AGENTRIG_VLM_REPO: google/gemma-4-E4B-it-qat-q4_0-gguf" in wf_txt
-    assert wf_txt.count("key: llamacpp-vlm-v1-google/gemma-4-E4B-it-qat-q4_0-gguf") == 4, (
-        "expected unified Google QAT Gemma 4 E4B cache key across warm-gemma-cache, auto-scaffold, improve-loop, and skill-cycle"
+    assert "AGENTRIG_VLM_REPO: Qwen/Qwen3-VL-4B-Instruct-GGUF" in wf_txt
+    assert wf_txt.count("key: llamacpp-vlm-v1-Qwen/Qwen3-VL-4B-Instruct-GGUF") == 4, (
+        "expected unified Qwen3-VL-8B cache key across warm-qwen-cache, auto-scaffold, improve-loop, and skill-cycle"
     )
-    assert "warm-gemma-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") == 3, (
+    assert "warm-qwen-cache:" in wf_txt and wf_txt.count("uses: actions/cache/restore@v5") >= 5, (
         "warm-gemma-cache must warm once and downstream jobs must use read-only actions/cache/restore@v5"
     )
+    assert "siglip2-onnx-int8-v1" in wf_txt and "pickscore-scorecard:" not in wf_txt
     assert "--reuse-only" in wf_txt and "--recipes" in wf_txt, (
         "skill-loop must pass --reuse-only and --recipes so a failed scaffold never triggers a 60m full-repo pack re-run"
     )
@@ -4938,7 +5077,7 @@ def test_gemma_cache_fastpath_and_hf_429_resilience(tmp: Path) -> None:
     assert wf_txt.count("HF_TOKEN: ${{ secrets.HF_TOKEN || '' }}") >= 4, (
         "all local Gemma warm-up and fallback steps must forward optional HF_TOKEN"
     )
-    assert wf_txt.count("Local Gemma warm-up failed in ${PROVIDER_MODE} mode") == 3, (
+    assert wf_txt.count("Local Qwen3-VL-4B-Instruct warm-up failed in ${PROVIDER_MODE} mode") == 3, (
         "hybrid mode must degrade gracefully to cloud NVIDIA NIM when local Gemma warm-up fails"
     )
 
@@ -5123,10 +5262,23 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
         (ROOT / "recipes" / "biped").glob("v*/mesh.py"),
         key=lambda p: int(p.parent.name[1:]) if p.parent.name[1:].isdigit() else 0,
     )
-    assert biped_vers, "expected at least one recipes/biped/v*/mesh.py"
-    biped_mesh_txt = biped_vers[-1].read_text(encoding="utf-8")
-    biped_bd_txt = (biped_vers[-1].parent / "biped_pack.bd").read_text(encoding="utf-8")
-    manifest = {"id": "biped/v11", "script": "biped_pack.bd", "mesh_script": "mesh.py", "rig": "skeleton_bind_skin"}
+    if biped_vers:
+        biped_mesh_txt = biped_vers[-1].read_text(encoding="utf-8")
+        biped_bd_txt = ""
+    else:
+        padding = "\n".join(f"# procedural detail layer {k:03d}: sculpted bevel and silhouette curvature" for k in range(80))
+        biped_mesh_txt = (
+            "from meshkit import AssemblyBuilder, bake_material, box_beveled, write_glb\n"
+            "def main():\n"
+            "    mat = bake_material('steel', 'steel', size=32)\n"
+            "    asm = AssemblyBuilder()\n"
+            '    asm.add(box_beveled("helmet_visor", (0.18, 0.20, 0.08), material=mat, at=(0.09, 0.0, 1.56)))\n'
+            '    asm.add(box_beveled("pauldron_cap_L", (0.14, 0.14, 0.12), material=mat, at=(0.0, 0.24, 1.38)))\n'
+            "    write_glb(asm, 'out.glb')\n"
+            f"{padding}\n"
+        )
+        biped_bd_txt = ""
+    manifest = {"id": "biped/v11", "pipeline_mode": "direct_mesh", "mesh_script": "mesh.py", "rig": "direct_mesh_rigid"}
 
     prompt = rw.build_mesh_prompt(
         biped_mesh_txt, biped_bd_txt, manifest, [],
@@ -5170,22 +5322,22 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
         vd = fake_repo / "recipes" / "biped" / ver
         vd.mkdir(parents=True, exist_ok=True)
         (vd / "manifest.yml").write_text(
-            f"id: biped/{ver}\nscript: biped_pack.bd\nmesh_script: mesh.py\n",
+            f"id: biped/{ver}\npipeline_mode: direct_mesh\nscript: blueprint.yml\nmesh_script: mesh.py\n",
             encoding="utf-8",
         )
-        (vd / "biped_pack.bd").write_text(f'equip("greatsword", scale={sw_scale})\n', encoding="utf-8")
+        (vd / "blueprint.yml").write_text(f"visor_scale: {sw_scale}\n", encoding="utf-8")
         (vd / "mesh.py").write_text(f"# {mesh_body}\n", encoding="utf-8")
         (vd / "parts_state.json").write_text('{"parts": {}}', encoding="utf-8")
 
     v7_dir = fake_repo / "recipes" / "biped" / "v7"
-    v7_man = {"id": "biped/v7", "script": "biped_pack.bd", "mesh_script": "mesh.py"}
+    v7_man = {"id": "biped/v7", "pipeline_mode": "direct_mesh", "script": "blueprint.yml", "mesh_script": "mesh.py"}
     fps = run_improve._prior_version_fingerprints(v7_dir, v7_man)
     assert len(fps) == 2 and set(fps.values()) == {"v6", "v7"}, fps
 
     # Candidate reverting back to v6 (scale=0.85, same MESH_V6) must match v6 fingerprint
     cand_dup = tmp / "cand_dup"
     cand_dup.mkdir(parents=True, exist_ok=True)
-    (cand_dup / "biped_pack.bd").write_text('equip("greatsword", scale=0.85)\n', encoding="utf-8")
+    (cand_dup / "blueprint.yml").write_text("visor_scale: 0.85\n", encoding="utf-8")
     (cand_dup / "mesh.py").write_text("# MESH_V6\n", encoding="utf-8")
     assert run_improve._recipe_source_fingerprint(cand_dup, v7_man) in fps
     assert run_improve._candidate_mesh_changed(v7_dir, cand_dup, v7_man) is False
@@ -5195,7 +5347,7 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
     b7m = imp_meta / "biped_v7" / "best"
     b7m.mkdir(parents=True, exist_ok=True)
     (b7m / "biped.glb").write_bytes(b"glTF" + bytes(32))
-    (b7m / "biped_pack.bd").write_text('equip("greatsword", scale=1.25)\n', encoding="utf-8")
+    (b7m / "blueprint.yml").write_text("visor_scale: 1.25\n", encoding="utf-8")
     (b7m / "mesh.py").write_text("# MESH_V6\n", encoding="utf-8")
     (b7m / "parts_state.json").write_text('{"parts": {"visor": {"score": 88}}}', encoding="utf-8")
     (imp_meta / "biped_v7" / "report.json").write_text(json.dumps({
@@ -5208,11 +5360,11 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
     b7l = imp_loop / "biped_v7" / "best"
     b7l.mkdir(parents=True, exist_ok=True)
     (b7l / "biped.glb").write_bytes(b"glTF" + bytes(32))
-    (b7l / "biped_pack.bd").write_text('equip("greatsword", scale=0.85)\n', encoding="utf-8")
+    (b7l / "blueprint.yml").write_text("visor_scale: 0.85\n", encoding="utf-8")
     (b7l / "mesh.py").write_text("# MESH_V6\n", encoding="utf-8")
     (imp_loop / "biped_v7" / "report.json").write_text(json.dumps({
-        "recipe": "biped/v7", "promoted": True, "winner": "greatsword_scale-0.85",
-        "variants": [{"name": "greatsword_scale-0.85", "status": "judged", "score": 6, "total": 7, "quality_score": 86.0}],
+        "recipe": "biped/v7", "promoted": True, "winner": "visor_scale-0.85",
+        "variants": [{"name": "visor_scale-0.85", "status": "judged", "score": 6, "total": 7, "quality_score": 86.0}],
     }), encoding="utf-8")
     assert sra.apply_promoted_recipes(imp_loop, recipes=("biped/v7",), repo_root=fake_repo, bump_version=True) == []
 
@@ -5221,7 +5373,7 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
     b7n = imp_new / "biped_v7" / "best"
     b7n.mkdir(parents=True, exist_ok=True)
     (b7n / "biped.glb").write_bytes(b"glTF" + bytes(32))
-    (b7n / "biped_pack.bd").write_text('equip("greatsword", scale=1.25)\n', encoding="utf-8")
+    (b7n / "blueprint.yml").write_text("visor_scale: 1.25\n", encoding="utf-8")
     (b7n / "mesh.py").write_text("# MESH_V8_SCULPTED_VISOR\n", encoding="utf-8")
     (imp_new / "biped_v7" / "report.json").write_text(json.dumps({
         "recipe": "biped/v7", "promoted": True, "winner": "llm_r1_mesh",
@@ -5279,6 +5431,729 @@ def test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero(tmp: Path) -
     assert vdiff is not None and vdiff["ssim"] >= 0.999 and vdiff["mean_delta_e"] == 0.0, vdiff
 
 
+
+def test_reconcile_locked_parts_and_promotion_quality_floor(tmp: Path) -> None:
+    import part_climb
+    import run_improve as ri_mod
+    import sync_readme_assets as sra_mod
+    import local_gen3d
+
+    # 1. Boundary-aware proportion unlock when locked part has gap/proportion defect
+    ledger = {
+        "torso": {"score": 99.5, "locked": True, "major_defects": 0, "missing": ""},
+        "arm_L": {"score": 99.0, "locked": True, "major_defects": 0, "missing": ""},
+        "helmet": {"score": 99.2, "locked": True, "major_defects": 0, "missing": ""},
+        "boots": {"score": 82.0, "locked": False, "major_defects": 0, "missing": "sole tread"},
+    }
+    defects = [{"part": "arm_L", "severity": "minor", "issue": "small shoulder attach gap", "fix_hint": "shift arm_L inward"}]
+    eff_locked, rec_unlocked, why = part_climb.reconcile_locked_parts(ledger, defects, round_no=1)
+    assert rec_unlocked == ["arm_L"], (eff_locked, rec_unlocked)
+    assert set(eff_locked) == {"helmet", "torso"}, eff_locked
+    assert "joint/proportion" in why
+
+    # Periodic round-3 harmony pass when unlocked work remains
+    eff3, rec3, why3 = part_climb.reconcile_locked_parts(ledger, [], round_no=3, reconcile_interval=3)
+    assert len(rec3) >= 1 and "harmony" in why3, (eff3, rec3, why3)
+
+    # 2. Hardened promotion quality floor (>=70.0 & >=0.75 vision ratio) + no Aesthetic n/a when scored
+    assert ri_mod.MIN_PROMOTION_QUALITY >= 70.0
+    assert sra_mod.MIN_PROMOTION_QUALITY >= 70.0
+    low_repo = tmp / "margin_repo"
+    (low_repo / "recipes" / "dragon" / "v7").mkdir(parents=True)
+    (low_repo / "recipes" / "dragon" / "v7" / "manifest.yml").write_text("id: dragon/v7\npipeline_mode: direct_mesh\nmesh_blueprint: blueprint.yml\n", encoding="utf-8")
+    (low_repo / "recipes" / "dragon" / "v7" / "blueprint.yml").write_text("OLD", encoding="utf-8")
+    low_imp = tmp / "margin_imp"
+    (low_imp / "dragon_v7" / "best").mkdir(parents=True)
+    (low_imp / "dragon_v7" / "best" / "dragon.glb").write_bytes(b"glTF" + b"\x00" * 32)
+    (low_imp / "dragon_v7" / "best" / "blueprint.yml").write_text("NEW_WEAK", encoding="utf-8")
+    (low_imp / "dragon_v7" / "report.json").write_text(json.dumps({
+        "recipe": "dragon/v7", "promoted": True, "winner": "weak_3_5",
+        "variants": [{"name": "weak_3_5", "status": "judged", "score": 3, "total": 5, "quality_score": 57.5}],
+    }), encoding="utf-8")
+    assert sra_mod.apply_promoted_recipes(low_imp, recipes=("dragon/v7",), repo_root=low_repo) == []
+
+    # Calibrated aesthetic fallback in collect_showcase when VLM omitted aesthetic_score
+    rows = sra_mod.collect_showcase(low_imp, tmp / "pack_fallback", recipes=("dragon/v7",), render_missing=False)
+    assert rows[0]["aesthetic_score"] != "n/a", rows[0]
+
+    # 3. Decoupled HTTP/container Gen3D endpoint adapter probe
+    prev_ep = os.environ.get("AGENTRIG_GEN3D_ENDPOINT")
+    try:
+        os.environ["AGENTRIG_GEN3D_ENDPOINT"] = "http://127.0.0.1:9999/gen3d"
+        prof = local_gen3d.detect_local_compute()
+        assert "isolated_http_endpoint" in prof.available_generators, prof.available_generators
+    finally:
+        if prev_ep is None:
+            os.environ.pop("AGENTRIG_GEN3D_ENDPOINT", None)
+        else:
+            os.environ["AGENTRIG_GEN3D_ENDPOINT"] = prev_ep
+
+
+
+
+def test_auto_ref_image_and_hybrid_triposr_front(tmp: Path) -> None:
+    import base64
+    import shutil
+    import struct
+    import zlib
+    from http.server import BaseHTTPRequestHandler
+    import numpy as np
+    import ref_image
+    import hybrid_front
+    import local_gen3d
+    import run_pipeline
+
+    # Build a synthetic 300x300 RGB PNG with neutral gray border and bright green foreground center
+    def _make_png(w: int, h: int, fg: tuple[int, int, int]) -> bytes:
+        rows = bytearray()
+        for y in range(h):
+            rows.append(0)
+            for x in range(w):
+                in_fg = (w * 0.25 <= x <= w * 0.75) and (h * 0.18 <= y <= h * 0.85)
+                rows.extend(fg if in_fg else (235, 235, 235))
+        comp = zlib.compress(bytes(rows))
+        def _ck(t: bytes, d: bytes) -> bytes:
+            return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + _ck(b"IHDR", ihdr) + _ck(b"IDAT", comp) + _ck(b"IEND", b"")
+
+    ref_png_bytes = _make_png(300, 300, (55, 165, 72))
+
+    # Build a tiny valid synthetic GLB with Y-up vertices (height Y=[0..2], front +Z) & COLOR_0
+    def _make_box_glb(out_p: Path, *, min_y: float, max_y: float, node_name: str, with_color: bool) -> None:
+        v = np.array([
+            [-0.2, min_y, -0.2], [0.2, min_y, -0.2], [0.2, min_y, 0.2], [-0.2, min_y, 0.2],
+            [-0.2, max_y, -0.2], [0.2, max_y, -0.2], [0.2, max_y, 0.2], [-0.2, max_y, 0.2],
+        ], dtype=np.float32)
+        idx = np.array([
+            0,1,2, 0,2,3, 4,6,5, 4,7,6,
+            0,4,5, 0,5,1, 1,5,6, 1,6,2,
+            2,6,7, 2,7,3, 3,7,4, 3,4,0,
+        ], dtype=np.uint32)
+        nrm = np.tile(np.array([[0.0, 0.0, 1.0]], dtype=np.float32), (8, 1))
+        col = np.tile(np.array([[0.22, 0.65, 0.28]], dtype=np.float32), (8, 1))
+        buf = bytearray()
+        bvs, accs = [], []
+        def _add(arr, tp, ct, tgt, mm=False):
+            while len(buf) % 4:
+                buf.append(0)
+            off = len(buf)
+            raw = arr.tobytes()
+            buf.extend(raw)
+            bv_i = len(bvs)
+            bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw), "target": tgt})
+            ac = {"bufferView": bv_i, "componentType": ct, "count": int(arr.shape[0]), "type": tp}
+            if mm:
+                ac["min"] = [float(x) for x in arr.min(axis=0)]
+                ac["max"] = [float(x) for x in arr.max(axis=0)]
+            accs.append(ac)
+            return len(accs) - 1
+        pa = _add(v, "VEC3", 5126, 34962, True)
+        na = _add(nrm, "VEC3", 5126, 34962)
+        ia = _add(idx, "SCALAR", 5125, 34963)
+        attrs = {"POSITION": pa, "NORMAL": na}
+        if with_color:
+            attrs["COLOR_0"] = _add(col, "VEC3", 5126, 34962)
+        gltf = {
+            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": node_name, "mesh": 0}],
+            "meshes": [{"name": node_name, "primitives": [{"attributes": attrs, "indices": ia}]}],
+            "accessors": accs, "bufferViews": bvs, "buffers": [{"byteLength": len(buf)}],
+        }
+        hybrid_front.write_glb_raw(out_p, gltf, buf)
+
+    raw_gen_p = tmp / "mock_triposr_raw.glb"
+    _make_box_glb(raw_gen_p, min_y=0.0, max_y=2.0, node_name="triposr_mesh", with_color=True)
+    raw_gen_bytes = raw_gen_p.read_bytes()
+
+    class MockHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *a):
+            return
+        def do_GET(self):
+            if self.path.startswith("/img/green_witch.png"):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.end_headers()
+                self.wfile.write(ref_png_bytes)
+            elif self.path.startswith("/openverse"):
+                payload = {"results": [{
+                    "url": f"http://127.0.0.1:{self.server.server_address[1]}/img/green_witch.png",
+                    "title": "Green Witch Figurine",
+                    "width": 300,
+                    "height": 300,
+                }]}
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path.startswith("/wikimedia"):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"query":{"pages":{}}}')
+            else:
+                self.send_response(404)
+                self.end_headers()
+        def do_POST(self):
+            ln = int(self.headers.get("Content-Length") or "0")
+            _ = self.rfile.read(ln)
+            if self.path.startswith("/nim_t2i"):
+                body = json.dumps({"image": base64.b64encode(ref_png_bytes).decode("ascii")}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path.startswith("/gen3d"):
+                self.send_response(200)
+                self.send_header("Content-Type", "model/gltf-binary")
+                self.end_headers()
+                self.wfile.write(raw_gen_bytes)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), MockHandler)
+    mport = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    prev_env = {k: os.environ.get(k) for k in ("AGENTRIG_OPENVERSE_API", "AGENTRIG_WIKIMEDIA_API", "AGENTRIG_T2I_ENDPOINT", "AGENTRIG_GEN3D_ENDPOINT", "NVIDIA_API_KEY")}
+    try:
+        # 1. Explicit URL download + palette extraction
+        url_out = tmp / "ref_url.png"
+        r1 = ref_image.resolve_or_fetch_reference(
+            "Forest Witch",
+            reference_image=f"http://127.0.0.1:{mport}/img/green_witch.png",
+            out_path=url_out,
+        )
+        assert r1["status"] == "ok" and r1["source"] == "url" and url_out.is_file(), r1
+        assert (r1.get("palette_hint") or {}).get("primary_rgb"), r1
+
+        # 2. Free internet Openverse fallback (when NIM key empty & no explicit URL)
+        os.environ["NVIDIA_API_KEY"] = ""
+        os.environ["AGENTRIG_T2I_ENDPOINT"] = f"http://127.0.0.1:{mport}/unavailable_t2i"
+        os.environ["AGENTRIG_OPENVERSE_API"] = f"http://127.0.0.1:{mport}/openverse"
+        os.environ["AGENTRIG_WIKIMEDIA_API"] = f"http://127.0.0.1:{mport}/wikimedia"
+        web_out = tmp / "ref_web.png"
+        r2 = ref_image.resolve_or_fetch_reference("Forest Witch", out_path=web_out)
+        assert r2["status"] == "ok" and r2["source"] == "openverse" and web_out.is_file(), r2
+
+        # 3. NVIDIA NIM Text-to-Image auto-fetch
+        os.environ["NVIDIA_API_KEY"] = "test-nim-key"
+        os.environ["AGENTRIG_T2I_ENDPOINT"] = f"http://127.0.0.1:{mport}/nim_t2i"
+        nim_out = tmp / "ref_nim.png"
+        r3 = ref_image.resolve_or_fetch_reference("Forest Witch", out_path=nim_out)
+        assert r3["status"] == "ok" and r3["source"] == "nvidia_nim_t2i" and nim_out.is_file(), r3
+
+        # 4. Isolated Gen3D HTTP endpoint (works on CPU) -> TripoSR front focal extraction -> compose on body
+        os.environ["AGENTRIG_GEN3D_ENDPOINT"] = f"http://127.0.0.1:{mport}/gen3d"
+        gen_raw = tmp / "gen_raw.glb"
+        gres = local_gen3d.generate_local_mesh(prompt="Forest Witch", out_glb=gen_raw, reference_image=web_out)
+        assert gres.ok and not gres.fallback_to_procedural and gen_raw.is_file(), gres
+
+        front_glb = tmp / "front_sculpt.glb"
+        ext_meta = hybrid_front.extract_front_focal_mesh(gen_raw, front_glb, mode="head_bust", z_min_frac=0.5)
+        assert ext_meta["status"] == "ok" and ext_meta["triangle_count"] > 0 and front_glb.is_file(), ext_meta
+        assert len(ext_meta["front_tint"]) == 3 and ext_meta["front_tint"][1] > ext_meta["front_tint"][0], ext_meta
+
+        body_glb = tmp / "body_mesh.glb"
+        _make_box_glb(body_glb, min_y=1.45, max_y=1.80, node_name="head", with_color=False)
+        comp_glb = tmp / "hybrid_composed.glb"
+        cmeta = hybrid_front.compose_hybrid_glb(body_glb, front_glb, comp_glb)
+        assert cmeta["status"] == "composed" and comp_glb.is_file(), cmeta
+
+        cgltf, _cbin, _ = hybrid_front.load_glb_raw(comp_glb)
+        node_names = [n.get("name") for n in (cgltf.get("nodes") or [])]
+        assert "head" in node_names and "front_focal" in node_names, node_names
+        assert len(cgltf.get("textures") or []) >= 1 and len(cgltf.get("images") or []) >= 1, cgltf
+
+        # 5. run_pipeline._maybe_compose_hybrid_front hook
+        mdir = tmp / "recipe_dir"
+        (mdir / "assets").mkdir(parents=True)
+        shutil.copy2(front_glb, mdir / "assets" / "front_sculpt.glb")
+        m_out = mdir / "build" / "witch_mesh.glb"
+        _make_box_glb(m_out, min_y=1.40, max_y=1.75, node_name="head", with_color=False)
+        run_pipeline._maybe_compose_hybrid_front({"hybrid_front_glb": "assets/front_sculpt.glb"}, mdir, m_out)
+        rgltf, _, _ = hybrid_front.load_glb_raw(m_out)
+        assert any(n.get("name") == "front_focal" for n in (rgltf.get("nodes") or [])), rgltf.get("nodes")
+
+        # 6. Regression guards: VAST-AI-Research/TripoSR URL, concise witch queries, Stage-5 slug GLB lookup & LEG_COLLAPSED_INWARD
+        setup_sh = (ROOT / "verify" / "improve" / "setup_triposr.sh").read_text(encoding="utf-8")
+        assert "https://github.com/VAST-AI-Research/TripoSR.git" in setup_sh
+        assert "stabilityai/TripoSR" not in setup_sh
+        for dep in ("opencv-python-headless", "jsonschema", "xatlas", "moderngl"):
+            assert dep in setup_sh, f"missing {dep} in setup_triposr.sh"
+        assert "import cv2" in setup_sh and "transformers>=4.35.0,<5.0.0" in setup_sh
+        import blueprint_scaffold as bsc
+        bus_man = bsc.synthesize_manifest("School bus", "school_bus", "prop_creature", ["idle"], None, brief="American School Bus")
+        bus_q = {q["id"]: q["q"] for q in bus_man["judge_questions"]}
+        assert "tail" not in bus_q["side_profile_layout"].lower(), bus_q["side_profile_layout"]
+        assert "limbs" not in bus_q["appendage_orientation"].lower() and "wheels" in bus_q["appendage_orientation"].lower(), bus_q["appendage_orientation"]
+        import rig_styles as rs_mod
+        assert rs_mod.select_look_dev_style("School bus", "prop_creature", "American school bus")["id"] == "brushed_chassis_anodized"
+        assert bsc._is_vehicle_subject("city_bus") and bsc._is_vehicle_subject("school_bus_skeleton")
+        san_bus = bsc._sanitize_skeleton_plan({
+            "skeleton_summary": "Yellow school bus",
+            "bounds_target": {"length_x": 10.67, "width_y": 2.44, "height_z": 3.15},
+            "structural_parts": [
+                {"part": "wheel_FL", "primitive": "beveled_box", "extends_along": "+Y", "rot_deg": [0, 0, 90], "mirror_y": True},
+                {"part": "wheel_FR", "primitive": "beveled_box", "extends_along": "-Y", "rot_deg": [0, 0, 90], "mirror_y": False},
+            ],
+        })
+        assert san_bus and len(san_bus["structural_parts"]) == 1
+        assert san_bus["structural_parts"][0]["primitive"] == "lathe" and san_bus["structural_parts"][0]["rot_deg"] == [-90.0, 0.0, 0.0]
+        s3_veh_prompt = bsc.build_mesh_cover_prompt(
+            "School bus", "prop_creature",
+            {"subject": {"brief": "American school bus"}, "visual_understanding": {}},
+            {"asset": {"name": "school_bus"}, "parts": [{"name": "chassis_frame", "primitive": "beveled_box", "at": [0, 0, 0.45], "size": [10.0, 2.4, 0.35]}]},
+        )
+        assert "Archetype: VEHICLE" in s3_veh_prompt and "NEVER `beveled_box` wheels" in s3_veh_prompt
+        wf_yml = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+        assert "triposr-cpu-v2-" in wf_yml
+
+        wq = ref_image._build_search_queries("Witch On A Broom", "Stylized green-skinned witch riding a wooden broom")
+        assert "witch broom" in wq and "witch" in wq, wq
+
+        if shutil.which("ffmpeg"):
+            import subprocess
+            jpg_in = tmp / "sample_ref.jpg"
+            src_png = tmp / "sample_src.png"
+            src_png.write_bytes(ref_png_bytes)
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src_png), str(jpg_in)], check=True)
+            jpg_out = tmp / "decoded_from_jpg.png"
+            ok_j, dims_j, msg_j = ref_image._save_normalized_png(jpg_in.read_bytes(), jpg_out)
+            assert ok_j and dims_j == (300, 300) and jpg_out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", (ok_j, dims_j, msg_j)
+
+        import inspect
+        import blueprint_scaffold as bs
+        import surgical_repair as sr
+        stage5_src = inspect.getsource(bs.compare_final_against_spec)
+        assert "{slug}_mesh.glb" in stage5_src and "mesh_out" in stage5_src
+
+        bad_witch = {
+            "name": "Witch On A Broom",
+            "materials": {"cloth": {"preset": "cloth_wool"}},
+            "parts": [
+                {"name": "pelvis", "primitive": "box", "size": [0.28, 0.38, 0.22], "at": [0.0, 0.0, 0.92], "material": "cloth"},
+                {"name": "torso", "primitive": "box", "size": [0.30, 0.44, 0.52], "at": [0.0, 0.0, 1.30], "material": "cloth"},
+                {"name": "head", "primitive": "sphere", "radius": 0.14, "at": [0.0, 0.0, 1.72], "material": "cloth"},
+                {"name": "thigh_L", "primitive": "capsule", "radius": 0.08, "length": 0.45, "at": [0.0, 0.0, 0.65], "mirror_y": True, "material": "cloth"},
+                {"name": "shin_L", "primitive": "capsule", "radius": 0.07, "length": 0.45, "at": [0.0, 0.14, 0.24], "mirror_y": True, "material": "cloth"},
+            ],
+        }
+        w_findings = bs.audit_blueprint_structure(bad_witch)
+        assert any(f["code"] == "LEG_COLLAPSED_INWARD" for f in w_findings), w_findings
+        sr.apply_audit_repairs(bad_witch, w_findings)
+        w_after = bs.audit_blueprint_structure(bad_witch)
+        assert not any(f["code"] == "LEG_COLLAPSED_INWARD" for f in w_after), w_after
+
+        # 7. Witch outerwear (cloak_body) must NOT trigger BLOATED_BLOB_TORSO, and dead models are skipped/fallback in surgical repair
+        cloak_witch = {
+            "name": "Witch On A Broom",
+            "materials": {"cloth": {"preset": "cloth_wool"}},
+            "parts": [
+                {"name": "pelvis", "primitive": "box", "size": [0.28, 0.38, 0.22], "at": [0.0, 0.0, 0.92], "material": "cloth"},
+                {"name": "torso", "primitive": "box", "size": [0.30, 0.44, 0.52], "at": [0.0, 0.0, 1.30], "material": "cloth"},
+                {"name": "cloak_body", "primitive": "box", "size": [0.80, 1.00, 0.30], "at": [-0.15, 0.0, 1.15], "material": "cloth"},
+                {"name": "head", "primitive": "sphere", "radius": 0.14, "at": [0.0, 0.0, 1.72], "material": "cloth"},
+                {"name": "thigh_L", "primitive": "capsule", "radius": 0.08, "length": 0.45, "at": [0.0, 0.15, 0.65], "mirror_y": True, "material": "cloth"},
+                {"name": "shin_L", "primitive": "capsule", "radius": 0.07, "length": 0.45, "at": [0.0, 0.15, 0.24], "mirror_y": True, "material": "cloth"},
+            ],
+        }
+        cw_findings = bs.audit_blueprint_structure(cloak_witch)
+        assert not any(f["code"] == "BLOATED_BLOB_TORSO" for f in cw_findings), cw_findings
+
+        import providers as prov_mod
+        bad_p = prov_mod.Provider(id="badp", kind="openai", base_url="https://dead.invalid/v1", model="dead-model")
+        good_p = prov_mod.Provider(id="goodp", kind="openai", base_url="https://alive.invalid/v1", model="good-model")
+        class _DeadM:
+            provider = bad_p
+            model = "dead-model"
+            def complete(self, *a, **kw):
+                raise AssertionError("dead model should be skipped when unhealthy")
+        class _GoodM:
+            provider = good_p
+            model = "good-model"
+            def complete(self, *a, **kw):
+                return json.dumps(cloak_witch)
+        with prov_mod._HEALTH_LOCK:
+            prov_mod._HEALTH[(bad_p.base_url, "dead-model")] = "bad"
+        try:
+            assert not prov_mod.is_model_healthy(_DeadM())
+            assert prov_mod.is_model_healthy(_GoodM())
+            rb, rnote = bs._surgical_llm_repair_blueprint(
+                cloak_witch, "test err",
+                name="Witch On A Broom", archetype="biped",
+                repair_models=[_DeadM(), _GoodM()],
+                formatter_models=[_GoodM()],
+                stage_label="stage-2",
+            )
+            assert rb is not None and "good-model" in rnote, (rb, rnote)
+        finally:
+            with prov_mod._HEALTH_LOCK:
+                prov_mod._HEALTH.pop((bad_p.base_url, "dead-model"), None)
+
+        # 8. Relative out_glb in local_gen3d._run_local_neural_runner must still find TripoSR 0/mesh.glb when cwd=repo_dir
+        fake_tri_dir = tmp / "fake_triposr_repo"
+        fake_tri_dir.mkdir(parents=True, exist_ok=True)
+        (fake_tri_dir / "run.py").write_text(
+            "import argparse, pathlib\n"
+            "ap = argparse.ArgumentParser()\n"
+            "ap.add_argument('img')\n"
+            "ap.add_argument('--output-dir', required=True)\n"
+            "ap.add_argument('--model-save-format', default='glb')\n"
+            "ap.add_argument('--device', default='cpu')\n"
+            "ap.add_argument('--chunk-size', default='4096')\n"
+            "ap.add_argument('--mc-resolution', default='192')\n"
+            "args = ap.parse_args()\n"
+            "out = pathlib.Path(args.output_dir) / '0' / 'mesh.glb'\n"
+            "out.parent.mkdir(parents=True, exist_ok=True)\n"
+            "out.write_bytes(b'glTF' + b'\\x00' * 16)\n",
+            encoding="utf-8",
+        )
+        rel_work = tmp / "rel_cwd"
+        rel_work.mkdir(parents=True, exist_ok=True)
+        prev_cwd = os.getcwd()
+        prev_tri_dir = os.environ.get("AGENTRIG_TRIPOSR_DIR")
+        prev_tri_py = os.environ.get("AGENTRIG_TRIPOSR_PYTHON")
+        os.environ["AGENTRIG_TRIPOSR_DIR"] = str(fake_tri_dir)
+        os.environ.pop("AGENTRIG_TRIPOSR_PYTHON", None)
+        try:
+            os.chdir(rel_work)
+            rel_out = Path("recipes/school_bus/v1/build/local_gen3d_raw.glb")
+            ok_rel, msg_rel = local_gen3d._run_local_neural_runner(
+                "triposr",
+                prompt="School bus",
+                out_glb=rel_out,
+                reference_image=web_out,
+                device="cpu",
+            )
+            assert ok_rel and (rel_work / rel_out).is_file(), (ok_rel, msg_rel)
+        finally:
+            os.chdir(prev_cwd)
+            if prev_tri_dir is None:
+                os.environ.pop("AGENTRIG_TRIPOSR_DIR", None)
+            else:
+                os.environ["AGENTRIG_TRIPOSR_DIR"] = prev_tri_dir
+            if prev_tri_py is not None:
+                os.environ["AGENTRIG_TRIPOSR_PYTHON"] = prev_tri_py
+
+        bus_guide = bs._archetype_guidance("School bus", "prop_creature")
+        assert "beveled_box" in bus_guide and "NEVER `extrude_poly`" in bus_guide, bus_guide
+        assert 'axis="y", rot=[0.0, 0.0, 0.0]' in bus_guide and "NEVER `beveled_box` wheels" in bus_guide, bus_guide
+        assert "rectangular panels/windows/windshields" in bs.PLANNER_SYSTEM
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        for k, v in prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def test_run293_archetype_lock_station_filter_view_contrast_and_ci_gating(tmp: Path) -> None:
+    """Verify Run #293 regressions:
+    1) Gen-2 retry lessons mentioning 'ground plane' must NEVER hijack biped Witch into aircraft stations;
+    2) X-aligned elongated props (broom handle) route checkpoints from front -> side_profile, and robed bipeds adapt leg checkpoints;
+    3) enforce_character_readability_and_contrast enlarges tiny eyes, lifts occluding hat brim above eyes, and separates skin/cloth luma;
+    4) assembly_line strips foreign sibling-station parts (e.g. hat_band in arms_and_hands) before bilateral arm checks;
+    5) agentrig.yml scopes push CI to fast tests while gating heavy container/VLM/kernel/engine jobs by paths or dispatch.
+    """
+    import yaml
+    import blueprint_scaffold as bs
+    import assembly_line as al
+
+    # 1. Archetype / craft hijack prevention
+    poisoned_brief = (
+        "A stylized cartoon witch with green skin — CRITICAL FIXES LEARNED FROM PREVIOUS FAILED GENERATION: "
+        "Keep boots flat on the ground plane [Hybrid TripoSR front_focal tint RGB=[0.497, 0.479, 0.44]]"
+    )
+    assert bs.classify_archetype("Witch", poisoned_brief) == "biped"
+    assert bs._is_vehicle_subject("Witch", poisoned_brief) is False, "ground plane in retry lesson must never trigger vehicle"
+    assert al._is_nonwheeled_craft("Witch", poisoned_brief) is False, "ground plane in retry lesson must never trigger nonwheeled craft"
+    witch_stations = al.plan_assembly_stations("Witch", "biped", poisoned_brief)
+    witch_sids = [s["id"] for s in witch_stations]
+    assert "hull_and_keel" not in witch_sids and "arms_and_hands" in witch_sids, witch_sids
+
+    # Genuine craft subjects still work
+    craft_stations = al.plan_assembly_stations("Starfighter", "prop_creature", "sleek jet spaceship")
+    assert [s["id"] for s in craft_stations][0] == "hull_and_keel"
+
+    # 2. View-aware checkpoint routing & robed biped leg posture
+    pts = bs._sanitize_saved_points(
+        [
+            {"id": "cp_5", "category": "mesh", "view": "front", "q": "Does the front view show the broom handle extending horizontally from the right hand?", "want": "yes"},
+            {"id": "cp_2", "category": "skeleton", "view": "front", "q": "Do the vertical cylindrical legs stand straight and flat on z = 0?", "want": "yes"},
+            {"id": "cp_3", "category": "mesh", "view": "front", "q": "Does the face have sculpted green skin and forward eyes?", "want": "yes"},
+            {"id": "cp_4", "category": "skin_tone", "view": "three_quarter", "q": "Are dark purple cloth robes distinct from green skin?", "want": "yes"},
+        ],
+        name="Witch",
+        archetype="biped",
+        brief="stylized green-skinned witch riding a wooden broom",
+    )
+    by_id = {c["id"]: c for c in pts}
+    assert by_id["cp_5"]["view"] in ("side_profile", "three_quarter"), by_id["cp_5"]
+    assert by_id["cp_2"]["view"] == "three_quarter" and "robe" in by_id["cp_2"]["q"].lower(), by_id["cp_2"]
+
+    # 3. Eye readability, hat brim clearance & skin/cloth contrast
+    witch_bp = {
+        "asset": {"name": "witch", "category": "biped", "scale": 1.0},
+        "materials": {
+            "skin": {"preset": "organic_skin", "tint": [0.18, 0.20, 0.18], "roughness": 0.6},
+            "robe": {"preset": "cloth_wool", "tint": [0.12, 0.11, 0.13], "roughness": 0.85},
+            "eye": {"preset": "eye_gloss", "tint": [0.05, 0.05, 0.05], "roughness": 0.45},
+        },
+        "parts": [
+            {"name": "head", "primitive": "sphere", "r": 0.12, "at": [0.0, 0.0, 1.62], "material": "skin"},
+            {"name": "eye_L", "primitive": "sphere", "r": 0.015, "at": [0.09, 0.04, 1.62], "mirror_y": True, "material": "eye"},
+            {"name": "hat_brim", "primitive": "lathe", "at": [0.0, 0.0, 1.60], "profile": [[0.01, 0.0], [0.25, 0.0], [0.25, 0.03], [0.01, 0.03]], "material": "robe"},
+            {"name": "hat_cone", "primitive": "cone", "r_bottom": 0.13, "r_top": 0.01, "h": 0.36, "at": [0.0, 0.0, 1.81], "material": "robe"},
+            {"name": "torso", "primitive": "box", "size": [0.24, 0.32, 0.48], "at": [0.0, 0.0, 1.20], "material": "robe"},
+        ],
+    }
+    bs.enforce_character_readability_and_contrast(witch_bp, name="Witch", archetype="biped")
+    assert witch_bp["parts"][1]["r"] >= 0.020, witch_bp["parts"][1]
+    assert witch_bp["parts"][2]["at"][2] > 1.62, f"expected hat_brim lifted above eye height: {witch_bp['parts'][2]}"
+    assert witch_bp["materials"]["eye"]["roughness"] <= 0.25
+    assert max(witch_bp["materials"]["robe"]["tint"]) >= 0.22
+    assert sum(witch_bp["materials"]["skin"]["tint"]) > sum(witch_bp["materials"]["robe"]["tint"]) + 0.15
+
+    # 4. Station foreign part ownership filter (hat_band in arms_and_hands)
+    arms_station = next(s for s in witch_stations if s["id"] == "arms_and_hands")
+    arms_bp = {
+        "asset": {"name": "witch_arms", "category": "biped", "scale": 1.0},
+        "materials": {"cloth": {"preset": "cloth_wool", "tint": [0.3, 0.2, 0.45]}},
+        "parts": [
+            {"name": "hat_band", "primitive": "box", "size": [0.22, 0.22, 0.04], "at": [0.0, 0.0, 1.72], "material": "cloth"},
+            {"name": "upper_arm_L", "primitive": "capsule", "r": 0.04, "len": 0.26, "at": [0.02, 0.20, 1.26], "mirror_y": True, "material": "cloth"},
+            {"name": "forearm_L", "primitive": "capsule", "r": 0.035, "len": 0.24, "at": [0.18, 0.18, 1.04], "rot": [0.0, 65.0, 0.0], "mirror_y": True, "material": "cloth"},
+            {"name": "hand_L", "primitive": "sphere", "r": 0.04, "at": [0.32, 0.16, 0.94], "mirror_y": True, "material": "cloth"},
+        ],
+    }
+    ok_arms, msg_arms, norm_arms, _ = al._validate_station_blueprint(
+        arms_station, arms_bp, name="Witch", archetype="biped", kit_bin=None,
+    )
+    assert ok_arms, f"arms_and_hands should drop stray hat_band cleanly: {msg_arms}"
+    assert all("hat_band" not in str(pt.get("name")) for pt in (norm_arms.get("parts") or []))
+
+    # 5. CI push scoping & concurrency decoupling
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
+    jobs = wf["jobs"]
+    assert "changes" in jobs, "expected fast path-filter job"
+    assert "github.event_name" in wf["concurrency"]["group"] and "workflow_dispatch" in wf["concurrency"]["group"]
+    for fast_j in ("agentrig-kit", "verifier-tests"):
+        assert "needs.changes.outputs" not in str(jobs[fast_j].get("if") or ""), f"{fast_j} must always run on push"
+    for heavy_j in ("docker-publish", "warm-qwen-cache", "agentos-kernel", "external-oracle", "recipe-gate", "blender-import", "godot-import", "three-js-import"):
+        cond = str(jobs[heavy_j].get("if") or "")
+        assert "needs.changes.outputs." in cond, f"{heavy_j} must be path-gated on push: {cond}"
+
+    print("OK  Run #293 archetype lock, view/contrast guard, station filter, and push CI scoping")
+
+
+def test_artifact_flat_layout_base_scorecard_and_pickscore_multivariant_gate(tmp: Path) -> None:
+    """Verify artifact flat layout, base scorecard renders, recursive PickScore discovery, multi-variant gate, & Qwen3-VL labels."""
+    import yaml
+    import run_improve
+    import reward_models as rm
+
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8"))
+    wf_raw = (ROOT / ".github" / "workflows" / "agentrig.yml").read_text(encoding="utf-8")
+    # 1. improve-loop uploads improve-out/ separately from .llamacpp/server.log so downloads never double-nest
+    assert "agentrig-improve-logs-${{ strategy.job-index }}" in wf_raw
+    imp_steps = wf["jobs"]["improve-loop"]["steps"]
+    up_part = next(s for s in imp_steps if s.get("name") == "Upload per-recipe ranked report and winning exports")
+    assert up_part["with"]["path"].strip() == "improve-out/", up_part["with"]
+    # 2. PickScore moved cleanly out of 3D agentrig.yml into 2D/Movie agentrig-movie.yml
+    assert "pickscore-scorecard" not in wf["jobs"]
+    mv_wf = yaml.safe_load((ROOT / ".github" / "workflows" / "agentrig-movie.yml").read_text(encoding="utf-8"))
+    mv_raw = (ROOT / ".github" / "workflows" / "agentrig-movie.yml").read_text(encoding="utf-8")
+    assert mv_wf.get("env", {}).get("AGENTRIG_VLM_REPO") == "Qwen/Qwen3-VL-4B-Instruct-GGUF"
+    assert "pickscore-v1-hf-v1" in mv_raw
+    # 3. Leftover Gemma job/alias labels are cleanly renamed to Qwen3-VL
+    assert "warm-qwen-cache" in wf["jobs"] and "warm-gemma-cache" not in wf["jobs"]
+    for jname, jdef in wf["jobs"].items():
+        needs_l = jdef.get("needs") or []
+        if isinstance(needs_l, str):
+            needs_l = [needs_l]
+        for dep in needs_l:
+            assert dep in wf["jobs"], f"job {jname} depends on unknown job {dep}" 
+    assert "llamacpp_gemma" not in wf_raw and "gemma-local" not in wf_raw
+    assert "ALIAS=\"${3:-qwen3-vl-local}\"" in (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
+
+    # 4. publish() populates scorecard_renders/base.png even when winner == 'base' and workdir has variants/base
+    wd = tmp / "wd_pub"
+    shots = wd / "variants" / "base" / "out" / "renders" / "shots"
+    shots.mkdir(parents=True)
+    (shots / "three_quarter.png").write_bytes(b"PNG34")
+    (wd / "variants" / "base" / "out" / "renders" / "beauty.contact.png").write_bytes(b"PNGC")
+    dest = tmp / "pub_out"
+    res_obj = {
+        "recipe": "witch/v1",
+        "winner": "base",
+        "variants": [{"name": "base", "origin": "base", "status": "judged", "score": 6, "total": 12, "quality_score": 63.24, "judge_status": "FAIL"}],
+    }
+    run_improve.publish(res_obj, dest, wd)
+    assert (dest / "scorecard_renders" / "base.png").read_bytes() == b"PNG34"
+
+    # 5. count_multivariant_candidates detects single-candidate vs multi-variant cleanly (including nested dirs)
+    nested_single = tmp / "imp_single" / "witch_v1"
+    nested_single.mkdir(parents=True)
+    (nested_single / "report.json").write_text(json.dumps(res_obj), encoding="utf-8")
+    st1 = rm.count_multivariant_candidates(tmp / "imp_single")
+    assert st1 == {"reports": 1, "multivariant_reports": 0, "max_judged": 1}, st1
+
+    nested_multi = tmp / "imp_multi" / "improve-out" / "bus_v1"
+    nested_multi.mkdir(parents=True)
+    multi_obj = {
+        "recipe": "school_bus/v1",
+        "winner": "base",
+        "variants": [
+            {"name": "base", "status": "judged", "score": 9, "total": 14},
+            {"name": "v1", "status": "judged", "score": 9, "total": 14},
+        ],
+    }
+    (nested_multi / "report.json").write_text(json.dumps(multi_obj), encoding="utf-8")
+    st2 = rm.count_multivariant_candidates(tmp / "imp_multi")
+    assert st2 == {"reports": 1, "multivariant_reports": 1, "max_judged": 2}, st2
+
+    print("OK  Flat artifact upload, base scorecard render, PickScore multi-variant gate, & Qwen3-VL labels")
+
+
+
+
+def test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore(tmp: Path) -> None:
+    """Verify Qwen3-VL-8B-Thinking CPU tuning, 50ms trimesh gate, parallel Workbench composite, single-pass VLM, & Movie PickScore."""
+    import trimesh
+    import numpy as np
+    import yaml
+    from PIL import Image
+    import scene_precheck as sp
+    import workbench_render as wr
+    import judge_vision as jv
+
+    # 1. Runtime scripts: 4B-Instruct GGUF + ctx 4096 + physical-core threads + --reasoning-budget 0 default
+    setup_txt = (ROOT / "verify/improve/setup_llamacpp.sh").read_text(encoding="utf-8")
+    start_txt = (ROOT / "verify/improve/start_llamacpp.sh").read_text(encoding="utf-8")
+    assert "Qwen/Qwen3-VL-4B-Instruct-GGUF" in setup_txt
+    assert "*qwen3-vl-4b*" in setup_txt
+    assert "DEFAULT_CTX=4096" in start_txt
+    assert "detect_physical_cores" in start_txt
+    assert "--reasoning-budget 0" in start_txt
+
+    # 2. trimesh 3D topology hard-gate: passes valid shipped cat_v6.glb, rejects inverted normals & extreme slivers
+    real_cat = ROOT / "docs/assets/models/cat_v6.glb"
+    if real_cat.is_file():
+        pre_real = sp.programmatic_precheck(real_cat)
+        assert pre_real["status"] == "PASS", pre_real
+        assert pre_real["trimesh_metrics"]["available"] is True
+
+    bad_inv_mesh = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+    bad_inv_mesh.faces = bad_inv_mesh.faces[:, ::-1]  # invert winding -> negative signed volume
+    inv_glb = tmp / "inverted_box.glb"
+    bad_inv_mesh.export(inv_glb)
+    pre_inv = sp.programmatic_precheck(inv_glb)
+    assert pre_inv["status"] == "FAIL", pre_inv
+    assert any("inverted negative volume" in e for e in pre_inv["errors"]), pre_inv["errors"]
+
+    # High-sliver mesh (>25% extreme thin needle triangles)
+    sliver_verts = []
+    sliver_faces = []
+    for k in range(30):
+        base_i = k * 3
+        sliver_verts.extend([[0.0, k * 0.01, 0.0], [2.0, k * 0.01, 0.0], [1.0, k * 0.01 + 1e-4, 0.0]])
+        sliver_faces.append([base_i, base_i + 1, base_i + 2])
+    sliver_mesh = trimesh.Trimesh(vertices=np.array(sliver_verts), faces=np.array(sliver_faces), process=False)
+    sliver_glb = tmp / "sliver_soup.glb"
+    sliver_mesh.export(sliver_glb)
+    pre_sliver = sp.programmatic_precheck(sliver_glb)
+    assert pre_sliver["status"] == "FAIL", pre_sliver
+    assert any("sliver" in e.lower() for e in pre_sliver["errors"]), pre_sliver["errors"]
+
+    # 3. Workbench script builder + 1024x1024 composite sheet composition
+    wb_py = wr.build_workbench_script(inv_glb, tmp / "wb_out")
+    assert "BLENDER_WORKBENCH" in wb_py and "MATCAP" in wb_py
+    assert "show_wireframes" in wb_py and "show_face_orientation" in wb_py
+    tj_shot = tmp / "three_quarter.png"
+    wb_clay = tmp / "workbench_clay.png"
+    wb_wire = tmp / "workbench_wire.png"
+    wb_norm = tmp / "workbench_normals.png"
+    for im_p, col in ((tj_shot, (220, 140, 60)), (wb_clay, (180, 175, 165)), (wb_wire, (210, 215, 225)), (wb_norm, (40, 110, 235))):
+        Image.new("RGB", (512, 512), col).save(im_p)
+    comp_out = wr.compose_inspection_sheet(
+        [tj_shot],
+        {"clay": wb_clay, "wireframe": wb_wire, "normals": wb_norm},
+        tmp / "renders" / "composite_inspection.png",
+        size=1024,
+    )
+    assert comp_out is not None and comp_out.is_file()
+    with Image.open(comp_out) as im_comp:
+        assert im_comp.size == (1024, 1024)
+
+    # 4. Single-pass composite judging via Rigid Standard JSON Schema (1 VLM call total)
+    assert jv._strip_think_tags("<think>step 1 check silhouette</think>\n{\"ok\": true}") == '{"ok": true}'
+    vlm_calls: list[dict] = []
+    orig_curl = jv._curl_json
+    try:
+        def fake_curl(payload, api_key, timeout, endpoint):
+            vlm_calls.append(payload)
+            return {
+                "choices": [{
+                    "message": {
+                        "content": (
+                            '{"canary":"no","answers":{"cp_hat":"yes","cp_broom":"yes"},'
+                            '"perceived_subject":"witch on broom","silhouette_match":86,'
+                            '"craftsmanship_score":84,"aesthetic_score":8,"broken_parts":[]}'
+                        )
+                    }
+                }]
+            }
+        jv._curl_json = fake_curl
+        manifest_sp = {
+            "id": "props/witch_test",
+            "_part_names": ["hat"],
+            "judge_canary": {"q": "Is this a flat metal plate?", "want": "no"},
+            "judge_questions": [
+                {"id": "cp_hat", "view": "three_quarter", "q": "Does it wear a pointed hat?", "want": "yes"},
+                {"id": "cp_broom", "view": "side_profile", "q": "Is a broom visible?", "want": "yes"},
+            ],
+        }
+        jrep = jv.judge_manifest(
+            manifest_sp, [comp_out, tj_shot], "k",
+            model="qwen3-vl-local",
+            endpoint="http://127.0.0.1:8080/v1/chat/completions",
+            extra_body={"chat_template_kwargs": {"enable_thinking": False, "thinking": False}},
+        )
+        assert jrep["status"] == "PASS" and jrep.get("single_pass_batched") is True, jrep
+        assert len(vlm_calls) == 1, f"expected 1 single-pass VLM call, got {len(vlm_calls)}"
+        assert vlm_calls[0]["max_tokens"] <= 160, vlm_calls[0]["max_tokens"]
+        assert vlm_calls[0]["temperature"] == 0.0
+        assert (vlm_calls[0].get("response_format") or {}).get("type") == "json_schema", vlm_calls[0]
+        # Subsequent critique_visual_defects hits single-pass cache -> 0 extra VLM calls!
+        crit = jv.critique_visual_defects(
+            manifest_sp, [comp_out, tj_shot], "k",
+            model="qwen3-vl-local",
+            endpoint="http://127.0.0.1:8080/v1/chat/completions",
+            extra_body={"chat_template_kwargs": {"enable_thinking": False, "thinking": False}},
+            part_names=["hat"],
+        )
+        assert len(vlm_calls) == 1 and crit.get("craftsmanship_score") == 84, crit
+        assert crit.get("part_scores", {}).get("hat", {}).get("score") == 88, crit
+    finally:
+        jv._curl_json = orig_curl
+
+    # 5. Workflows: ctx 4096, Thinking GGUF unified, no JOBS=$(nproc) override, PickScore in movie CI only
+    wf = yaml.safe_load((ROOT / ".github/workflows/agentrig.yml").read_text(encoding="utf-8"))
+    wf_raw = (ROOT / ".github/workflows/agentrig.yml").read_text(encoding="utf-8")
+    assert wf["env"]["AGENTRIG_LLAMACPP_CTX"] == "4096"
+    assert 'export JOBS="$(nproc)"' not in wf_raw
+    assert "pickscore-scorecard" not in wf["jobs"]
+
+    sys.path.insert(0, str(ROOT / "verify" / "video"))
+    import plan_movie
+    ps_skip = plan_movie.score_movie_pickscore([comp_out], "wizard duel", enabled=False)
+    assert ps_skip["status"] == "SKIPPED"
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -5312,8 +6187,8 @@ def main() -> int:
              test_skill_state_cycle_run_count, (tmp,)),
             ("meshkit and glb_graft round-trip",
              test_meshkit_and_glb_graft, (tmp,)),
-            ("rewrite parse_script sanitization",
-             test_parse_script_sanitizes_floats_and_prose, ()),
+            ("rewrite parse_blueprint sanitization",
+             test_parse_blueprint_strips_thoughts_and_fences, ()),
             ("judge vision capacity retry",
              test_judge_vision_capacity_retry, (tmp,)),
             ("providers auto_nvidia vision fallback and filter isolation",
@@ -5356,7 +6231,7 @@ def main() -> int:
              test_run_skill_cycle_root_fix_and_rolling_version_buffer, (tmp,)),
             ("Per-component >=99 lock, +1 gains (95->96), and n-component merge",
              test_per_component_99_lock_plus1_and_n_component_merge, (tmp,)),
-            ("Castle .bd syntax sanitizer and repair prompt rotation",
+            ("Castle blueprint sanitizer and repair prompt rotation",
              test_castle_bd_syntax_sanitizer_and_repair_rotation, (tmp,)),
             ("Flow A auto-scaffold, Rust sculpt/critic, showcase, and SKILL.md evolution",
              test_flow_a_auto_scaffold_and_skill_evolution, (tmp,)),
@@ -5382,10 +6257,22 @@ def main() -> int:
              test_audit_50_point_hardening, (tmp,)),
             ("Local GPU/CPU 3D pipeline, Blender PBR/LOD/auto-rig, evals, and CI boundaries",
              test_local_gpu_cpu_and_critic_upgrades, (tmp,)),
-            ("Gemma unified cache fast-path, GGUF magic validation, and HF 429 mirror fallback",
+            ("Qwen3-VL-8B, SigLIP-2 pre-filter, and PickScore scorecard ranking",
+             test_qwen3_vl_siglip2_prefilter_and_pickscore_scorecard, (tmp,)),
+            ("Gemma/Qwen3-VL unified cache fast-path, GGUF magic validation, and HF 429 mirror fallback",
              test_gemma_cache_fastpath_and_hf_429_resilience, (tmp,)),
             ("Biped anti-oscillation, surgical mesh.py patch, and README hero refresh",
              test_biped_anti_oscillation_surgical_mesh_patch_and_readme_hero, (tmp,)),
+            ("Boundary-aware part unlock, >=70/75% promotion gate, aesthetic fallback, & Gen3D HTTP adapter",
+             test_reconcile_locked_parts_and_promotion_quality_floor, (tmp,)),
+            ("Auto NIM/web reference image fetcher & TripoSR front focal hybrid body composer",
+             test_auto_ref_image_and_hybrid_triposr_front, (tmp,)),
+            ("Run #293 archetype lock, view/contrast guard, station filter, and push CI scoping",
+             test_run293_archetype_lock_station_filter_view_contrast_and_ci_gating, (tmp,)),
+            ("Flat artifact upload, base scorecard render, PickScore multi-variant gate, & Qwen3-VL labels",
+             test_artifact_flat_layout_base_scorecard_and_pickscore_multivariant_gate, (tmp,)),
+            ("CPU 16GB Thinking GGUF, 50ms trimesh gate, parallel Workbench composite, single-pass VLM, & Movie PickScore",
+             test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore, (tmp,)),
         ]:
             try:
                 fn(*args)

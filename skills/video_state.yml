@@ -1,22 +1,17 @@
 schema_version: 1
 skill_name: agentrig-video
-runs_analyzed: 2
-delivery_passes: 2
-avg_vlm_score: null
+runs_analyzed: 3
+delivery_passes: 3
+avg_vlm_score: 8.0
 lessons:
-- id: causal_arc_frame_one
-  rule: Anchor every short to a 2-sentence causal arc ('this happens, so that happens') and establish visible motion
-    in frame one.
-  support: 2
-  source: make-the-film
 - id: aac_true_peak_headroom
   rule: Keep intermediate WAV peaks <= -1.5 dBTP and verify EBU R128 true peak on the delivered AAC MP4 (AAC overshoots
     WAV peaks).
   support: 2
   source: make-the-film
-- id: workprint_breakpoint_check
-  rule: Inspect first frame, last frame, every shot join, and peak motion frames on a fast workprint before rendering
-    the master.
+- id: causal_arc_frame_one
+  rule: Anchor every short to a 2-sentence causal arc ('this happens, so that happens') and establish visible motion
+    in frame one.
   support: 2
   source: make-the-film
 - id: forward_strike_verify
@@ -24,6 +19,17 @@ lessons:
     behind the shoulder.
   support: 2
   source: agentrig-live
+- id: workprint_breakpoint_check
+  rule: Inspect first frame, last frame, every shot join, and peak motion frames on a fast workprint before rendering
+    the master.
+  support: 2
+  source: make-the-film
+- id: workprint_camera_refine
+  rule: Run a fast low-res workprint pass with Step 4 camera/HDRI critique before rendering master so staging fixes
+    land cleanly.
+  support: 1
+  source: workprint_refinement
+  last_seen: '2026-12-31'
 recent_runs:
 - ts: '2026-12-15T17:09:31Z'
   mode: 3d_storyboard
@@ -39,6 +45,13 @@ recent_runs:
   vlm_score: null
   workprint_edits: 0
   new_lessons: 0
+- ts: '2026-12-31T10:23:47Z'
+  mode: 3d_storyboard
+  status: PASS
+  delivery_status: PASS
+  vlm_score: 8.0
+  workprint_edits: 2
+  new_lessons: 1
 eval_history:
 - verdict: NEUTRAL
   regression_detected: false
@@ -56,9 +69,17 @@ eval_history:
   baseline_hash: c620ae7df6d9
   candidate_hash: c620ae7df6d9
   retracted: false
+- verdict: NEUTRAL
+  regression_detected: false
+  pass_rate_delta: 0.0
+  mean_score_delta: 0.0
+  regressed_cases: []
+  baseline_hash: c620ae7df6d9
+  candidate_hash: c733b4460771
+  retracted: false
 pareto_frontier:
 - skill_hash: c620ae7df6d9
-  label: SKILL_candidate.md
+  label: baseline
   pass_rate: 1.0
   behavioral_pass_rate: 1.0
   mean_score: 100.0

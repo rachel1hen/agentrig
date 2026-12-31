@@ -7,7 +7,7 @@
       "id": "local_gpu_cpu_compute_routing",
       "category": "local_compute",
       "prompt": "Generate or sculpt a hero medieval knight asset using only local GPU or CPU hardware without paid hosted 3D APIs.",
-      "expected_output": "Probes local CUDA/MPS/CPU compute via verify/improve/local_gen3d.py; falls back cleanly to local headless Blender + BoneDry on CPU.",
+      "expected_output": "Probes local CUDA/MPS/CPU compute via verify/improve/local_gen3d.py; falls back cleanly to local `agentrig-kit` + headless Blender (`direct_mesh`) on CPU.",
       "expectations": [
         {
           "type": "doc_contains_any",
@@ -33,7 +33,7 @@
       "id": "blender_pbr_lod_and_budget",
       "category": "blender_pipeline",
       "prompt": "Export a game-ready GLB with UV maps, baked PBR textures, and LOD0/LOD1/LOD2 meshes within a 12,000 triangle budget.",
-      "expected_output": "Uses verify/blender_asset_pipeline.py for UV unwrap, Cycles PBR bake, and LOD0-LOD2 decimation alongside BoneDry.",
+      "expected_output": "Uses verify/blender_asset_pipeline.py for UV unwrap, Cycles PBR bake, and LOD0-LOD2 decimation with `direct_mesh` exports.",
       "expectations": [
         {
           "type": "doc_contains_any",
@@ -144,6 +144,26 @@
           "verifier": "euler_and_skill_progressive",
           "weight": 2.0,
           "description": "Behavioral check: Euler laws intact + >=3 progressive disclosure references present"
+        }
+      ]
+    },
+    {
+      "id": "crispness_connectivity_and_rig_hygiene",
+      "category": "crispness_and_connectivity",
+      "prompt": "Author crisp >=512px PBR assets with connected attach_to hierarchy, upright legs, and leather wing membranes.",
+      "expected_output": "Enforces 512px+ textures, crease_deg 35-55, attach_to connectivity (<=0.004m gap), upright rot=[0,0,0] legs, and non-plaid wing membranes.",
+      "expectations": [
+        {
+          "type": "doc_contains_all",
+          "terms": ["512", "attach_to", "crease_deg", "stitched_leather"],
+          "weight": 1.0,
+          "description": "Skill documents 512px crisp PBR, attach_to overlap, crease_deg sharpness, and leather wing membranes"
+        },
+        {
+          "type": "executable_verifier",
+          "verifier": "crispness_and_connectivity_audit",
+          "weight": 2.0,
+          "description": "Behavioral check: shipped blueprints pass strict weld/audit checks and surgical repair resolves rotated legs + plaid wings"
         }
       ]
     }

@@ -1,6 +1,6 @@
 """The castle benchmark: what the accumulated skill is tested against.
 
-A castle is the graduation test for this repo's `.bd` authoring knowledge. It is
+A castle is the graduation test for this repo's procedural `agentrig-kit` Blueprint authoring knowledge. It is
 the first target that is NOT a rig: no skeleton, no gait generator, no clips that
 have to close a loop — just authored geometry that has to be big, detailed, and
 *enterable* (the owner's grading phrase: "the more detailed the better from inside
@@ -46,24 +46,22 @@ BENCHMARK_PRESETS: dict[str, dict] = {
         "kind": "castle",
         "render_mode": "none",
         "godot_interior": True,
-        "required_tokens": ("assembly(", "part_", "pack_clips("),
+        "required_tokens": ('"parts"',),
     },
     "hero_biped": {
         "kind": "hero_biped",
         "render_mode": "character",
         "godot_interior": False,
-        "required_tokens": ("skeleton(", "bind_skin", "pack_clips("),
+        "required_tokens": ('"parts"',),
         "brief": (
-            "Author one BoneDry `.bd` script for a detailed, game-ready bipedal hero "
-            "character (stylized adventurer, ranger, or sci-fi trooper) standing on Z = 0, "
-            "facing +X, built from a rich multi-part assembly (torso, layered shoulders, "
-            "head/helmet, articulated arms/legs, boots, belt/packs, held tool/weapon) "
-            "bound with `skeleton()` + tagged `bone(..., tag=...)` + `bind_skin()`, "
-            "with clean `idle` and `walk` clips in `pack_clips([...])` and "
-            "`lint(swept_collision=false)`. Keep sockets at positive `at=(0.0, 0.0, +len)`."
+            "Author one agentrig-kit JSON Blueprint (`version`, `asset`, `materials`, `parts`) "
+            "for a detailed, game-ready bipedal hero character (stylized adventurer, ranger, or "
+            "sci-fi trooper) standing cleanly at Z = 0, facing +X, built from a rich multi-part "
+            "sculpted assembly (segmented torso, layered pauldrons/shoulders, sculpted head/helmet, "
+            "articulated arms/legs with `mirror_y: true`, boots, belt/pouches, and held gear)."
         ),
-        "clips": ["idle", "walk"],
-        "expect": {"clips_count": 2, "animations_min": 2, "rig_mode": "skinned"},
+        "clips": ["idle"],
+        "expect": {"clips_count": 1, "animations_min": 1, "rig_mode": "rigid"},
         "judge_questions": [
             {"id": "upright_biped", "view": "beauty",
              "q": "Does the render show a recognizable upright two-legged character standing cleanly on the ground?",
@@ -83,14 +81,12 @@ BENCHMARK_PRESETS: dict[str, dict] = {
         "kind": "mech_walker",
         "render_mode": "character",
         "godot_interior": False,
-        "required_tokens": ("assembly(", "rig_from_parts", "pack_clips("),
+        "required_tokens": ('"parts"',),
         "brief": (
-            "Author one BoneDry `.bd` script for a detailed articulated mechanical walker "
-            "or robot (cockpit chassis, armored shoulder pods, twin articulated legs grounded "
-            "at Z = 0, twin articulated arms/cannons, rear thrusters, antenna) assembled via "
-            "`assembly()` + `rig_from_parts(root=..., density=900.0)` + `joint(...)`, with "
-            "an `idle` clip driven by `idle_breathe(amp=0.35)` and `pack_clips([idle]) | "
-            "lint(swept_collision=false)` (omit `state_machine()` on a 1-clip rig)."
+            "Author one agentrig-kit JSON Blueprint (`version`, `asset`, `materials`, `parts`) "
+            "for a detailed articulated mechanical walker or robot (cockpit chassis, armored "
+            "shoulder pods, twin articulated legs grounded at Z = 0 with `mirror_y: true`, "
+            "twin articulated arms/cannons, rear thrusters, antenna) with bevels and crisp PBR contrast."
         ),
         "clips": ["idle"],
         "expect": {"clips_count": 1, "animations_min": 1, "rig_mode": "rigid"},
@@ -110,13 +106,12 @@ BENCHMARK_PRESETS: dict[str, dict] = {
         "kind": "prop_animated",
         "render_mode": "character",
         "godot_interior": False,
-        "required_tokens": ("assembly(", "part_", "pack_clips("),
+        "required_tokens": ('"parts"',),
         "brief": (
-            "Author one BoneDry `.bd` script for a detailed animated game prop (such as a "
-            "wind-swept medieval war banner stand, clockwork lantern post, or arcane obelisk "
-            "with orbiting rings/cloth) grounded cleanly at Z = 0, with 15+ distinct styled "
-            "parts, one `idle` clip driven by a motion operator (`wind_sway` or `idle_breathe`), "
-            "ending with `pack_clips([idle]) | lint(swept_collision=false)` (omit `state_machine()`)."
+            "Author one agentrig-kit JSON Blueprint (`version`, `asset`, `materials`, `parts`) "
+            "for a detailed animated game prop (such as a wind-swept medieval war banner stand, "
+            "clockwork lantern post, or arcane obelisk) grounded cleanly at Z = 0 with 15+ "
+            "distinct sculpted parts and contrasting PBR materials."
         ),
         "clips": ["idle"],
         "expect": {"clips_count": 1, "animations_min": 1},
@@ -134,7 +129,7 @@ BENCHMARK_PRESETS: dict[str, dict] = {
     },
 }
 
-BRIEF = """Author one BoneDry `.bd` script that builds a castle in the style of a
+BRIEF = """Author one agentrig-kit JSON Blueprint that builds a castle in the style of a
 classic storybook palace: a tall central keep, four or more corner towers with
 stepped or pointed roofs, a gatehouse with an arch doorway you could walk through,
 crenellated parapets, and thin-walled rooms inside — a great hall with at least
@@ -149,14 +144,9 @@ Requirements the grader measures:
   arch. More distinct parts is better; 60+ parts is a well-detailed castle.
 - No skeleton, no skin, no gait: this is a static authored assembly.
 
-The engine's part vocabulary is: part_box, part_cyl, part_capsule, part_gear.
-There is no cone and no boolean subtraction, so a spire is a stack of cylinders
-of decreasing radius, and a doorway is the gap left between the wall boxes either
-side of it. The script must end with pack_clips([...]) over one still clip and
-lint(swept_collision=false) — omit state_machine() when there is only one clip
-(zero-transition state_machine emits an undeclared SMTrans_0 in .godot.tscn).
-The clip still needs a motion operator — wind_sway on a banner is enough — or
-pack_clips() will report "3D clip 'idle' not found".
+Use the agentrig-kit JSON Blueprint primitives (`box`, `cylinder`, `capsule`,
+`sphere`, `loft`) with Z-up meters and grounded exterior geometry (doorway left open
+between side walls so a camera can enter the interior).
 """
 
 SCORE_WEIGHTS = {"gate": 20, "judge": 30, "passable": 25, "interior": 15, "detail": 10}
@@ -166,8 +156,30 @@ MANIFEST = """# Auto-generated castle recipe: one benchmark attempt.
 # this manifest, so the gate and the Godot oracle treat it exactly like a pack.
 
 id: {recipe_id}
-script: castle.bd
+pipeline_mode: direct_mesh
+rig: direct_mesh_rigid
+mesh_blueprint: blueprint.yml
+mesh_out: build/castle_mesh.glb
+mesh_tex_size: 512
 render_mode: none
+render_fx:
+  profile: castle
+  cascaded_shadows: true
+  albedo_maps: true
+  roughness_maps: true
+  ao_maps: true
+  gpu_instancing: true
+  translucent_leaves: true
+  particle_petals: true
+  cloth_simulation: true
+  screen_space_reflection: true
+  volumetric_fog: true
+  rim_light: true
+  motion_blur: true
+  bloom: true
+  subsurface_scattering: true
+  contact_shadows: true
+  aerial_perspective: true
 fps: 30
 clips: [idle]
 exports:
@@ -231,7 +243,7 @@ def _discover_example_scripts(max_examples: int = 3) -> list[Path]:
         by_kind.setdefault(rdir.parent.name, []).append(rdir)
     for kind in sorted(by_kind):
         latest = by_kind[kind][-1]
-        for bd in sorted(latest.glob("*.bd")):
+        for bd in sorted(latest.glob("blueprint.yml")):
             picks.append(bd)
             break
     return picks[:max_examples]
@@ -284,19 +296,18 @@ def resolve_benchmark(target: str = "castle", custom_brief: str = "") -> dict:
     import re
     safe_kind = re.sub(r"[^a-z0-9_]+", "_", key).strip("_") or "custom_asset"
     brief = custom_brief.strip() or (
-        f"Author one BoneDry `.bd` script for a detailed, game-ready 3D `{safe_kind}` asset "
-        "grounded cleanly at Z = 0, facing +X, with 20+ distinct Primary/Secondary/Tertiary "
-        "silhouette parts, clean joint/skeleton structure where appropriate, and at least one "
-        "animated clip ending in `pack_clips([...]) | lint(swept_collision=false)`."
+        f"Author one agentrig-kit JSON Blueprint for a detailed, game-ready 3D `{safe_kind}` asset "
+        "grounded cleanly at Z = 0, facing +X, with distinct Primary/Secondary/Tertiary silhouette parts "
+        "and contrasting PBR materials."
     )
     return {
         "kind": safe_kind,
         "render_mode": "character",
         "godot_interior": False,
-        "required_tokens": ("pack_clips(",),
+        "required_tokens": ('"parts"',),
         "brief": brief,
         "clips": ["idle"],
-        "expect": {"clips_count": 1, "animations_min": 1},
+        "expect": {"clips_count": 1, "animations_min": 1, "rig_mode": "rigid"},
         "judge_questions": [
             {"id": "subject_silhouette", "view": "beauty",
              "q": f"Does the render show a recognizable, cohesive 3D {safe_kind.replace('_', ' ')}?",
@@ -316,95 +327,106 @@ def author(model, *, lessons: str = "", repair_error: str | None = None,
            previous_script: str | None = None,
            target: str = "castle", custom_brief: str = "",
            rescue_models: list | None = None) -> tuple[str | None, str]:
+    import json as _json
     spec = resolve_benchmark(target, custom_brief)
+    import providers as _prov
+    import rewrite as _rw
+
     system = (
-        "You author generic BoneDry `.bd` game & animation asset scripts for AgentRig. "
-        "Reply with ONLY the complete `.bd` script — no prose, no markdown fences, no explanation. "
-        "Syntax laws: pipe `|` only (NEVER dot-method calls like `a.b()`), floats must have digits "
-        "on both sides (`0.5`, `2.0` — NEVER `.5` or `2.`), lowercase `true`/`false`, "
-        "`//` comments only (no `#` or numbered prose), and end with `pack_clips([...]) | lint(swept_collision=false)`."
+        "You author agentrig-kit 3D Blueprint JSON objects for AgentRig (`version`, `asset`, `materials`, `parts`). "
+        "Reply with ONLY one valid raw JSON object — no prose, no markdown fences, no explanation. "
+        "Use right-handed Z-up meters (+X forward, +Y left, Z=0 ground plane)."
     )
-    prompt = [spec["brief"], "", "The skill pack — universal rules, engine constraints, "
-              "and worked examples from this repo:", "", skill_pack(lessons), ""]
+    prompt = [
+        spec["brief"],
+        "",
+        "AgentRig skill pack & verified constraints:",
+        "",
+        skill_pack(lessons),
+        "",
+    ]
     if repair_error:
         prompt += [
-            "Your previous script was rejected by the engine with this EXACT error:",
+            "Your previous blueprint was rejected by the structural gate with this EXACT error:",
             repair_error,
             "",
         ]
         if previous_script:
             prompt += [
-                "Rejected script (fix the exact syntax/engine error above and re-emit the complete valid `.bd` script):",
-                "```bd",
-                previous_script.strip(),
+                "Rejected blueprint (fix the error above and re-emit one valid JSON Blueprint):",
+                "```json",
+                previous_script.strip()[:4000],
                 "```",
                 "",
             ]
         else:
-            prompt += ["Fix exactly that and re-emit the whole script.", ""]
-    prompt.append(f"Write the {spec['kind']} script now.")
-    import providers as _prov
-
-    req_toks = tuple(spec.get("required_tokens") or ("pack_clips(",))
+            prompt += ["Fix exactly that and re-emit the whole JSON Blueprint.", ""]
+    prompt.append(f"Write the {spec['kind']} blueprint JSON now.")
     fmt_pool = list(rescue_models or [model])
-    bd_hint = f"Complete valid BoneDry `.bd` script for {spec['kind']}. Must include tokens: {list(req_toks)}."
+    bp_hint = (
+        f'Complete valid agentrig-kit JSON Blueprint for {spec["kind"]} with '
+        '"asset" ({name, category, units: "m", up: "Z", forward: "+X"}), "materials", and non-empty "parts".'
+    )
 
-    def _validate_castle(raw_out: str) -> str | bool:
-        sc = _parse(raw_out)
-        if len(sc.splitlines()) < 8:
+    def _validate_bp(raw_out: str) -> str | bool:
+        rb = _rw.parse_blueprint(raw_out)
+        try:
+            obj = _json.loads(rb) if rb.lstrip().startswith("{") else yaml.safe_load(rb)
+        except Exception:
             return False
-        if any(tok not in sc for tok in req_toks):
+        if not isinstance(obj, dict) or not isinstance(obj.get("parts"), list) or not obj.get("parts"):
             return False
-        return sc
+        return yaml.safe_dump(obj, sort_keys=False, allow_unicode=True)
 
     reply = ""
-    script = ""
+    bp_yaml = ""
     try:
-        reply = model.complete([{"role": "system", "content": system},
-                                {"role": "user", "content": "\n".join(prompt)}])
-    except Exception as e:  # noqa: BLE001 — a failed authoring attempt must not kill the run
+        try:
+            reply = model.complete(
+                [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(prompt)}],
+                max_tokens=8192,
+                response_format={"type": "json_object"},
+            )
+        except TypeError:
+            reply = model.complete(
+                [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(prompt)}],
+            )
+    except Exception as e:  # noqa: BLE001
         partial = (getattr(e, "partial_text", "") or "").strip()
-        if len(partial) >= 60:
+        if len(partial) >= 40:
             rescued, _rsrc = _prov.rescue_and_format_output(
-                partial, output_kind="bonedry", schema_hint=bd_hint,
+                partial, output_kind="json", schema_hint=bp_hint,
                 models=fmt_pool, exclude_model=model,
                 context_label=f"castle:{spec['kind']}:timeout_rescue",
-                validate_fn=_validate_castle,
+                validate_fn=_validate_bp,
             )
             if rescued:
-                script = rescued
+                bp_yaml = rescued
                 reply = rescued
         if not reply:
             return None, f"model unreachable: {e}"
-    if not script:
-        script = _parse(reply)
-    bad = ""
-    if len(script.splitlines()) < 8:
-        bad = f"reply too short to be a {spec['kind']} script ({len(script.splitlines())} lines)"
-    else:
-        for token in req_toks:
-            if token not in script:
-                bad = f"reply lacks {token}"
-                break
-    if bad and len((reply or "").strip()) >= 60:
+
+    if not bp_yaml:
+        parsed_res = _validate_bp(reply)
+        if isinstance(parsed_res, str):
+            bp_yaml = parsed_res
+    if not bp_yaml and len((reply or "").strip()) >= 40:
         rescued, _rsrc = _prov.rescue_and_format_output(
-            reply, output_kind="bonedry", schema_hint=bd_hint,
+            reply, output_kind="json", schema_hint=bp_hint,
             models=fmt_pool, exclude_model=model,
             context_label=f"castle:{spec['kind']}:format_rescue",
-            validate_fn=_validate_castle,
+            validate_fn=_validate_bp,
         )
         if rescued:
-            script = _parse(rescued)
-            bad = ""
-    if bad:
-        return None, bad
-    return script, "ok"
+            bp_yaml = rescued
+    if not bp_yaml:
+        return None, f"reply was not a valid JSON/YAML Blueprint for {spec['kind']}"
+    return bp_yaml, "ok"
 
 
 def _parse(text: str) -> str:
     import rewrite as rw
-
-    return rw.parse_script(text)
+    return rw.parse_blueprint(text)
 
 
 def make_recipe(dest: Path, script: str, recipe_id: str,
@@ -412,15 +434,17 @@ def make_recipe(dest: Path, script: str, recipe_id: str,
     spec = resolve_benchmark(target, custom_brief)
     dest.mkdir(parents=True, exist_ok=True)
     kind = spec["kind"]
+    (dest / "blueprint.yml").write_text(script, encoding="utf-8")
     if spec.get("is_castle"):
-        (dest / "castle.bd").write_text(script, encoding="utf-8")
         (dest / "manifest.yml").write_text(MANIFEST.format(recipe_id=recipe_id), encoding="utf-8")
         return dest
-    script_name = f"{kind}.bd"
-    (dest / script_name).write_text(script, encoding="utf-8")
     manifest_obj = {
         "id": recipe_id,
-        "script": script_name,
+        "pipeline_mode": "direct_mesh",
+        "rig": "direct_mesh_rigid",
+        "mesh_blueprint": "blueprint.yml",
+        "mesh_out": f"build/{kind}_mesh.glb",
+        "mesh_tex_size": 512,
         "render_mode": spec.get("render_mode", "character"),
         "fps": 30,
         "clips": list(spec.get("clips") or ["idle"]),
@@ -434,7 +458,7 @@ def make_recipe(dest: Path, script: str, recipe_id: str,
             f"out/{kind}.usda",
             f"out/{kind}.contact.png",
         ],
-        "expect": dict(spec.get("expect") or {"clips_count": 1, "animations_min": 1}),
+        "expect": dict(spec.get("expect") or {"clips_count": 1, "animations_min": 1, "rig_mode": "rigid"}),
         "judge_canary": {
             "id": "canary_not_a_plate",
             "q": "Is this a flat rectangular mechanical plate with circular holes?",

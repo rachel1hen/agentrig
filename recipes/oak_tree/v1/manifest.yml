@@ -1,0 +1,76 @@
+id: oak_tree/v1
+pipeline_mode: direct_mesh
+rig: direct_mesh_rigid
+mesh_blueprint: blueprint.yml
+mesh_out: build/oak_tree_mesh.glb
+mesh_tex_size: 1024
+render_mode: character
+fps: 30
+clips:
+- idle
+expect:
+  clips_count: 1
+  animations_min: 1
+  rig_mode: rigid
+exports:
+- out/oak_tree.glb
+- out/oak_tree.godot.tscn
+- out/oak_tree.godot.glb
+- out/oak_tree.unity.glb
+- out/oak_tree.ue.glb
+- out/oak_tree.ue.usda
+- out/oak_tree.usda
+- out/oak_tree.contact.png
+judge_canary:
+  id: canary_not_a_plate
+  q: Is this a flat rectangular mechanical plate with circular holes?
+  want: 'no'
+judge_canary_pass:
+  id: canary_object_visible
+  q: Is there a rendered 3D object visible in this image (not a blank or empty frame)?
+  want: 'yes'
+judge_questions:
+- id: subject_identity
+  view: three_quarter
+  q: 'Looking strictly at the 3D silhouette, is this unmistakably a recognizable Oak Tree
+    (Real world mature oak tree with gnarled bark trunk, flared roots, branching boughs, twigs,
+    and thousands of 3D oak leaves — no boxes, no bare cylinders [Reference guidance (openverse):
+    front swatches #0b0b0b, #717173, #4f4f52; front width/height ~1.0]) rather than an unrelated
+    creature, round egg/blob, or primitive block?'
+  want: 'yes'
+- id: trunk_meets_ground
+  view: side_profile
+  q: Does the Oak Tree have one visible trunk that stands on the floor and widens where it
+    meets the ground?
+  want: 'yes'
+- id: branching_structure
+  view: three_quarter
+  q: Do several distinct branches split away from the trunk of the Oak Tree and spread outward
+    in different directions?
+  want: 'yes'
+- id: canopy_foliage
+  view: front
+  q: Is the foliage of the Oak Tree made of many separate leaf clusters rather than one smooth
+    ball, box, or cone?
+  want: 'yes'
+- id: floating_pieces
+  view: beauty
+  q: Is any branch, leaf cluster, or other piece of the Oak Tree visibly detached and floating
+    in the air away from the rest of it?
+  want: 'no'
+- id: plain_cylinder_trunk
+  view: side_profile
+  q: Is the trunk of the Oak Tree a plain smooth cylinder or box with no taper, bends, or
+    bark detail?
+  want: 'no'
+- id: not_a_mechanical_part
+  view: beauty
+  q: Is the subject an unrelated flat rectangular plate with circular holes?
+  want: 'no'
+brief: 'Real world mature oak tree with gnarled bark trunk, flared roots, branching
+  boughs, twigs, and thousands of 3D oak leaves — no boxes, no bare cylinders [Reference
+  guidance (openverse): front swatches #0b0b0b, #717173, #4f4f52; front width/height
+  ~1.0]'
+design_spec: design_spec.yml
+stage_comparison: stage_comparison.json
+reference_image: ref_front.png

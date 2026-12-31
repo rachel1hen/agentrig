@@ -76,9 +76,9 @@ def stubby_quadruped() -> dict:
             {"name": "belly_fluff", "tier": "primary", "primitive": "sphere", "r": 0.08, "material": "fur",
              "at": [-0.02, 0.0, -0.04]},
             {"name": "head_cranium", "tier": "primary", "primitive": "sphere", "r": 0.06, "material": "fur",
-             "at": [0.16, 0.0, 0.16]},
+             "at": [0.14, 0.0, 0.16]},
             {"name": "ear_L", "tier": "secondary", "primitive": "cone", "r_bottom": 0.02, "r_top": 0.004,
-             "h": 0.05, "material": "fur", "at": [0.14, 0.03, 0.21], "rot": [-30.0, 0.0, 15.0], "mirror_y": True},
+             "h": 0.05, "material": "fur", "at": [0.13, 0.03, 0.21], "rot": [-30.0, 0.0, 15.0], "mirror_y": True},
             {"name": "front_leg_upper", "tier": "primary", "primitive": "capsule", "r": 0.025, "len": 0.09,
              "axis": "z", "material": "fur", "at": [0.12, 0.055, 0.07], "mirror_y": True},
             {"name": "front_leg_lower", "tier": "primary", "primitive": "capsule", "r": 0.02, "len": 0.08,
@@ -444,14 +444,14 @@ def test_local_operators() -> None:
             f"{[f['code'] for f in bs.audit_blueprint_structure(fixed5)]}",
         )
 
-    # BLOATED_BLOB_TORSO - an upright ribcage that is wider AND deeper than the torso
+    # BLOATED_BLOB_TORSO - an upright torso that is wider AND deeper than the torso
     # stack is tall: the "ball" silhouette the auditor rejects.
     bp4 = {
         "version": 1,
         "asset": {"name": "brute", "category": "biped", "ground_z": 0.0, "scale": 1.0},
         "materials": {"m": {"preset": "skin_warm"}},
         "parts": [
-            {"name": "torso_ribcage", "tier": "primary", "primitive": "loft", "material": "m",
+            {"name": "torso_core", "tier": "primary", "primitive": "loft", "material": "m",
              "at": [0.0, 0.0, 1.05], "rot": [0.0, 0.0, 0.0],
              "stations": [{"z": -0.06, "rx": 0.17, "ry": 0.30}, {"z": 0.06, "rx": 0.17, "ry": 0.30}]},
             {"name": "head", "tier": "primary", "primitive": "sphere", "r": 0.12, "material": "m",
@@ -467,18 +467,55 @@ def test_local_operators() -> None:
         ],
     }
     codes4 = {f["code"] for f in bs.audit_blueprint_structure(bp4)}
-    check("BLOATED_BLOB_TORSO" in codes4, "a bloated ribcage is detected", f"{codes4}")
+    check("BLOATED_BLOB_TORSO" in codes4, "a bloated torso is detected", f"{codes4}")
     fixed4, _log4, status4 = sr.repair_blueprint(bp4, max_rounds=3)
     if fixed4 is not None:
-        rib = next(p for p in fixed4["parts"] if p["name"] == "torso_ribcage")
+        rib = next(p for p in fixed4["parts"] if p["name"] == "torso_core")
         rib_boxes = bs.part_world_boxes(rib, 1.0)
         width = max(b[1][1] for b in rib_boxes) - min(b[0][1] for b in rib_boxes)
-        check(width < 0.58, "the bloated ribcage is squeezed narrower", f"lateral span {width:.3f}m")
+        check(width < 0.58, "the bloated torso is squeezed narrower", f"lateral span {width:.3f}m")
         check(
             "BLOATED_BLOB_TORSO" not in {f["code"] for f in bs.audit_blueprint_structure(fixed4)},
-            "the squeezed ribcage clears the audit",
+            "the squeezed torso clears the audit",
             f"{[f['code'] for f in bs.audit_blueprint_structure(fixed4)]}",
         )
+
+    # A segmented ribcage/chest is torso mass, but it is not a whole torso: it must not be
+    # judged as a blob (PR #31), and it must still count as the torso for every other rule.
+    segmented = {
+        "version": 1,
+        "asset": {"name": "brute", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"m": {"preset": "skin_warm"}},
+        "parts": [
+            {"name": "pelvis", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 0.92], "rot": [0.0, 0.0, 0.0],
+             "stations": [{"z": -0.05, "rx": 0.15, "ry": 0.20}, {"z": 0.05, "rx": 0.15, "ry": 0.20}]},
+            {"name": "torso_ribcage", "tier": "primary", "primitive": "loft", "material": "m",
+             "at": [0.0, 0.0, 1.18], "rot": [0.0, 0.0, 0.0],
+             "stations": [{"z": -0.06, "rx": 0.17, "ry": 0.30}, {"z": 0.06, "rx": 0.17, "ry": 0.30}]},
+            {"name": "head", "tier": "primary", "primitive": "sphere", "r": 0.12, "material": "m",
+             "at": [0.0, 0.0, 1.42]},
+            {"name": "upper_arm_L", "tier": "primary", "primitive": "capsule", "r": 0.08, "len": 0.30,
+             "axis": "z", "material": "m", "at": [0.0, 0.10, 1.16], "mirror_y": True},
+            {"name": "thigh_L", "tier": "primary", "primitive": "capsule", "r": 0.09, "len": 0.36,
+             "axis": "z", "material": "m", "at": [0.0, 0.12, 0.80], "mirror_y": True},
+            {"name": "shin_L", "tier": "primary", "primitive": "capsule", "r": 0.07, "len": 0.36,
+             "axis": "z", "material": "m", "at": [0.0, 0.12, 0.44], "mirror_y": True},
+            {"name": "foot_L", "tier": "primary", "primitive": "beveled_box", "size": [0.16, 0.10, 0.08],
+             "material": "m", "at": [0.04, 0.12, 0.17], "mirror_y": True},
+        ],
+    }
+    seg_codes = {f["code"] for f in bs.audit_blueprint_structure(segmented)}
+    check(
+        "BLOATED_BLOB_TORSO" not in seg_codes,
+        "a segmented ribcage is not judged as a bloated blob",
+        f"{seg_codes}",
+    )
+    check(
+        "ARM_COLLAPSED_INWARD" in seg_codes,
+        "a ribcage torso still counts as the torso for the arm rule",
+        f"{seg_codes}",
+    )
 
 
 def detached_leg_chain() -> dict:
@@ -785,6 +822,367 @@ def _check_real_critic(out_dir: Path) -> None:
     )
 
 
+def test_vehicle_repairs() -> None:
+    print("vehicle repairs (box wheels, ground scrape, -X facing, _FL/_FR dedup):")
+    broken_bus = {
+        "version": 1,
+        "asset": {"name": "school_bus_skeleton", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"bone_frame": {"preset": "bone_horn", "tint": [0.8, 0.8, 0.8]}},
+        "parts": [
+            {"name": "chassis_frame", "primitive": "beveled_box", "material": "bone_frame", "at": [5.335, 0.0, 0.3], "size": [10.67, 2.44, 0.6], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "cabin_box", "primitive": "beveled_box", "material": "bone_frame", "at": [5.335, 0.0, 1.875], "size": [9.47, 2.34, 2.55], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "front_face", "primitive": "beveled_box", "material": "bone_frame", "at": [0.3, 0.0, 1.875], "size": [0.6, 2.34, 2.55], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "windshield_L", "primitive": "beveled_box", "material": "bone_frame", "at": [0.05, 0.3, 1.7], "size": [0.06, 0.5, 1.4], "rot": [0.0, 0.0, 0.0], "mirror_y": True},
+            {"name": "wheel_FL", "primitive": "beveled_box", "material": "bone_frame", "at": [1.45, 1.37, 0.25], "size": [0.5, 0.3, 0.5], "rot": [0.0, 0.0, 90.0], "mirror_y": True},
+            {"name": "wheel_FR", "primitive": "beveled_box", "material": "bone_frame", "at": [1.45, -1.37, 0.25], "size": [0.5, 0.3, 0.5], "rot": [0.0, 0.0, 90.0], "mirror_y": False},
+            {"name": "wheel_RL", "primitive": "beveled_box", "material": "bone_frame", "at": [9.25, 1.37, 0.25], "size": [0.5, 0.3, 0.5], "rot": [0.0, 0.0, 90.0], "mirror_y": True},
+            {"name": "wheel_RR", "primitive": "beveled_box", "material": "bone_frame", "at": [9.25, -1.37, 0.25], "size": [0.5, 0.3, 0.5], "rot": [0.0, 0.0, 90.0], "mirror_y": False},
+            {"name": "front_bumper", "primitive": "beveled_box", "material": "bone_frame", "at": [0.075, 0.0, 0.25], "size": [0.15, 2.6, 0.3], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "rear_bumper", "primitive": "beveled_box", "material": "bone_frame", "at": [10.595, 0.0, 0.25], "size": [0.15, 2.6, 0.3], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+        ],
+    }
+    norm = bs.normalize_blueprint_dict(broken_bus, name="School bus", archetype="prop_creature")
+    names = [p["name"] for p in norm["parts"]]
+    check("wheel_FR" not in names and "wheel_RR" not in names, "drops duplicate _FR/_RR mirrored siblings", f"{names}")
+    codes = {f["code"] for f in bs.audit_blueprint_structure(norm)}
+    check(
+        {"VEHICLE_BOX_WHEELS", "VEHICLE_GROUND_SCRAPE", "VEHICLE_FACING_BACKWARDS"} <= codes,
+        "flags box wheels, ground scrape, and backwards -X orientation",
+        f"{sorted(codes)}",
+    )
+    fixed, _log, status = sr.repair_blueprint(norm)
+    check(status == "clean", "vehicle repairs converge to clean", f"status={status}, remaining={bs.audit_blueprint_structure(fixed)}")
+    ff = next(p for p in fixed["parts"] if p["name"] == "front_face")
+    rb = next(p for p in fixed["parts"] if p["name"] == "rear_bumper")
+    wfl = next(p for p in fixed["parts"] if p["name"] == "wheel_FL")
+    ch = next(p for p in fixed["parts"] if p["name"] == "chassis_frame")
+    check(ff["at"][0] > 0.0 and rb["at"][0] < 0.0, "front moved to +X and rear to -X", f"front={ff['at']}, rear={rb['at']}")
+    check(wfl["primitive"] == "lathe" and wfl["rot"] == [-90.0, 0.0, 0.0], "box wheel converted to round lathe", f"{wfl}")
+    check(ch["at"][2] - 0.5 * ch["size"][2] >= 0.20, "chassis has ground clearance above floor", f"{ch}")
+
+    # Run #263 regressions: mid-word door_left/right dedup, roof bumper lowering, chassis-vs-body separation,
+    # ground_stance keeping wheels at Z=0 despite floating exhaust, grounded wheel growth, and _R hint Y-sign.
+    bus_263 = {
+        "version": 1,
+        "asset": {"name": "school_bus", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"painted_car": {"preset": "forged_steel", "tint": [1.0, 0.85, 0.0]}},
+        "parts": [
+            {"name": "chassis_frame", "primitive": "beveled_box", "material": "painted_car", "at": [0.0, 0.0, 0.42], "size": [7.0, 2.2, 0.20], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "body_shell", "primitive": "beveled_box", "material": "painted_car", "at": [0.0, 0.0, 1.425], "size": [10.5, 2.5, 2.85], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "hood_grille_bumper", "primitive": "beveled_box", "material": "painted_car", "at": [6.125, 0.0, 3.17], "size": [1.75, 1.6, 0.5], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "rear_bumper", "primitive": "beveled_box", "material": "painted_car", "at": [-6.125, 0.0, 3.17], "size": [1.75, 1.6, 0.5], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "door_left_front", "primitive": "beveled_box", "material": "painted_car", "at": [-2.0, 0.65, 1.42], "size": [1.0, 1.2, 1.8], "rot": [0.0, 0.0, 0.0], "mirror_y": True},
+            {"name": "door_right_front", "primitive": "beveled_box", "material": "painted_car", "at": [2.0, -0.65, 1.42], "size": [1.0, 1.2, 1.8], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "wheel_FL", "primitive": "lathe", "material": "painted_car", "at": [3.5, 1.3, 0.325], "rot": [-90.0, 0.0, 0.0], "mirror_y": True, "profile": [[0.08, -0.15], [0.325, -0.15], [0.325, 0.15], [0.08, 0.15]]},
+            {"name": "wheel_RL", "primitive": "lathe", "material": "painted_car", "at": [-3.5, 1.3, 0.325], "rot": [-90.0, 0.0, 0.0], "mirror_y": True, "profile": [[0.08, -0.15], [0.325, -0.15], [0.325, 0.15], [0.08, 0.15]]},
+            {"name": "exhaust_pipe", "primitive": "capsule", "material": "painted_car", "at": [-6.125, -0.85, 2.20], "r": 0.05, "len": 0.6, "axis": "x", "rot": [0.0, 90.0, 0.0], "mirror_y": False},
+        ],
+    }
+    norm_263 = bs.normalize_blueprint_dict(bus_263, name="School bus", archetype="prop_creature")
+    n263_names = [p["name"] for p in norm_263["parts"]]
+    check("door_right_front" not in n263_names, "drops duplicate door_right_front when door_left_front mirrors", f"{n263_names}")
+    c263 = {f["code"] for f in bs.audit_blueprint_structure(norm_263)}
+    check({"VEHICLE_GROUND_SCRAPE", "VEHICLE_BUMPER_ELEVATED"} <= c263, "flags ground scrape and roof bumpers", f"{sorted(c263)}")
+    fixed_263, _log263, st263 = sr.repair_blueprint(norm_263, max_rounds=4)
+    check(st263 == "clean", "Run 263 bus converges cleanly without negative-Z stall", f"status={st263}, rem={bs.audit_blueprint_structure(fixed_263)}")
+    f263_boxes = {p["name"]: bs.part_world_boxes(p)[0] for p in fixed_263["parts"]}
+    check(abs(f263_boxes["wheel_FL"][0][2]) < 1e-4, "ground_stance pins wheels at Z=0 despite floating exhaust", f"{f263_boxes['wheel_FL']}")
+    check(f263_boxes["body_shell"][0][2] > f263_boxes["chassis_frame"][0][2] + 0.05, "body_shell lifted above chassis_frame so axles/chassis stay visible", f"chassis={f263_boxes['chassis_frame'][0][2]:.3f}, body={f263_boxes['body_shell'][0][2]:.3f}")
+    check(f263_boxes["hood_grille_bumper"][1][2] < 2.0, "roof-mounted hood/bumper lowered to chassis tier", f"{f263_boxes['hood_grille_bumper']}")
+
+    hint_r = bs._format_critic_floating_hints({
+        "findings": [{"code": "floating_part", "issue": "Floating/disconnected part 'stop_sign_arm_R' is 0.025m away from nearest body part 'body_shell'."}],
+        "parts": [
+            {"name": "stop_sign_arm_R", "min_zup": [-1.5, -1.375, 2.2], "max_zup": [-0.5, -1.275, 2.6]},
+            {"name": "body_shell", "min_zup": [-5.25, -1.25, 0.48], "max_zup": [5.25, 1.25, 3.1]},
+        ],
+    })
+    check("-0.050" in hint_r, "_R critic hint negates Y delta so blueprint at[1] moves inward", hint_r)
+
+    # Run #265 regression: buried hood + windshield inside body_shell, wheels at extreme +-5.0 tips,
+    # protruding chassis_frame beyond bumpers, and ultra-dark rubber/glass material readability.
+    bus_265 = {
+        "version": 1,
+        "asset": {"name": "school_bus", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+        "materials": {
+            "painted_car": {"preset": "forged_steel", "tint": [0.95, 0.75, 0.05], "roughness": 0.35, "metallic": 0.65},
+            "forged_steel": {"preset": "forged_steel", "tint": [0.25, 0.25, 0.28], "roughness": 0.45, "metallic": 0.85},
+            "matte_rubber": {"preset": "matte_rubber", "tint": [0.05, 0.05, 0.05], "roughness": 0.9},
+            "ceramic_gloss": {"preset": "ceramic_gloss", "tint": [0.1, 0.15, 0.25], "roughness": 0.05},
+        },
+        "parts": [
+            {"name": "chassis_frame", "primitive": "beveled_box", "material": "forged_steel", "at": [0.0, 0.0, 0.525], "size": [10.4, 2.2, 0.25], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "front_axle_beam", "primitive": "beveled_box", "material": "forged_steel", "at": [5.0, 0.0, 0.475], "size": [0.4, 2.4, 0.15], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "rear_axle_beam", "primitive": "beveled_box", "material": "forged_steel", "at": [-5.0, 0.0, 0.475], "size": [0.4, 2.4, 0.15], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "wheel_FL", "primitive": "lathe", "material": "matte_rubber", "at": [5.0, 1.2, 0.425], "rot": [-90.0, 0.0, 0.0], "mirror_y": True, "profile": [[0.12, -0.18], [0.425, -0.18], [0.425, 0.18], [0.12, 0.18]]},
+            {"name": "wheel_RL", "primitive": "lathe", "material": "matte_rubber", "at": [-5.0, 1.2, 0.425], "rot": [-90.0, 0.0, 0.0], "mirror_y": True, "profile": [[0.12, -0.18], [0.425, -0.18], [0.425, 0.18], [0.12, 0.18]]},
+            {"name": "body_shell", "primitive": "beveled_box", "material": "painted_car", "at": [0.0, 0.0, 1.85], "size": [10.0, 2.3, 2.4], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "hood", "primitive": "beveled_box", "material": "painted_car", "at": [4.6, 0.0, 1.05], "size": [0.8, 2.3, 0.8], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "front_grille", "primitive": "beveled_box", "material": "forged_steel", "at": [5.0, 0.0, 1.05], "size": [0.1, 1.6, 0.6], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "front_bumper", "primitive": "beveled_box", "material": "forged_steel", "at": [5.025, 0.0, 0.8], "size": [0.15, 2.4, 0.3], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "windshield", "primitive": "beveled_box", "material": "ceramic_gloss", "at": [4.2, 0.0, 1.9], "size": [0.2, 2.0, 0.9], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "side_windows_row", "primitive": "beveled_box", "material": "ceramic_gloss", "at": [-0.25, 1.15, 1.65], "size": [8.5, 0.1, 0.9], "rot": [0.0, 0.0, 0.0], "mirror_y": True},
+            {"name": "roof_panel", "primitive": "beveled_box", "material": "painted_car", "at": [0.0, 0.0, 3.1], "size": [10.0, 2.3, 0.2], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "rear_bumper", "primitive": "beveled_box", "material": "forged_steel", "at": [-5.025, 0.0, 0.8], "size": [0.15, 2.4, 0.3], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "headlight_L", "primitive": "beveled_box", "material": "forged_steel", "at": [5.0, 0.8, 0.925], "size": [0.1, 0.4, 0.3], "rot": [0.0, 0.0, 0.0], "mirror_y": True},
+        ],
+    }
+    norm_265 = bs.normalize_blueprint_dict(bus_265, name="School bus", archetype="prop_creature")
+    check(max(norm_265["materials"]["matte_rubber"]["tint"]) >= 0.14, "lifts pitch-black rubber tint for dark backdrop visibility", f"{norm_265['materials']['matte_rubber']}")
+    c265 = {f["code"] for f in bs.audit_blueprint_structure(norm_265)}
+    check({"VEHICLE_LANDMARK_BURIED", "VEHICLE_WHEEL_AT_TIP", "VEHICLE_CHASSIS_PROTRUDING"} <= c265, "flags buried hood/windshield, tip wheels, and protruding chassis", f"{sorted(c265)}")
+    fixed_265, _log265, st265 = sr.repair_blueprint(norm_265, max_rounds=4)
+    check(st265 == "clean", "Run 265 bus converges cleanly", f"status={st265}, rem={bs.audit_blueprint_structure(fixed_265)}")
+    _, log_265_idem, st_265_idem = sr.repair_blueprint(fixed_265, max_rounds=2)
+    check(st_265_idem == "clean" and not any(r.get("actions") for r in log_265_idem), "Run 265 repair is idempotent", f"{log_265_idem}")
+    f265_boxes = {p["name"]: bs.part_world_boxes(p)[0] for p in fixed_265["parts"]}
+    check(f265_boxes["hood"][1][0] > f265_boxes["body_shell"][1][0] + 0.5, "hood protrudes clearly ahead of cabin body_shell", f"body={f265_boxes['body_shell'][1][0]:.2f}, hood={f265_boxes['hood'][1][0]:.2f}")
+    check(f265_boxes["windshield"][1][0] > f265_boxes["body_shell"][1][0] + 0.02, "windshield sits proud on front cabin face above hood", f"body={f265_boxes['body_shell'][1][0]:.2f}, ws={f265_boxes['windshield'][1][0]:.2f}")
+    check(f265_boxes["wheel_FL"][1][0] < f265_boxes["front_bumper"][0][0] and f265_boxes["wheel_RL"][0][0] > f265_boxes["rear_bumper"][1][0], "wheels inset inside front/rear bumper span", f"FL={f265_boxes['wheel_FL']}, RL={f265_boxes['wheel_RL']}")
+    check(f265_boxes["chassis_frame"][1][0] < f265_boxes["front_bumper"][1][0] and f265_boxes["chassis_frame"][0][0] > f265_boxes["rear_bumper"][0][0], "chassis trimmed cleanly inside bumpers", f"ch={f265_boxes['chassis_frame']}")
+
+    # Supercar (Lamborghini) regression: low aero sills beside flat undertray must not false-trigger hidden_chassis,
+    # and one-sided +X horizontal body_shell_loft with symmetric straddling wheels must center around X=0.
+    lambo_bp = {
+        "version": 1,
+        "asset": {"name": "lamborghini", "category": "vehicle", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"paint": {"preset": "ceramic_gloss", "tint": [0.95, 0.72, 0.05]}},
+        "parts": [
+            {"name": "chassis_undertray", "primitive": "beveled_box", "material": "paint", "at": [0.0, 0.0, 0.23], "size": [4.2, 1.85, 0.10], "mirror_y": False},
+            {"name": "body_shell_loft", "primitive": "loft", "material": "paint", "at": [0.08, 0.0, 0.72], "rot": [0.0, 90.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.35, "ry": 0.96}, {"z": 2.1, "rx": 0.52, "ry": 0.98}, {"z": 4.2, "rx": 0.24, "ry": 0.92}]},
+            {"name": "wheel_FL", "primitive": "lathe", "material": "paint", "at": [1.35, 0.92, 0.34], "rot": [-90.0, 0.0, 0.0], "mirror_y": True,
+             "profile": [[0.14, -0.14], [0.34, -0.14], [0.34, 0.14], [0.14, 0.14]]},
+            {"name": "wheel_RL", "primitive": "lathe", "material": "paint", "at": [-1.35, 0.92, 0.34], "rot": [-90.0, 0.0, 0.0], "mirror_y": True,
+             "profile": [[0.14, -0.14], [0.34, -0.14], [0.34, 0.14], [0.14, 0.14]]},
+        ],
+    }
+    norm_lambo = bs.normalize_blueprint_dict(lambo_bp, name="lamborghini", archetype="prop_creature")
+    lambo_codes = {f["code"] for f in bs.audit_blueprint_structure(norm_lambo)}
+    check("VEHICLE_GROUND_SCRAPE" not in lambo_codes, "supercar aero sills beside undertray do not false-trigger VEHICLE_GROUND_SCRAPE", f"{sorted(lambo_codes)}")
+    check("VEHICLE_WHEEL_AT_TIP" not in lambo_codes, "one-sided supercar body_shell_loft auto-centers onto wheel midline", f"{sorted(lambo_codes)}")
+    # Also verify surgical_repair handles un-normalized one-sided loft directly:
+    fixed_lambo, _ll, st_lambo = sr.repair_blueprint(lambo_bp, max_rounds=4)
+    check(st_lambo == "clean", "un-normalized one-sided supercar converges cleanly via surgical repair", f"status={st_lambo}, rem={bs.audit_blueprint_structure(fixed_lambo)}")
+
+    # Botanical tree regression: floating upper crown/bough cluster pulls DOWN onto grounded trunk_and_roots
+    oak_detached = {
+        "version": 1,
+        "asset": {"name": "oak_tree", "category": "prop", "ground_z": 0.0, "scale": 1.0},
+        "materials": {"bark": {"preset": "tree_bark", "tint": [0.34, 0.24, 0.16]}},
+        "parts": [
+            {"name": "trunk_and_roots", "primitive": "botanical_branch", "material": "bark", "at": [0.0, 0.0, 0.0],
+             "points": [[0.0, 0.0, 0.0, 0.34], [0.0, 0.0, 2.2, 0.12]]},
+            {"name": "bough_left", "primitive": "botanical_branch", "material": "bark", "at": [0.0, 0.0, 0.0],
+             "points": [[0.0, 0.0, 2.55, 0.10], [0.6, 0.7, 3.3, 0.04]]},
+            {"name": "bough_right", "primitive": "botanical_branch", "material": "bark", "at": [0.0, 0.0, 0.0],
+             "points": [[0.0, 0.0, 2.60, 0.10], [-0.5, -0.7, 3.4, 0.04]]},
+            {"name": "leaf_canopy_1", "primitive": "leaf_spray", "material": "bark", "at": [0.5, 0.6, 3.35],
+             "spread": [0.6, 0.6, 0.4], "leaf_count": 180},
+        ],
+    }
+    fixed_oak, _loak, st_oak = sr.repair_blueprint(oak_detached, max_rounds=4)
+    check(st_oak == "clean", "floating botanical bough+canopy cluster lowers cleanly onto grounded trunk_and_roots", f"status={st_oak}, rem={bs.audit_blueprint_structure(fixed_oak)}")
+    oak_boxes = {p["name"]: bs.part_world_boxes(p)[0] for p in fixed_oak["parts"]}
+    check(abs(oak_boxes["trunk_and_roots"][0][2]) < 1e-4, "trunk_and_roots stays anchored at ground_z=0", f"{oak_boxes['trunk_and_roots']}")
+
+
+def test_witch_run280_repairs() -> None:
+    """Run #280/#279 Witch regression: broom_head is NOT midline, unmirrored plural biped limbs
+    are split into mirrored bilateral pairs, and buried eye_L moves forward onto the head face."""
+    witch = {
+        "version": 1,
+        "asset": {"name": "Witch", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {
+            "skin_warm": {"preset": "skin_warm", "tint": [0.92, 0.8, 0.72]},
+            "velvet_dark": {"preset": "woven_cloth", "tint": [0.12, 0.08, 0.1]},
+            "leather": {"preset": "stitched_leather", "tint": [0.18, 0.12, 0.08]},
+            "wood": {"preset": "polished_wood", "tint": [0.6, 0.4, 0.2]},
+            "eye_glow": {"preset": "emissive_accent", "tint": [0.2, 0.6, 0.9]},
+        },
+        "parts": [
+            {"name": "boots", "primitive": "loft", "material": "leather", "at": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.18}, {"z": 0.1, "rx": 0.08, "ry": 0.12}]},
+            {"name": "shins", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 0.1], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.06, "ry": 0.16}, {"z": 0.38, "rx": 0.06, "ry": 0.16}]},
+            {"name": "thighs", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 0.48], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.20}, {"z": 0.42, "rx": 0.08, "ry": 0.20}]},
+            {"name": "pelvis_belt", "primitive": "beveled_box", "material": "leather", "at": [0.0, 0.0, 0.94], "size": [0.24, 0.44, 0.08], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "torso_bodice", "primitive": "loft", "material": "velvet_dark", "at": [0.0, 0.0, 0.98], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.10, "ry": 0.18}, {"z": 0.32, "rx": 0.10, "ry": 0.18}]},
+            {"name": "skirt", "primitive": "loft", "material": "velvet_dark", "at": [0.0, 0.0, 0.98], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": -0.43, "rx": 0.20, "ry": 0.30}, {"z": 0.0, "rx": 0.15, "ry": 0.25}]},
+            {"name": "shoulders", "primitive": "capsule", "material": "skin_warm", "at": [0.0, 0.0, 1.275], "rot": [-90.0, 0.0, 0.0], "r": 0.05, "len": 0.60, "axis": "z", "mirror_y": False},
+            {"name": "upper_arms", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 1.1], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": -0.30, "rx": 0.05, "ry": 0.05}, {"z": 0.0, "rx": 0.05, "ry": 0.05}]},
+            {"name": "forearms", "primitive": "loft", "material": "skin_warm", "at": [0.225, 0.0, 0.825], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.04, "ry": 0.04}, {"z": 0.25, "rx": 0.04, "ry": 0.04}]},
+            {"name": "hands", "primitive": "beveled_box", "material": "skin_warm", "at": [0.325, 0.0, 0.8], "size": [0.15, 0.24, 0.10], "rot": [0.0, 0.0, 0.0], "mirror_y": False},
+            {"name": "neck", "primitive": "capsule", "material": "skin_warm", "at": [0.0, 0.0, 1.35], "rot": [0.0, 0.0, 0.0], "r": 0.04, "len": 0.10, "axis": "z", "mirror_y": False},
+            {"name": "head", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 1.4], "rot": [0.0, 0.0, 0.0], "mirror_y": False,
+             "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.08}, {"z": 0.18, "rx": 0.08, "ry": 0.08}]},
+            {"name": "eye_L", "primitive": "sphere", "material": "eye_glow", "at": [-0.03, 0.03, 1.48], "r": 0.012, "mirror_y": True},
+            {"name": "broom_handle", "primitive": "capsule", "material": "wood", "at": [0.75, 0.35, 0.72], "rot": [0.0, 90.0, 0.0], "r": 0.02, "len": 0.94, "axis": "z", "mirror_y": False},
+            {"name": "broom_head", "primitive": "beveled_box", "material": "wood", "at": [0.15, 0.35, 0.65], "size": [0.42, 0.28, 0.20], "rot": [0.0, -20.0, -15.0], "mirror_y": False},
+        ],
+    }
+    findings = bs.audit_blueprint_structure(witch)
+    codes = {f["code"] for f in findings}
+    check(
+        not any(f["code"] == "MIDLINE_PART_OFF_CENTER" and f["part"] == "broom_head" for f in findings),
+        "held prop broom_head is NOT flagged as MIDLINE_PART_OFF_CENTER",
+        f"{findings}",
+    )
+    check(
+        {"BIPED_UNMIRRORED_LIMB", "HEAD_FEATURE_BURIED"} <= codes,
+        "flags unmirrored plural biped limbs and buried eye_L",
+        f"{sorted(codes)}",
+    )
+    # Compound non-midline words must never trigger MIDLINE_PART_OFF_CENTER
+    prop_bp = copy.deepcopy(witch)
+    prop_bp["parts"].extend([
+        {"name": "spearhead", "primitive": "cone", "material": "wood", "at": [0.2, 0.35, 1.0], "r_bottom": 0.04, "r_top": 0.0, "h": 0.12, "mirror_y": False},
+        {"name": "ponytail", "primitive": "capsule", "material": "velvet_dark", "at": [-0.15, 0.2, 1.3], "r": 0.03, "len": 0.25, "axis": "z", "mirror_y": False},
+    ])
+    p_findings = bs.audit_blueprint_structure(prop_bp)
+    check(
+        not any(f["code"] == "MIDLINE_PART_OFF_CENTER" and f["part"] in ("spearhead", "ponytail") for f in p_findings),
+        "spearhead and ponytail are NOT flagged as MIDLINE_PART_OFF_CENTER",
+        f"{[f for f in p_findings if f['code'] == 'MIDLINE_PART_OFF_CENTER']}",
+    )
+    fixed, _log, status = sr.repair_blueprint(witch, max_rounds=4)
+    check(
+        status == "clean",
+        "Run #280 witch converges cleanly after surgical repair",
+        f"status={status}, rem={bs.audit_blueprint_structure(fixed)}",
+    )
+    _, log_idem, status_idem = sr.repair_blueprint(fixed, max_rounds=2)
+    check(
+        status_idem == "clean" and not any(r.get("actions") for r in log_idem),
+        "Run #280 witch repair is idempotent",
+        f"{log_idem}",
+    )
+    by_name = {p["name"]: p for p in fixed["parts"]}
+    for limb in ("boots", "shins", "thighs", "upper_arms", "forearms", "hands"):
+        check(
+            bool(by_name[limb].get("mirror_y")) and by_name[limb]["at"][1] >= 0.09,
+            f"unmirrored {limb} converted to mirrored bilateral pair",
+            f"mirror_y={by_name[limb].get('mirror_y')}, at={by_name[limb]['at']}",
+        )
+    check(
+        by_name["eye_L"]["at"][0] > 0.04,
+        "buried eye_L moved forward onto +X front face of head",
+        f"at={by_name['eye_L']['at']}",
+    )
+
+    # Run #282 regressions: pitch-black cloth vanishes on dark studio backdrop,
+    # duplicate hand_left/hand_right alongside mirrored hand, floating eye welded to hand instead of head,
+    # and broom_handle capsule(axis='y', rot=[0,90,0]) pointing sideways along Y.
+    witch_282 = {
+        "version": 1,
+        "asset": {"name": "Witch", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {
+            "hat_felt": {"preset": "woven_cloth", "tint": [0.05, 0.03, 0.04], "roughness": 0.9},
+            "cloak_dark": {"preset": "woven_cloth", "tint": [0.12, 0.08, 0.10], "roughness": 0.85},
+            "skin_warm": {"preset": "skin_warm", "tint": [0.90, 0.75, 0.65]},
+            "wood": {"preset": "polished_wood", "tint": [0.35, 0.22, 0.12]},
+            "eye_glow": {"preset": "emissive_accent", "tint": [0.9, 0.4, 0.15]},
+        },
+        "parts": [
+            {"name": "thigh_L", "primitive": "capsule", "material": "cloak_dark", "at": [0.0, 0.14, 0.645], "r": 0.05, "len": 0.35, "axis": "z", "mirror_y": True},
+            {"name": "shin_L", "primitive": "capsule", "material": "cloak_dark", "at": [0.0, 0.13, 0.295], "r": 0.04, "len": 0.35, "axis": "z", "mirror_y": True},
+            {"name": "foot_L", "primitive": "beveled_box", "material": "cloak_dark", "at": [0.05, 0.13, 0.04], "size": [0.18, 0.08, 0.08], "mirror_y": True},
+            {"name": "pelvis", "primitive": "loft", "material": "cloak_dark", "at": [0.0, 0.0, 0.82], "stations": [{"z": 0.0, "rx": 0.10, "ry": 0.18}, {"z": 0.15, "rx": 0.08, "ry": 0.18}]},
+            {"name": "spine", "primitive": "loft", "material": "cloak_dark", "at": [0.0, 0.0, 0.97], "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.12}, {"z": 0.45, "rx": 0.12, "ry": 0.18}]},
+            {"name": "neck", "primitive": "capsule", "material": "skin_warm", "at": [0.0, 0.0, 1.47], "r": 0.04, "len": 0.10, "axis": "z"},
+            {"name": "head", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 1.52], "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.10}, {"z": 0.20, "rx": 0.06, "ry": 0.08}]},
+            {"name": "hat_brim", "primitive": "lathe", "material": "hat_felt", "at": [0.0, 0.0, 1.72], "profile": [[0.25, 0.0], [0.25, 0.03], [0.08, 0.03]]},
+            {"name": "hat_cone", "primitive": "cone", "material": "hat_felt", "at": [0.0, 0.0, 1.75], "r_bottom": 0.12, "r_top": 0.01, "h": 0.37},
+            {"name": "upper_arm_L", "primitive": "capsule", "material": "skin_warm", "at": [0.15, 0.22, 1.32], "rot": [0.0, 75.0, 0.0], "r": 0.03, "len": 0.32, "axis": "z", "mirror_y": True},
+            {"name": "forearm_L", "primitive": "capsule", "material": "skin_warm", "at": [0.42, 0.16, 1.25], "rot": [0.0, 85.0, 0.0], "r": 0.025, "len": 0.28, "axis": "z", "mirror_y": True},
+            {"name": "hand", "primitive": "beveled_box", "material": "skin_warm", "at": [0.62, 0.11, 1.20], "size": [0.12, 0.06, 0.08], "mirror_y": True},
+            {"name": "hand_left", "primitive": "beveled_box", "material": "skin_warm", "at": [0.62, 0.11, 1.20], "size": [0.12, 0.06, 0.08], "mirror_y": False},
+            {"name": "hand_right", "primitive": "beveled_box", "material": "skin_warm", "at": [0.62, 0.11, 1.20], "size": [0.12, 0.06, 0.08], "mirror_y": False},
+            {"name": "eye", "primitive": "sphere", "material": "eye_glow", "at": [1.45, 0.05, 1.28], "r": 0.015, "mirror_y": True},
+            {"name": "broom_handle", "primitive": "capsule", "material": "wood", "at": [0.10, 0.0, 1.15], "rot": [0.0, 90.0, 0.0], "r": 0.02, "len": 1.30, "axis": "y"},
+        ],
+    }
+    norm_282 = bs.normalize_blueprint_dict(witch_282, name="Witch", archetype="biped")
+    check(max(norm_282["materials"]["hat_felt"]["tint"]) >= 0.22, "lifts pitch-black hat_felt tint above 0.22 for dark backdrop readability", f"{norm_282['materials']['hat_felt']}")
+    check(max(norm_282["materials"]["cloak_dark"]["tint"]) >= 0.22, "lifts near-black cloak_dark tint above 0.22", f"{norm_282['materials']['cloak_dark']}")
+    n282_names = {p["name"] for p in norm_282["parts"]}
+    check("hand" in n282_names and "hand_left" not in n282_names and "hand_right" not in n282_names, "drops redundant hand_left/hand_right clones when hand mirrors", f"{sorted(n282_names)}")
+    c282 = {f["code"] for f in bs.audit_blueprint_structure(norm_282)}
+    check({"HEAD_FEATURE_MISPLACED", "SIDEWAYS_SHAFT_ORIENTATION"} <= c282, "flags misplaced eye near hand and sideways broom_handle capsule(axis='y')", f"{sorted(c282)}")
+    fixed_282, _log282, st282 = sr.repair_blueprint(norm_282, max_rounds=4)
+    check(st282 == "clean", "Run 282 witch repairs cleanly to convergence", f"status={st282}, rem={bs.audit_blueprint_structure(fixed_282)}")
+    by282 = {p["name"]: p for p in fixed_282["parts"]}
+    check(by282["eye"]["at"][0] < 0.20 and by282["eye"]["at"][2] > 1.50, "floating eye snapped onto head front, NOT welded onto hand", f"eye at={by282['eye']['at']}")
+    check(by282["broom_handle"].get("axis") == "z", "sideways broom_handle capsule switched from axis='y' to axis='z'", f"{by282['broom_handle']}")
+
+
+
+
+def test_witch_run286_lathe_and_limb_inversion() -> None:
+    print("Run #286 witch regressions (duplicate lathe ring + inverted limbs):")
+    import json, subprocess, tempfile
+
+    witch_286 = {
+        "version": 1,
+        "asset": {"name": "witch_286", "category": "biped", "ground_z": 0.0, "scale": 1.0},
+        "materials": {
+            "cloak_dark": {"preset": "woven_cloth", "tint": [0.28, 0.22, 0.34], "roughness": 0.78},
+            "skin_warm": {"preset": "matte_rubber", "tint": [0.76, 0.60, 0.48], "roughness": 0.65},
+            "hat_felt": {"preset": "woven_cloth", "tint": [0.26, 0.22, 0.30], "roughness": 0.85},
+        },
+        "parts": [
+            {"name": "foot_L", "primitive": "beveled_box", "material": "cloak_dark", "at": [0.05, 0.12, 0.04], "size": [0.18, 0.09, 0.08], "mirror_y": True},
+            # Inverted leg chain: thigh placed BELOW shin
+            {"name": "thigh_L", "primitive": "capsule", "material": "cloak_dark", "at": [0.0, 0.12, 0.24], "r": 0.06, "len": 0.30, "axis": "z", "mirror_y": True},
+            {"name": "shin_L", "primitive": "capsule", "material": "cloak_dark", "at": [0.0, 0.12, 0.64], "r": 0.05, "len": 0.32, "axis": "z", "mirror_y": True},
+            {"name": "torso", "primitive": "loft", "material": "cloak_dark", "at": [0.0, 0.0, 0.86], "stations": [{"z": 0.0, "rx": 0.12, "ry": 0.15}, {"z": 0.56, "rx": 0.13, "ry": 0.18}]},
+            {"name": "neck", "primitive": "capsule", "material": "skin_warm", "at": [0.0, 0.0, 1.46], "r": 0.04, "len": 0.10, "axis": "z"},
+            {"name": "head", "primitive": "loft", "material": "skin_warm", "at": [0.0, 0.0, 1.52], "stations": [{"z": 0.0, "rx": 0.08, "ry": 0.10}, {"z": 0.20, "rx": 0.06, "ry": 0.08}]},
+            {"name": "eye_L", "primitive": "sphere", "material": "skin_warm", "at": [0.075, 0.04, 1.62], "r": 0.015, "mirror_y": True},
+            # Exact Run #286 duplicate lathe ring + world-Z offset
+            {"name": "hat_brim", "primitive": "lathe", "material": "hat_felt", "at": [0.0, 0.0, 0.0], "profile": [[0.4, 1.65], [0.4, 1.65], [0.35, 1.7], [0.0, 1.72]]},
+            {"name": "hat_cone", "primitive": "cone", "material": "hat_felt", "at": [0.0, 0.0, 1.72], "r_bottom": 0.13, "r_top": 0.01, "h": 0.36},
+            {"name": "upper_arm_L", "primitive": "capsule", "material": "cloak_dark", "at": [0.0, 0.22, 1.24], "r": 0.04, "len": 0.26, "axis": "z", "mirror_y": True},
+            # Inverted/overhead forearm & hand above head
+            {"name": "forearm_L", "primitive": "capsule", "material": "skin_warm", "at": [0.08, 0.22, 1.82], "r": 0.03, "len": 0.24, "axis": "z", "mirror_y": True},
+            {"name": "hand_L", "primitive": "beveled_box", "material": "skin_warm", "at": [0.16, 0.18, 1.94], "size": [0.08, 0.05, 0.06], "mirror_y": True},
+        ],
+    }
+    norm = bs.normalize_blueprint_dict(witch_286, name="Witch", archetype="biped")
+    brim = next(p for p in norm["parts"] if p["name"] == "hat_brim")
+    check(len(brim["profile"]) == 3, "deduplicates adjacent identical [r, z] rings on Run #286 hat_brim lathe", f"prof={brim['profile']}")
+    check(all(pt[0] >= 0.004 for pt in brim["profile"]), "clamps axis vertex r >= 0.004 on hat_brim lathe", f"prof={brim['profile']}")
+    check(brim["at"][2] >= 1.60 and abs(min(pt[1] for pt in brim["profile"])) < 1e-4, "normalizes world-Z lathe profile into local z=0 + at[2]", f"at={brim['at']} prof={brim['profile']}")
+
+    codes = {f["code"] for f in bs.audit_blueprint_structure(norm)}
+    check("BIPED_LIMB_CHAIN_INVERTED" in codes, "flags thigh below shin and overhead forearm/hand", f"codes={sorted(codes)}")
+
+    fixed, _log, st = sr.repair_blueprint(norm, max_rounds=6)
+    check(st == "clean", "Run #286 inverted limb witch converges cleanly", f"status={st}, rem={bs.audit_blueprint_structure(fixed)}")
+    boxes = {p["name"]: bs.part_world_boxes(p)[0] for p in fixed["parts"] if bs.part_world_boxes(p)}
+    thigh_cz = 0.5 * (boxes["thigh_L"][0][2] + boxes["thigh_L"][1][2])
+    shin_cz = 0.5 * (boxes["shin_L"][0][2] + boxes["shin_L"][1][2])
+    check(thigh_cz > shin_cz + 0.05, "re-stacks thigh strictly ABOVE shin", f"thigh_cz={thigh_cz:.2f}, shin_cz={shin_cz:.2f}")
+    check(boxes["forearm_L"][1][2] <= boxes["torso"][1][2] + 0.05, "lowers overhead forearm below shoulder height", f"forearm_hi={boxes['forearm_L'][1][2]:.2f}")
+
+    kit_bin = bs.find_kit_binary(ROOT)
+    if kit_bin is not None:
+        with tempfile.TemporaryDirectory() as td:
+            yp = Path(td) / "witch286.yml"
+            gp = Path(td) / "witch286.glb"
+            yp.write_text(yaml.safe_dump(fixed, sort_keys=False), encoding="utf-8")
+            sc_run = subprocess.run([str(kit_bin), "sculpt", "--in", str(yp), "--out", str(gp), "--json"], capture_output=True, text=True, check=False)
+            cr_run = subprocess.run([str(kit_bin), "critic", "--in", str(gp), "--blueprint", str(yp), "--ground-z", "0.0", "--json"], capture_output=True, text=True, check=False)
+            critic = json.loads(cr_run.stdout or "{}") if cr_run.returncode in (0, 1) else {}
+            degen = [f for f in (critic.get("findings") or []) if "zero-area" in str(f.get("issue") or "").lower() or "degenerate" in str(f.get("code") or "").lower()]
+            check(sc_run.returncode == 0 and not degen, "Run #286 hat_brim deduplication eliminates all zero-area/degenerate triangles in agentrig-kit critic", f"findings={critic.get('findings')}")
+
+
 def main() -> int:
     print("surgical repair loop - Stage-2 blueprint convergence\n")
     test_quadruped_converges()
@@ -797,6 +1195,9 @@ def main() -> int:
     test_unresolvable_is_reported()
     test_repo_blueprints()
     test_stage2_uses_deterministic_repair()
+    test_vehicle_repairs()
+    test_witch_run280_repairs()
+    test_witch_run286_lathe_and_limb_inversion()
     print()
     if FAILURES:
         print(f"{len(FAILURES)} TEST(S) FAILED:")

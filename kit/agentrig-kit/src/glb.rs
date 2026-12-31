@@ -1,5 +1,5 @@
 use crate::blueprint::Blueprint;
-use crate::geom::{compute_tangents, MeshData};
+use crate::geom::{compute_tangents, polish_mesh_attributes, MeshData};
 use crate::pbr::BakedPbr;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -34,20 +34,38 @@ pub struct SculptSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct PolishSummary {
+    pub file: String,
+    pub out_path: String,
+    pub meshes_polished: usize,
+    pub vertices: usize,
+    pub triangles_in: usize,
+    pub triangles_out: usize,
+    pub degenerates_removed: usize,
+    pub taubin_passes: u8,
+    pub sharpen: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct GraftSummary {
     pub file: String,
     pub grafted_meshes: usize,
+    pub exact_matched: usize,
+    pub reindexed_meshes: usize,
+    pub spatial_transferred: usize,
+    pub triplanar_fallbacks: usize,
+    pub rejected_mismatches: usize,
     pub textures: usize,
     pub images: usize,
 }
 
-/// Convert BoneDry RH Z-up `(x, y, z)` to glTF RH Y-up `(x, z, -y)`.
+/// Convert AgentRig RH Z-up `(x, y, z)` to glTF RH Y-up `(x, z, -y)`.
 #[inline]
 pub fn zup_to_yup(v: [f32; 3]) -> [f32; 3] {
     [v[0], v[2], -v[1]]
 }
 
-/// Convert glTF RH Y-up `(x, y, z)` back to BoneDry RH Z-up `(x, -z, y)`.
+/// Convert glTF RH Y-up `(x, y, z)` back to AgentRig RH Z-up `(x, -z, y)`.
 #[inline]
 pub fn yup_to_zup(v: [f32; 3]) -> [f32; 3] {
     [v[0], -v[2], v[1]]
@@ -328,10 +346,14 @@ pub fn write_sculpted_glb(
                 }),
             );
             mat_obj.insert("normalTexture".into(), json!({ "index": nrm_tex }));
+            mat_obj.insert("occlusionTexture".into(), json!({ "index": mr_tex, "strength": 0.78 }));
             if let Some(em) = pbr.emissive {
                 if em[0].abs() > 1e-6 || em[1].abs() > 1e-6 || em[2].abs() > 1e-6 {
                     mat_obj.insert("emissiveFactor".into(), json!([em[0], em[1], em[2]]));
                 }
+            }
+            if pbr.double_sided {
+                mat_obj.insert("doubleSided".into(), json!(true));
             }
             materials.push(Value::Object(mat_obj));
         } else {
@@ -623,15 +645,182 @@ fn read_image_bytes(doc: &Value, bin: &[u8], img_idx: usize) -> Option<Vec<u8>> 
 }
 
 struct SourcePrim {
-    pos_count: usize,
+    positions: Vec<[f32; 3]>,
     uvs: Vec<[f32; 2]>,
+    centroid: [f32; 3],
+    bbox_min: [f32; 3],
+    bbox_max: [f32; 3],
+    diag: f32,
     material: Option<Value>,
 }
 
-fn extract_source_parts(src: &GlbDoc) -> HashMap<String, Vec<SourcePrim>> {
-    let mut by_name: HashMap<String, Vec<SourcePrim>> = HashMap::new();
+fn normalize_mesh_name(raw: &str) -> String {
+    let mut s = raw.trim().to_ascii_lowercase();
+    if let Some(dot) = s.rfind('.') {
+        let suf = &s[dot + 1..];
+        if !suf.is_empty() && suf.chars().all(|c| c.is_ascii_digit()) {
+            s.truncate(dot);
+        }
+    }
+    s.trim().to_string()
+}
+
+fn compute_bbox_stats(pts: &[[f32; 3]]) -> ([f32; 3], [f32; 3], [f32; 3], f32) {
+    if pts.is_empty() {
+        return ([0.0; 3], [0.0; 3], [0.0; 3], 1.0);
+    }
+    let mut mn = [f32::INFINITY; 3];
+    let mut mx = [f32::NEG_INFINITY; 3];
+    let mut sum = [0.0f64; 3];
+    for p in pts {
+        for k in 0..3 {
+            mn[k] = mn[k].min(p[k]);
+            mx[k] = mx[k].max(p[k]);
+            sum[k] += p[k] as f64;
+        }
+    }
+    let inv = 1.0 / (pts.len() as f64);
+    let centroid = [(sum[0] * inv) as f32, (sum[1] * inv) as f32, (sum[2] * inv) as f32];
+    let dx = mx[0] - mn[0];
+    let dy = mx[1] - mn[1];
+    let dz = mx[2] - mn[2];
+    let diag = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-4);
+    (mn, mx, centroid, diag)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GraftMode {
+    Exact,
+    Reindexed,
+    SpatialTransfer,
+    RejectedMismatch,
+}
+
+fn transfer_uvs_verified(src: &SourcePrim, tgt_pos: &[[f32; 3]]) -> Option<(Vec<[f32; 2]>, GraftMode)> {
+    if src.positions.is_empty() || tgt_pos.is_empty() || src.positions.len() != src.uvs.len() {
+        return None;
+    }
+    let (t_min, t_max, t_cent, t_diag) = compute_bbox_stats(tgt_pos);
+    let diag_ref = src.diag.max(t_diag).max(1e-4);
+    // Reject obvious geometric mismatch even if names/vertex counts happen to collide
+    let cdx = src.centroid[0] - t_cent[0];
+    let cdy = src.centroid[1] - t_cent[1];
+    let cdz = src.centroid[2] - t_cent[2];
+    let cent_dist = (cdx * cdx + cdy * cdy + cdz * cdz).sqrt();
+    let diag_ratio = (src.diag / t_diag.max(1e-4)).max(t_diag / src.diag.max(1e-4));
+
+    // Check raw index alignment first (O(N) fast path when vertex order was preserved)
+    if src.positions.len() == tgt_pos.len() {
+        let mut sq_sum = 0.0f64;
+        for (a, b) in src.positions.iter().zip(tgt_pos.iter()) {
+            let dx = (a[0] - b[0]) as f64;
+            let dy = (a[1] - b[1]) as f64;
+            let dz = (a[2] - b[2]) as f64;
+            sq_sum += dx * dx + dy * dy + dz * dz;
+        }
+        let rms = (sq_sum / (tgt_pos.len() as f64)).sqrt() as f32;
+        if rms <= diag_ref * 0.002 {
+            return Some((src.uvs.clone(), GraftMode::Exact));
+        }
+    }
+
+    // Reject if overall spatial envelope is wildly different (>35% centroid drift or >1.8x size ratio)
+    if cent_dist > diag_ref * 0.35 || diag_ratio > 1.8 {
+        return Some((Vec::new(), GraftMode::RejectedMismatch));
+    }
+
+    // Build quantized spatial grid in world space (fall back to bbox-normalized if rigid shift >5%)
+    let use_norm = cent_dist > diag_ref * 0.05 || (src.diag - t_diag).abs() > diag_ref * 0.05;
+    let map_pt = |p: [f32; 3], mn: [f32; 3], mx: [f32; 3]| -> [f32; 3] {
+        if use_norm {
+            [
+                (p[0] - mn[0]) / (mx[0] - mn[0]).max(1e-4),
+                (p[1] - mn[1]) / (mx[1] - mn[1]).max(1e-4),
+                (p[2] - mn[2]) / (mx[2] - mn[2]).max(1e-4),
+            ]
+        } else {
+            p
+        }
+    };
+    let cell = if use_norm { 0.04f32 } else { (diag_ref * 0.04).max(1e-3) };
+    let qkey = |p: [f32; 3]| -> (i64, i64, i64) {
+        (
+            (p[0] / cell).floor() as i64,
+            (p[1] / cell).floor() as i64,
+            (p[2] / cell).floor() as i64,
+        )
+    };
+
+    let src_mapped: Vec<[f32; 3]> = src
+        .positions
+        .iter()
+        .map(|&p| map_pt(p, src.bbox_min, src.bbox_max))
+        .collect();
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::with_capacity(src_mapped.len());
+    for (si, &sp) in src_mapped.iter().enumerate() {
+        grid.entry(qkey(sp)).or_default().push(si);
+    }
+
+    let mut out_uvs = Vec::with_capacity(tgt_pos.len());
+    let mut sq_err = 0.0f64;
+    for &tp_raw in tgt_pos {
+        let tp = map_pt(tp_raw, t_min, t_max);
+        let base = qkey(tp);
+        let mut best_i = usize::MAX;
+        let mut best_d2 = f32::INFINITY;
+        for ox in -1..=1 {
+            for oy in -1..=1 {
+                for oz in -1..=1 {
+                    if let Some(bucket) = grid.get(&(base.0 + ox, base.1 + oy, base.2 + oz)) {
+                        for &si in bucket {
+                            let sp = src_mapped[si];
+                            let d2 = (sp[0] - tp[0]).powi(2) + (sp[1] - tp[1]).powi(2) + (sp[2] - tp[2]).powi(2);
+                            if d2 < best_d2 {
+                                best_d2 = d2;
+                                best_i = si;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if best_i == usize::MAX {
+            for (si, &sp) in src_mapped.iter().enumerate() {
+                let d2 = (sp[0] - tp[0]).powi(2) + (sp[1] - tp[1]).powi(2) + (sp[2] - tp[2]).powi(2);
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_i = si;
+                }
+            }
+        }
+        sq_err += best_d2 as f64;
+        out_uvs.push(src.uvs[best_i]);
+    }
+
+    let rms = (sq_err / (tgt_pos.len() as f64)).sqrt() as f32;
+    let limit = if use_norm { 0.12 } else { diag_ref * 0.08 };
+    if rms > limit {
+        return Some((Vec::new(), GraftMode::RejectedMismatch));
+    }
+
+    let mode = if src.positions.len() == tgt_pos.len() {
+        GraftMode::Reindexed
+    } else {
+        GraftMode::SpatialTransfer
+    };
+    Some((out_uvs, mode))
+}
+
+struct SourceIndex {
+    exact: HashMap<String, Vec<SourcePrim>>,
+    norm: HashMap<String, Vec<String>>,
+}
+
+fn extract_source_parts(src: &GlbDoc) -> SourceIndex {
+    let mut exact: HashMap<String, Vec<SourcePrim>> = HashMap::new();
+    let mut norm: HashMap<String, Vec<String>> = HashMap::new();
     let Some(meshes) = src.doc.get("meshes").and_then(|v| v.as_array()) else {
-        return by_name;
+        return SourceIndex { exact, norm };
     };
     let materials = src
         .doc
@@ -663,24 +852,76 @@ fn extract_source_parts(src: &GlbDoc) -> HashMap<String, Vec<SourcePrim>> {
                 let Ok((uv_flat, 2)) = read_accessor_f32(&src.doc, &src.bin, uv_i as usize) else {
                     continue;
                 };
+                let positions: Vec<[f32; 3]> = pos_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
                 let uvs: Vec<[f32; 2]> = uv_flat.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+                let (bbox_min, bbox_max, centroid, diag) = compute_bbox_stats(&positions);
                 let mat = prim
                     .get("material")
                     .and_then(|v| v.as_u64())
                     .and_then(|mi| materials.get(mi as usize))
                     .cloned();
                 entries.push(SourcePrim {
-                    pos_count: pos_flat.len() / 3,
+                    positions,
                     uvs,
+                    centroid,
+                    bbox_min,
+                    bbox_max,
+                    diag,
                     material: mat,
                 });
             }
         }
         if !entries.is_empty() {
-            by_name.insert(mname, entries);
+            let nkey = normalize_mesh_name(&mname);
+            norm.entry(nkey).or_default().push(mname.clone());
+            exact.insert(mname, entries);
         }
     }
-    by_name
+    SourceIndex { exact, norm }
+}
+
+fn find_source_candidate<'a>(
+    idx: &'a SourceIndex,
+    mname: &str,
+    pi: usize,
+    tgt_pos: &[[f32; 3]],
+) -> Option<&'a SourcePrim> {
+    let (_, _, t_cent, t_diag) = compute_bbox_stats(tgt_pos);
+    let pick_closest = |names: &[String]| -> Option<&'a SourcePrim> {
+        let mut best: Option<&'a SourcePrim> = None;
+        let mut best_score = f32::INFINITY;
+        for nm in names {
+            if let Some(entries) = idx.exact.get(nm) {
+                for (ei, e) in entries.iter().enumerate() {
+                    let cd = ((e.centroid[0] - t_cent[0]).powi(2)
+                        + (e.centroid[1] - t_cent[1]).powi(2)
+                        + (e.centroid[2] - t_cent[2]).powi(2))
+                        .sqrt();
+                    let dd = (e.diag - t_diag).abs();
+                    let prim_pen = if ei == pi { 0.0 } else { 0.02 };
+                    let count_pen = if e.positions.len() == tgt_pos.len() { 0.0 } else { 0.01 };
+                    let sc = cd + dd + prim_pen + count_pen;
+                    if sc < best_score {
+                        best_score = sc;
+                        best = Some(e);
+                    }
+                }
+            }
+        }
+        best
+    };
+
+    if let Some(entries) = idx.exact.get(mname) {
+        if entries.len() == 1 {
+            return Some(&entries[0]);
+        }
+        return Some(&entries[pi.min(entries.len() - 1)]);
+    }
+    let nkey = normalize_mesh_name(mname);
+    if let Some(cands) = idx.norm.get(&nkey) {
+        return pick_closest(cands);
+    }
+    None
 }
 
 /// Graft `TEXCOORD_0`, freshly-computed `TANGENT`, and embedded PBR textures/materials
@@ -718,10 +959,15 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| target_path.display().to_string());
 
-    if src_parts.is_empty() {
+    if src_parts.exact.is_empty() {
         return Ok(GraftSummary {
             file: file_name,
             grafted_meshes: 0,
+            exact_matched: 0,
+            reindexed_meshes: 0,
+            spatial_transferred: 0,
+            triplanar_fallbacks: 0,
+            rejected_mismatches: 0,
             textures: 0,
             images: 0,
         });
@@ -849,6 +1095,11 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
     };
 
     let mut grafted = 0usize;
+    let mut exact_matched = 0usize;
+    let mut reindexed_meshes = 0usize;
+    let mut spatial_transferred = 0usize;
+    let mut triplanar_fallbacks = 0usize;
+    let mut rejected_mismatches = 0usize;
 
     for mesh in &mut meshes {
         let mname = mesh
@@ -856,7 +1107,6 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let src_entries_opt = src_parts.get(&mname);
         let Some(prims) = mesh.get_mut("primitives").and_then(|v| v.as_array_mut()) else {
             continue;
         };
@@ -875,10 +1125,30 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
             let Ok((pos_flat, 3)) = read_accessor_f32(&orig_doc, &orig_bin, pos_acc_i) else {
                 continue;
             };
-            let vcount = pos_flat.len() / 3;
-            let matched_entry = src_entries_opt
-                .map(|entries| &entries[pi.min(entries.len() - 1)])
-                .filter(|entry| entry.pos_count == vcount);
+            let pos_v3: Vec<[f32; 3]> = pos_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+            let vcount = pos_v3.len();
+            let cand_entry = find_source_candidate(&src_parts, &mname, pi, &pos_v3);
+            let verified = cand_entry.and_then(|e| transfer_uvs_verified(e, &pos_v3).map(|r| (e, r)));
+
+            let (matched_entry, verified_uvs) = match verified {
+                Some((e, (uvs, GraftMode::Exact))) => {
+                    exact_matched += 1;
+                    (Some(e), Some(uvs))
+                }
+                Some((e, (uvs, GraftMode::Reindexed))) => {
+                    reindexed_meshes += 1;
+                    (Some(e), Some(uvs))
+                }
+                Some((e, (uvs, GraftMode::SpatialTransfer))) => {
+                    spatial_transferred += 1;
+                    (Some(e), Some(uvs))
+                }
+                Some((_, (_, GraftMode::RejectedMismatch))) => {
+                    rejected_mismatches += 1;
+                    (None, None)
+                }
+                None => (None, None),
+            };
 
             let has_uv = prim_obj
                 .get("attributes")
@@ -888,7 +1158,6 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
                 continue;
             }
 
-            let pos_v3: Vec<[f32; 3]> = pos_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
             let nrm_v3_opt: Option<Vec<[f32; 3]>> = prim_obj
                 .get("attributes")
                 .and_then(|a| a.get("NORMAL"))
@@ -897,9 +1166,10 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
                 .filter(|(_, c)| *c == 3)
                 .map(|(nrm_flat, _)| nrm_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect());
 
-            let uv_vec: Vec<[f32; 2]> = if let Some(src_entry) = matched_entry {
-                src_entry.uvs.clone()
+            let uv_vec: Vec<[f32; 2]> = if let Some(uvs) = verified_uvs {
+                uvs
             } else {
+                triplanar_fallbacks += 1;
                 triplanar_uvs(&pos_v3, nrm_v3_opt.as_deref(), 2.0)
             };
 
@@ -1000,7 +1270,7 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
                             }
                         }
                     }
-                    for tk in ["normalTexture", "emissiveTexture"] {
+                    for tk in ["normalTexture", "occlusionTexture", "emissiveTexture"] {
                         if let Some(src_ti) = src_mat
                             .get(tk)
                             .and_then(|v| v.get("index"))
@@ -1058,7 +1328,275 @@ pub fn graft_glb(source_path: &Path, target_path: &Path) -> Result<GraftSummary,
     Ok(GraftSummary {
         file: file_name,
         grafted_meshes: grafted,
+        exact_matched,
+        reindexed_meshes,
+        spatial_transferred,
+        triplanar_fallbacks,
+        rejected_mismatches,
         textures: src_tex_map.len(),
         images: img_count,
+    })
+}
+
+
+/// Polish all triangle mesh primitives inside `in_path` (creased Taubin smoothing, bounded
+/// dihedral sharpening, degenerate removal, seam-welded normals & MikkTSpace tangents) and
+/// write a clean GLB to `out_path` while preserving existing `COLOR_0`, `TEXCOORD_0`, materials,
+/// textures, and images.
+pub fn polish_glb(
+    in_path: &Path,
+    out_path: &Path,
+    taubin_passes: u8,
+    sharpen: f32,
+    crease_deg: Option<f32>,
+) -> Result<PolishSummary, String> {
+    let mut doc_wrap = load_glb(in_path)?;
+    let orig_bin = doc_wrap.bin.clone();
+    let orig_doc = doc_wrap.doc.clone();
+    let mut bin_buf = doc_wrap.bin;
+
+    let obj = doc_wrap
+        .doc
+        .as_object_mut()
+        .ok_or_else(|| "input GLB root JSON is not an object".to_string())?;
+    let mut bvs = obj
+        .remove("bufferViews")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let mut accs = obj
+        .remove("accessors")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let mut meshes = obj
+        .remove("meshes")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+
+    let align4 = |buf: &mut Vec<u8>| {
+        while buf.len() % 4 != 0 {
+            buf.push(0);
+        }
+    };
+    let push_f32_v3 = |buf: &mut Vec<u8>,
+                       bvs: &mut Vec<Value>,
+                       accs: &mut Vec<Value>,
+                       data: &[[f32; 3]],
+                       minmax: bool|
+     -> usize {
+        align4(buf);
+        let off = buf.len();
+        let mut raw = Vec::with_capacity(data.len() * 12);
+        let mut mn = [f32::INFINITY; 3];
+        let mut mx = [f32::NEG_INFINITY; 3];
+        for v in data {
+            raw.extend_from_slice(&v[0].to_le_bytes());
+            raw.extend_from_slice(&v[1].to_le_bytes());
+            raw.extend_from_slice(&v[2].to_le_bytes());
+            if minmax {
+                for k in 0..3 {
+                    if v[k] < mn[k] {
+                        mn[k] = v[k];
+                    }
+                    if v[k] > mx[k] {
+                        mx[k] = v[k];
+                    }
+                }
+            }
+        }
+        buf.extend_from_slice(&raw);
+        let bv_idx = bvs.len();
+        bvs.push(json!({
+            "buffer": 0,
+            "byteOffset": off,
+            "byteLength": raw.len(),
+            "target": 34962
+        }));
+        let mut acc = Map::new();
+        acc.insert("bufferView".into(), json!(bv_idx));
+        acc.insert("componentType".into(), json!(5126));
+        acc.insert("count".into(), json!(data.len()));
+        acc.insert("type".into(), json!("VEC3"));
+        if minmax && !data.is_empty() {
+            acc.insert("min".into(), json!([mn[0], mn[1], mn[2]]));
+            acc.insert("max".into(), json!([mx[0], mx[1], mx[2]]));
+        }
+        let idx = accs.len();
+        accs.push(Value::Object(acc));
+        idx
+    };
+    let push_f32_v4 = |buf: &mut Vec<u8>,
+                       bvs: &mut Vec<Value>,
+                       accs: &mut Vec<Value>,
+                       data: &[[f32; 4]]|
+     -> usize {
+        align4(buf);
+        let off = buf.len();
+        let mut raw = Vec::with_capacity(data.len() * 16);
+        for v in data {
+            raw.extend_from_slice(&v[0].to_le_bytes());
+            raw.extend_from_slice(&v[1].to_le_bytes());
+            raw.extend_from_slice(&v[2].to_le_bytes());
+            raw.extend_from_slice(&v[3].to_le_bytes());
+        }
+        buf.extend_from_slice(&raw);
+        let bv_idx = bvs.len();
+        bvs.push(json!({
+            "buffer": 0,
+            "byteOffset": off,
+            "byteLength": raw.len(),
+            "target": 34962
+        }));
+        let idx = accs.len();
+        accs.push(json!({
+            "bufferView": bv_idx,
+            "componentType": 5126,
+            "count": data.len(),
+            "type": "VEC4"
+        }));
+        idx
+    };
+    let push_u32_idx = |buf: &mut Vec<u8>,
+                        bvs: &mut Vec<Value>,
+                        accs: &mut Vec<Value>,
+                        data: &[u32]|
+     -> usize {
+        align4(buf);
+        let off = buf.len();
+        let mut raw = Vec::with_capacity(data.len() * 4);
+        for &ix in data {
+            raw.extend_from_slice(&ix.to_le_bytes());
+        }
+        buf.extend_from_slice(&raw);
+        let bv_idx = bvs.len();
+        bvs.push(json!({
+            "buffer": 0,
+            "byteOffset": off,
+            "byteLength": raw.len(),
+            "target": 34963
+        }));
+        let idx = accs.len();
+        accs.push(json!({
+            "bufferView": bv_idx,
+            "componentType": 5125,
+            "count": data.len(),
+            "type": "SCALAR"
+        }));
+        idx
+    };
+
+    let mut meshes_polished = 0usize;
+    let mut vertices_total = 0usize;
+    let mut triangles_in = 0usize;
+    let mut triangles_out = 0usize;
+    let mut degenerates_removed = 0usize;
+
+    for mesh in &mut meshes {
+        let Some(prims) = mesh.get_mut("primitives").and_then(|v| v.as_array_mut()) else {
+            continue;
+        };
+        for prim in prims {
+            // Skip non-triangle modes if explicitly specified (mode != 4).
+            if let Some(mode) = prim.get("mode").and_then(|v| v.as_u64()) {
+                if mode != 4 {
+                    continue;
+                }
+            }
+            let pos_acc = prim
+                .get("attributes")
+                .and_then(|a| a.get("POSITION"))
+                .and_then(|v| v.as_u64());
+            let Some(pos_acc_idx) = pos_acc else {
+                continue;
+            };
+            let (p_flat, p_comps) = read_accessor_f32(&orig_doc, &orig_bin, pos_acc_idx as usize)?;
+            if p_comps < 3 || p_flat.is_empty() {
+                continue;
+            }
+            let mut pos: Vec<[f32; 3]> = p_flat
+                .chunks_exact(p_comps)
+                .map(|c| [c[0], c[1], c[2]])
+                .collect();
+            let vcount = pos.len();
+
+            let uvs: Option<Vec<[f32; 2]>> = prim
+                .get("attributes")
+                .and_then(|a| a.get("TEXCOORD_0"))
+                .and_then(|v| v.as_u64())
+                .and_then(|ai| read_accessor_f32(&orig_doc, &orig_bin, ai as usize).ok())
+                .and_then(|(flat, comps)| {
+                    if comps >= 2 && flat.len() == vcount * comps {
+                        Some(flat.chunks_exact(comps).map(|c| [c[0], c[1]]).collect())
+                    } else {
+                        None
+                    }
+                });
+
+            let indices: Vec<u32> = if let Some(ii) = prim.get("indices").and_then(|v| v.as_u64()) {
+                let (idx_raw, _) = read_accessor_u32(&orig_doc, &orig_bin, ii as usize)?;
+                idx_raw
+            } else {
+                (0..vcount as u32).collect()
+            };
+            let tri_in = indices.len() / 3;
+            triangles_in += tri_in;
+
+            let (valid_idx, normals, tangents, deg) = polish_mesh_attributes(
+                &mut pos,
+                uvs.as_deref(),
+                &indices,
+                taubin_passes,
+                sharpen,
+                crease_deg,
+            );
+            degenerates_removed += deg;
+            triangles_out += valid_idx.len() / 3;
+            vertices_total += vcount;
+
+            let p_new = push_f32_v3(&mut bin_buf, &mut bvs, &mut accs, &pos, true);
+            let n_new = push_f32_v3(&mut bin_buf, &mut bvs, &mut accs, &normals, false);
+            let t_new = tangents.as_ref().map(|tan| push_f32_v4(&mut bin_buf, &mut bvs, &mut accs, tan));
+            let i_new = if deg > 0 || prim.get("indices").is_none() {
+                Some(push_u32_idx(&mut bin_buf, &mut bvs, &mut accs, &valid_idx))
+            } else {
+                None
+            };
+
+            if let Some(attrs) = prim.get_mut("attributes").and_then(|v| v.as_object_mut()) {
+                attrs.insert("POSITION".into(), json!(p_new));
+                attrs.insert("NORMAL".into(), json!(n_new));
+                if let Some(ti) = t_new {
+                    attrs.insert("TANGENT".into(), json!(ti));
+                }
+            }
+            if let Some(ii) = i_new {
+                if let Some(pobj) = prim.as_object_mut() {
+                    pobj.insert("indices".into(), json!(ii));
+                }
+            }
+            meshes_polished += 1;
+        }
+    }
+
+    obj.insert("meshes".into(), Value::Array(meshes));
+    obj.insert("bufferViews".into(), Value::Array(bvs));
+    obj.insert("accessors".into(), Value::Array(accs));
+    align4(&mut bin_buf);
+    obj.insert("buffers".into(), json!([{ "byteLength": bin_buf.len() }]));
+    write_glb(out_path, &doc_wrap.doc, &bin_buf, &doc_wrap.trailing)?;
+
+    let file_name = in_path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| in_path.display().to_string());
+    Ok(PolishSummary {
+        file: file_name,
+        out_path: out_path.display().to_string(),
+        meshes_polished,
+        vertices: vertices_total,
+        triangles_in,
+        triangles_out,
+        degenerates_removed,
+        taubin_passes,
+        sharpen,
     })
 }

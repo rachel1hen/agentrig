@@ -28,6 +28,19 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# T4/Colab backends (TRELLIS2 etc.) receive the raw caller prompt with no skill
+# context, which is how the blurry castle happened. This contract is appended to
+# every neural-generation prompt so open-weight 3D models are conditioned toward
+# game-engine-grade detail from pass 1 (registry: no_single_primitive_torso_heroes,
+# texture_bake_minimum_512, render_supersample_minimum_1280_aniso8_env).
+CRISP_ASSET_CONTRACT = (
+    "CRISP GAME-ASSET CONTRACT (hard floor - output is a game-engine asset, not a display piece): "
+    "never one unbroken blob; build a segmented hero structure (distinct head/crown, torso stack, limbs, base) "
+    "with 3+ silhouette breaks readable at 25% zoom (crown, shoulder/hip, hem); surface must carry crisp detail "
+    "(plates, straps, folds, bevels) that survives a 2m close-up; hero grade >= 25000 triangles; geometry must be "
+    "PBR-ready (clean baseColor + metallicRoughness surfaces); target quality score > 90/100 on the vision judge."
+)
+
 
 @dataclass
 class ComputeProfile:
@@ -129,6 +142,10 @@ def _detect_khronos_validator() -> bool:
     return False
 
 
+def _detect_gen3d_endpoint() -> str:
+    return os.environ.get("AGENTRIG_GEN3D_ENDPOINT", "").strip()
+
+
 def _detect_local_generators(device: str) -> list[str]:
     """Detect locally installed open-weight 3D generative models (no remote APIs)."""
     found: list[str] = []
@@ -143,11 +160,18 @@ def _detect_local_generators(device: str) -> list[str]:
     for name, mods, env_var in specs:
         env_dir = os.environ.get(env_var, "").strip()
         has_dir = bool(env_dir and Path(env_dir).is_dir())
+        if name == "triposr" and not has_dir:
+            tri_cache = ROOT / ".triposr" / "TripoSR"
+            tri_py = ROOT / ".triposr" / "venv" / "bin" / "python"
+            if (tri_cache / "run.py").is_file() and (tri_py.is_file() or _has_python_module("tsr")):
+                has_dir = True
         has_mod = any(_has_python_module(m) for m in mods)
         has_cli = bool(shutil.which(f"agentrig-{name}"))
         if has_dir or has_mod or has_cli:
             found.append(name)
-    # Procedural Blender + BoneDry is always available locally on both CPU and GPU
+    if _detect_gen3d_endpoint():
+        found.insert(0, "isolated_http_endpoint")
+    # Procedural Pure-Rust (agentrig-kit + BoneDry) / optional Blender is always available locally
     found.append("local_blender_procedural")
     return found
 
@@ -169,7 +193,7 @@ def detect_local_compute() -> ComputeProfile:
     gens = _detect_local_generators(device)
     retopo = _detect_local_retopo()
     has_neural_gpu = device in ("cuda", "mps") and any(g != "local_blender_procedural" for g in gens)
-    tier = "gpu_open_weight_3d" if has_neural_gpu else ("cpu_blender_bonedry" if blender_bin else "cpu_bonedry")
+    tier = "gpu_open_weight_3d" if has_neural_gpu else ("cpu_blender_kit" if blender_bin else "cpu_kit")
     return ComputeProfile(
         device=device,
         gpu_name=gpu_name,
@@ -185,13 +209,32 @@ def detect_local_compute() -> ComputeProfile:
     )
 
 
-def resolve_reference_image(ref: str | Path | None, repo_root: Path = ROOT) -> Path | None:
-    """Resolve a local reference image path safely (no remote network fetch required)."""
+def resolve_reference_image(
+    ref: str | Path | None,
+    repo_root: Path = ROOT,
+    *,
+    cache_path: Path | None = None,
+) -> Path | None:
+    """Resolve a local reference image path or download an http(s) reference image safely."""
     if not ref:
         return None
     raw = str(ref).strip()
-    if not raw or raw.startswith(("http://", "https://")):
+    if not raw:
         return None
+    if raw.startswith(("http://", "https://")):
+        try:
+            import hashlib
+            import tempfile
+            import ref_image
+
+            dest = cache_path or (
+                Path(tempfile.gettempdir())
+                / f"agentrig_ref_{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:12]}.png"
+            )
+            ok, _dims, _msg = ref_image.download_reference_url(raw, dest)
+            return dest.resolve() if ok and dest.is_file() else None
+        except Exception:  # noqa: BLE001
+            return None
     p = Path(raw)
     if p.is_file():
         return p.resolve()
@@ -201,6 +244,64 @@ def resolve_reference_image(ref: str | Path | None, repo_root: Path = ROOT) -> P
     return None
 
 
+def _run_logged_subprocess(
+    cmd: list[str],
+    *,
+    log_path: Path,
+    cwd: str | None = None,
+    timeout_s: int | None = None,
+) -> tuple[int, str]:
+    """Stream subprocess output live to stdout and `log_path` with clean timeout handling."""
+    import threading
+
+    eff_timeout = timeout_s or int(os.environ.get("AGENTRIG_RUNNER_TIMEOUT_S", "900"))
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    lines_buf: list[str] = []
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        errors="replace",
+    )
+
+    def _pump() -> None:
+        with log_path.open("w", encoding="utf-8", errors="replace") as lf:
+            assert proc.stdout is not None
+            for ln in proc.stdout:
+                lines_buf.append(ln)
+                lf.write(ln)
+                lf.flush()
+                try:
+                    sys.stdout.write(ln)
+                    sys.stdout.flush()
+                except Exception:
+                    pass
+
+    t = threading.Thread(target=_pump, daemon=True)
+    t.start()
+    timed_out = False
+    try:
+        rc = proc.wait(timeout=eff_timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.kill()
+        rc = 124
+    t.join(timeout=5)
+    txt = "".join(lines_buf).strip()
+    if timed_out:
+        msg = f"\n[agentrig] subprocess timed out after {eff_timeout}s"
+        lines_buf.append(msg)
+        with log_path.open("a", encoding="utf-8", errors="replace") as lf:
+            lf.write(msg + "\n")
+        txt = (txt + msg).strip()
+    return rc, txt
+
+
 def _run_local_neural_runner(
     backend: str,
     *,
@@ -208,8 +309,13 @@ def _run_local_neural_runner(
     out_glb: Path,
     reference_image: Path | None,
     device: str,
+    mc_resolution: int | None = None,
+    foreground_ratio: float | None = None,
 ) -> tuple[bool, str]:
     """Invoke a locally installed open-weight 3D CLI/runner script."""
+    out_glb = Path(out_glb).resolve()
+    if reference_image is not None:
+        reference_image = Path(reference_image).resolve()
     out_glb.parent.mkdir(parents=True, exist_ok=True)
     # 1. Explicit wrapper binary on PATH (e.g. agentrig-trellis2 / agentrig-triposr)
     wrapper = shutil.which(f"agentrig-{backend}")
@@ -219,46 +325,113 @@ def _run_local_neural_runner(
             cmd += ["--image", str(reference_image)]
         if prompt:
             cmd += ["--prompt", prompt]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
-        if proc.returncode == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
+        rc, log_txt = _run_logged_subprocess(cmd, log_path=out_glb.with_suffix(".log"))
+        if rc == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
             return True, f"generated via local {wrapper} on {device}"
-        return False, f"local {wrapper} failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[:200]}"
+        tail = log_txt[-1600:] if len(log_txt) > 1600 else log_txt
+        return False, f"local {wrapper} failed rc={rc}: {tail}"
 
-    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR)
+    # 1b. Isolated HTTP endpoint (AGENTRIG_GEN3D_ENDPOINT) for containerized Gen3D worker
+    if backend == "isolated_http_endpoint":
+        ep = _detect_gen3d_endpoint()
+        if ep:
+            try:
+                import base64
+                import urllib.request
+
+                payload: dict[str, Any] = {"prompt": prompt, "format": "glb"}
+                if reference_image is not None and reference_image.is_file():
+                    payload["image_base64"] = base64.b64encode(reference_image.read_bytes()).decode("ascii")
+                req = urllib.request.Request(
+                    ep,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=300) as resp:
+                    raw = resp.read()
+                if raw[:4] == b"glTF":
+                    out_glb.write_bytes(raw)
+                    return True, f"generated via isolated_http_endpoint ({ep})"
+                obj = json.loads(raw.decode("utf-8", errors="replace"))
+                b64_glb = str(obj.get("glb_base64") or "") if isinstance(obj, dict) else ""
+                if b64_glb:
+                    out_glb.write_bytes(base64.b64decode(b64_glb))
+                    return True, f"generated via isolated_http_endpoint ({ep})"
+            except Exception as e:  # noqa: BLE001
+                return False, f"isolated_http_endpoint failed: {type(e).__name__}: {e}"[:200]
+
+    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR or Colab runners)
     env_map = {
-        "trellis2": ("AGENTRIG_TRELLIS2_DIR", "run.py"),
-        "hunyuan3d": ("AGENTRIG_HUNYUAN3D_DIR", "infer.py"),
-        "step1x3d": ("AGENTRIG_STEP1X3D_DIR", "inference.py"),
-        "instantmesh": ("AGENTRIG_INSTANTMESH_DIR", "run.py"),
-        "triposr": ("AGENTRIG_TRIPOSR_DIR", "run.py"),
+        "trellis2": ("AGENTRIG_TRELLIS2_DIR", "run.py", "AGENTRIG_TRELLIS2_PYTHON", ROOT / "scripts" / "runners" / "trellis2_runner.py"),
+        "hunyuan3d": ("AGENTRIG_HUNYUAN3D_DIR", "infer.py", "AGENTRIG_HUNYUAN3D_PYTHON", ROOT / "scripts" / "runners" / "hunyuan3d21_runner.py"),
+        "step1x3d": ("AGENTRIG_STEP1X3D_DIR", "inference.py", "", None),
+        "instantmesh": ("AGENTRIG_INSTANTMESH_DIR", "run.py", "", None),
+        "triposr": ("AGENTRIG_TRIPOSR_DIR", "run.py", "", ROOT / "scripts" / "runners" / "triposr_fast.py"),
     }
-    env_key, entry = env_map.get(backend, ("", ""))
+    env_key, entry, py_env_key, fallback_runner = env_map.get(backend, ("", "", "", None))
     repo_dir = os.environ.get(env_key, "").strip() if env_key else ""
+    py_exe = (os.environ.get(py_env_key, "").strip() if py_env_key else "") or sys.executable
+    if backend == "triposr" and not repo_dir:
+        cached = ROOT / ".triposr" / "TripoSR"
+        if cached.is_dir():
+            repo_dir = str(cached)
+        venv_py = ROOT / ".triposr" / "venv" / "bin" / "python"
+        if venv_py.is_file():
+            py_exe = str(venv_py)
     if repo_dir:
         script = Path(repo_dir) / entry
+        if not script.is_file() and fallback_runner is not None and fallback_runner.is_file():
+            script = fallback_runner
         if script.is_file():
-            cmd = [sys.executable, str(script)]
+            cmd = [py_exe, str(script)]
             if backend == "triposr" and reference_image is not None:
-                cmd += [str(reference_image), "--output-dir", str(out_glb.parent), "--model-save-format", "glb"]
+                fast_runner = ROOT / "scripts" / "runners" / "triposr_fast.py"
+                eff_mc = int(mc_resolution) if (mc_resolution and int(mc_resolution) > 0) else (256 if device == "cpu" else 320)
+                if fast_runner.is_file() and (Path(repo_dir) / "tsr").is_dir():
+                    cmd = [
+                        py_exe, str(fast_runner),
+                        "--triposr-dir", str(repo_dir),
+                        "--image", str(reference_image),
+                        "--output-dir", str(out_glb.parent),
+                        "--device", "cpu" if device == "cpu" else "cuda:0",
+                        "--mc-resolution", str(eff_mc),
+                    ]
+                    if foreground_ratio is not None and 0.4 <= float(foreground_ratio) <= 0.98:
+                        cmd += ["--foreground-ratio", f"{float(foreground_ratio):.2f}"]
+                else:
+                    cmd += [
+                        str(reference_image),
+                        "--output-dir", str(out_glb.parent),
+                        "--model-save-format", "glb",
+                        "--device", "cpu" if device == "cpu" else "cuda:0",
+                    ]
+                    if device == "cpu":
+                        cmd += ["--chunk-size", "16384", "--mc-resolution", str(eff_mc)]
             else:
-                cmd += ["--out", str(out_glb)]
+                cmd += ["--device", device, "--out", str(out_glb)]
                 if reference_image is not None:
                     cmd += ["--image", str(reference_image)]
                 if prompt:
                     cmd += ["--prompt", prompt]
-            proc = subprocess.run(cmd, cwd=repo_dir, capture_output=True, text=True, timeout=600, check=False)
+            run_cwd = str(ROOT) if (fallback_runner is not None and script == fallback_runner) else repo_dir
+            rc, log_txt = _run_logged_subprocess(cmd, log_path=out_glb.with_suffix(".log"), cwd=run_cwd)
             # TripoSR writes 0/mesh.glb inside output-dir; normalize to out_glb
-            if proc.returncode == 0:
+            if rc == 0:
                 if not out_glb.exists():
-                    for cand in sorted(out_glb.parent.rglob("*.glb")):
-                        if cand.stat().st_size > 0:
+                    tri_out = out_glb.parent / "0" / "mesh.glb"
+                    cands = [tri_out] if tri_out.is_file() else []
+                    cands.extend(sorted(out_glb.parent.rglob("*.glb")))
+                    for cand in cands:
+                        if cand.resolve() != out_glb and cand.is_file() and cand.stat().st_size > 0:
                             shutil.copy2(cand, out_glb)
                             break
                 if out_glb.exists() and out_glb.stat().st_size > 0:
-                    return True, f"generated via local {backend} ({script}) on {device}"
-            return False, f"local {backend} failed rc={proc.returncode}: {(proc.stderr or proc.stdout).strip()[:200]}"
+                    return True, f"generated via local {backend} ({script.name}) on {device}"
+            tail = log_txt[-1600:] if len(log_txt) > 1600 else log_txt
+            return False, f"local {backend} failed rc={rc}: {tail}"
 
-    return False, f"local {backend} runner script/CLI not found; falling back to local Blender/BoneDry"
+    return False, f"local {backend} runner script/CLI not found; falling back to local Blender/agentrig-kit"
 
 
 def run_local_retopology(
@@ -334,21 +507,41 @@ def generate_local_mesh(
     poly_budget: str | int | None = None,
     prefer_backend: str = "auto",
     profile: ComputeProfile | None = None,
+    strict_backend: bool = False,
+    crisp_contract: bool = True,
+    mc_resolution: int | None = None,
+    foreground_ratio: float | None = None,
+    skip_retopo: bool = False,
 ) -> Gen3DResult:
     """Route 3D mesh creation across local GPU open-weight models or local CPU Blender/BoneDry."""
     t0 = time.monotonic()
+    out_glb = Path(out_glb).resolve()
     prof = profile or detect_local_compute()
     ref_path = resolve_reference_image(reference_image)
     notes: list[str] = []
 
     neural_candidates = [g for g in prof.available_generators if g != "local_blender_procedural"]
     if prefer_backend and prefer_backend != "auto":
-        if prefer_backend in neural_candidates:
+        if strict_backend:
+            neural_candidates = [prefer_backend] if prefer_backend in neural_candidates else []
+        elif prefer_backend in neural_candidates:
             neural_candidates = [prefer_backend] + [g for g in neural_candidates if g != prefer_backend]
         elif prefer_backend == "local_blender_procedural":
             neural_candidates = []
 
-    if prof.device in ("cuda", "mps") and neural_candidates:
+    cpu_safe_backends = {"isolated_http_endpoint", "triposr"}
+    active_candidates = (
+        neural_candidates
+        if prof.device in ("cuda", "mps")
+        else [g for g in neural_candidates if g in cpu_safe_backends and (g != "triposr" or ref_path is not None)]
+    )
+    if active_candidates:
+        neural_candidates = active_candidates
+        effective_prompt = prompt
+        if prompt and crisp_contract:
+            effective_prompt = f"{prompt}\n\n{CRISP_ASSET_CONTRACT}"
+            notes.append("crisp game-asset contract injected into generation prompt")
+        prompt = effective_prompt
         for backend in neural_candidates:
             ok, msg = _run_local_neural_runner(
                 backend,
@@ -356,11 +549,13 @@ def generate_local_mesh(
                 out_glb=out_glb,
                 reference_image=ref_path,
                 device=prof.device,
+                mc_resolution=mc_resolution,
+                foreground_ratio=foreground_ratio,
             )
             notes.append(f"{backend}: {msg}")
             if ok:
                 retopo_applied = False
-                if poly_budget:
+                if poly_budget and not skip_retopo:
                     target_tris = parse_tri_budget(poly_budget)
                     retopo_out = out_glb.with_name(f"{out_glb.stem}.retopo.glb")
                     rok, rmsg = run_local_retopology(out_glb, retopo_out, target_tris=target_tris, device=prof.device)
@@ -404,6 +599,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--reference-image", default="", help="Optional local reference image path")
     ap.add_argument("--poly-budget", default="", help="Optional triangle budget (e.g. 8k, lowpoly, hero)")
     ap.add_argument("--backend", default="auto", help="Preferred local backend (auto, trellis2, hunyuan3d, triposr, local_blender_procedural)")
+    ap.add_argument("--no-crisp-contract", action="store_true", help="Do not append the crisp game-asset contract to the prompt")
     ap.add_argument("--out", default="", help="Output GLB path")
     args = ap.parse_args(argv)
 
@@ -419,6 +615,7 @@ def main(argv: list[str]) -> int:
         poly_budget=args.poly_budget or None,
         prefer_backend=args.backend,
         profile=prof,
+        crisp_contract=not args.no_crisp_contract,
     )
     print(json.dumps(res.to_dict(), indent=2))
     return 0 if res.ok else 1
