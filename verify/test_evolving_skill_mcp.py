@@ -306,11 +306,186 @@ def test_skill_docs_mirror_in_sync() -> None:
     check(len(doc) // 4 <= 4500, f"SKILL.md stays within 4500 token budget ({len(doc)//4} est tokens)")
 
 
+
+
+def test_ucb_routing_and_parameter_evolution() -> None:
+    ar3w = ROOT / "skills" / "ar3w_weights.json"
+    bank = json.loads(ar3w.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(prefix="agentrig_ucb_evo_") as td:
+        tmp_bank_p = Path(td) / "ar3w_copy.json"
+        # Clear routing_policy in copy so we test cold-start -> EMA evolution cleanly
+        bank_copy = json.loads(json.dumps(bank))
+        bank_copy["routing_policy"] = {}
+        tmp_bank_p.write_text(json.dumps(bank_copy, indent=2), encoding="utf-8")
+
+        # 1. Cold start on CPU prefers sf3d > agentrig_kit_reconstruct > triposr
+        cold = s3d.select_backend_ucb(
+            tmp_bank_p,
+            archetype="biped",
+            device="cpu",
+            has_image=True,
+            available_backends=["triposr", "agentrig_kit_reconstruct", "sf3d"],
+        )
+        check(cold["selected_backend"] == "sf3d", "UCB cold-start picks highest CPU prior (sf3d)", str(cold))
+
+        # 2. Evolve agentrig_kit_reconstruct with promoted params and high score, sf3d lower -> router flips!
+        bank_mut = json.loads(tmp_bank_p.read_text(encoding="utf-8"))
+        promoted_p = {"depth_exponent": 0.52, "relief_scale": 0.068, "thickness_scale": 1.06, "grid_res": 84, "taubin_passes": 3, "back_delight_mix": 0.34}
+        ev1 = s3d.record_routing_outcome(
+            bank_mut, archetype="biped", device="cpu", backend="agentrig_kit_reconstruct",
+            score_0_100=98.2, latency_ms=210.0, prior_slug="wizard", fg_iou=0.88, signed_vol=0.25, params=promoted_p,
+        )
+        ev2 = s3d.record_routing_outcome(
+            bank_mut, archetype="biped", device="cpu", backend="sf3d", score_0_100=68.0, latency_ms=950.0,
+        )
+        ev3 = s3d.record_routing_outcome(
+            bank_mut, archetype="biped", device="cpu", backend="triposr", score_0_100=62.0, latency_ms=1400.0,
+        )
+        check(ev1["promoted_params"] is True and ev1["prior_updated"] == "wizard", "record_routing_outcome promotes params & updates wizard eval_stats", str(ev1))
+        check(bank_mut["priors"]["wizard"]["reconstruction_params"]["grid_res"] == 84, "wizard prior reconstruction_params promoted to grid_res=84")
+        tmp_bank_p.write_text(json.dumps(bank_mut, indent=2), encoding="utf-8")
+
+        warm = s3d.select_backend_ucb(
+            tmp_bank_p,
+            archetype="biped",
+            device="cpu",
+            has_image=True,
+            available_backends=["triposr", "agentrig_kit_reconstruct", "sf3d"],
+        )
+        check(
+            warm["selected_backend"] == "agentrig_kit_reconstruct"
+            and warm["recommended_params"]["grid_res"] == 84
+            and abs(warm["recommended_params"]["depth_exponent"] - 0.52) < 1e-4,
+            "UCB router shifts winner to agentrig_kit_reconstruct & returns promoted params",
+            str(warm),
+        )
+
+        # 3. Verify Rust `agentrig-kit route`, `reconstruct --evolve`, and `evolve` when binary exists (CI)
+        kit_bin = local_gen3d._find_agentrig_kit()
+        if kit_bin:
+            wiz_ref = ROOT / "recipes" / "wizard" / "v1" / "ref_front.png"
+            out_glb = Path(td) / "rust_evolve.glb"
+            r_proc = subprocess.run(
+                [kit_bin, "route", "--archetype", "biped", "--device", "cpu", "--has-image",
+                 "--available", "triposr,sf3d,agentrig_kit_reconstruct", "--weights", str(tmp_bank_p), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            check(r_proc.returncode == 0, "Rust agentrig-kit route succeeds", r_proc.stderr)
+            if r_proc.returncode == 0:
+                rj = json.loads(r_proc.stdout)
+                check(
+                    rj.get("selected_backend") == "agentrig_kit_reconstruct"
+                    and rj.get("recommended_params", {}).get("grid_res") == 84,
+                    "Rust route matches Python UCB winner & promoted params",
+                    str(rj),
+                )
+            evo_bank_p = Path(td) / "rust_evolve_bank.json"
+            evo_bank_p.write_text(json.dumps(bank_copy, indent=2), encoding="utf-8")
+            rec_proc = subprocess.run(
+                [kit_bin, "reconstruct", "--image", str(wiz_ref), "--out", str(out_glb),
+                 "--weights", str(evo_bank_p), "--evolve", str(evo_bank_p),
+                 "--subject", "Wizard", "--archetype", "biped", "--res", "52", "--tex-size", "128",
+                 "--depth-exp", "0.50", "--relief-scale", "0.06", "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            check(rec_proc.returncode == 0 and out_glb.is_file(), "Rust reconstruct --evolve executes cleanly", rec_proc.stderr)
+            if rec_proc.returncode == 0:
+                rs = json.loads(rec_proc.stdout)
+                check(
+                    (rs.get("evolved") or {}).get("count_after") == 1
+                    and abs(rs.get("depth_exponent", 0.0) - 0.50) < 1e-4,
+                    "Rust reconstruct --evolve updates routing_policy & applies --depth-exp override",
+                    str(rs),
+                )
+            ev_cli = subprocess.run(
+                [kit_bin, "evolve", "--weights", str(evo_bank_p), "--archetype", "biped", "--device", "cpu",
+                 "--backend", "spar3d", "--score", "99.1", "--latency-ms", "450", "--prior-slug", "wizard", "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            check(ev_cli.returncode == 0, "Rust agentrig-kit evolve executes cleanly", ev_cli.stderr)
+            if ev_cli.returncode == 0:
+                ejs = json.loads(ev_cli.stdout)
+                check(ejs.get("backend") == "spar3d" and ejs.get("promoted_params") is True, "Rust evolve promotes spar3d outcome", str(ejs))
+
+
+def test_small_model_mcp_hint_evolution() -> None:
+    root = Path(tempfile.mkdtemp(prefix="agentrig_8b_mcp_")).resolve()
+    saved_root = os.environ.get("AGENTRIG_MCP_ROOT")
+    saved_st = os.environ.get("AGENTRIG_MCP_STATE_PATH")
+    os.environ["AGENTRIG_MCP_ROOT"] = str(root)
+    try:
+        st_p = root / "state.json"
+        os.environ["AGENTRIG_MCP_STATE_PATH"] = str(st_p)
+
+        # Seed initial state with learned wizard prior
+        shutil.copy2(ROOT / "skills" / "ar3w_weights.json", root / "ar3w_weights.json")
+        seed = json.loads(json.dumps(mcp.skill_state.DEFAULT))
+        seed["learned_3d_priors"] = json.loads((root / "ar3w_weights.json").read_text(encoding="utf-8"))["priors"]
+        mcp.skill_state.save(st_p, seed)
+
+        # 1. Alias recovery from <8B model ('subject' -> 'prompt', 'archetype: humanoid' -> 'biped')
+        ok_alias = mcp.dispatch_tool("query_learned_skill", {
+            "subject": "Frost Wizard",
+            "archetype": "humanoid",
+            "state_path": str(st_p),
+            "telemetry_path": str(st_p),
+        })
+        check(
+            ok_alias.get("ok") and ok_alias["result"].get("matched")
+            and "subject->prompt" in (ok_alias["result"].get("normalized_args") or []),
+            "<8B alias recovery normalizes subject->prompt & humanoid->biped",
+            str(ok_alias),
+        )
+
+        # 2. Invalid archetype returns crisp hint and records error signature
+        bad_arch = mcp.dispatch_tool("scaffold_3d_asset", {
+            "prompt": "Frost Wizard",
+            "archetype": "space_station_xyz",
+            "state_path": str(st_p),
+            "telemetry_path": str(st_p),
+        })
+        check(
+            (not bad_arch.get("ok")) and "hint" in bad_arch and "invalid archetype" in bad_arch.get("error", ""),
+            "<8B invalid archetype yields correction hint",
+            str(bad_arch),
+        )
+
+        # 3. Missing prompt records missing_prompt & learned hint
+        bad_prompt = mcp.dispatch_tool("query_learned_skill", {
+            "state_path": str(st_p),
+            "telemetry_path": str(st_p),
+        })
+        check(not bad_prompt.get("ok") and "hint" in bad_prompt, "<8B missing prompt yields hint", str(bad_prompt))
+
+        # 4. Verify tools/list surfaces evolved <8B tips dynamically
+        listed = mcp.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 99, "method": "tools/list", "params": {}})
+        tools_by_name = {t["name"]: t for t in listed["result"]["tools"]}
+        q_desc = tools_by_name["query_learned_skill"]["description"]
+        s_desc = tools_by_name["scaffold_3d_asset"]["description"]
+        check(
+            "[<8B tip:" in q_desc and "[<8B tip:" in s_desc and "Valid archetype" in s_desc,
+            "MCP tools/list dynamically surfaces auto-tuned <8B tips and examples",
+            f"q={q_desc} | s={s_desc}",
+        )
+    finally:
+        if saved_root is None:
+            os.environ.pop("AGENTRIG_MCP_ROOT", None)
+        else:
+            os.environ["AGENTRIG_MCP_ROOT"] = saved_root
+        if saved_st is None:
+            os.environ.pop("AGENTRIG_MCP_STATE_PATH", None)
+        else:
+            os.environ["AGENTRIG_MCP_STATE_PATH"] = saved_st
+        shutil.rmtree(root, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_real_glb_3d_prior_extraction()
     test_text_only_query_and_blueprint_synthesis()
     test_mcp_smart_skill_tools_and_confinement()
     test_rust_reconstruct_and_spar3d_sf3d_weights()
+    test_ucb_routing_and_parameter_evolution()
+    test_small_model_mcp_hint_evolution()
     test_skill_docs_mirror_in_sync()
     print(f"\n{'All evolving skill & MCP tests passed.' if not FAILS else f'FAILED: {len(FAILS)} check(s)'}")
     sys.exit(1 if FAILS else 0)

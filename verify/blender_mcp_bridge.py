@@ -240,22 +240,183 @@ def _derive_asset_name(prompt: str, explicit_name: str = "") -> str:
 
 
 def _default_state_path() -> Path:
+    cand = os.environ.get("AGENTRIG_MCP_STATE_PATH", "").strip()
+    if cand:
+        return Path(cand).expanduser().resolve()
     return (ROOT / "skills" / "state.yml").resolve()
+
+
+_VALID_SKILL_ARCHETYPES = frozenset({
+    "biped", "quadruped", "creature", "tree", "vehicle", "prop_creature", "architecture", "rigid", "auto", "humanoid",
+})
+_ARCHETYPE_ALIASES = {
+    "character": "biped",
+    "person": "biped",
+    "hero": "biped",
+    "animal": "quadruped",
+    "beast": "quadruped",
+    "car": "vehicle",
+    "botanical": "tree",
+    "plant": "tree",
+    "bust": "prop_creature",
+    "head": "prop_creature",
+    "prop": "prop_creature",
+}
+
+
+def _coerce_bool(val: Any) -> Any:
+    if isinstance(val, bool):
+        return val
+    s = str(val).strip().lower()
+    if s in ("true", "1", "yes"):
+        return True
+    if s in ("false", "0", "no"):
+        return False
+    return val
+
+
+def _normalize_small_model_args(name: str, raw_args: dict[str, Any]) -> tuple[dict[str, Any], list[str], str | None]:
+    """Defensively normalize common <8B parameter aliases & scalar coercions."""
+    args = dict(raw_args or {})
+    repaired: list[str] = []
+
+    if name in ("query_learned_skill", "scaffold_3d_asset"):
+        if not str(args.get("prompt") or "").strip():
+            for alias in ("subject", "concept", "query", "description", "title"):
+                if str(args.get(alias) or "").strip():
+                    args["prompt"] = str(args[alias]).strip()
+                    repaired.append(f"{alias}->prompt")
+                    break
+            else:
+                if name == "query_learned_skill" and str(args.get("name") or "").strip():
+                    args["prompt"] = str(args["name"]).strip()
+                    repaired.append("name->prompt")
+        if not str(args.get("reference_image") or "").strip():
+            for alias in ("image", "image_path", "ref_image", "ref"):
+                if str(args.get(alias) or "").strip():
+                    args["reference_image"] = str(args[alias]).strip()
+                    repaired.append(f"{alias}->reference_image")
+                    break
+        if "tri_budget" in args and isinstance(args["tri_budget"], str):
+            args["tri_budget"] = local_gen3d.parse_tri_budget(args["tri_budget"], default=8000)
+            repaired.append("str->tri_budget")
+    elif name == "distill_asset_to_skill":
+        if not str(args.get("glb_path") or "").strip():
+            for alias in ("glb", "path", "filepath", "mesh"):
+                if str(args.get(alias) or "").strip():
+                    args["glb_path"] = str(args[alias]).strip()
+                    repaired.append(f"{alias}->glb_path")
+                    break
+        if not str(args.get("name") or "").strip():
+            for alias in ("subject", "prompt", "title"):
+                if str(args.get(alias) or "").strip():
+                    args["name"] = str(args[alias]).strip()
+                    repaired.append(f"{alias}->name")
+                    break
+
+    for bk in ("prefer_skill_synthesis", "distill_on_success", "sync_skill_doc", "lods", "bake_pbr"):
+        if bk in args and isinstance(args[bk], str):
+            args[bk] = _coerce_bool(args[bk])
+            repaired.append(f"str->{bk}")
+
+    if "archetype" in args and str(args.get("archetype") or "").strip():
+        arch_raw = str(args["archetype"]).strip().lower()
+        if arch_raw in _ARCHETYPE_ALIASES:
+            args["archetype"] = _ARCHETYPE_ALIASES[arch_raw]
+            repaired.append(f"archetype:{arch_raw}->{args['archetype']}")
+        elif arch_raw not in _VALID_SKILL_ARCHETYPES:
+            return args, repaired, (
+                f"invalid archetype '{args['archetype']}' — valid options: "
+                "biped, quadruped, creature, tree, vehicle, prop_creature"
+            )
+        else:
+            args["archetype"] = arch_raw
+
+    return args, repaired, None
+
+
+def get_tools_with_evolved_hints(state: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Return MCP tool list enriched with compact auto-tuned <8B usage hints."""
+    st = state
+    if st is None:
+        st_p = _default_state_path()
+        st = skill_state.load(st_p) if st_p.is_file() else None
+    out: list[dict[str, Any]] = []
+    for tool in TOOLS:
+        tcopy = json.loads(json.dumps(tool))
+        tip = skill_state.format_mcp_tool_hint(st, tcopy["name"])
+        if tip:
+            tcopy["description"] = tcopy["description"].rstrip() + tip
+        out.append(tcopy)
+    return out
+
+
+def _record_telemetry_if_enabled(
+    tool_name: str,
+    args: dict[str, Any],
+    res: dict[str, Any],
+    repaired: list[str],
+    explicit_tel_path: str | None = None,
+) -> dict[str, Any]:
+    tel_target: Path | None = None
+    if explicit_tel_path:
+        tel_target = Path(explicit_tel_path)
+    elif os.environ.get("AGENTRIG_MCP_TELEMETRY", "").strip() == "1":
+        tel_target = Path(str(args["state_path"])) if args.get("state_path") else _default_state_path()
+    if tel_target is None:
+        return res
+    try:
+        st = skill_state.load(tel_target) if tel_target.is_file() else json.loads(json.dumps(skill_state.DEFAULT))
+        skill_state.record_mcp_tool_outcome(
+            st,
+            tool_name,
+            args,
+            ok=bool(res.get("ok")),
+            error_msg=str(res.get("error") or ""),
+            repaired_aliases=repaired,
+        )
+        skill_state.save(tel_target, st)
+        if not res.get("ok") and not res.get("hint"):
+            _, hint = skill_state._classify_mcp_error(str(res.get("error") or ""))
+            res["hint"] = hint
+    except Exception:  # noqa: BLE001
+        pass
+    return res
 
 
 def dispatch_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
     """Execute one MCP tool call locally and return a structured result payload."""
-    args = dict(arguments or {})
+    args, repaired, norm_err = _normalize_small_model_args(name, dict(arguments or {}))
     roots = allowed_roots()
+    explicit_tel = str(args.get("telemetry_path") or "").strip() or None
     try:
-        for key in ("filepath", "in_mesh", "out_glb", "bvh_path", "glb_path", "state_path", "out_dir"):
+        for key in ("filepath", "in_mesh", "out_glb", "bvh_path", "glb_path", "state_path", "out_dir", "telemetry_path"):
             if args.get(key):
                 args[key] = str(sandbox_exec.confine(str(args[key]), roots))
+        if explicit_tel and args.get("telemetry_path"):
+            explicit_tel = str(args["telemetry_path"])
         ref_val = str(args.get("reference_image") or "").strip()
         if ref_val and not ref_val.startswith(("http://", "https://")):
             args["reference_image"] = str(sandbox_exec.confine(ref_val, roots))
     except PermissionError as e:
-        return {"ok": False, "error": str(e)}
+        out = {"ok": False, "error": str(e)}
+        return _record_telemetry_if_enabled(name, args, out, repaired, explicit_tel)
+
+    if norm_err:
+        out = {
+            "ok": False,
+            "error": norm_err,
+            "hint": "Use a valid archetype (biped|quadruped|creature|tree|vehicle|prop_creature).",
+        }
+        return _record_telemetry_if_enabled(name, args, out, repaired, explicit_tel)
+
+    res = _dispatch_tool_core(name, args, roots)
+    if repaired and isinstance(res, dict) and res.get("ok") and isinstance(res.get("result"), dict):
+        res["result"]["normalized_args"] = repaired
+    return _record_telemetry_if_enabled(name, args, res, repaired, explicit_tel)
+
+
+def _dispatch_tool_core(name: str, args: dict[str, Any], roots: list[Path]) -> dict[str, Any]:
 
     if name == "detect_local_compute":
         return {"ok": True, "result": local_gen3d.detect_local_compute().to_dict()}
@@ -338,6 +499,7 @@ def dispatch_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[st
         if ref_arg is not None:
             raw_glb = out_dir / "build" / "local_gen3d_raw.glb"
             raw_glb.parent.mkdir(parents=True, exist_ok=True)
+            ar3w_sidecar = (st_path.parent / "ar3w_weights.json") if args.get("state_path") else (ROOT / "skills" / "ar3w_weights.json")
             gen_res = local_gen3d.generate_local_mesh(
                 prompt=prompt,
                 out_glb=raw_glb,
@@ -345,6 +507,9 @@ def dispatch_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[st
                 poly_budget=max(tri_budget, 85000),
                 mc_resolution=rec_neural.get("mc_resolution"),
                 foreground_ratio=rec_neural.get("foreground_ratio"),
+                archetype=arch_hint or skill_3d_memory._infer_archetype(asset_name, prompt),
+                weights_path=ar3w_sidecar if ar3w_sidecar.is_file() else (ROOT / "skills" / "ar3w_weights.json"),
+                evolve_weights=ar3w_sidecar if (args.get("state_path") or bool(args.get("evolve_weights", False))) else None,
             )
             if gen_res.ok and not gen_res.fallback_to_procedural and raw_glb.is_file():
                 final_glb = out_dir / "assets" / "neural_full.glb"
@@ -574,7 +739,7 @@ def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
     if method == "notifications/initialized":
         return None
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": get_tools_with_evolved_hints()}}
     if method == "tools/call":
         tname = str(params.get("name") or "")
         targs = params.get("arguments") or {}
@@ -617,6 +782,6 @@ def serve_stdio() -> int:
 
 if __name__ == "__main__":
     if "--list-tools" in sys.argv:
-        print(json.dumps({"tools": TOOLS}, indent=2))
+        print(json.dumps({"tools": get_tools_with_evolved_hints()}, indent=2))
         sys.exit(0)
     sys.exit(serve_stdio())

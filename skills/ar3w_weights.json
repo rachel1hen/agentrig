@@ -1,6 +1,7 @@
 {
   "format": "agentrig_ar3w_v1",
   "generator_sources": [
+    "agentrig_kit_reconstruct",
     "sf3d",
     "spar3d",
     "triposr"
@@ -15,6 +16,13 @@
         "length_x": 0.571,
         "torso_bottom_z": 0.419,
         "width_y": 0.618
+      },
+      "eval_stats": {
+        "critic_score": 91.5,
+        "fg_iou": 0.0,
+        "signed_volume_m3": 0.0,
+        "uses": 1,
+        "wins": 1
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -53,6 +61,14 @@
         ]
       },
       "quality_score": 91.5,
+      "reconstruction_params": {
+        "back_delight_mix": 0.38,
+        "depth_exponent": 0.42,
+        "grid_res": 72,
+        "relief_scale": 0.045,
+        "taubin_passes": 2,
+        "thickness_scale": 1.0
+      },
       "slug": "goblin",
       "source_glb": "neural_full.glb",
       "structural_parts": [
@@ -300,6 +316,13 @@
         "torso_bottom_z": 0.0,
         "width_y": 4.489
       },
+      "eval_stats": {
+        "critic_score": 91.0,
+        "fg_iou": 0.0,
+        "signed_volume_m3": 0.0,
+        "uses": 1,
+        "wins": 1
+      },
       "is_bust_like": false,
       "morphology_traits": {
         "has_tapered_peak": true,
@@ -337,6 +360,14 @@
         ]
       },
       "quality_score": 91.0,
+      "reconstruction_params": {
+        "back_delight_mix": 0.38,
+        "depth_exponent": 0.42,
+        "grid_res": 72,
+        "relief_scale": 0.045,
+        "taubin_passes": 2,
+        "thickness_scale": 1.0
+      },
       "slug": "oak_tree",
       "source_glb": "oak_tree_v1.glb",
       "structural_parts": [
@@ -584,6 +615,13 @@
         "torso_bottom_z": 0.318,
         "width_y": 1.066
       },
+      "eval_stats": {
+        "critic_score": 89.5,
+        "fg_iou": 0.0,
+        "signed_volume_m3": 0.0,
+        "uses": 1,
+        "wins": 1
+      },
       "is_bust_like": false,
       "morphology_traits": {
         "has_tapered_peak": true,
@@ -621,6 +659,14 @@
         ]
       },
       "quality_score": 89.5,
+      "reconstruction_params": {
+        "back_delight_mix": 0.38,
+        "depth_exponent": 0.42,
+        "grid_res": 72,
+        "relief_scale": 0.045,
+        "taubin_passes": 2,
+        "thickness_scale": 1.0
+      },
       "slug": "unicorn",
       "source_glb": "neural_full.glb",
       "structural_parts": [
@@ -868,6 +914,13 @@
         "torso_bottom_z": 0.0,
         "width_y": 0.77
       },
+      "eval_stats": {
+        "critic_score": 91.5,
+        "fg_iou": 0.0,
+        "signed_volume_m3": 0.0,
+        "uses": 1,
+        "wins": 1
+      },
       "is_bust_like": true,
       "morphology_traits": {
         "has_tapered_peak": true,
@@ -905,6 +958,14 @@
         ]
       },
       "quality_score": 91.5,
+      "reconstruction_params": {
+        "back_delight_mix": 0.38,
+        "depth_exponent": 0.42,
+        "grid_res": 72,
+        "relief_scale": 0.045,
+        "taubin_passes": 2,
+        "thickness_scale": 1.0
+      },
       "slug": "wizard",
       "source_glb": "neural_full.glb",
       "structural_parts": [
@@ -1143,5 +1204,6 @@
       ]
     }
   },
+  "routing_policy": {},
   "version": 1
 }

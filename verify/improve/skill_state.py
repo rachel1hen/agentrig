@@ -50,6 +50,8 @@ DEFAULT: dict[str, Any] = {
     "skeleton_archetypes": {},
     "part_craft_rules": {},
     "learned_3d_priors": {},
+    "routing_policy": {},
+    "mcp_tool_telemetry": {},
     "lessons": [],
     "axes_proven": [],
     "castle": {"attempts": 0, "best_score": 0, "history": []},
@@ -214,7 +216,7 @@ def load(path: Path, *, strict: bool = False) -> dict[str, Any]:
                 canon_z = _LEGACY_ZONE_MAP.get(str(z), str(z))
                 if isinstance(rules, list):
                     dst[canon_z] = _dedupe_rules(list(dst.get(canon_z) or []) + [str(r) for r in rules], cap=12)
-        elif key in ("recipes", "castle", "skeleton_archetypes", "part_craft_rules", "learned_3d_priors") and isinstance(value, dict):
+        elif key in ("recipes", "castle", "skeleton_archetypes", "part_craft_rules", "learned_3d_priors", "routing_policy", "mcp_tool_telemetry") and isinstance(value, dict):
             merged[key].update(value)
         else:
             merged[key] = value
@@ -663,6 +665,97 @@ def merge(
     return state
 
 
+def _classify_mcp_error(error_msg: str) -> tuple[str, str]:
+    msg = str(error_msg or "").lower()
+    if "archetype" in msg:
+        return "invalid_archetype", "Valid archetype: biped|quadruped|creature|tree|vehicle|prop_creature."
+    if "prompt" in msg or "subject" in msg:
+        return "missing_prompt", "Pass 'prompt' (non-empty string), e.g. {'prompt': 'frost wizard'}."
+    if "name is required" in msg:
+        return "missing_name", "Pass both 'glb_path' and 'name'."
+    if "not found" in msg or "path" in msg or "confine" in msg:
+        return "missing_path", "Use an existing workspace-confined file path."
+    return "validation_error", "Check tool required fields and types."
+
+
+def record_mcp_tool_outcome(
+    state: dict[str, Any],
+    tool_name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    ok: bool,
+    error_msg: str = "",
+    repaired_aliases: list[str] | None = None,
+) -> dict[str, Any]:
+    """Track <8B MCP call outcomes & auto-distill compact usage hints for `tools/list`."""
+    tel = state.setdefault("mcp_tool_telemetry", {})
+    entry = tel.setdefault(
+        str(tool_name),
+        {
+            "calls": 0,
+            "successes": 0,
+            "error_counts": {},
+            "learned_hints": [],
+            "best_example": {},
+        },
+    )
+    entry["calls"] = int(entry.get("calls") or 0) + 1
+    hints = list(entry.get("learned_hints") or [])
+    err_counts = dict(entry.get("error_counts") or {})
+
+    for repair in (repaired_aliases or []):
+        key = f"alias:{repair}"
+        err_counts[key] = int(err_counts.get(key) or 0) + 1
+        h = f"Prefer canonical arg names ({repair}); aliases auto-normalized."
+        if h not in hints:
+            hints.append(h)
+
+    if ok:
+        entry["successes"] = int(entry.get("successes") or 0) + 1
+        ex: dict[str, Any] = {}
+        for k in ("prompt", "name", "archetype", "glb_path", "reference_image", "tri_budget", "filepath"):
+            if arguments and arguments.get(k) not in (None, ""):
+                val = arguments[k]
+                if isinstance(val, str):
+                    val = val[:48]
+                ex[k] = val
+            if len(ex) >= 4:
+                break
+        if ex:
+            entry["best_example"] = ex
+    else:
+        cat, hint = _classify_mcp_error(error_msg)
+        err_counts[cat] = int(err_counts.get(cat) or 0) + 1
+        if hint not in hints:
+            hints.append(hint)
+
+    entry["error_counts"] = dict(sorted(err_counts.items())[-8:])
+    entry["learned_hints"] = hints[-4:]
+    return entry
+
+
+def format_mcp_tool_hint(state: dict[str, Any] | None, tool_name: str) -> str:
+    """Return a concise single-line <8B hint + canonical example from telemetry."""
+    if not isinstance(state, dict):
+        return ""
+    entry = (state.get("mcp_tool_telemetry") or {}).get(tool_name)
+    if not isinstance(entry, dict):
+        return ""
+    parts: list[str] = []
+    hints = [str(h).strip() for h in (entry.get("learned_hints") or []) if str(h).strip()]
+    if hints:
+        parts.append(hints[-1])
+    ex = entry.get("best_example")
+    if isinstance(ex, dict) and ex:
+        parts.append("ex=" + json.dumps(ex, ensure_ascii=True, separators=(",", ":")))
+    if not parts:
+        return ""
+    tip = " ".join(parts)
+    if len(tip) > 150:
+        tip = tip[:147] + "..."
+    return f" [<8B tip: {tip}]"
+
+
 def render_evolved_skill_section(state: dict[str, Any]) -> str:
     """Render compact, theme-agnostic evolved knowledge injected into SKILL.md."""
     run_no = int(state.get("run") or 0)
@@ -740,6 +833,14 @@ def render_evolved_skill_section(state: dict[str, Any]) -> str:
         lines += ["", "### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)"]
         for item in craft_lessons[-MAX_INLINE_LESSONS:]:
             lines.append(f"- {_trim_word_boundary(str(item), 180)}")
+
+    tel = state.get("mcp_tool_telemetry") or {}
+    rpol = state.get("routing_policy") or {}
+    if (isinstance(tel, dict) and tel) or (isinstance(rpol, dict) and rpol):
+        lines += [
+            "",
+            f"- **<8B MCP & Routing Telemetry:** {len(tel)} tool(s) tuned, {len(rpol)} UCB routing context(s) active (details in `references/evolved_field_log.md`).",
+        ]
 
     return "\n".join(lines).strip()
 
@@ -1019,7 +1120,7 @@ def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
     # Archive full unbounded evolved field log in progressive-disclosure references/
     refs_src = repo_root / "docs" / "agentrig" / "references"
     refs_dst = repo_root / ".claude" / "skills" / "agentrig" / "references"
-    if refs_src.exists() or state.get("lessons") or state.get("learned_3d_priors"):
+    if refs_src.exists() or state.get("lessons") or state.get("learned_3d_priors") or state.get("routing_policy") or state.get("mcp_tool_telemetry"):
         refs_src.mkdir(parents=True, exist_ok=True)
         log_lines = [
             "# AgentRig Evolved Field Log (Full Archive)",
@@ -1051,6 +1152,41 @@ def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
                     npf = pr.get("neural_profile") or {}
                     nstr = f"fg={npf.get('foreground_ratio', 0.85)}, mc={npf.get('mc_resolution', 256)}"
                     log_lines.append(f"| `{pr.get('subject', 'asset')}` | `{pr.get('archetype', 'biped')}` | {bstr} | {sw} | {rm} | {qstr} | {nstr} |")
+        rpol = state.get("routing_policy") or {}
+        if isinstance(rpol, dict) and rpol:
+            log_lines += [
+                "",
+                "## Evolved Backend Routing Scorecard (UCB1 + EMA)",
+                "",
+                "| Context (`arch:device`) | Backend | Runs | EMA Score | Best Score | Latency (ms) |",
+                "|---|---|---|---|---|---|",
+            ]
+            for ctx_k, bk_map in sorted(rpol.items()):
+                if isinstance(bk_map, dict):
+                    for bk_name, stats in sorted(bk_map.items()):
+                        if isinstance(stats, dict):
+                            log_lines.append(
+                                f"| `{ctx_k}` | `{bk_name}` | {int(stats.get('count') or 0)} | "
+                                f"{float(stats.get('ema_quality') or 0):.2f} | {float(stats.get('best_score') or 0):.1f} | "
+                                f"{float(stats.get('ema_latency_ms') or 0):.1f} |"
+                            )
+        tel = state.get("mcp_tool_telemetry") or {}
+        if isinstance(tel, dict) and tel:
+            log_lines += [
+                "",
+                "## <8B MCP Tool Telemetry & Auto-Tuned Hints",
+                "",
+                "| Tool | Calls / OK | Latest Learned Hint | Canonical Example |",
+                "|---|---|---|---|",
+            ]
+            for tname, tinfo in sorted(tel.items()):
+                if isinstance(tinfo, dict):
+                    hint_str = (tinfo.get("learned_hints") or ["—"])[-1]
+                    ex_str = json.dumps(tinfo.get("best_example") or {}, ensure_ascii=True)
+                    log_lines.append(
+                        f"| `{tname}` | {int(tinfo.get('calls') or 0)} / {int(tinfo.get('successes') or 0)} | "
+                        f"{hint_str} | `{ex_str[:80]}` |"
+                    )
         log_lines += ["", "## All Distilled Lessons"]
         for l_item in (state.get("lessons") or [])[-MAX_LESSONS:]:
             if not _PROMO_LOG_RE.match(str(l_item).strip()):
@@ -1188,6 +1324,31 @@ def merge_states(base_state: dict[str, Any], incoming_state: dict[str, Any]) -> 
                 dst_priors[slug_k] = dict(p_info, tags=merged_tags, quality_score=max(cur_q, inc_q))
             else:
                 cur_p["tags"] = merged_tags
+    dst_pol = out.setdefault("routing_policy", {})
+    for ctx_k, bk_map in (inc.get("routing_policy") or {}).items():
+        if isinstance(bk_map, dict):
+            dst_ctx = dst_pol.setdefault(str(ctx_k), {})
+            for bk_name, stats in bk_map.items():
+                if isinstance(stats, dict):
+                    cur = dst_ctx.get(bk_name)
+                    if cur is None or int(stats.get("count") or 0) >= int(cur.get("count") or 0):
+                        dst_ctx[bk_name] = dict(stats)
+    dst_tel = out.setdefault("mcp_tool_telemetry", {})
+    for tname, tinfo in (inc.get("mcp_tool_telemetry") or {}).items():
+        if not isinstance(tinfo, dict):
+            continue
+        cur_t = dst_tel.get(tname)
+        if cur_t is None:
+            dst_tel[tname] = json.loads(json.dumps(tinfo))
+        else:
+            cur_t["calls"] = max(int(cur_t.get("calls") or 0), int(tinfo.get("calls") or 0))
+            cur_t["successes"] = max(int(cur_t.get("successes") or 0), int(tinfo.get("successes") or 0))
+            cur_ec = cur_t.setdefault("error_counts", {})
+            for ek, ev in (tinfo.get("error_counts") or {}).items():
+                cur_ec[ek] = max(int(cur_ec.get(ek) or 0), int(ev or 0))
+            cur_t["learned_hints"] = list(dict.fromkeys(list(cur_t.get("learned_hints") or []) + list(tinfo.get("learned_hints") or [])))[-4:]
+            if tinfo.get("best_example"):
+                cur_t["best_example"] = dict(tinfo["best_example"])
     if inc.get("eval_history") or out.get("eval_history"):
         out["eval_history"] = (list(out.get("eval_history") or []) + list(inc.get("eval_history") or []))[-25:]
     return out
@@ -1216,7 +1377,7 @@ def save(path: Path, state: dict[str, Any], *, force: bool = False) -> None:
     )
     _atomic_write_text(p, dumped)
     _atomic_write_text(p.parent / "README.md", render_summary(clean_state))
-    if clean_state.get("learned_3d_priors"):
+    if clean_state.get("learned_3d_priors") or clean_state.get("routing_policy"):
         try:
             _s3d.export_ar3w_weight_pack(clean_state, p.parent / "ar3w_weights.json")
         except Exception:

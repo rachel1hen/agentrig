@@ -1,4 +1,5 @@
 use crate::blueprint::{AssetMeta, Blueprint};
+use crate::critic::critic_glb;
 use crate::geom::{polish_mesh_attributes, v3_cross, v3_dot, MeshData};
 use crate::glb::write_sculpted_glb;
 use crate::imgmetrics::load_png_rgba;
@@ -7,8 +8,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PriorBounds {
     #[serde(default)]
     pub length_x: f32,
@@ -17,6 +19,10 @@ pub struct PriorBounds {
     #[serde(default = "default_height_z")]
     pub height_z: f32,
     #[serde(default)]
+    pub aspect_x_over_h: Option<f32>,
+    #[serde(default)]
+    pub aspect_y_over_h: Option<f32>,
+    #[serde(default)]
     pub torso_bottom_z: Option<f32>,
 }
 
@@ -24,7 +30,7 @@ fn default_height_z() -> f32 {
     1.05
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PriorPalette {
     #[serde(default = "default_roughness")]
     pub roughness: f32,
@@ -34,13 +40,17 @@ pub struct PriorPalette {
     pub primary_rgb: Vec<f32>,
     #[serde(default)]
     pub secondary_rgb: Vec<f32>,
+    #[serde(default)]
+    pub accent_rgb: Vec<f32>,
+    #[serde(default)]
+    pub hex_swatches: Vec<String>,
 }
 
 fn default_roughness() -> f32 {
     0.58
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PriorTraits {
     #[serde(default)]
     pub has_tapered_peak: bool,
@@ -52,7 +62,7 @@ pub struct PriorTraits {
     pub waist_pinch_ratio: Option<f32>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ZSlicePrior {
     #[serde(default)]
     pub idx: usize,
@@ -68,13 +78,114 @@ pub struct ZSlicePrior {
     pub ry: f32,
     #[serde(default)]
     pub density: f32,
+    #[serde(default)]
+    pub hex: Option<String>,
+    #[serde(default)]
+    pub rgb: Vec<f32>,
+    #[serde(default)]
+    pub z_m: Option<f32>,
 }
 
 fn default_r() -> f32 {
     0.2
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReconstructionParams {
+    #[serde(default = "default_depth_exp")]
+    pub depth_exponent: f32,
+    #[serde(default = "default_relief_scale")]
+    pub relief_scale: f32,
+    #[serde(default = "default_thickness_scale")]
+    pub thickness_scale: f32,
+    #[serde(default = "default_grid_res")]
+    pub grid_res: usize,
+    #[serde(default = "default_taubin_passes")]
+    pub taubin_passes: u8,
+    #[serde(default = "default_back_delight_mix")]
+    pub back_delight_mix: f32,
+}
+
+fn default_depth_exp() -> f32 {
+    0.42
+}
+fn default_relief_scale() -> f32 {
+    0.045
+}
+fn default_thickness_scale() -> f32 {
+    1.0
+}
+fn default_grid_res() -> usize {
+    72
+}
+fn default_taubin_passes() -> u8 {
+    2
+}
+fn default_back_delight_mix() -> f32 {
+    0.38
+}
+
+impl Default for ReconstructionParams {
+    fn default() -> Self {
+        Self {
+            depth_exponent: default_depth_exp(),
+            relief_scale: default_relief_scale(),
+            thickness_scale: default_thickness_scale(),
+            grid_res: default_grid_res(),
+            taubin_passes: default_taubin_passes(),
+            back_delight_mix: default_back_delight_mix(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ReconstructionParamsOverride {
+    pub depth_exponent: Option<f32>,
+    pub relief_scale: Option<f32>,
+    pub thickness_scale: Option<f32>,
+    pub grid_res: Option<usize>,
+    pub taubin_passes: Option<u8>,
+    pub back_delight_mix: Option<f32>,
+}
+
+impl ReconstructionParams {
+    pub fn apply_override(&mut self, ov: &ReconstructionParamsOverride) {
+        if let Some(v) = ov.depth_exponent {
+            self.depth_exponent = v;
+        }
+        if let Some(v) = ov.relief_scale {
+            self.relief_scale = v;
+        }
+        if let Some(v) = ov.thickness_scale {
+            self.thickness_scale = v;
+        }
+        if let Some(v) = ov.grid_res {
+            self.grid_res = v;
+        }
+        if let Some(v) = ov.taubin_passes {
+            self.taubin_passes = v;
+        }
+        if let Some(v) = ov.back_delight_mix {
+            self.back_delight_mix = v;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PriorEvalStats {
+    #[serde(default)]
+    pub critic_score: f32,
+    #[serde(default)]
+    pub fg_iou: f32,
+    #[serde(default)]
+    pub signed_volume_m3: f32,
+    #[serde(default)]
+    pub uses: u32,
+    #[serde(default)]
+    pub wins: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WeightPrior {
     #[serde(default)]
     pub slug: String,
@@ -89,6 +200,10 @@ pub struct WeightPrior {
     #[serde(default)]
     pub quality_score: f32,
     #[serde(default)]
+    pub vertex_count: Option<usize>,
+    #[serde(default)]
+    pub is_bust_like: Option<bool>,
+    #[serde(default)]
     pub bounds_m: Option<PriorBounds>,
     #[serde(default)]
     pub palette: PriorPalette,
@@ -96,6 +211,93 @@ pub struct WeightPrior {
     pub morphology_traits: PriorTraits,
     #[serde(default)]
     pub z_slices: Vec<ZSlicePrior>,
+    #[serde(default)]
+    pub neural_profile: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub structural_parts: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub reconstruction_params: ReconstructionParams,
+    #[serde(default)]
+    pub eval_stats: PriorEvalStats,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BackendScore {
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub ema_quality: f32,
+    #[serde(default)]
+    pub ema_latency_ms: f32,
+    #[serde(default)]
+    pub best_score: f32,
+    #[serde(default)]
+    pub best_params: Option<ReconstructionParams>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WeightBankDoc {
+    #[serde(default = "default_one")]
+    pub version: u32,
+    #[serde(default = "default_format")]
+    pub format: String,
+    #[serde(default)]
+    pub generator_sources: Vec<String>,
+    #[serde(default)]
+    pub priors: BTreeMap<String, WeightPrior>,
+    #[serde(default)]
+    pub routing_policy: BTreeMap<String, BTreeMap<String, BackendScore>>,
+}
+
+fn default_one() -> u32 {
+    1
+}
+fn default_format() -> String {
+    "agentrig_ar3w_v1".to_string()
+}
+
+impl Default for WeightBankDoc {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            format: default_format(),
+            generator_sources: vec!["triposr".into(), "sf3d".into(), "spar3d".into(), "agentrig_kit_reconstruct".into()],
+            priors: BTreeMap::new(),
+            routing_policy: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RoutingCandidateScore {
+    pub backend: String,
+    pub ucb_score: f32,
+    pub ema_quality: f32,
+    pub count: u32,
+    pub ema_latency_ms: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RoutingDecision {
+    pub context_key: String,
+    pub selected_backend: String,
+    pub ranked_backends: Vec<String>,
+    pub scores: Vec<RoutingCandidateScore>,
+    pub recommended_params: ReconstructionParams,
+    pub weights_source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EvolveSummary {
+    pub weights_path: String,
+    pub context_key: String,
+    pub backend: String,
+    pub score_recorded: f32,
+    pub ema_quality_after: f32,
+    pub count_after: u32,
+    pub promoted_params: bool,
+    pub prior_updated: String,
+    pub recommended_params: ReconstructionParams,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -119,8 +321,16 @@ pub struct ReconstructSummary {
     pub prior_used: String,
     pub weights_source: String,
     pub grid_res: usize,
+    pub depth_exponent: f32,
+    pub relief_scale: f32,
+    pub thickness_scale: f32,
+    pub taubin_passes: u8,
+    pub back_delight_mix: f32,
     pub fg_coverage: f32,
     pub signed_volume_m3: f32,
+    pub elapsed_ms: f32,
+    pub critic_score: Option<u32>,
+    pub evolved: Option<EvolveSummary>,
     pub vertex_count: usize,
     pub triangle_count: usize,
     pub texture_size: usize,
@@ -567,6 +777,34 @@ pub fn reconstruct_from_image(
     grid_res: usize,
     tex_size: usize,
 ) -> Result<ReconstructSummary, String> {
+    reconstruct_with_options(
+        image_path,
+        out_glb_path,
+        prior_path,
+        weights_path,
+        subject_hint,
+        archetype_hint,
+        Some(grid_res),
+        tex_size,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn reconstruct_with_options(
+    image_path: &Path,
+    out_glb_path: &Path,
+    prior_path: Option<&Path>,
+    weights_path: Option<&Path>,
+    subject_hint: &str,
+    archetype_hint: &str,
+    grid_res_override: Option<usize>,
+    tex_size: usize,
+    params_override: Option<&ReconstructionParamsOverride>,
+    evolve_weights_path: Option<&Path>,
+) -> Result<ReconstructSummary, String> {
+    let t_start = Instant::now();
     let (img_w, img_h, rgba) = load_png_rgba(image_path)?;
     if img_w < 8 || img_h < 8 {
         return Err("reference image too small (need >= 8x8 PNG)".to_string());
@@ -725,6 +963,46 @@ pub fn reconstruct_from_image(
         .map(|b| (b.length_x * 0.5).clamp(0.10, width_y * 0.85))
         .unwrap_or(width_y * 0.36);
 
+    let mut eff_params = prior_opt
+        .as_ref()
+        .map(|p| p.reconstruction_params.clone())
+        .unwrap_or_default();
+    if let Some(wp) = weights_path.or(evolve_weights_path) {
+        if wp.is_file() {
+            let doc = load_weight_bank_doc(wp);
+            let arch_lookup = if archetype_hint.is_empty() {
+                prior_opt
+                    .as_ref()
+                    .map(|p| p.archetype.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("prop_creature")
+            } else {
+                archetype_hint
+            };
+            let ctx_k = format!("{}:cpu", arch_lookup.to_lowercase());
+            if let Some(bs) = doc.routing_policy.get(&ctx_k).and_then(|m| m.get("agentrig_kit_reconstruct")) {
+                if let Some(bp) = &bs.best_params {
+                    let prior_c = prior_opt.as_ref().map(|p| p.eval_stats.critic_score).unwrap_or(0.0);
+                    if prior_opt.is_none() || bs.best_score >= prior_c {
+                        eff_params = bp.clone();
+                    }
+                }
+            }
+        }
+    }
+    if let Some(ov) = params_override {
+        eff_params.apply_override(ov);
+    }
+    if let Some(gr) = grid_res_override {
+        eff_params.grid_res = gr;
+    }
+    let grid_res = eff_params.grid_res.clamp(28, 128);
+    let depth_exp = eff_params.depth_exponent.clamp(0.22, 0.85);
+    let relief_scale = eff_params.relief_scale.clamp(0.0, 0.14);
+    let thickness_scale = eff_params.thickness_scale.clamp(0.55, 1.55);
+    let taubin_passes = eff_params.taubin_passes.clamp(0, 6);
+    let back_delight_mix = eff_params.back_delight_mix.clamp(0.05, 0.85);
+
     let prior_used_label = prior_opt
         .as_ref()
         .map(|p| {
@@ -737,13 +1015,13 @@ pub fn reconstruct_from_image(
         .unwrap_or_else(|| "analytical".to_string());
 
     // Compute world bounds for 3D SDF grid (X = depth front/back, Y = width L/R, Z = height 0..height_z)
-    let mut max_rx_extent = base_rx;
+    let mut max_rx_extent = base_rx * thickness_scale;
     for s_idx in 0..=8 {
         let zf = s_idx as f32 / 8.0;
         let (cx, rx, _) = eval_z_slice_profile(prior_opt.as_ref(), zf, base_rx, width_y * 0.5);
-        max_rx_extent = max_rx_extent.max(cx.abs() + rx * 1.25);
+        max_rx_extent = max_rx_extent.max(cx.abs() + rx * thickness_scale * 1.25);
     }
-    let voxel_size = (height_z.max(width_y).max(max_rx_extent * 2.0)) / (grid_res.clamp(28, 128) as f32);
+    let voxel_size = (height_z.max(width_y).max(max_rx_extent * 2.0)) / (grid_res as f32);
     let pad = voxel_size * 3.0;
     let mn = [
         -max_rx_extent - pad,
@@ -820,7 +1098,7 @@ pub fn reconstruct_from_image(
         let cy_idx = ((v * (crop_wh - 1) as f32).round() as usize).min(crop_wh - 1);
         let img_ry = (row_half_w[cy_idx] * width_y).max(0.04);
         // Adapt prior rx smoothly to match actual image horizontal span at this height!
-        let prior_thickness_ratio = (slice_rx / slice_ry.max(0.04)).clamp(0.45, 1.65);
+        let prior_thickness_ratio = ((slice_rx / slice_ry.max(0.04)) * thickness_scale).clamp(0.40, 1.85);
         let eff_max_rx = (img_ry * prior_thickness_ratio).clamp(0.04, max_rx_extent);
 
         if d2d_px >= 0.0 {
@@ -836,7 +1114,7 @@ pub fn reconstruct_from_image(
         let d_in_m = (-d2d_px) * px_to_m;
         let norm_in = ((-d2d_px) / max_d2d.max(1.0)).clamp(0.0, 1.0);
         // Combine radial silhouette roundedness + learned slice depth + local shading relief
-        let half_x_raw = eff_max_rx * (norm_in.powf(0.42)) * (0.94 + 0.16 * lum) + (0.045 * height_z * relief);
+        let half_x_raw = eff_max_rx * (norm_in.powf(depth_exp)) * (0.94 + 0.16 * lum) + (relief_scale * height_z * relief);
         let half_x = half_x_raw.clamp(0.018 * height_z, eff_max_rx * 1.15);
         let dx_sdf = (x - slice_cx).abs() - half_x;
         // Smooth union of lateral boundary distance (-d_in_m) and depth surface (dx_sdf)
@@ -992,7 +1270,7 @@ pub fn reconstruct_from_image(
     }
 
     // Polish vertices smoothly while preserving silhouette & exact Z=0 grounding
-    let (clean_idx, _, _, _) = polish_mesh_attributes(&mut raw_pos, None, &raw_idx, 2, 0.14, None);
+    let (clean_idx, _, _, _) = polish_mesh_attributes(&mut raw_pos, None, &raw_idx, taubin_passes, 0.14, None);
     let mut min_z = f32::INFINITY;
     for p in &raw_pos {
         min_z = min_z.min(p[2]);
@@ -1139,7 +1417,7 @@ pub fn reconstruct_from_image(
                 let mirrored = sample_crop_rgb(u_img, v_img);
                 // Blend outer edge scanline color with delighted mirrored tone so back reads cleanly without center face echo
                 let edge_weight = (1.0 - (u_img - 0.5).abs() * 2.0).clamp(0.0, 1.0);
-                let w_back = 0.38 + 0.42 * edge_weight;
+                let w_back = back_delight_mix + (1.0 - back_delight_mix) * 0.65 * edge_weight;
                 let r = ((mirrored[0] as f32 * (1.0 - w_back) + back_col[0] as f32 * w_back) * 1.04).clamp(18.0, 245.0);
                 let g = ((mirrored[1] as f32 * (1.0 - w_back) + back_col[1] as f32 * w_back) * 1.04).clamp(18.0, 245.0);
                 let b = ((mirrored[2] as f32 * (1.0 - w_back) + back_col[2] as f32 * w_back) * 1.04).clamp(18.0, 245.0);
@@ -1212,6 +1490,49 @@ pub fn reconstruct_from_image(
     };
 
     let sc_sum = write_sculpted_glb(out_glb_path, &bp_header, &[mesh], &baked_map)?;
+    let elapsed_ms = (t_start.elapsed().as_secs_f32() * 1000.0 * 10.0).round() / 10.0;
+    let signed_vol_f32 = (signed_vol as f32 * 10000.0).round() / 10000.0;
+
+    let mut critic_score_opt: Option<u32> = None;
+    let mut evolved_opt: Option<EvolveSummary> = None;
+    if let Some(ewp) = evolve_weights_path {
+        if let Ok(crep) = critic_glb(out_glb_path, None, Some(0.0)) {
+            critic_score_opt = Some(crep.score_0_100);
+            let eff_arch = if archetype_hint.is_empty() {
+                prior_opt
+                    .as_ref()
+                    .map(|p| p.archetype.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("prop_creature")
+            } else {
+                archetype_hint
+            };
+            let slug_opt = if prior_used_label == "analytical" {
+                None
+            } else {
+                Some(prior_used_label.as_str())
+            };
+            let composite = if crep.major_count == 0 && signed_vol_f32 > 0.0 {
+                (crep.score_0_100 as f32).max(75.0)
+            } else {
+                (crep.score_0_100 as f32).min(45.0)
+            };
+            if let Ok(ev) = evolve_weight_bank(
+                ewp,
+                eff_arch,
+                "cpu",
+                "agentrig_kit_reconstruct",
+                composite,
+                elapsed_ms,
+                slug_opt,
+                None,
+                Some(signed_vol_f32),
+                Some(&eff_params),
+            ) {
+                evolved_opt = Some(ev);
+            }
+        }
+    }
 
     Ok(ReconstructSummary {
         out_path: sc_sum.out_path,
@@ -1219,13 +1540,245 @@ pub fn reconstruct_from_image(
         prior_used: prior_used_label,
         weights_source: weights_src,
         grid_res,
+        depth_exponent: eff_params.depth_exponent,
+        relief_scale: eff_params.relief_scale,
+        thickness_scale: eff_params.thickness_scale,
+        taubin_passes,
+        back_delight_mix: eff_params.back_delight_mix,
         fg_coverage: (fg_coverage * 1000.0).round() / 1000.0,
-        signed_volume_m3: (signed_vol as f32 * 10000.0).round() / 10000.0,
+        signed_volume_m3: signed_vol_f32,
+        elapsed_ms,
+        critic_score: critic_score_opt,
+        evolved: evolved_opt,
         vertex_count: sc_sum.vertex_count,
         triangle_count: sc_sum.triangle_count,
         texture_size: tsz,
         glb_bytes: sc_sum.glb_bytes,
         bounds_zup_min: sc_sum.bounds_zup_min,
         bounds_zup_max: sc_sum.bounds_zup_max,
+    })
+}
+
+fn load_weight_bank_doc(path: &Path) -> WeightBankDoc {
+    if let Ok(raw) = fs::read_to_string(path) {
+        if let Ok(doc) = serde_json::from_str::<WeightBankDoc>(&raw) {
+            return doc;
+        }
+    }
+    WeightBankDoc::default()
+}
+
+fn save_weight_bank_doc(path: &Path, doc: &WeightBankDoc) -> Result<(), String> {
+    if let Some(par) = path.parent() {
+        fs::create_dir_all(par).map_err(|e| format!("mkdir {}: {}", par.display(), e))?;
+    }
+    let json_txt = serde_json::to_string_pretty(doc).map_err(|e| format!("serialize bank: {}", e))?;
+    fs::write(path, format!("{}\n", json_txt)).map_err(|e| format!("write {}: {}", path.display(), e))?;
+    Ok(())
+}
+
+fn cold_start_quality(backend: &str, device: &str, has_image: bool) -> f32 {
+    let is_gpu = matches!(device, "cuda" | "mps");
+    if has_image {
+        match backend {
+            "trellis2" => if is_gpu { 91.0 } else { 30.0 },
+            "hunyuan3d" => if is_gpu { 90.0 } else { 30.0 },
+            "spar3d" => if is_gpu { 89.0 } else { 78.0 },
+            "sf3d" => if is_gpu { 87.0 } else { 84.0 },
+            "triposr" => if is_gpu { 84.0 } else { 79.0 },
+            "agentrig_kit_reconstruct" => 82.0,
+            "local_blender_procedural" => 65.0,
+            _ => 72.0,
+        }
+    } else {
+        match backend {
+            "local_blender_procedural" => 84.0,
+            "trellis2" => if is_gpu { 82.0 } else { 20.0 },
+            _ => 60.0,
+        }
+    }
+}
+
+pub fn route_backend(
+    weights_path: Option<&Path>,
+    archetype: &str,
+    device: &str,
+    has_image: bool,
+    available: &[String],
+) -> RoutingDecision {
+    let arch = if archetype.trim().is_empty() {
+        "prop_creature"
+    } else {
+        archetype.trim()
+    };
+    let dev = if device.trim().is_empty() { "cpu" } else { device.trim() };
+    let ctx_key = format!("{}:{}", arch.to_lowercase(), dev.to_lowercase());
+
+    let mut bank_path_opt: Option<std::path::PathBuf> = weights_path.map(|p| p.to_path_buf());
+    if bank_path_opt.is_none() {
+        let def = Path::new("skills/ar3w_weights.json");
+        if def.is_file() {
+            bank_path_opt = Some(def.to_path_buf());
+        }
+    }
+    let bank = bank_path_opt
+        .as_deref()
+        .map(load_weight_bank_doc)
+        .unwrap_or_default();
+    let weights_source = bank_path_opt
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "built_in_prior".to_string());
+
+    let candidates: Vec<String> = if available.is_empty() {
+        if has_image {
+            vec!["agentrig_kit_reconstruct".into(), "local_blender_procedural".into()]
+        } else {
+            vec!["local_blender_procedural".into()]
+        }
+    } else {
+        available.to_vec()
+    };
+
+    let ledger = bank.routing_policy.get(&ctx_key);
+    let total_runs: u32 = ledger
+        .map(|m| m.values().map(|s| s.count).sum())
+        .unwrap_or(0);
+
+    let mut scored: Vec<(RoutingCandidateScore, Option<ReconstructionParams>)> = Vec::with_capacity(candidates.len());
+    for b in &candidates {
+        let entry = ledger.and_then(|m| m.get(b));
+        let (cnt, ema_q, ema_ms, best_p) = match entry {
+            Some(es) if es.count > 0 => (es.count, es.ema_quality, es.ema_latency_ms, es.best_params.clone()),
+            _ => (0, cold_start_quality(b, dev, has_image), 0.0, None),
+        };
+        let explore = 0.14 * (((total_runs as f32 + 1.0).ln()) / (cnt as f32 + 1.0)).sqrt();
+        let ucb = (ema_q / 100.0) + explore;
+        scored.push((
+            RoutingCandidateScore {
+                backend: b.clone(),
+                ucb_score: (ucb * 10000.0).round() / 10000.0,
+                ema_quality: (ema_q * 100.0).round() / 100.0,
+                count: cnt,
+                ema_latency_ms: (ema_ms * 10.0).round() / 10.0,
+            },
+            best_p,
+        ));
+    }
+    scored.sort_by(|a, b| {
+        b.0.ucb_score
+            .partial_cmp(&a.0.ucb_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let selected = scored
+        .first()
+        .map(|s| s.0.backend.clone())
+        .unwrap_or_else(|| "local_blender_procedural".to_string());
+    let mut rec_params = scored
+        .first()
+        .and_then(|s| s.1.clone())
+        .unwrap_or_default();
+    if scored.first().and_then(|s| s.1.as_ref()).is_none() {
+        for p in bank.priors.values() {
+            if p.archetype.eq_ignore_ascii_case(arch) {
+                rec_params = p.reconstruction_params.clone();
+                break;
+            }
+        }
+    }
+    let ranked = scored.iter().map(|s| s.0.backend.clone()).collect();
+    let scores = scored.into_iter().map(|s| s.0).collect();
+
+    RoutingDecision {
+        context_key: ctx_key,
+        selected_backend: selected,
+        ranked_backends: ranked,
+        scores,
+        recommended_params: rec_params,
+        weights_source,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn evolve_weight_bank(
+    weights_path: &Path,
+    archetype: &str,
+    device: &str,
+    backend: &str,
+    score_0_100: f32,
+    latency_ms: f32,
+    prior_slug: Option<&str>,
+    fg_iou: Option<f32>,
+    signed_vol: Option<f32>,
+    params: Option<&ReconstructionParams>,
+) -> Result<EvolveSummary, String> {
+    let mut bank = load_weight_bank_doc(weights_path);
+    let arch = if archetype.trim().is_empty() { "prop_creature" } else { archetype.trim() };
+    let dev = if device.trim().is_empty() { "cpu" } else { device.trim() };
+    let ctx_key = format!("{}:{}", arch.to_lowercase(), dev.to_lowercase());
+    let clamped_score = score_0_100.clamp(0.0, 100.0);
+    let lat = latency_ms.max(0.0);
+
+    let ctx_map = bank.routing_policy.entry(ctx_key.clone()).or_default();
+    let entry = ctx_map.entry(backend.to_string()).or_default();
+    let alpha = 0.35f32;
+    if entry.count == 0 {
+        entry.ema_quality = clamped_score;
+        entry.ema_latency_ms = lat;
+    } else {
+        entry.ema_quality = (1.0 - alpha) * entry.ema_quality + alpha * clamped_score;
+        entry.ema_latency_ms = (1.0 - alpha) * entry.ema_latency_ms + alpha * lat;
+    }
+    entry.count += 1;
+
+    let mut promoted = false;
+    let used_params = params.cloned().unwrap_or_default();
+    if clamped_score >= entry.best_score {
+        entry.best_score = clamped_score;
+        entry.best_params = Some(used_params.clone());
+        promoted = true;
+    }
+    let ema_after = (entry.ema_quality * 100.0).round() / 100.0;
+    let count_after = entry.count;
+    let rec_params_out = entry.best_params.clone().unwrap_or_else(|| used_params.clone());
+
+    let mut updated_prior = String::new();
+    if let Some(slug) = prior_slug {
+        if let Some(pr) = bank.priors.get_mut(slug) {
+            pr.eval_stats.uses += 1;
+            if clamped_score >= 70.0 {
+                pr.eval_stats.wins += 1;
+            }
+            if clamped_score >= pr.eval_stats.critic_score {
+                pr.eval_stats.critic_score = clamped_score;
+                if let Some(v) = signed_vol {
+                    pr.eval_stats.signed_volume_m3 = v;
+                }
+                if let Some(iou) = fg_iou {
+                    pr.eval_stats.fg_iou = iou;
+                }
+                if params.is_some() {
+                    pr.reconstruction_params = used_params;
+                    promoted = true;
+                }
+            }
+            updated_prior = slug.to_string();
+        }
+    }
+    if !bank.generator_sources.iter().any(|g| g == backend) {
+        bank.generator_sources.push(backend.to_string());
+    }
+
+    save_weight_bank_doc(weights_path, &bank)?;
+    Ok(EvolveSummary {
+        weights_path: weights_path.display().to_string(),
+        context_key: ctx_key,
+        backend: backend.to_string(),
+        score_recorded: clamped_score,
+        ema_quality_after: ema_after,
+        count_after,
+        promoted_params: promoted,
+        prior_updated: updated_prior,
+        recommended_params: rec_params_out,
     })
 }

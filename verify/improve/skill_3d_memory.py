@@ -669,6 +669,14 @@ def extract_glb_3d_prior(
             "foreground_ratio": float(foreground_ratio) if foreground_ratio is not None else 0.85,
             "mc_resolution": int(mc_resolution) if mc_resolution is not None else 256,
         },
+        "reconstruction_params": dict(DEFAULT_RECONSTRUCTION_PARAMS),
+        "eval_stats": {
+            "critic_score": round(float(score or 0.0), 2),
+            "fg_iou": 0.0,
+            "signed_volume_m3": 0.0,
+            "uses": 1 if float(score or 0.0) > 0 else 0,
+            "wins": 1 if float(score or 0.0) >= 70.0 else 0,
+        },
     }
 
 
@@ -705,11 +713,25 @@ def record_glb_3d_prior(
         prev_q = float(prev.get("quality_score") or 0.0)
         new_q = float(prior.get("quality_score") or 0.0)
         merged_tags = sorted(set(prev.get("tags") or []) | set(prior.get("tags") or []))[:28]
+        prev_ev = prev.get("eval_stats") if isinstance(prev.get("eval_stats"), dict) else {}
+        prev_rp = prev.get("reconstruction_params") if isinstance(prev.get("reconstruction_params"), dict) else None
         if new_q > 0 and prev_q > new_q and prev.get("z_slices"):
             prev["tags"] = merged_tags
+            if isinstance(prev_ev, dict):
+                prev_ev["uses"] = int(prev_ev.get("uses") or 0) + 1
+                prev["eval_stats"] = prev_ev
             return prev
         prior["tags"] = merged_tags
         prior["quality_score"] = max(prev_q, new_q)
+        if prev_rp:
+            prior["reconstruction_params"] = normalize_reconstruction_params(prev_rp)
+        prior["eval_stats"] = {
+            "critic_score": round(max(prev_q, new_q, float(prev_ev.get("critic_score") or 0.0)), 2),
+            "fg_iou": float(prev_ev.get("fg_iou") or 0.0),
+            "signed_volume_m3": float(prev_ev.get("signed_volume_m3") or 0.0),
+            "uses": int(prev_ev.get("uses") or 0) + 1,
+            "wins": int(prev_ev.get("wins") or 0) + (1 if new_q >= 70.0 else 0),
+        }
     priors[key] = prior
     # Keep bounded count (keep top 32 highest-quality priors)
     if len(priors) > 32:
@@ -1459,30 +1481,271 @@ def synthesize_blueprint_from_skill_priors(
     }
 
 
+DEFAULT_RECONSTRUCTION_PARAMS: dict[str, Any] = {
+    "depth_exponent": 0.42,
+    "relief_scale": 0.045,
+    "thickness_scale": 1.0,
+    "grid_res": 72,
+    "taubin_passes": 2,
+    "back_delight_mix": 0.38,
+}
+
+
+def normalize_reconstruction_params(raw: dict[str, Any] | None) -> dict[str, Any]:
+    r = raw if isinstance(raw, dict) else {}
+    return {
+        "depth_exponent": round(max(0.22, min(0.85, float(r.get("depth_exponent", DEFAULT_RECONSTRUCTION_PARAMS["depth_exponent"])))), 4),
+        "relief_scale": round(max(0.0, min(0.14, float(r.get("relief_scale", DEFAULT_RECONSTRUCTION_PARAMS["relief_scale"])))), 4),
+        "thickness_scale": round(max(0.55, min(1.55, float(r.get("thickness_scale", DEFAULT_RECONSTRUCTION_PARAMS["thickness_scale"])))), 4),
+        "grid_res": int(max(28, min(128, int(r.get("grid_res", DEFAULT_RECONSTRUCTION_PARAMS["grid_res"]))))),
+        "taubin_passes": int(max(0, min(6, int(r.get("taubin_passes", DEFAULT_RECONSTRUCTION_PARAMS["taubin_passes"]))))),
+        "back_delight_mix": round(max(0.05, min(0.85, float(r.get("back_delight_mix", DEFAULT_RECONSTRUCTION_PARAMS["back_delight_mix"])))), 4),
+    }
+
+
+def cold_start_quality(backend: str, device: str, has_image: bool) -> float:
+    is_gpu = str(device or "cpu").lower() in ("cuda", "mps")
+    b = str(backend or "").strip()
+    if has_image:
+        table = {
+            "trellis2": 91.0 if is_gpu else 30.0,
+            "hunyuan3d": 90.0 if is_gpu else 30.0,
+            "spar3d": 89.0 if is_gpu else 78.0,
+            "sf3d": 87.0 if is_gpu else 84.0,
+            "triposr": 84.0 if is_gpu else 79.0,
+            "agentrig_kit_reconstruct": 82.0,
+            "local_blender_procedural": 65.0,
+        }
+        return table.get(b, 72.0)
+    table_no_img = {
+        "local_blender_procedural": 84.0,
+        "trellis2": 82.0 if is_gpu else 20.0,
+    }
+    return table_no_img.get(b, 60.0)
+
+
+def _load_bank_or_state(src: dict[str, Any] | Path | str | None) -> dict[str, Any]:
+    if isinstance(src, dict):
+        return src
+    if src is None:
+        return {}
+    p = Path(src)
+    if not p.is_file():
+        return {}
+    try:
+        if p.suffix.lower() in (".yml", ".yaml"):
+            return safe_load_yaml(p)
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def select_backend_ucb(
+    bank_or_state: dict[str, Any] | Path | str | None,
+    *,
+    archetype: str = "prop_creature",
+    device: str = "cpu",
+    has_image: bool = True,
+    available_backends: list[str] | None = None,
+) -> dict[str, Any]:
+    """Contextual UCB1 + EMA router matching Pure Rust `agentrig-kit route`."""
+    doc = _load_bank_or_state(bank_or_state)
+    arch = (archetype or "prop_creature").strip().lower() or "prop_creature"
+    dev = (device or "cpu").strip().lower() or "cpu"
+    ctx_key = f"{arch}:{dev}"
+
+    candidates = list(available_backends or [])
+    if not candidates:
+        candidates = ["agentrig_kit_reconstruct", "local_blender_procedural"] if has_image else ["local_blender_procedural"]
+
+    policy = doc.get("routing_policy") if isinstance(doc.get("routing_policy"), dict) else {}
+    ledger = policy.get(ctx_key) if isinstance(policy.get(ctx_key), dict) else {}
+    total_runs = sum(int(v.get("count") or 0) for v in ledger.values() if isinstance(v, dict))
+
+    scored: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+    for b in candidates:
+        entry = ledger.get(b) if isinstance(ledger.get(b), dict) else None
+        if entry and int(entry.get("count") or 0) > 0:
+            cnt = int(entry.get("count") or 0)
+            ema_q = float(entry.get("ema_quality") or cold_start_quality(b, dev, has_image))
+            ema_ms = float(entry.get("ema_latency_ms") or 0.0)
+            best_p = entry.get("best_params") if isinstance(entry.get("best_params"), dict) else None
+        else:
+            cnt = 0
+            ema_q = cold_start_quality(b, dev, has_image)
+            ema_ms = 0.0
+            best_p = None
+        explore = 0.14 * math.sqrt(math.log(total_runs + 1.0) / (cnt + 1.0))
+        ucb = (ema_q / 100.0) + explore
+        scored.append((
+            {
+                "backend": b,
+                "ucb_score": round(ucb, 4),
+                "ema_quality": round(ema_q, 2),
+                "count": cnt,
+                "ema_latency_ms": round(ema_ms, 1),
+            },
+            normalize_reconstruction_params(best_p) if best_p else None,
+        ))
+
+    scored.sort(key=lambda item: item[0]["ucb_score"], reverse=True)
+    selected = scored[0][0]["backend"] if scored else "local_blender_procedural"
+    rec_params = scored[0][1] if (scored and scored[0][1]) else None
+    if rec_params is None:
+        priors = doc.get("priors") or doc.get("learned_3d_priors") or {}
+        if isinstance(priors, dict):
+            for pr in priors.values():
+                if isinstance(pr, dict) and str(pr.get("archetype") or "").lower() == arch:
+                    rp = pr.get("reconstruction_params")
+                    if isinstance(rp, dict):
+                        rec_params = normalize_reconstruction_params(rp)
+                        break
+    return {
+        "context_key": ctx_key,
+        "selected_backend": selected,
+        "ranked_backends": [item[0]["backend"] for item in scored],
+        "scores": [item[0] for item in scored],
+        "recommended_params": rec_params or dict(DEFAULT_RECONSTRUCTION_PARAMS),
+    }
+
+
+def record_routing_outcome(
+    bank_or_state: dict[str, Any],
+    *,
+    archetype: str,
+    device: str,
+    backend: str,
+    score_0_100: float,
+    latency_ms: float = 0.0,
+    prior_slug: str = "",
+    fg_iou: float | None = None,
+    signed_vol: float | None = None,
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Update `routing_policy` EMA + best_params and `eval_stats` cleanly (alpha=0.35)."""
+    arch = (archetype or "prop_creature").strip().lower() or "prop_creature"
+    dev = (device or "cpu").strip().lower() or "cpu"
+    ctx_key = f"{arch}:{dev}"
+    sc = max(0.0, min(100.0, float(score_0_100)))
+    lat = max(0.0, float(latency_ms or 0.0))
+
+    policy = bank_or_state.setdefault("routing_policy", {})
+    ctx_map = policy.setdefault(ctx_key, {})
+    entry = ctx_map.setdefault(backend, {"count": 0, "ema_quality": 0.0, "ema_latency_ms": 0.0, "best_score": 0.0, "best_params": None})
+
+    alpha = 0.35
+    cnt = int(entry.get("count") or 0)
+    if cnt == 0:
+        entry["ema_quality"] = round(sc, 2)
+        entry["ema_latency_ms"] = round(lat, 1)
+    else:
+        entry["ema_quality"] = round((1.0 - alpha) * float(entry.get("ema_quality") or 0.0) + alpha * sc, 2)
+        entry["ema_latency_ms"] = round((1.0 - alpha) * float(entry.get("ema_latency_ms") or 0.0) + alpha * lat, 1)
+    entry["count"] = cnt + 1
+
+    promoted = False
+    used_params = normalize_reconstruction_params(params)
+    if sc >= float(entry.get("best_score") or 0.0):
+        entry["best_score"] = round(sc, 2)
+        entry["best_params"] = used_params
+        promoted = True
+
+    updated_prior = ""
+    priors = bank_or_state.get("priors")
+    if not isinstance(priors, dict):
+        priors = bank_or_state.get("learned_3d_priors")
+    if prior_slug and isinstance(priors, dict) and isinstance(priors.get(prior_slug), dict):
+        pr = priors[prior_slug]
+        es = pr.setdefault("eval_stats", {"critic_score": 0.0, "fg_iou": 0.0, "signed_volume_m3": 0.0, "uses": 0, "wins": 0})
+        es["uses"] = int(es.get("uses") or 0) + 1
+        if sc >= 70.0:
+            es["wins"] = int(es.get("wins") or 0) + 1
+        if sc >= float(es.get("critic_score") or 0.0):
+            es["critic_score"] = round(sc, 2)
+            if fg_iou is not None:
+                es["fg_iou"] = round(float(fg_iou), 4)
+            if signed_vol is not None:
+                es["signed_volume_m3"] = round(float(signed_vol), 4)
+            if params is not None:
+                pr["reconstruction_params"] = used_params
+                promoted = True
+        updated_prior = prior_slug
+
+    if isinstance(bank_or_state.get("generator_sources"), list) and backend not in bank_or_state["generator_sources"]:
+        bank_or_state["generator_sources"].append(backend)
+
+    return {
+        "context_key": ctx_key,
+        "backend": backend,
+        "score_recorded": round(sc, 2),
+        "ema_quality_after": entry["ema_quality"],
+        "count_after": entry["count"],
+        "promoted_params": promoted,
+        "prior_updated": updated_prior,
+        "recommended_params": entry.get("best_params") or used_params,
+    }
+
+
 def export_ar3w_weight_pack(
     state: dict[str, Any],
     out_path: Path | str,
     *,
     sources: list[str] | None = None,
 ) -> Path:
-    """Export `learned_3d_priors` into a compact JSON/AR3W weight pack read directly by Rust `agentrig-kit reconstruct`."""
+    """Export `learned_3d_priors` & `routing_policy` into a compact JSON/AR3W weight pack read directly by Rust `agentrig-kit`."""
+    dest = Path(out_path)
+    existing: dict[str, Any] = {}
+    if dest.is_file():
+        try:
+            loaded = json.loads(dest.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing = loaded
+        except Exception:  # noqa: BLE001
+            existing = {}
+
     priors = state.get("learned_3d_priors") if isinstance(state, dict) else {}
     clean_priors: dict[str, Any] = {}
-    used_sources: set[str] = set(sources or [])
+    used_sources: set[str] = set(sources or []) | set(existing.get("generator_sources") or [])
     if isinstance(priors, dict):
         for slug, pr in sorted(priors.items()):
             if isinstance(pr, dict) and pr.get("z_slices"):
-                clean_priors[slug] = pr
-                bk = str((pr.get("neural_profile") or {}).get("backend") or "").strip()
+                pr_copy = dict(pr)
+                pr_copy["reconstruction_params"] = normalize_reconstruction_params(pr.get("reconstruction_params"))
+                if not isinstance(pr_copy.get("eval_stats"), dict):
+                    q_val = round(float(pr_copy.get("quality_score") or 0.0), 2)
+                    pr_copy["eval_stats"] = {
+                        "critic_score": q_val,
+                        "fg_iou": 0.0,
+                        "signed_volume_m3": 0.0,
+                        "uses": 1 if q_val > 0 else 0,
+                        "wins": 1 if q_val >= 70.0 else 0,
+                    }
+                clean_priors[slug] = pr_copy
+                bk = str((pr_copy.get("neural_profile") or {}).get("backend") or "").strip()
                 if bk:
                     used_sources.add(bk)
+
+    merged_policy: dict[str, dict[str, Any]] = {}
+    for src_pol in (existing.get("routing_policy"), (state or {}).get("routing_policy") if isinstance(state, dict) else None):
+        if isinstance(src_pol, dict):
+            for ctx_k, bk_map in src_pol.items():
+                if not isinstance(bk_map, dict):
+                    continue
+                dst_ctx = merged_policy.setdefault(str(ctx_k), {})
+                for bk_name, stats in bk_map.items():
+                    if isinstance(stats, dict):
+                        cur = dst_ctx.get(bk_name)
+                        if cur is None or int(stats.get("count") or 0) >= int(cur.get("count") or 0):
+                            dst_ctx[bk_name] = dict(stats)
+
     pack = {
         "version": 1,
         "format": "agentrig_ar3w_v1",
-        "generator_sources": sorted(used_sources or {"triposr", "sf3d", "spar3d"}),
+        "generator_sources": sorted(used_sources or {"triposr", "sf3d", "spar3d", "agentrig_kit_reconstruct"}),
         "priors": clean_priors,
+        "routing_policy": merged_policy,
     }
-    dest = Path(out_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(pack, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return dest
