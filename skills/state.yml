@@ -155,8 +155,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.5367
       signed_volume_m3: 0.0618
-      uses: 3
-      wins: 3
+      uses: 5
+      wins: 5
     is_bust_like: false
     morphology_traits:
       has_tapered_peak: false
@@ -414,8 +414,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.0
       signed_volume_m3: 51.8977
-      uses: 3
-      wins: 3
+      uses: 5
+      wins: 5
     is_bust_like: true
     morphology_traits:
       has_tapered_peak: true
@@ -674,8 +674,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.3774
       signed_volume_m3: 0.0509
-      uses: 3
-      wins: 3
+      uses: 5
+      wins: 5
     is_bust_like: false
     morphology_traits:
       has_tapered_peak: true
@@ -935,8 +935,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.3537
       signed_volume_m3: 0.0962
-      uses: 3
-      wins: 3
+      uses: 5
+      wins: 5
     is_bust_like: true
     morphology_traits:
       has_tapered_peak: true
@@ -1205,6 +1205,11 @@ lessons:
 - '[unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted;
   part ''neural_sculpt_bounds'' failed visual check -> Refine ''neural_sculpt_bounds''
   proportions, silhouette, or seam attachment'
+- '[oak_tree/v1 bough_front] missing for 100/100: visibly misaligned/distorted; part
+  ''bough_front'' failed visual check -> Refine ''bough_front'' proportions, silhouette,
+  or seam attachment'
+- '[oak_tree/v1 bough_right] part ''bough_right'' failed visual check -> Refine ''bough_right''
+  proportions, silhouette, or seam attachment'
 mcp_tool_telemetry:
   detect_local_compute:
     best_example: {}
@@ -1247,6 +1252,8 @@ part_craft_rules:
     or seam attachment'
   - Avoid part 'neural_sculpt_bounds' failed visual check — Refine 'neural_sculpt_bounds'
     proportions, silhouette, or seam attachment
+  - Avoid part 'bough_right' failed visual check — Refine 'bough_right' proportions,
+    silhouette, or seam attachment
 promotion_log: []
 recipes:
   goblin/v1:
@@ -1270,7 +1277,7 @@ recipes:
   wizard/v1:
     judge_class: local_cpu_vlm
     judge_model: qwen3-vl-local
-    score: 6
+    score: 7
     winner: base
 routing_policy:
   biped:cpu:
@@ -1290,12 +1297,12 @@ routing_policy:
       best_params:
         back_delight_mix: 0.38
         depth_exponent: 0.42
-        grid_res: 72
+        grid_res: 64
         relief_scale: 0.045
         taubin_passes: 2
         thickness_scale: 1.0
       best_score: 91.5
-      count: 2
+      count: 4
       ema_latency_ms: 0.0
       ema_quality: 91.5
   prop_creature:cpu:
@@ -1315,12 +1322,12 @@ routing_policy:
       best_params:
         back_delight_mix: 0.38
         depth_exponent: 0.42
-        grid_res: 72
+        grid_res: 64
         relief_scale: 0.045
         taubin_passes: 2
         thickness_scale: 1.0
       best_score: 91.0
-      count: 1
+      count: 2
       ema_latency_ms: 0.0
       ema_quality: 91.0
   quadruped:cpu:
@@ -1340,15 +1347,15 @@ routing_policy:
       best_params:
         back_delight_mix: 0.38
         depth_exponent: 0.42
-        grid_res: 72
+        grid_res: 64
         relief_scale: 0.045
         taubin_passes: 2
         thickness_scale: 1.0
       best_score: 89.5
-      count: 1
+      count: 2
       ema_latency_ms: 0.0
       ema_quality: 89.5
-run: 17
+run: 18
 skeleton_archetypes:
   biped:
     best_quality: 91.5
@@ -1386,7 +1393,7 @@ skeleton_archetypes:
     rig_type: creature
   prop_creature:
     best_quality: 91.0
-    best_score: 91.0
+    best_score: 100.0
     clips_count: 1
     core_parts:
     - base_skirt
