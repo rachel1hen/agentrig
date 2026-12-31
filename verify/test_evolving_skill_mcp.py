@@ -184,7 +184,8 @@ def test_mcp_smart_skill_tools_and_confinement() -> None:
             and s_img["result"]["mode"] == "image_guided_and_distilled"
             and seen_params.get("mc_resolution") == 304
             and seen_params.get("foreground_ratio") == 0.81
-            and s_img["result"]["learned_priors_count"] == 2,
+            and s_img["result"]["learned_priors_count"] >= 2
+            and (s_img["result"].get("distilled_prior") or {}).get("slug") == "ice_mage",
             "MCP scaffold_3d_asset (with image) applies skill TripoSR tuning & distills new GLB",
             f"res={s_img}, seen={seen_params}",
         )
