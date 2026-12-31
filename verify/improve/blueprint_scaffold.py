@@ -9718,7 +9718,7 @@ def scaffold_new_recipe(
                         front_sculpt_mode == "auto"
                         and not _HARD_SURFACE_OPT_RE.search(f"{name} {brief}")
                         and not _is_vehicle_subject(name, brief)
-                        and gen_res.backend_used in ("triposr", "spar3d", "sf3d", "trellis2", "hunyuan3d", "agentrig_kit_reconstruct")
+                        and gen_res.backend_used in ("triposr", "spar3d", "sf3d", "trellis2", "hunyuan3d")
                     )
                 )
                 if full_neural_arch:

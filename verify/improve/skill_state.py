@@ -1496,7 +1496,6 @@ def evolve_from_improve_dir(
         try:
             ar3w_obj = json.loads(ar3w_sidecar.read_text(encoding="utf-8"))
             if isinstance(ar3w_obj, dict) and isinstance(ar3w_obj.get("routing_policy"), dict):
-                merge_states(state, {"routing_policy": ar3w_obj["routing_policy"]})
                 state = merge_states(state, {"routing_policy": ar3w_obj["routing_policy"]})
         except Exception:  # noqa: BLE001
             pass
