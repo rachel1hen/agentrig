@@ -156,6 +156,11 @@ lessons:
 - '[unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted;
   part ''neural_sculpt_bounds'' failed visual check -> Refine ''neural_sculpt_bounds''
   proportions, silhouette, or seam attachment'
+- '[oak_tree/v1 bough_front] missing for 100/100: visibly misaligned/distorted; part
+  ''bough_front'' failed visual check -> Refine ''bough_front'' proportions, silhouette,
+  or seam attachment'
+- '[oak_tree/v1 bough_right] part ''bough_right'' failed visual check -> Refine ''bough_right''
+  proportions, silhouette, or seam attachment'
 pareto_frontier: []
 part_craft_rules:
   materials_and_surface:
@@ -164,6 +169,8 @@ part_craft_rules:
     or seam attachment'
   - Avoid part 'neural_sculpt_bounds' failed visual check — Refine 'neural_sculpt_bounds'
     proportions, silhouette, or seam attachment
+  - Avoid part 'bough_right' failed visual check — Refine 'bough_right' proportions,
+    silhouette, or seam attachment
 promotion_log: []
 recipes:
   goblin/v1:
@@ -187,9 +194,9 @@ recipes:
   wizard/v1:
     judge_class: local_cpu_vlm
     judge_model: qwen3-vl-local
-    score: 6
+    score: 7
     winner: base
-run: 16
+run: 17
 skeleton_archetypes:
   biped:
     best_quality: 88.8
@@ -219,7 +226,7 @@ skeleton_archetypes:
     rig_type: creature
   prop_creature:
     best_quality: 82.25
-    best_score: 1/12
+    best_score: 7/7
     clips_count: 1
     locked_parts: 0
     rig_mode: rigid
