@@ -191,6 +191,14 @@ eval_history:
   regression_detected: false
   retracted: false
   verdict: NEUTRAL
+- baseline_hash: 7247f5bba224
+  candidate_hash: 95de4287878e
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: PROMOTE
 learned_3d_priors: {}
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
@@ -303,10 +311,10 @@ skeleton_archetypes:
 skill_gate:
   apply: true
   baseline_pass_rate: 1.0
-  content_retention: 0.9146
+  content_retention: 0.9772
   pass_rate: 1.0
   regressed_cases: []
-  token_estimate: 2810
-  verdict: NEUTRAL
+  token_estimate: 2870
+  verdict: PROMOTE
 stage: packs
 version: 2
