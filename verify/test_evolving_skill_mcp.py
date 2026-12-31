@@ -194,6 +194,110 @@ def test_mcp_smart_skill_tools_and_confinement() -> None:
             os.environ["AGENTRIG_MCP_ROOT"] = saved_root
 
 
+
+
+def test_rust_reconstruct_and_spar3d_sf3d_weights() -> None:
+    import subprocess
+    ar3w = ROOT / "skills" / "ar3w_weights.json"
+    check(ar3w.is_file(), "skills/ar3w_weights.json exists")
+    pack = json.loads(ar3w.read_text(encoding="utf-8"))
+    check(
+        isinstance(pack.get("priors"), dict) and "wizard" in pack["priors"],
+        "ar3w_weights.json contains wizard distilled weights",
+        str(list((pack.get("priors") or {}).keys())),
+    )
+
+    # Check spar3d_sf3d_fast.py compiles and parses flags
+    runner_p = ROOT / "scripts" / "runners" / "spar3d_sf3d_fast.py"
+    check(runner_p.is_file(), "scripts/runners/spar3d_sf3d_fast.py exists")
+    compile(runner_p.read_text(encoding="utf-8"), str(runner_p), "exec")
+
+    # Check local_gen3d detects spar3d & sf3d checkouts
+    with tempfile.TemporaryDirectory(prefix="agentrig_spar_detect_") as td:
+        sp = Path(td) / "spar3d"
+        sf = Path(td) / "sf3d"
+        sp.mkdir()
+        sf.mkdir()
+        old_sp = os.environ.get("AGENTRIG_SPAR3D_DIR")
+        old_sf = os.environ.get("AGENTRIG_SF3D_DIR")
+        os.environ["AGENTRIG_SPAR3D_DIR"] = str(sp)
+        os.environ["AGENTRIG_SF3D_DIR"] = str(sf)
+        try:
+            gens = local_gen3d._detect_local_generators("cpu")
+            check("spar3d" in gens and "sf3d" in gens, "local_gen3d detects spar3d & sf3d checkouts", str(gens))
+        finally:
+            if old_sp is None:
+                os.environ.pop("AGENTRIG_SPAR3D_DIR", None)
+            else:
+                os.environ["AGENTRIG_SPAR3D_DIR"] = old_sp
+            if old_sf is None:
+                os.environ.pop("AGENTRIG_SF3D_DIR", None)
+            else:
+                os.environ["AGENTRIG_SF3D_DIR"] = old_sf
+
+    # If compiled Rust agentrig-kit binary is present (CI / local release build), run real CPU reconstruction end-to-end
+    kit_bin = local_gen3d._find_agentrig_kit()
+    if kit_bin:
+        wiz_ref = ROOT / "recipes" / "wizard" / "v1" / "ref_front.png"
+        with tempfile.TemporaryDirectory(prefix="agentrig_rust_recon_") as td:
+            out_glb = Path(td) / "frost_wizard_cpu.glb"
+            proc = subprocess.run(
+                [
+                    kit_bin,
+                    "reconstruct",
+                    "--image", str(wiz_ref),
+                    "--out", str(out_glb),
+                    "--weights", str(ar3w),
+                    "--subject", "Frost Wizard",
+                    "--res", "56",
+                    "--tex-size", "256",
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            check(proc.returncode == 0 and out_glb.is_file(), "agentrig-kit reconstruct succeeds on wizard ref_front.png", proc.stderr)
+            if proc.returncode == 0:
+                sum_js = json.loads(proc.stdout)
+                check(
+                    sum_js.get("prior_used") == "wizard"
+                    and sum_js.get("signed_volume_m3", 0.0) > 0.01
+                    and sum_js.get("triangle_count", 0) > 500,
+                    "agentrig-kit reconstruct applies wizard 3D weights & positive-volume mesh",
+                    str(sum_js),
+                )
+                crit = subprocess.run(
+                    [kit_bin, "critic", "--in", str(out_glb), "--json"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                check(crit.returncode == 0, "agentrig-kit critic runs on reconstructed GLB", crit.stderr)
+                if crit.returncode == 0:
+                    crep = json.loads(crit.stdout)
+                    check(crep.get("major_count") == 0, "reconstructed GLB passes critic with 0 major issues", str(crep.get("findings")))
+                # Distill Rust-reconstructed GLB back into state -> confirms closed evolving loop
+                st_loop = {}
+                new_p = s3d.record_glb_3d_prior(
+                    st_loop, out_glb, name="Frost Wizard Rust", archetype="biped", score=89.0, backend="agentrig_kit_reconstruct"
+                )
+                check(len(new_p.get("z_slices") or []) == 8, "distilled Rust-reconstructed GLB back to 8 Z-slices")
+                # Route through local_gen3d API
+                out_api = Path(td) / "api_wizard.glb"
+                res_api = local_gen3d.generate_local_mesh(
+                    prompt="Frost Wizard",
+                    out_glb=out_api,
+                    reference_image=wiz_ref,
+                    prefer_backend="agentrig_kit_reconstruct",
+                )
+                check(
+                    res_api.ok and res_api.backend_used == "agentrig_kit_reconstruct" and out_api.is_file(),
+                    "local_gen3d routes image-guided CPU request to agentrig_kit_reconstruct",
+                    str(res_api),
+                )
+
+
 def test_skill_docs_mirror_in_sync() -> None:
     doc = (ROOT / "docs" / "agentrig" / "SKILL.md").read_text(encoding="utf-8")
     cl = (ROOT / ".claude" / "skills" / "agentrig" / "SKILL.md").read_text(encoding="utf-8")
@@ -206,6 +310,7 @@ if __name__ == "__main__":
     test_real_glb_3d_prior_extraction()
     test_text_only_query_and_blueprint_synthesis()
     test_mcp_smart_skill_tools_and_confinement()
+    test_rust_reconstruct_and_spar3d_sf3d_weights()
     test_skill_docs_mirror_in_sync()
     print(f"\n{'All evolving skill & MCP tests passed.' if not FAILS else f'FAILED: {len(FAILS)} check(s)'}")
     sys.exit(1 if FAILS else 0)

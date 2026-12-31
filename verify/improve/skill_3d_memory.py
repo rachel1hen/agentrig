@@ -1457,3 +1457,32 @@ def synthesize_blueprint_from_skill_priors(
         "prior_used": primary["slug"] if primary else None,
         "prior_confidence": (prior_match or {}).get("confidence", 0.0),
     }
+
+
+def export_ar3w_weight_pack(
+    state: dict[str, Any],
+    out_path: Path | str,
+    *,
+    sources: list[str] | None = None,
+) -> Path:
+    """Export `learned_3d_priors` into a compact JSON/AR3W weight pack read directly by Rust `agentrig-kit reconstruct`."""
+    priors = state.get("learned_3d_priors") if isinstance(state, dict) else {}
+    clean_priors: dict[str, Any] = {}
+    used_sources: set[str] = set(sources or [])
+    if isinstance(priors, dict):
+        for slug, pr in sorted(priors.items()):
+            if isinstance(pr, dict) and pr.get("z_slices"):
+                clean_priors[slug] = pr
+                bk = str((pr.get("neural_profile") or {}).get("backend") or "").strip()
+                if bk:
+                    used_sources.add(bk)
+    pack = {
+        "version": 1,
+        "format": "agentrig_ar3w_v1",
+        "generator_sources": sorted(used_sources or {"triposr", "sf3d", "spar3d"}),
+        "priors": clean_priors,
+    }
+    dest = Path(out_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(pack, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return dest

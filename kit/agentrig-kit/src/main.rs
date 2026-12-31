@@ -6,6 +6,7 @@ mod geom;
 mod glb;
 mod imgmetrics;
 mod pbr;
+mod reconstruct;
 
 use crate::blueprint::{compact_schema_prompt, json_schema, Blueprint};
 use crate::caveman::{compress as caveman_compress, CavemanMode};
@@ -15,6 +16,7 @@ use crate::geom::sculpt_blueprint;
 use crate::glb::{graft_glb, polish_glb, write_sculpted_glb};
 use crate::imgmetrics::{compare_foreground_png_files, compare_png_files};
 use crate::pbr::{bake_material, BakedPbr};
+use crate::reconstruct::reconstruct_from_image;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -36,6 +38,7 @@ fn print_help() {
            agentrig-kit schema  [--compact | --json-schema]\n\
            agentrig-kit graph   <index|query|stats> [flags]\n\
            agentrig-kit caveman [--in <file> | --text <str>] [--out <file>] [--mode lite|full|ultra] [--json]\n\
+           agentrig-kit reconstruct --image <ref.png> --out <mesh.glb> [--prior <p.json>] [--weights <w.json|dir>] [--subject <name>] [--archetype <arch>] [--res 72] [--tex-size 512] [--json]\n\
            agentrig-kit metrics --a <img_a.png> --b <img_b.png> [--pixel-tol 12.0] [--foreground] [--fg-size 128] [--json]\n\
            agentrig-kit --version | --help",
         VERSION
@@ -614,6 +617,95 @@ fn cmd_metrics(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+
+fn cmd_reconstruct(args: &[String]) -> Result<(), String> {
+    let mut image_path: Option<PathBuf> = None;
+    let mut out_path: Option<PathBuf> = None;
+    let mut prior_path: Option<PathBuf> = None;
+    let mut weights_path: Option<PathBuf> = None;
+    let mut subject = String::new();
+    let mut archetype = String::new();
+    let mut res: usize = 72;
+    let mut tex_size: usize = 512;
+    let mut as_json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--image" | "-i" => {
+                i += 1;
+                image_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--image requires a path")?,
+                ));
+            }
+            "--out" | "-o" => {
+                i += 1;
+                out_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--out requires a path")?,
+                ));
+            }
+            "--prior" => {
+                i += 1;
+                prior_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--prior requires a path")?,
+                ));
+            }
+            "--weights" | "--state" => {
+                i += 1;
+                weights_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--weights requires a path")?,
+                ));
+            }
+            "--subject" => {
+                i += 1;
+                subject = args.get(i).ok_or("--subject requires a string")?.clone();
+            }
+            "--archetype" => {
+                i += 1;
+                archetype = args.get(i).ok_or("--archetype requires a string")?.clone();
+            }
+            "--res" => {
+                i += 1;
+                let s = args.get(i).ok_or("--res requires an integer")?;
+                res = s.parse::<usize>().map_err(|_| format!("invalid --res '{}'", s))?;
+            }
+            "--tex-size" => {
+                i += 1;
+                let s = args.get(i).ok_or("--tex-size requires an integer")?;
+                tex_size = s.parse::<usize>().map_err(|_| format!("invalid --tex-size '{}'", s))?;
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown reconstruct flag '{}'", other)),
+        }
+        i += 1;
+    }
+    let img = image_path.ok_or("reconstruct requires --image <ref.png>")?;
+    let out = out_path.ok_or("reconstruct requires --out <mesh.glb>")?;
+    let summary = reconstruct_from_image(
+        &img,
+        &out,
+        prior_path.as_deref(),
+        weights_path.as_deref(),
+        &subject,
+        &archetype,
+        res,
+        tex_size,
+    )?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+    } else {
+        println!(
+            "Reconstructed {} ({} verts, {} tris, prior={}, vol={:.4} m3) -> {}",
+            summary.out_path,
+            summary.vertex_count,
+            summary.triangle_count,
+            summary.prior_used,
+            summary.signed_volume_m3,
+            summary.weights_source
+        );
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -628,6 +720,7 @@ fn main() {
         "schema" => cmd_schema(&args[2..]),
         "graph" => cmd_graph(&args[2..]),
         "caveman" => cmd_caveman(&args[2..]),
+        "reconstruct" => cmd_reconstruct(&args[2..]),
         "metrics" => cmd_metrics(&args[2..]),
         "--version" | "-V" => {
             println!("agentrig-kit {}", VERSION);
@@ -1657,4 +1750,56 @@ parts:
         }
         let _ = fs::remove_file(&glb_p);
     }
+
+    #[test]
+    fn test_reconstruct_from_png_with_prior_and_critic_pass() {
+        let w = 64u32;
+        let h = 64u32;
+        let mut rgb = vec![245u8; (w * h * 3) as usize];
+        // Draw centered silhouette (pointed hat + blue torso + split legs) on light studio backdrop
+        for py in 0..h {
+            for px in 0..w {
+                let nx = (px as f32 / w as f32) - 0.5;
+                let ny = py as f32 / h as f32;
+                let inside_hat = ny >= 0.08 && ny < 0.34 && nx.abs() <= (ny - 0.08) * 0.72 + 0.03;
+                let inside_torso = ny >= 0.34 && ny < 0.68 && nx.abs() <= 0.22;
+                let inside_legs = ny >= 0.68 && ny <= 0.92 && (nx.abs() >= 0.05 && nx.abs() <= 0.20);
+                if inside_hat || inside_torso || inside_legs {
+                    let idx = ((py * w + px) * 3) as usize;
+                    rgb[idx] = 56;
+                    rgb[idx + 1] = 104;
+                    rgb[idx + 2] = 188;
+                }
+            }
+        }
+        let png_p = tmp_path("recon_wizard.png");
+        fs::write(&png_p, pbr::encode_png_rgb(w, h, &rgb)).expect("write test png");
+        let prior_p = tmp_path("recon_prior.json");
+        let prior_json = serde_json::json!({
+            "slug": "wizard_test",
+            "subject": "Wizard",
+            "archetype": "biped",
+            "quality_score": 91.5,
+            "bounds_m": { "length_x": 0.48, "width_y": 0.72, "height_z": 1.04 },
+            "palette": { "roughness": 0.58, "metallic": 0.04 },
+            "z_slices": [
+                { "idx": 0, "z_frac": 0.06, "cx": 0.0, "cy": 0.0, "rx": 0.16, "ry": 0.18, "density": 0.1 },
+                { "idx": 1, "z_frac": 0.50, "cx": 0.0, "cy": 0.0, "rx": 0.20, "ry": 0.26, "density": 0.2 },
+                { "idx": 2, "z_frac": 0.92, "cx": 0.0, "cy": 0.0, "rx": 0.09, "ry": 0.09, "density": 0.1 }
+            ]
+        });
+        fs::write(&prior_p, serde_json::to_string(&prior_json).unwrap()).expect("write prior json");
+        let out_p = tmp_path("recon_wizard.glb");
+        let sum = reconstruct_from_image(&png_p, &out_p, Some(&prior_p), None, "Frost Wizard", "biped", 48, 128)
+            .expect("reconstruct_from_image");
+        assert!(sum.vertex_count > 100 && sum.triangle_count > 150, "mesh too small: {:?}", sum);
+        assert!(sum.signed_volume_m3 > 0.01, "expected positive outward signed volume: {}", sum.signed_volume_m3);
+        assert!((sum.bounds_zup_min[2]).abs() < 0.02, "expected grounded z=0: {:?}", sum.bounds_zup_min);
+        let rep = critic_glb(&out_p, None, 0.0).expect("critic_glb");
+        assert_eq!(rep.major_count, 0, "expected 0 major findings: {:?}", rep.findings);
+        let _ = fs::remove_file(&png_p);
+        let _ = fs::remove_file(&prior_p);
+        let _ = fs::remove_file(&out_p);
+    }
+
 }

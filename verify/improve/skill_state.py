@@ -1216,6 +1216,11 @@ def save(path: Path, state: dict[str, Any], *, force: bool = False) -> None:
     )
     _atomic_write_text(p, dumped)
     _atomic_write_text(p.parent / "README.md", render_summary(clean_state))
+    if clean_state.get("learned_3d_priors"):
+        try:
+            _s3d.export_ar3w_weight_pack(clean_state, p.parent / "ar3w_weights.json")
+        except Exception:
+            pass
 
 
 def evolve_from_improve_dir(

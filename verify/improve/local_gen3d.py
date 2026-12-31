@@ -146,6 +146,17 @@ def _detect_gen3d_endpoint() -> str:
     return os.environ.get("AGENTRIG_GEN3D_ENDPOINT", "").strip()
 
 
+def _find_agentrig_kit() -> str:
+    for cand in (
+        os.environ.get("AGENTRIG_KIT_BIN", "").strip(),
+        str(ROOT / "kit" / "target" / "release" / ("agentrig-kit.exe" if os.name == "nt" else "agentrig-kit")),
+        shutil.which("agentrig-kit") or "",
+    ):
+        if cand and Path(cand).is_file():
+            return str(Path(cand).resolve())
+    return ""
+
+
 def _detect_local_generators(device: str) -> list[str]:
     """Detect locally installed open-weight 3D generative models (no remote APIs)."""
     found: list[str] = []
@@ -153,6 +164,8 @@ def _detect_local_generators(device: str) -> list[str]:
     specs = [
         ("trellis2", ("trellis", "trellis2"), "AGENTRIG_TRELLIS2_DIR"),
         ("hunyuan3d", ("hy3dgen",), "AGENTRIG_HUNYUAN3D_DIR"),
+        ("spar3d", ("spar3d",), "AGENTRIG_SPAR3D_DIR"),
+        ("sf3d", ("sf3d",), "AGENTRIG_SF3D_DIR"),
         ("step1x3d", ("step1x3d",), "AGENTRIG_STEP1X3D_DIR"),
         ("instantmesh", ("instantmesh",), "AGENTRIG_INSTANTMESH_DIR"),
         ("triposr", ("tsr",), "AGENTRIG_TRIPOSR_DIR"),
@@ -165,12 +178,22 @@ def _detect_local_generators(device: str) -> list[str]:
             tri_py = ROOT / ".triposr" / "venv" / "bin" / "python"
             if (tri_cache / "run.py").is_file() and (tri_py.is_file() or _has_python_module("tsr")):
                 has_dir = True
+        elif name == "spar3d" and not has_dir:
+            sp_cache = ROOT / ".spar3d" / "stable-point-aware-3d"
+            if (sp_cache / "run.py").is_file():
+                has_dir = True
+        elif name == "sf3d" and not has_dir:
+            sf_cache = ROOT / ".sf3d" / "stable-fast-3d"
+            if (sf_cache / "run.py").is_file():
+                has_dir = True
         has_mod = any(_has_python_module(m) for m in mods)
         has_cli = bool(shutil.which(f"agentrig-{name}"))
         if has_dir or has_mod or has_cli:
             found.append(name)
     if _detect_gen3d_endpoint():
         found.insert(0, "isolated_http_endpoint")
+    if _find_agentrig_kit():
+        found.append("agentrig_kit_reconstruct")
     # Procedural Pure-Rust (agentrig-kit + BoneDry) / optional Blender is always available locally
     found.append("local_blender_procedural")
     return found
@@ -361,10 +384,42 @@ def _run_local_neural_runner(
             except Exception as e:  # noqa: BLE001
                 return False, f"isolated_http_endpoint failed: {type(e).__name__}: {e}"[:200]
 
-    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR or Colab runners)
+    # 1b. Native Rust CPU image + TripoSR/SF3D/SPAR3D weight-distilled reconstructor (`agentrig-kit reconstruct`)
+    if backend == "agentrig_kit_reconstruct":
+        if reference_image is None or not Path(reference_image).is_file():
+            return False, "agentrig-kit reconstruct requires a reference image"
+        kit_bin = _find_agentrig_kit()
+        if not kit_bin:
+            return False, "agentrig-kit binary not built/found"
+        clean_subj = prompt.split("\n\nCRISP GAME-ASSET CONTRACT", 1)[0].strip() or Path(reference_image).stem
+        out_glb.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            kit_bin,
+            "reconstruct",
+            "--image", str(reference_image),
+            "--out", str(out_glb),
+            "--subject", clean_subj[:80],
+            "--res", "72",
+            "--tex-size", "512",
+            "--json",
+        ]
+        ar3w_path = ROOT / "skills" / "ar3w_weights.json"
+        if ar3w_path.is_file():
+            cmd += ["--weights", str(ar3w_path)]
+        elif (ROOT / "skills" / "state.yml").is_file():
+            cmd += ["--weights", str(ROOT / "skills" / "state.yml")]
+        rc, log_txt = _run_logged_subprocess(cmd, log_path=out_glb.with_suffix(".log"), cwd=str(ROOT))
+        if rc == 0 and out_glb.exists() and out_glb.stat().st_size > 0:
+            return True, f"generated via native Rust agentrig-kit reconstruct on cpu"
+        tail = log_txt[-1200:] if len(log_txt) > 1200 else log_txt
+        return False, f"agentrig-kit reconstruct failed rc={rc}: {tail}"
+
+    # 2. Local open-weight checkout directory via env var (e.g. AGENTRIG_TRIPOSR_DIR, SPAR3D, SF3D)
     env_map = {
         "trellis2": ("AGENTRIG_TRELLIS2_DIR", "run.py", "AGENTRIG_TRELLIS2_PYTHON", ROOT / "scripts" / "runners" / "trellis2_runner.py"),
         "hunyuan3d": ("AGENTRIG_HUNYUAN3D_DIR", "infer.py", "AGENTRIG_HUNYUAN3D_PYTHON", ROOT / "scripts" / "runners" / "hunyuan3d21_runner.py"),
+        "spar3d": ("AGENTRIG_SPAR3D_DIR", "run.py", "AGENTRIG_SPAR3D_PYTHON", ROOT / "scripts" / "runners" / "spar3d_sf3d_fast.py"),
+        "sf3d": ("AGENTRIG_SF3D_DIR", "run.py", "AGENTRIG_SF3D_PYTHON", ROOT / "scripts" / "runners" / "spar3d_sf3d_fast.py"),
         "step1x3d": ("AGENTRIG_STEP1X3D_DIR", "inference.py", "", None),
         "instantmesh": ("AGENTRIG_INSTANTMESH_DIR", "run.py", "", None),
         "triposr": ("AGENTRIG_TRIPOSR_DIR", "run.py", "", ROOT / "scripts" / "runners" / "triposr_fast.py"),
@@ -379,13 +434,44 @@ def _run_local_neural_runner(
         venv_py = ROOT / ".triposr" / "venv" / "bin" / "python"
         if venv_py.is_file():
             py_exe = str(venv_py)
+    elif backend == "spar3d" and not repo_dir:
+        cached = ROOT / ".spar3d" / "stable-point-aware-3d"
+        if cached.is_dir():
+            repo_dir = str(cached)
+    elif backend == "sf3d" and not repo_dir:
+        cached = ROOT / ".sf3d" / "stable-fast-3d"
+        if cached.is_dir():
+            repo_dir = str(cached)
     if repo_dir:
         script = Path(repo_dir) / entry
         if not script.is_file() and fallback_runner is not None and fallback_runner.is_file():
             script = fallback_runner
         if script.is_file():
             cmd = [py_exe, str(script)]
-            if backend == "triposr" and reference_image is not None:
+            if backend in ("spar3d", "sf3d") and reference_image is not None:
+                sp_runner = ROOT / "scripts" / "runners" / "spar3d_sf3d_fast.py"
+                clean_subj = prompt.split("\n\nCRISP GAME-ASSET CONTRACT", 1)[0].strip() or Path(reference_image).stem
+                if sp_runner.is_file():
+                    cmd = [
+                        py_exe, str(sp_runner),
+                        "--backend", backend,
+                        "--repo-dir", str(repo_dir),
+                        "--image", str(reference_image),
+                        "--output-dir", str(out_glb.parent),
+                        "--device", "cpu" if device == "cpu" else "cuda:0",
+                        "--texture-resolution", "512",
+                        "--export-ar3w", str(ROOT / "skills" / "ar3w_weights.json"),
+                        "--subject", clean_subj[:80],
+                    ]
+                    if foreground_ratio is not None and 0.4 <= float(foreground_ratio) <= 0.98:
+                        cmd += ["--foreground-ratio", f"{float(foreground_ratio):.2f}"]
+                else:
+                    cmd += [
+                        str(reference_image),
+                        "--output-dir", str(out_glb.parent),
+                        "--device", "cpu" if device == "cpu" else "cuda:0",
+                    ]
+            elif backend == "triposr" and reference_image is not None:
                 fast_runner = ROOT / "scripts" / "runners" / "triposr_fast.py"
                 eff_mc = int(mc_resolution) if (mc_resolution and int(mc_resolution) > 0) else (256 if device == "cpu" else 320)
                 if fast_runner.is_file() and (Path(repo_dir) / "tsr").is_dir():
@@ -529,11 +615,12 @@ def generate_local_mesh(
         elif prefer_backend == "local_blender_procedural":
             neural_candidates = []
 
-    cpu_safe_backends = {"isolated_http_endpoint", "triposr"}
+    img_only_backends = {"spar3d", "sf3d", "triposr", "agentrig_kit_reconstruct"}
+    cpu_safe_backends = {"isolated_http_endpoint"} | img_only_backends
     active_candidates = (
-        neural_candidates
+        [g for g in neural_candidates if g not in img_only_backends or ref_path is not None]
         if prof.device in ("cuda", "mps")
-        else [g for g in neural_candidates if g in cpu_safe_backends and (g != "triposr" or ref_path is not None)]
+        else [g for g in neural_candidates if g in cpu_safe_backends and (g not in img_only_backends or ref_path is not None)]
     )
     if active_candidates:
         neural_candidates = active_candidates
