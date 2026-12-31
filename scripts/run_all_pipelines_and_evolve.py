@@ -343,7 +343,7 @@ def run_all_and_evolve(
                     if not d_res.get("ok"):
                         raise RuntimeError(f"MCP distill_asset_to_skill failed for {item['recipe']}: {d_res}")
 
-            mcp_after = json.loads(mcp_state_p.read_text(encoding="utf-8"))
+            mcp_after = ss.load(mcp_state_p)
             state = ss.merge_states(state, {"mcp_tool_telemetry": mcp_after.get("mcp_tool_telemetry") or {}})
         finally:
             if saved_root is None:
