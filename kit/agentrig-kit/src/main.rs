@@ -16,7 +16,7 @@ use crate::geom::sculpt_blueprint;
 use crate::glb::{graft_glb, polish_glb, write_sculpted_glb};
 use crate::imgmetrics::{compare_foreground_png_files, compare_png_files};
 use crate::pbr::{bake_material, BakedPbr};
-use crate::reconstruct::{evolve_weight_bank, reconstruct_with_options, route_backend, ReconstructionParams, ReconstructionParamsOverride};
+use crate::reconstruct::{evolve_weight_bank, reconstruct_from_image, reconstruct_with_options, route_backend, ReconstructionParams, ReconstructionParamsOverride};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
