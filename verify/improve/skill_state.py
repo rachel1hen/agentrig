@@ -717,7 +717,7 @@ def record_mcp_tool_outcome(
             if arguments and arguments.get(k) not in (None, ""):
                 val = arguments[k]
                 if isinstance(val, str):
-                    val = val[:48]
+                    val = re.sub(r"^/tmp/agentrig_[^/]+/(?:mcp_box/(?:in|out)/)?", "", val)[:80]
                 ex[k] = val
             if len(ex) >= 4:
                 break

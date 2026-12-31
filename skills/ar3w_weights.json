@@ -18,11 +18,11 @@
         "width_y": 0.618
       },
       "eval_stats": {
-        "critic_score": 91.5,
-        "fg_iou": 0.0,
-        "signed_volume_m3": 0.0,
-        "uses": 1,
-        "wins": 1
+        "critic_score": 100.0,
+        "fg_iou": 0.5367,
+        "signed_volume_m3": 0.0618,
+        "uses": 3,
+        "wins": 3
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -64,7 +64,7 @@
       "reconstruction_params": {
         "back_delight_mix": 0.38,
         "depth_exponent": 0.42,
-        "grid_res": 72,
+        "grid_res": 64,
         "relief_scale": 0.045,
         "taubin_passes": 2,
         "thickness_scale": 1.0
@@ -171,8 +171,30 @@
       ],
       "subject": "Goblin",
       "tags": [
+        "919452",
+        "acb071",
+        "attire",
+        "belt",
         "biped",
-        "goblin"
+        "boots",
+        "brown",
+        "color",
+        "detailed",
+        "details",
+        "distinctive",
+        "ears",
+        "edeaea",
+        "exact",
+        "eyes",
+        "facial",
+        "features",
+        "feet",
+        "finish",
+        "full",
+        "goblin",
+        "green",
+        "head",
+        "height"
       ],
       "vertex_count": 254930,
       "z_slices": [
@@ -307,7 +329,7 @@
       ]
     },
     "oak_tree": {
-      "archetype": "tree",
+      "archetype": "prop_creature",
       "bounds_m": {
         "aspect_x_over_h": 1.552,
         "aspect_y_over_h": 1.449,
@@ -317,13 +339,13 @@
         "width_y": 4.489
       },
       "eval_stats": {
-        "critic_score": 91.0,
+        "critic_score": 100.0,
         "fg_iou": 0.0,
-        "signed_volume_m3": 0.0,
-        "uses": 1,
-        "wins": 1
+        "signed_volume_m3": 51.8977,
+        "uses": 3,
+        "wins": 3
       },
-      "is_bust_like": false,
+      "is_bust_like": true,
       "morphology_traits": {
         "has_tapered_peak": true,
         "has_upper_flare": true,
@@ -363,7 +385,7 @@
       "reconstruction_params": {
         "back_delight_mix": 0.38,
         "depth_exponent": 0.42,
-        "grid_res": 72,
+        "grid_res": 64,
         "relief_scale": 0.045,
         "taubin_passes": 2,
         "thickness_scale": 1.0
@@ -373,7 +395,7 @@
       "structural_parts": [
         {
           "extends_along": "+Z",
-          "part": "root_flare",
+          "part": "base_skirt",
           "primitive": "loft",
           "role": "base",
           "rot_deg": [
@@ -385,7 +407,7 @@
         },
         {
           "extends_along": "+Z",
-          "part": "lower_trunk",
+          "part": "lower_body",
           "primitive": "loft",
           "role": "primary",
           "rot_deg": [
@@ -397,7 +419,7 @@
         },
         {
           "extends_along": "+Z",
-          "part": "mid_trunk",
+          "part": "waist_core",
           "primitive": "loft",
           "role": "primary",
           "rot_deg": [
@@ -409,7 +431,7 @@
         },
         {
           "extends_along": "+Z",
-          "part": "primary_fork",
+          "part": "chest_shoulders",
           "primitive": "loft",
           "role": "primary",
           "rot_deg": [
@@ -421,7 +443,7 @@
         },
         {
           "extends_along": "+Z",
-          "part": "lower_canopy",
+          "part": "neck_beard",
           "primitive": "loft",
           "role": "primary",
           "rot_deg": [
@@ -433,7 +455,7 @@
         },
         {
           "extends_along": "+Z",
-          "part": "mid_canopy",
+          "part": "head_face",
           "primitive": "loft",
           "role": "primary",
           "rot_deg": [
@@ -445,7 +467,7 @@
         },
         {
           "extends_along": "+Z",
-          "part": "upper_canopy",
+          "part": "hat_brim_crest",
           "primitive": "loft",
           "role": "primary",
           "rot_deg": [
@@ -457,7 +479,7 @@
         },
         {
           "extends_along": "+Z",
-          "part": "crown_tips",
+          "part": "hat_tip_crown",
           "primitive": "cone",
           "role": "crown",
           "rot_deg": [
@@ -470,7 +492,30 @@
       ],
       "subject": "Oak Tree",
       "tags": [
+        "0b0b0b",
+        "4f4f52",
+        "717173",
+        "bare",
+        "bark",
+        "boughs",
+        "boxes",
+        "branching",
+        "creature",
+        "cylinders",
+        "flared",
+        "gnarled",
+        "grounded",
+        "height",
+        "layered",
+        "leaves",
+        "mature",
+        "no",
         "oak",
+        "openverse",
+        "posture",
+        "real",
+        "recognizable",
+        "roots",
         "tree"
       ],
       "vertex_count": 125920,
@@ -616,11 +661,11 @@
         "width_y": 1.066
       },
       "eval_stats": {
-        "critic_score": 89.5,
-        "fg_iou": 0.0,
-        "signed_volume_m3": 0.0,
-        "uses": 1,
-        "wins": 1
+        "critic_score": 100.0,
+        "fg_iou": 0.3774,
+        "signed_volume_m3": 0.0509,
+        "uses": 3,
+        "wins": 3
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -662,7 +707,7 @@
       "reconstruction_params": {
         "back_delight_mix": 0.38,
         "depth_exponent": 0.42,
-        "grid_res": 72,
+        "grid_res": 64,
         "relief_scale": 0.045,
         "taubin_passes": 2,
         "thickness_scale": 1.0
@@ -769,6 +814,30 @@
       ],
       "subject": "Unicorn",
       "tags": [
+        "8c8a94",
+        "against",
+        "background",
+        "black",
+        "blue",
+        "color",
+        "d1d0d4",
+        "details",
+        "distinctive",
+        "exact",
+        "eyes",
+        "f8f8f9",
+        "facing",
+        "finish",
+        "full",
+        "glossy",
+        "golden",
+        "height",
+        "hooves",
+        "horn",
+        "image",
+        "its",
+        "large",
+        "left",
         "quadruped",
         "unicorn"
       ],
@@ -915,11 +984,11 @@
         "width_y": 0.77
       },
       "eval_stats": {
-        "critic_score": 91.5,
-        "fg_iou": 0.0,
-        "signed_volume_m3": 0.0,
-        "uses": 1,
-        "wins": 1
+        "critic_score": 100.0,
+        "fg_iou": 0.3537,
+        "signed_volume_m3": 0.0962,
+        "uses": 3,
+        "wins": 3
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -961,7 +1030,7 @@
       "reconstruction_params": {
         "back_delight_mix": 0.38,
         "depth_exponent": 0.42,
-        "grid_res": 72,
+        "grid_res": 64,
         "relief_scale": 0.045,
         "taubin_passes": 2,
         "thickness_scale": 1.0
@@ -1068,7 +1137,30 @@
       ],
       "subject": "Wizard",
       "tags": [
+        "105",
+        "12336b",
+        "2b518f",
+        "adorned",
+        "beard",
         "biped",
+        "black",
+        "blue",
+        "brown",
+        "bust",
+        "color",
+        "colors",
+        "crocheted",
+        "d4d3d0",
+        "details",
+        "distinctive",
+        "exact",
+        "eyes",
+        "finish",
+        "hat",
+        "head",
+        "height",
+        "image",
+        "its",
         "wizard"
       ],
       "vertex_count": 254954,
@@ -1204,6 +1296,97 @@
       ]
     }
   },
-  "routing_policy": {},
+  "routing_policy": {
+    "biped:cpu": {
+      "agentrig_kit_reconstruct": {
+        "best_params": {
+          "back_delight_mix": 0.38,
+          "depth_exponent": 0.42,
+          "grid_res": 64,
+          "relief_scale": 0.045,
+          "taubin_passes": 2,
+          "thickness_scale": 1.0
+        },
+        "best_score": 100.0,
+        "count": 2,
+        "ema_latency_ms": 252.44,
+        "ema_quality": 100.0
+      },
+      "triposr": {
+        "best_params": {
+          "back_delight_mix": 0.38,
+          "depth_exponent": 0.42,
+          "grid_res": 72,
+          "relief_scale": 0.045,
+          "taubin_passes": 2,
+          "thickness_scale": 1.0
+        },
+        "best_score": 91.5,
+        "count": 2,
+        "ema_latency_ms": 0.0,
+        "ema_quality": 91.5
+      }
+    },
+    "prop_creature:cpu": {
+      "agentrig_kit_reconstruct": {
+        "best_params": {
+          "back_delight_mix": 0.38,
+          "depth_exponent": 0.42,
+          "grid_res": 64,
+          "relief_scale": 0.045,
+          "taubin_passes": 2,
+          "thickness_scale": 1.0
+        },
+        "best_score": 100.0,
+        "count": 1,
+        "ema_latency_ms": 290.8,
+        "ema_quality": 100.0
+      },
+      "triposr": {
+        "best_params": {
+          "back_delight_mix": 0.38,
+          "depth_exponent": 0.42,
+          "grid_res": 72,
+          "relief_scale": 0.045,
+          "taubin_passes": 2,
+          "thickness_scale": 1.0
+        },
+        "best_score": 91.0,
+        "count": 1,
+        "ema_latency_ms": 0.0,
+        "ema_quality": 91.0
+      }
+    },
+    "quadruped:cpu": {
+      "agentrig_kit_reconstruct": {
+        "best_params": {
+          "back_delight_mix": 0.38,
+          "depth_exponent": 0.42,
+          "grid_res": 64,
+          "relief_scale": 0.045,
+          "taubin_passes": 2,
+          "thickness_scale": 1.0
+        },
+        "best_score": 100.0,
+        "count": 1,
+        "ema_latency_ms": 287.1,
+        "ema_quality": 100.0
+      },
+      "triposr": {
+        "best_params": {
+          "back_delight_mix": 0.38,
+          "depth_exponent": 0.42,
+          "grid_res": 72,
+          "relief_scale": 0.045,
+          "taubin_passes": 2,
+          "thickness_scale": 1.0
+        },
+        "best_score": 89.5,
+        "count": 1,
+        "ema_latency_ms": 0.0,
+        "ema_quality": 89.5
+      }
+    }
+  },
   "version": 1
 }
