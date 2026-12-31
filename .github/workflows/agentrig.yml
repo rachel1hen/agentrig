@@ -280,6 +280,7 @@ jobs:
           python3 verify/test_improve.py
           python3 verify/test_judge_validity.py
           python3 verify/test_skill_gate.py
+          python3 verify/test_evolving_skill_mcp.py
           python3 verify/test_sandbox.py
           python3 verify/judge_agreement.py --self-test
           python3 verify/test_scaffold_intelligence.py

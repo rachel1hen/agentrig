@@ -58,6 +58,7 @@ Follow the 5-stage contract below; see [references/five_stage_workflow.md](refer
 ## Rust Companion (`agentrig-kit`) & Local GPU/CPU Pipeline
 
 - **Local Compute Routing & Neural Mesh Preservation (`verify/improve/local_gen3d.py`, `hybrid_front.py`):** Probes CUDA/MPS/CPU, Blender, `gltf-validator`, and open-weight generators (`TRELLIS.2`, `Hunyuan3D 2.1`, `Step1X-3D`, `InstantMesh`, `TripoSR`). Full neural sculpts (`assets/neural_full.glb`) are grounded (`Y=0`), tangent-equipped, PBR texture-baked (`512px`), flagged `preserve_source_mesh: true`, and fast-pathed to Stage 5 + `agentrig-kit critic` (`inverted_volume` & manifold checks) without procedural YAML overwrites.
+- **Self-Evolving 3D Skill + MCP (`verify/improve/skill_3d_memory.py`, `verify/blender_mcp_bridge.py`, `.mcp.json`):** Extracts real GLB metric bounds, Z-slice silhouette envelopes, PBR swatches, and winning TripoSR settings into `skills/state.yml` (`distill_asset_to_skill`), and synthesizes grounded procedural 3D assets from learned priors (`query_learned_skill`, `scaffold_3d_asset`) whenever no reference image is provided.
 - **Headless Blender PBR/LOD/Auto-Rig (`verify/blender_asset_pipeline.py`) & MCP (`verify/blender_mcp_bridge.py`):** Enforces explicit **triangle budget** decimation (`LOD0`, `LOD1`, `LOD2`), Smart-UV unwrapping, Cycles PBR baking, and **local auto-rigging (`--auto-rig`)** via GPU **UniRig** or morphology-aware medial-axis skeleton fitting (`Mixamo` humanoid, `quadruped`, `winged_biped`, `mechanical_prop`).
 - **Deterministic Pre-Check, Visual Rewards & `/hillclimb`:** Gate with `verify/scene_precheck.py` (Khronos **glTF-Validator**) and `verify/image_metrics.py`, score with `verify/improve/reward_models.py` (**Cosmos Reason** + **HPSv2**), and keep `SKILL.md` regressions blocked via `verify/improve/skill_eval.py` against `docs/agentrig/evals/evals.json` and `references/`.
 
@@ -87,14 +88,24 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 | `quadruped` | rigid | 1 | 86.3/100 | 0/1 | `unicorn/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
-- **Materials, PBR Contrast & Surface Detail:**
-  - Proactively include: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions, silhouette, or seam attachment
-  - Avoid part 'neural_sculpt_bounds' failed visual check — Refine 'neural_sculpt_bounds' proportions, silhouette, or seam attachment
+- **Head, Headwear & Crown:** Seat helmets/hats/hoods cleanly over cranium with an inner rim or brim; zero skull clipping.
+- **Torso, Outerwear & Layering:** Give coats, vests, cuirasses, capes, and belts real shell thickness and a clear waist break.
+- **Limbs, Joints & Footwear:** Taper limbs organically around joints, keep flat grounded soles at `Z = 0`, and add crisp cuff/boot collars.
+- **Held Props, Sockets & Attachments:** Mount handheld gear at positive `+Z_local` limb tail sockets with distinct grip/guard/barrel silhouettes.
+- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.
+
+### Learned 3D Morphological Priors (Extracted From Generated GLBs)
+
+| Subject | Archetype | Bounds (X×Y×Z m) | Swatches | Quality | TripoSR Profile |
+|---|---|---|---|---|---|
+| `Goblin` | `biped` | 0.57×0.62×1.00 | #5c5d49, #444335, #6b6f50 | 91.5/100 | fg=0.85, mc=256 |
+| `Wizard` | `biped` | 0.48×0.77×1.02 | #cfced0, #4f6ca1, #4b75b5 | 91.5/100 | fg=0.85, mc=256 |
+| `Oak Tree` | `tree` | 4.81×4.49×3.10 | #58442c, #4a3e27, #4f4428 | 91.0/100 | fg=0.85, mc=256 |
+| `Unicorn` | `quadruped` | 0.70×1.07×0.94 | #926caa, #895ea4, #b37da6 | 89.5/100 | fg=0.85, mc=256 |
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
 - vision judge: interior_room expected 'yes', got 'no'
 - no walkable doorway connecting exterior to a >=3m interior room
 - engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: parts[0]: missing field `primitive` at line 61 column 3
 - engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: materials: invalid type: sequence, expected a map at line 14 column 1
-- [unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

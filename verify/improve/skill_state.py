@@ -28,7 +28,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
+try:
+    import yaml  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover
+    yaml = None
+
+import skill_3d_memory as _s3d
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 SKILL_DOC_REL = Path("docs/agentrig/SKILL.md")
@@ -44,6 +49,7 @@ DEFAULT: dict[str, Any] = {
     "recipes": {},
     "skeleton_archetypes": {},
     "part_craft_rules": {},
+    "learned_3d_priors": {},
     "lessons": [],
     "axes_proven": [],
     "castle": {"attempts": 0, "best_score": 0, "history": []},
@@ -173,11 +179,19 @@ def load(path: Path, *, strict: bool = False) -> dict[str, Any]:
     if not p.exists():
         return json.loads(json.dumps(DEFAULT))
     raw_txt = p.read_text(encoding="utf-8")
+    _yaml_err_cls = getattr(yaml, "YAMLError", Exception) if yaml is not None else json.JSONDecodeError
     try:
-        state = yaml.safe_load(raw_txt) or {}
+        if yaml is not None:
+            state = yaml.safe_load(raw_txt) or {}
+        else:
+            state = json.loads(raw_txt) if raw_txt.strip() else {}
         if not isinstance(state, dict):
-            raise yaml.YAMLError("top-level state.yml is not a mapping")
-    except yaml.YAMLError as e:
+            raise _yaml_err_cls("top-level state.yml is not a mapping", raw_txt, 0) if _yaml_err_cls is json.JSONDecodeError else _yaml_err_cls("top-level state.yml is not a mapping")
+    except Exception as e:
+        if yaml is None and not strict:
+            return json.loads(json.dumps(DEFAULT))
+        if not isinstance(e, _yaml_err_cls) and yaml is not None:
+            raise
         if strict:
             raise
         backup = p.with_name(f"{p.stem}.corrupt.{int(time.time())}{p.suffix}")
@@ -199,7 +213,7 @@ def load(path: Path, *, strict: bool = False) -> dict[str, Any]:
                 canon_z = _LEGACY_ZONE_MAP.get(str(z), str(z))
                 if isinstance(rules, list):
                     dst[canon_z] = _dedupe_rules(list(dst.get(canon_z) or []) + [str(r) for r in rules], cap=12)
-        elif key in ("recipes", "castle", "skeleton_archetypes", "part_craft_rules") and isinstance(value, dict):
+        elif key in ("recipes", "castle", "skeleton_archetypes", "part_craft_rules", "learned_3d_priors") and isinstance(value, dict):
             merged[key].update(value)
         else:
             merged[key] = value
@@ -700,6 +714,31 @@ def render_evolved_skill_section(state: dict[str, Any]) -> str:
             "- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.",
         ]
 
+    priors = state.get("learned_3d_priors") or {}
+    if isinstance(priors, dict) and priors:
+        ranked_p = sorted(
+            [v for v in priors.values() if isinstance(v, dict) and v.get("z_slices")],
+            key=lambda pr: float(pr.get("quality_score") or 0.0),
+            reverse=True,
+        )[:6]
+        if ranked_p:
+            lines += [
+                "",
+                "### Learned 3D Morphological Priors (Extracted From Generated GLBs)",
+                "",
+                "| Subject | Archetype | Bounds (X×Y×Z m) | Swatches | Quality | TripoSR Profile |",
+                "|---|---|---|---|---|---|",
+            ]
+            for pr in ranked_p:
+                bm = pr.get("bounds_m") or {}
+                bstr = f"{bm.get('length_x', 0):.2f}×{bm.get('width_y', 0):.2f}×{bm.get('height_z', 0):.2f}"
+                pal = pr.get("palette") or {}
+                sw = ", ".join((pal.get("hex_swatches") or [])[:3]) or "—"
+                qstr = f"{float(pr.get('quality_score') or 0):.1f}/100"
+                npf = pr.get("neural_profile") or {}
+                nstr = f"fg={npf.get('foreground_ratio', 0.85)}, mc={npf.get('mc_resolution', 256)}"
+                lines.append(f"| `{pr.get('subject', 'asset')}` | `{pr.get('archetype', 'biped')}` | {bstr} | {sw} | {qstr} | {nstr} |")
+
     craft_lessons = [
         l for l in lessons
         if not _PROMO_LOG_RE.match(str(l).strip()) and not _is_noisy_oneoff(str(l))
@@ -720,10 +759,13 @@ def extract_evolved_section(skill_doc_text: str) -> str:
     return ""
 
 
-def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "", subject: str = "") -> str:
-    """Compact cross-asset prompt block filtered by skeleton family and subject domain."""
+def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "", subject: str = "", brief: str = "") -> str:
+    """Compact cross-asset prompt block filtered by skeleton family, subject domain, and learned 3D priors."""
     dom = _canon_domain(rig_family, subject)
     chunks: list[str] = []
+    q_match = _s3d.query_learned_3d_priors(state, subject or rig_family, archetype=rig_family, brief=brief)
+    if q_match.get("matched") and q_match.get("prompt_guidance"):
+        chunks.append(str(q_match["prompt_guidance"]))
     arches = state.get("skeleton_archetypes") or {}
     fam = (rig_family or "").strip().lower()
     if fam and fam in arches and _lesson_matches_domain(f"[{fam}]", dom, subject):
@@ -849,6 +891,63 @@ def record_design_spec_knowledge(
                     pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [f"Ensure {cat}: {q}"], cap=12)
     state["lessons"] = _dedupe_rules(list(state.get("lessons") or []) + new_lessons, cap=60)
     return state
+
+
+def record_neural_asset_knowledge(
+    state: dict[str, Any],
+    *,
+    glb_path: Path | str,
+    name: str,
+    archetype: str = "",
+    brief: str = "",
+    score: float | None = None,
+    design_spec: dict[str, Any] | None = None,
+    comparison_report: dict[str, Any] | None = None,
+    neural_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Distill real 3D geometry, Z-slice envelope, PBR palette, and neural settings from a generated GLB."""
+    ov_score = score
+    if ov_score is None and isinstance(comparison_report, dict):
+        if isinstance(comparison_report.get("overall_score"), (int, float)):
+            ov_score = float(comparison_report["overall_score"])
+        else:
+            tot = int(comparison_report.get("total") or 0)
+            pas = int(comparison_report.get("passed") or 0)
+            if tot > 0:
+                ov_score = round(100.0 * pas / tot, 1)
+    nmeta = neural_meta if isinstance(neural_meta, dict) else {}
+    prior = _s3d.record_glb_3d_prior(
+        state,
+        glb_path,
+        name=name,
+        archetype=archetype,
+        brief=brief,
+        score=float(ov_score or 0.0),
+        backend=str(nmeta.get("backend") or ""),
+        foreground_ratio=nmeta.get("foreground_ratio"),
+        mc_resolution=nmeta.get("mc_resolution"),
+        design_spec=design_spec,
+    )
+    fam = prior.get("archetype") or archetype or "creature"
+    if fam not in ("biped", "quadruped", "architecture"):
+        fam_key = "prop_creature" if fam == "prop_creature" else "creature"
+    else:
+        fam_key = fam
+    sk_map = state.setdefault("skeleton_archetypes", {})
+    arch_entry = sk_map.setdefault(fam_key, {"family": fam_key, "rig_type": fam_key, "recipes": [], "core_parts": [], "best_score": 0.0})
+    tag = f"{prior['slug']}/v1"
+    if tag not in arch_entry.setdefault("recipes", []):
+        arch_entry["recipes"].append(tag)
+        arch_entry["recipes"] = arch_entry["recipes"][-12:]
+    for sp in (prior.get("structural_parts") or [])[:12]:
+        pn = str(sp.get("part") or "").strip()
+        if pn and pn not in arch_entry.setdefault("core_parts", []):
+            arch_entry["core_parts"].append(pn)
+    arch_entry["core_parts"] = arch_entry["core_parts"][:24]
+    if ov_score is not None and float(ov_score) >= 50.0:
+        arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), float(ov_score))
+        arch_entry["best_quality"] = max(float(arch_entry.get("best_quality") or 0.0), float(ov_score))
+    return prior
 
 
 def _gate_skill_edit(doc_path: Path, original: str, updated: str, state: dict[str, Any],
@@ -1057,6 +1156,21 @@ def merge_states(base_state: dict[str, Any], incoming_state: dict[str, Any]) -> 
             seen_h.values(),
             key=lambda e: (-float(e.get("pass_rate", 0.0)), -float(e.get("mean_score", 0.0)), int(e.get("token_estimate", 0))),
         )[:8]
+    dst_priors = out.setdefault("learned_3d_priors", {})
+    for slug_k, p_info in (inc.get("learned_3d_priors") or {}).items():
+        if not isinstance(p_info, dict) or not p_info.get("z_slices"):
+            continue
+        cur_p = dst_priors.get(slug_k)
+        if cur_p is None:
+            dst_priors[slug_k] = dict(p_info)
+        else:
+            cur_q = float(cur_p.get("quality_score") or 0.0)
+            inc_q = float(p_info.get("quality_score") or 0.0)
+            merged_tags = sorted(set(cur_p.get("tags") or []) | set(p_info.get("tags") or []))[:28]
+            if inc_q >= cur_q:
+                dst_priors[slug_k] = dict(p_info, tags=merged_tags, quality_score=max(cur_q, inc_q))
+            else:
+                cur_p["tags"] = merged_tags
     if inc.get("eval_history") or out.get("eval_history"):
         out["eval_history"] = (list(out.get("eval_history") or []) + list(inc.get("eval_history") or []))[-25:]
     return out
@@ -1078,7 +1192,12 @@ def save(path: Path, state: dict[str, Any], *, force: bool = False) -> None:
             "with empty default state."
         )
     clean_state = {k: v for k, v in state.items() if not str(k).startswith("_")}
-    _atomic_write_text(p, yaml.safe_dump(clean_state, sort_keys=True, allow_unicode=True))
+    dumped = (
+        yaml.safe_dump(clean_state, sort_keys=True, allow_unicode=True)
+        if yaml is not None
+        else json.dumps(clean_state, indent=2, sort_keys=True) + "\n"
+    )
+    _atomic_write_text(p, dumped)
     _atomic_write_text(p.parent / "README.md", render_summary(clean_state))
 
 
@@ -1135,10 +1254,33 @@ def evolve_from_improve_dir(
     if recipes_root.is_dir():
         for spec_file in sorted(recipes_root.glob("*/*/design_spec.yml")):
             try:
-                dspec = yaml.safe_load(spec_file.read_text(encoding="utf-8")) or {}
-                comp_file = spec_file.parent / "stage_comparison.json"
+                rdir = spec_file.parent
+                dspec = _s3d.safe_load_yaml(spec_file)
+                comp_file = rdir / "stage_comparison.json"
                 comp_obj = json.loads(comp_file.read_text(encoding="utf-8")) if comp_file.is_file() else None
                 record_design_spec_knowledge(state, dspec, comp_obj)
+                man = _s3d.safe_load_yaml(rdir / "manifest.yml")
+                subj = dspec.get("subject") if isinstance(dspec.get("subject"), dict) else {}
+                slug_name = rdir.parent.name
+                ov_s = comp_obj.get("overall_score") if isinstance(comp_obj, dict) else None
+                if ov_s is None or float(ov_s) >= 50.0:
+                    glb_cands = [
+                        rdir / "assets" / "neural_full.glb",
+                        repo_root / "docs" / "assets" / "models" / f"{slug_name}_{rdir.name}.glb",
+                        rdir / str(man.get("mesh_out") or "build/mesh.glb"),
+                    ]
+                    glb_p = next((g for g in glb_cands if g.is_file()), None)
+                    if glb_p is not None:
+                        record_neural_asset_knowledge(
+                            state,
+                            glb_path=glb_p,
+                            name=str(subj.get("name") or slug_name.replace("_", " ").title()),
+                            archetype=str(subj.get("archetype") or ""),
+                            brief=str(man.get("brief") or subj.get("brief") or ""),
+                            score=(float(ov_s) if isinstance(ov_s, (int, float)) else None),
+                            design_spec=dspec,
+                            comparison_report=comp_obj,
+                        )
                 spec_count += 1
             except Exception:  # noqa: BLE001
                 continue
