@@ -69,7 +69,8 @@ _NOISY_ONEOFF_RE = re.compile(
     r"|Floating/disconnected\s+part\s+'[^']+'\s+is\s+[\d.]+m\s+away"
     r"|Translate\s+'[^']+'\s+by\s+\["
     r"|Previous\s+attempt\s+for\s+.+?\s+scored\s+[\d.]+/100"
-    r"|Failed\s+<50\s+quality\s+gate\s+for\s+)",
+    r"|Failed\s+<50\s+quality\s+gate\s+for\s+"
+    r"|agentrig-kit\s+sculpt\s+failed.*at\s+line\s+\d+)",
     re.I,
 )
 
@@ -707,11 +708,9 @@ def render_evolved_skill_section(state: dict[str, Any]) -> str:
             lines.append(f"  - {_trim_word_boundary(str(r), 180)}")
     if not has_rules:
         lines += [
-            "- **Head, Headwear & Crown:** Seat helmets/hats/hoods cleanly over cranium with an inner rim or brim; zero skull clipping.",
-            "- **Torso, Outerwear & Layering:** Give coats, vests, cuirasses, capes, and belts real shell thickness and a clear waist break.",
-            "- **Limbs, Joints & Footwear:** Taper limbs organically around joints, keep flat grounded soles at `Z = 0`, and add crisp cuff/boot collars.",
-            "- **Held Props, Sockets & Attachments:** Mount handheld gear at positive `+Z_local` limb tail sockets with distinct grip/guard/barrel silhouettes.",
-            "- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.",
+            "- **Head & Torso:** Seat headwear cleanly over skull with rim overlap; keep torso layered and grounded at `Z = 0`.",
+            "- **Limbs & Sockets:** Taper limbs cleanly and attach props at positive `+Z` sockets (`attach_to` gap <= 0.004m).",
+            "- **Materials & PBR:** Pair >=3 contrasting PBR material classes (`512px+`) with smooth curved segments.",
         ]
 
     priors = state.get("learned_3d_priors") or {}
@@ -720,24 +719,18 @@ def render_evolved_skill_section(state: dict[str, Any]) -> str:
             [v for v in priors.values() if isinstance(v, dict) and v.get("z_slices")],
             key=lambda pr: float(pr.get("quality_score") or 0.0),
             reverse=True,
-        )[:6]
+        )
         if ranked_p:
+            top_names = ", ".join(f"`{pr.get('subject', 'asset')}`" for pr in ranked_p[:4])
+            best_q = float(ranked_p[0].get("quality_score") or 0.0)
+            npf = ranked_p[0].get("neural_profile") or {}
             lines += [
                 "",
-                "### Learned 3D Morphological Priors (Extracted From Generated GLBs)",
-                "",
-                "| Subject | Archetype | Bounds (X×Y×Z m) | Swatches | Quality | TripoSR Profile |",
-                "|---|---|---|---|---|---|",
+                "### Learned 3D Priors (Archive: `references/evolved_field_log.md`)",
+                f"- **{len(ranked_p)} distilled GLB(s)** ({top_names}; best `{best_q:.1f}/100`, "
+                f"TripoSR `fg={npf.get('foreground_ratio', 0.85)}, mc={npf.get('mc_resolution', 256)}`) "
+                "— retrieved automatically by `skill_3d_memory.py` and MCP.",
             ]
-            for pr in ranked_p:
-                bm = pr.get("bounds_m") or {}
-                bstr = f"{bm.get('length_x', 0):.2f}×{bm.get('width_y', 0):.2f}×{bm.get('height_z', 0):.2f}"
-                pal = pr.get("palette") or {}
-                sw = ", ".join((pal.get("hex_swatches") or [])[:3]) or "—"
-                qstr = f"{float(pr.get('quality_score') or 0):.1f}/100"
-                npf = pr.get("neural_profile") or {}
-                nstr = f"fg={npf.get('foreground_ratio', 0.85)}, mc={npf.get('mc_resolution', 256)}"
-                lines.append(f"| `{pr.get('subject', 'asset')}` | `{pr.get('archetype', 'biped')}` | {bstr} | {sw} | {qstr} | {nstr} |")
 
     craft_lessons = [
         l for l in lessons
@@ -1026,15 +1019,39 @@ def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
     # Archive full unbounded evolved field log in progressive-disclosure references/
     refs_src = repo_root / "docs" / "agentrig" / "references"
     refs_dst = repo_root / ".claude" / "skills" / "agentrig" / "references"
-    if refs_src.exists() or state.get("lessons"):
+    if refs_src.exists() or state.get("lessons") or state.get("learned_3d_priors"):
         refs_src.mkdir(parents=True, exist_ok=True)
         log_lines = [
             "# AgentRig Evolved Field Log (Full Archive)",
             "",
             f"- Run: `{int(state.get('run') or 0)}`",
-            "",
-            "## All Distilled Lessons",
         ]
+        priors_map = state.get("learned_3d_priors") or {}
+        if isinstance(priors_map, dict) and priors_map:
+            ranked_priors = sorted(
+                [v for v in priors_map.values() if isinstance(v, dict) and v.get("z_slices")],
+                key=lambda pr: float(pr.get("quality_score") or 0.0),
+                reverse=True,
+            )
+            if ranked_priors:
+                log_lines += [
+                    "",
+                    "## Learned 3D Morphological Priors (Extracted From Generated GLBs)",
+                    "",
+                    "| Subject | Archetype | Bounds (X×Y×Z m) | Swatches | Rough / Metal | Quality | TripoSR Profile |",
+                    "|---|---|---|---|---|---|---|",
+                ]
+                for pr in ranked_priors:
+                    bm = pr.get("bounds_m") or {}
+                    bstr = f"{bm.get('length_x', 0):.2f}×{bm.get('width_y', 0):.2f}×{bm.get('height_z', 0):.2f}"
+                    pal = pr.get("palette") or {}
+                    sw = ", ".join((pal.get("hex_swatches") or [])[:3]) or "—"
+                    rm = f"{float(pal.get('roughness', 0.55)):.2f} / {float(pal.get('metallic', 0.05)):.2f}"
+                    qstr = f"{float(pr.get('quality_score') or 0):.1f}/100"
+                    npf = pr.get("neural_profile") or {}
+                    nstr = f"fg={npf.get('foreground_ratio', 0.85)}, mc={npf.get('mc_resolution', 256)}"
+                    log_lines.append(f"| `{pr.get('subject', 'asset')}` | `{pr.get('archetype', 'biped')}` | {bstr} | {sw} | {rm} | {qstr} | {nstr} |")
+        log_lines += ["", "## All Distilled Lessons"]
         for l_item in (state.get("lessons") or [])[-MAX_LESSONS:]:
             if not _PROMO_LOG_RE.match(str(l_item).strip()):
                 log_lines.append(f"- {l_item}")

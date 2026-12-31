@@ -82,30 +82,23 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 
 | Skeleton Family | Rig Mode | Clips | Best Quality | Locked Parts | Proven By | Reusable Rig Invariants |
 |---|---|---|---|---|---|---|
-| `biped` | rigid | 1 | 88.8/100 | 0/1 | `goblin/v1`, `wizard/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `biped` | rigid | 1 | 88.8/100 | 0/1 | `goblin/v1`, `wizard/v1` | Z=0 grounded, +X forward, positive +Z limb sockets. |
 | `creature` | skinned/rigid | — | 91.0 | — | — | Z=0 grounded, +X forward, positive +Z limb sockets |
-| `prop_creature` | rigid | 1 | 82.2/100 | 0/17 | `medussa_head/v1`, `oak_tree/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
-| `quadruped` | rigid | 1 | 86.3/100 | 0/1 | `unicorn/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `prop_creature` | rigid | 1 | 82.2/100 | 0/17 | `medussa_head/v1`, `oak_tree/v1` | Z=0 grounded, +X forward, positive +Z limb sockets. |
+| `quadruped` | rigid | 1 | 86.3/100 | 0/1 | `unicorn/v1` | Z=0 grounded, +X forward, upright legs, spiral horn socket. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
-- **Head, Headwear & Crown:** Seat helmets/hats/hoods cleanly over cranium with an inner rim or brim; zero skull clipping.
-- **Torso, Outerwear & Layering:** Give coats, vests, cuirasses, capes, and belts real shell thickness and a clear waist break.
-- **Limbs, Joints & Footwear:** Taper limbs organically around joints, keep flat grounded soles at `Z = 0`, and add crisp cuff/boot collars.
-- **Held Props, Sockets & Attachments:** Mount handheld gear at positive `+Z_local` limb tail sockets with distinct grip/guard/barrel silhouettes.
-- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.
+- **Materials, PBR Contrast & Surface Detail:**
+  - Proactively include: visually misaligned/distorted; part neural_sculpt_bounds failed visual check -> Refine proportions, silhouette, or seam attachment
+  - Avoid neural_sculpt_bounds proportions, silhouette, or seam attachment distortion
 
-### Learned 3D Morphological Priors (Extracted From Generated GLBs)
-
-| Subject | Archetype | Bounds (X×Y×Z m) | Swatches | Quality | TripoSR Profile |
-|---|---|---|---|---|---|
-| `Goblin` | `biped` | 0.57×0.62×1.00 | #5c5d49, #444335, #6b6f50 | 91.5/100 | fg=0.85, mc=256 |
-| `Wizard` | `biped` | 0.48×0.77×1.02 | #cfced0, #4f6ca1, #4b75b5 | 91.5/100 | fg=0.85, mc=256 |
-| `Oak Tree` | `tree` | 4.81×4.49×3.10 | #58442c, #4a3e27, #4f4428 | 91.0/100 | fg=0.85, mc=256 |
-| `Unicorn` | `quadruped` | 0.70×1.07×0.94 | #926caa, #895ea4, #b37da6 | 89.5/100 | fg=0.85, mc=256 |
+### Learned 3D Priors (Archive: `references/evolved_field_log.md`)
+- **4 distilled GLB(s)** (`Goblin`, `Wizard`, `Oak Tree`, `Unicorn`; best `91.5/100`, TripoSR `fg=0.85, mc=256`) — retrieved automatically by `skill_3d_memory.py` and MCP.
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
+- vision judge: spires expected 'yes', got 'no'
+- vision judge: detail expected 'yes', got 'no'
 - vision judge: interior_room expected 'yes', got 'no'
 - no walkable doorway connecting exterior to a >=3m interior room
-- engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: parts[0]: missing field `primitive` at line 61 column 3
-- engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: materials: invalid type: sequence, expected a map at line 14 column 1
+- [unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions
 <!-- AGENTRIG_SKILL_EVOLVED:END -->
