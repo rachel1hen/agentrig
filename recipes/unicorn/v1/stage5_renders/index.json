@@ -1,0 +1,22 @@
+{
+  "file": "unicorn_mesh.glb",
+  "ok": true,
+  "mode": "character",
+  "views": [
+    "three_quarter",
+    "front",
+    "side_profile",
+    "back",
+    "upper_closeup",
+    "pose_walk",
+    "pose_action",
+    "opposite_three_quarter"
+  ],
+  "clips": [],
+  "size_m": [
+    0.7055301666259766,
+    0.9395302534103394,
+    1.0663663148880005
+  ],
+  "contact_sheet": "/__w/agentrig/agentrig/recipes/unicorn/v1/stage5_renders/beauty.contact.png"
+}
