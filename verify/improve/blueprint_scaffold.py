@@ -9537,7 +9537,7 @@ def _run_five_stage_scaffold(
                 None,
             )
             if _distill_glb is not None:
-                skill_state.record_neural_asset_knowledge(
+                _recorded_p = skill_state.record_neural_asset_knowledge(
                     st_obj,
                     glb_path=_distill_glb,
                     name=name,
@@ -9547,6 +9547,20 @@ def _run_five_stage_scaffold(
                     comparison_report=last_comp,
                     neural_meta={"backend": neural_backend, **(neural_profile_used or {})},
                 )
+                _sc_val = last_comp.get("overall_score") if isinstance(last_comp, dict) else None
+                if isinstance(_sc_val, (int, float)):
+                    _fg_m = (last_comp.get("fg_reference_metrics") or {}) if isinstance(last_comp, dict) else {}
+                    _fg_iou = _fg_m.get("fg_silhouette_iou")
+                    skill_3d_memory.record_routing_outcome(
+                        st_obj,
+                        archetype=str(_recorded_p.get("archetype") or archetype or "prop_creature"),
+                        device=str((neural_profile_used or {}).get("device") or "cpu"),
+                        backend=str(neural_backend or "local_blender_procedural"),
+                        score_0_100=float(_sc_val),
+                        prior_slug=str(_recorded_p.get("slug") or slug),
+                        fg_iou=(float(_fg_iou) if isinstance(_fg_iou, (int, float)) else None),
+                        params=_recorded_p.get("reconstruction_params"),
+                    )
             skill_state.save(Path(skill_state_path), st_obj)
             if sync_skill_doc:
                 skill_state.sync_skill_doc(st_obj, repo_root=repo_root)
@@ -9680,6 +9694,12 @@ def scaffold_new_recipe(
                 )
             )
             _gen_poly_budget = max(int(tri_budget or 8000), 85000) if _is_likely_full_neural else tri_budget
+            _weights_read = Path(repo_root) / "skills" / "ar3w_weights.json"
+            _weights_evolve = (
+                (Path(skill_state_path).parent / "ar3w_weights.json")
+                if skill_state_path
+                else _weights_read
+            )
             gen_res = local_gen3d.generate_local_mesh(
                 prompt=f"{name}. {brief}".strip(),
                 out_glb=raw_gen_glb,
@@ -9687,6 +9707,9 @@ def scaffold_new_recipe(
                 poly_budget=_gen_poly_budget,
                 mc_resolution=_rec_neural_prof.get("mc_resolution"),
                 foreground_ratio=_rec_neural_prof.get("foreground_ratio"),
+                archetype=archetype,
+                weights_path=_weights_read,
+                evolve_weights=_weights_evolve,
             )
             if gen_res.ok and not gen_res.fallback_to_procedural and raw_gen_glb.is_file():
                 full_neural_arch = (
@@ -9695,7 +9718,7 @@ def scaffold_new_recipe(
                         front_sculpt_mode == "auto"
                         and not _HARD_SURFACE_OPT_RE.search(f"{name} {brief}")
                         and not _is_vehicle_subject(name, brief)
-                        and gen_res.backend_used in ("triposr", "trellis2", "hunyuan3d")
+                        and gen_res.backend_used in ("triposr", "spar3d", "sf3d", "trellis2", "hunyuan3d", "agentrig_kit_reconstruct")
                     )
                 )
                 if full_neural_arch:

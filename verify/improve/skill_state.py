@@ -1454,7 +1454,14 @@ def evolve_from_improve_dir(
                     ]
                     glb_p = next((g for g in glb_cands if g.is_file()), None)
                     if glb_p is not None:
-                        record_neural_asset_knowledge(
+                        prior_ex = (state.get("learned_3d_priors") or {}).get(slug_name) or {}
+                        ex_bk = str((prior_ex.get("neural_profile") or {}).get("backend") or "").strip()
+                        inferred_bk = ex_bk or (
+                            "triposr"
+                            if glb_p == (rdir / "assets" / "neural_full.glb")
+                            else "local_blender_procedural"
+                        )
+                        rec_p = record_neural_asset_knowledge(
                             state,
                             glb_path=glb_p,
                             name=str(subj.get("name") or slug_name.replace("_", " ").title()),
@@ -1463,10 +1470,36 @@ def evolve_from_improve_dir(
                             score=(float(ov_s) if isinstance(ov_s, (int, float)) else None),
                             design_spec=dspec,
                             comparison_report=comp_obj,
+                            neural_meta={
+                                "backend": inferred_bk,
+                                **((prior_ex.get("neural_profile") or {}) if isinstance(prior_ex.get("neural_profile"), dict) else {}),
+                            },
                         )
+                        if isinstance(ov_s, (int, float)):
+                            fg_m = (comp_obj.get("fg_reference_metrics") or {}) if isinstance(comp_obj, dict) else {}
+                            fg_iou = fg_m.get("fg_silhouette_iou")
+                            _s3d.record_routing_outcome(
+                                state,
+                                archetype=str(rec_p.get("archetype") or subj.get("archetype") or "prop_creature"),
+                                device="cpu",
+                                backend=inferred_bk,
+                                score_0_100=float(ov_s),
+                                prior_slug=str(rec_p.get("slug") or slug_name),
+                                fg_iou=(float(fg_iou) if isinstance(fg_iou, (int, float)) else None),
+                                params=rec_p.get("reconstruction_params"),
+                            )
                 spec_count += 1
             except Exception:  # noqa: BLE001
                 continue
+    ar3w_sidecar = Path(state_path).parent / "ar3w_weights.json"
+    if ar3w_sidecar.is_file():
+        try:
+            ar3w_obj = json.loads(ar3w_sidecar.read_text(encoding="utf-8"))
+            if isinstance(ar3w_obj, dict) and isinstance(ar3w_obj.get("routing_policy"), dict):
+                merge_states(state, {"routing_policy": ar3w_obj["routing_policy"]})
+                state = merge_states(state, {"routing_policy": ar3w_obj["routing_policy"]})
+        except Exception:  # noqa: BLE001
+            pass
     if merged_count > 0 or spec_count > 0 or extra_merged > 0:
         if merged_count > 0:
             state["run"] = int(state.get("run", 0)) + 1

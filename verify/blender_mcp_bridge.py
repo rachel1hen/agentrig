@@ -593,20 +593,20 @@ def _dispatch_tool_core(name: str, args: dict[str, Any], roots: list[Path]) -> d
             cand_glb = out_dir / f"build/{slug}_mesh.glb"
             cand_glb.parent.mkdir(parents=True, exist_ok=True)
             proc = subprocess.run(
-                [str(kit_bin), "sculpt", str(bp_path), "--tex-size", "512", "--out", str(cand_glb)],
+                [str(kit_bin), "sculpt", "--in", str(bp_path), "--tex-size", "512", "--out", str(cand_glb)],
                 capture_output=True, text=True, timeout=120, check=False,
             )
             if proc.returncode == 0 and cand_glb.is_file():
                 glb_out = cand_glb
-            cproc = subprocess.run(
-                [str(kit_bin), "critic", str(bp_path), "--json"],
-                capture_output=True, text=True, timeout=60, check=False,
-            )
-            if cproc.returncode == 0 and cproc.stdout.strip():
-                try:
-                    critic_report = json.loads(cproc.stdout)
-                except json.JSONDecodeError:
-                    critic_report = None
+                cproc = subprocess.run(
+                    [str(kit_bin), "critic", "--in", str(cand_glb), "--blueprint", str(bp_path), "--json"],
+                    capture_output=True, text=True, timeout=60, check=False,
+                )
+                if cproc.returncode == 0 and cproc.stdout.strip():
+                    try:
+                        critic_report = json.loads(cproc.stdout)
+                    except json.JSONDecodeError:
+                        critic_report = None
 
         if bool(args.get("distill_on_success", True)) and glb_out is not None and glb_out.is_file():
             c_score = float((critic_report or {}).get("score_0_100") or 80.0)

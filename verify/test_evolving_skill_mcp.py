@@ -480,6 +480,42 @@ def test_small_model_mcp_hint_evolution() -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
+
+
+def test_multi_recipe_pipeline_runner_and_routing_evolution() -> None:
+    runner_p = ROOT / "scripts" / "run_all_pipelines_and_evolve.py"
+    check(runner_p.is_file(), "scripts/run_all_pipelines_and_evolve.py exists")
+    compile(runner_p.read_text(encoding="utf-8"), str(runner_p), "exec")
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import run_all_pipelines_and_evolve as rape  # noqa: E402
+
+    manifests = rape.discover_active_recipes(ROOT / "recipes")
+    found_ids = sorted(f"{m.parent.parent.name}/{m.parent.name}" for m in manifests)
+    check(
+        {"goblin/v1", "oak_tree/v1", "unicorn/v1", "wizard/v1"} <= set(found_ids),
+        "discover_active_recipes discovers all 4 active recipes",
+        str(found_ids),
+    )
+
+    with tempfile.TemporaryDirectory(prefix="agentrig_evo_dir_") as td:
+        tmp_st = Path(td) / "state.yml"
+        empty_imp = Path(td) / "empty_improve"
+        empty_imp.mkdir(parents=True, exist_ok=True)
+        res = ss.evolve_from_improve_dir(
+            empty_imp, tmp_st, repo_root=ROOT, sync_doc=False,
+        )
+        check(res["run"] == 0, "evolve_from_improve_dir handles empty improve dir cleanly", str(res))
+        ev_state = ss.load(tmp_st)
+        pol = ev_state.get("routing_policy") or {}
+        check(
+            "biped:cpu" in pol and "quadruped:cpu" in pol and len(pol) >= 3,
+            "evolve_from_improve_dir populates routing_policy from verified recipe stage_comparison reports",
+            str(list(pol.keys())),
+        )
+        ar3w_tmp = Path(td) / "ar3w_weights.json"
+        check(ar3w_tmp.is_file(), "save() alongside state exports ar3w_weights.json with routing_policy")
+
+
 if __name__ == "__main__":
     test_real_glb_3d_prior_extraction()
     test_text_only_query_and_blueprint_synthesis()
@@ -487,6 +523,7 @@ if __name__ == "__main__":
     test_rust_reconstruct_and_spar3d_sf3d_weights()
     test_ucb_routing_and_parameter_evolution()
     test_small_model_mcp_hint_evolution()
+    test_multi_recipe_pipeline_runner_and_routing_evolution()
     test_skill_docs_mirror_in_sync()
     print(f"\n{'All evolving skill & MCP tests passed.' if not FAILS else f'FAILED: {len(FAILS)} check(s)'}")
     sys.exit(1 if FAILS else 0)
