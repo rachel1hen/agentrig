@@ -318,6 +318,8 @@ def test_ucb_routing_and_parameter_evolution() -> None:
         # Clear routing_policy in copy so we test cold-start -> EMA evolution cleanly
         bank_copy = json.loads(json.dumps(bank))
         bank_copy["routing_policy"] = {}
+        if isinstance((bank_copy.get("priors") or {}).get("wizard"), dict):
+            bank_copy["priors"]["wizard"]["eval_stats"] = {"critic_score": 0.0, "fg_iou": 0.0, "signed_volume_m3": 0.0, "uses": 0, "wins": 0}
         tmp_bank_p.write_text(json.dumps(bank_copy, indent=2), encoding="utf-8")
 
         # 1. Cold start on CPU prefers sf3d > agentrig_kit_reconstruct > triposr

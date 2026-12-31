@@ -344,7 +344,14 @@ def run_all_and_evolve(
                         raise RuntimeError(f"MCP distill_asset_to_skill failed for {item['recipe']}: {d_res}")
 
             mcp_after = ss.load(mcp_state_p)
-            state = ss.merge_states(state, {"mcp_tool_telemetry": mcp_after.get("mcp_tool_telemetry") or {}})
+            tel_clean = mcp_after.get("mcp_tool_telemetry") or {}
+            dist_ex = ((tel_clean.get("distill_asset_to_skill") or {}).get("best_example"))
+            if isinstance(dist_ex, dict) and isinstance(dist_ex.get("glb_path"), str):
+                raw_g = dist_ex["glb_path"]
+                if "/mcp_box/in/" in raw_g:
+                    slug_g = Path(raw_g).stem
+                    dist_ex["glb_path"] = f"recipes/{slug_g}/v1/assets/neural_full.glb"
+            state = ss.merge_states(state, {"mcp_tool_telemetry": tel_clean})
         finally:
             if saved_root is None:
                 os.environ.pop("AGENTRIG_MCP_ROOT", None)

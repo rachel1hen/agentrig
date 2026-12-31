@@ -310,6 +310,7 @@ jobs:
           path: evolved-bundle/
           if-no-files-found: ignore
           retention-days: 14
+          include-hidden-files: true
 
   # ------------------------------------------------------- recipe gate (parallel, latest per kind)
   recipe-gate:
