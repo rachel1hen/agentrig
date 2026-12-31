@@ -883,6 +883,26 @@ def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "", subj
     return "\n\n".join(chunks)
 
 
+def _safe_score_float(val: Any) -> float:
+    """Coerce numeric or 'passed/total' strings cleanly to 0..100 float."""
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str):
+        st = val.strip()
+        if "/" in st:
+            try:
+                num, den = st.split("/", 1)
+                d = float(den)
+                return round(100.0 * float(num) / d, 2) if d > 0.0 else 0.0
+            except ValueError:
+                return 0.0
+        try:
+            return float(st)
+        except ValueError:
+            return 0.0
+    return 0.0
+
+
 def record_design_spec_knowledge(
     state: dict[str, Any],
     design_spec: dict[str, Any],
@@ -957,7 +977,7 @@ def record_design_spec_knowledge(
             round(100.0 * passed_n / total_n, 1) if total_n > 0 else None
         )
         if pct is not None and pct >= 50.0:
-            arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), pct)
+            arch_entry["best_score"] = max(_safe_score_float(arch_entry.get("best_score")), pct)
         if (isinstance(ov_score, (int, float)) and ov_score < 50.0) or comparison_report.get("status") in ("fail_below_threshold", "failed_quality_gate"):
             perceived = str(comparison_report.get("perceived_subject") or "").strip()
             fail_msg = f"[{fam}] Failed <50 quality gate for {name} (score={ov_score}/100"
@@ -1039,8 +1059,8 @@ def record_neural_asset_knowledge(
             arch_entry["core_parts"].append(pn)
     arch_entry["core_parts"] = arch_entry["core_parts"][:24]
     if ov_score is not None and float(ov_score) >= 50.0:
-        arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), float(ov_score))
-        arch_entry["best_quality"] = max(float(arch_entry.get("best_quality") or 0.0), float(ov_score))
+        arch_entry["best_score"] = max(_safe_score_float(arch_entry.get("best_score")), float(ov_score))
+        arch_entry["best_quality"] = max(_safe_score_float(arch_entry.get("best_quality")), float(ov_score))
     return prior
 
 
@@ -1293,8 +1313,10 @@ def merge_states(base_state: dict[str, Any], incoming_state: dict[str, Any]) -> 
             if isinstance(ainfo.get(k_list), list):
                 cur_a[k_list] = list(dict.fromkeys(list(cur_a.get(k_list) or []) + list(ainfo[k_list])))[-24:]
         for k_num in ("best_score", "best_quality"):
-            if isinstance(ainfo.get(k_num), (int, float)):
-                cur_a[k_num] = max(float(cur_a.get(k_num) or 0.0), float(ainfo[k_num]))
+            if ainfo.get(k_num) is not None:
+                v_in = _safe_score_float(ainfo.get(k_num))
+                if v_in > 0.0:
+                    cur_a[k_num] = max(_safe_score_float(cur_a.get(k_num)), v_in)
     dst_pcr = out.setdefault("part_craft_rules", {})
     for z, rules in (inc.get("part_craft_rules") or {}).items():
         if isinstance(rules, list):
