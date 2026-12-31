@@ -1795,7 +1795,7 @@ parts:
         assert!(sum.vertex_count > 100 && sum.triangle_count > 150, "mesh too small: {:?}", sum);
         assert!(sum.signed_volume_m3 > 0.01, "expected positive outward signed volume: {}", sum.signed_volume_m3);
         assert!((sum.bounds_zup_min[2]).abs() < 0.02, "expected grounded z=0: {:?}", sum.bounds_zup_min);
-        let rep = critic_glb(&out_p, None, 0.0).expect("critic_glb");
+        let rep = critic_glb(&out_p, None, Some(0.0)).expect("critic_glb");
         assert_eq!(rep.major_count, 0, "expected 0 major findings: {:?}", rep.findings);
         let _ = fs::remove_file(&png_p);
         let _ = fs::remove_file(&prior_p);
