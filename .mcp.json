@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "agentrig": {
+      "command": "python3",
+      "args": ["verify/blender_mcp_bridge.py"],
+      "env": {
+        "AGENTRIG_MCP_ROOT": "."
+      }
+    }
+  }
+}

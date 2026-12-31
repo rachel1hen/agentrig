@@ -191,6 +191,7 @@ eval_history:
   regression_detected: false
   retracted: false
   verdict: NEUTRAL
+learned_3d_priors: {}
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
   not found'
@@ -216,6 +217,12 @@ lessons:
   part ''neural_sculpt_bounds'' failed visual check -> Refine ''neural_sculpt_bounds''
   proportions, silhouette, or seam attachment'
 - 'vision judge: not_a_flat_plate expected ''no'', got ''yes'''
+- '[oak_tree/v1 bough_front] missing for 100/100: visibly misaligned/distorted; part
+  ''bough_front'' failed visual check -> Refine ''bough_front'' proportions, silhouette,
+  or seam attachment'
+- '[oak_tree/v1 bough_right] part ''bough_right'' failed visual check -> Refine ''bough_right''
+  proportions, silhouette, or seam attachment'
+mcp_tool_telemetry: {}
 pareto_frontier: []
 part_craft_rules:
   materials_and_surface:
@@ -224,6 +231,8 @@ part_craft_rules:
     or seam attachment'
   - Avoid part 'neural_sculpt_bounds' failed visual check — Refine 'neural_sculpt_bounds'
     proportions, silhouette, or seam attachment
+  - Avoid part 'bough_right' failed visual check — Refine 'bough_right' proportions,
+    silhouette, or seam attachment
 promotion_log: []
 recipes:
   goblin/v1:
@@ -243,7 +252,8 @@ recipes:
   wizard/v1:
     score: 6
     winner: base
-run: 19
+routing_policy: {}
+run: 20
 skeleton_archetypes:
   biped:
     best_quality: 88.8
@@ -267,7 +277,7 @@ skeleton_archetypes:
     rig_type: creature
   prop_creature:
     best_quality: 82.25
-    best_score: 1/12
+    best_score: 7/7
     clips_count: 1
     locked_parts: 0
     rig_mode: rigid
@@ -298,5 +308,5 @@ skill_gate:
   regressed_cases: []
   token_estimate: 2810
   verdict: NEUTRAL
-stage: castle
+stage: packs
 version: 2

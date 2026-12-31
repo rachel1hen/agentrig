@@ -57,7 +57,8 @@ Follow the 5-stage contract below; see [references/five_stage_workflow.md](refer
 
 ## Rust Companion (`agentrig-kit`) & Local GPU/CPU Pipeline
 
-- **Local Compute Routing & Neural Mesh Preservation (`verify/improve/local_gen3d.py`, `hybrid_front.py`):** Probes CUDA/MPS/CPU, Blender, `gltf-validator`, and open-weight generators (`TRELLIS.2`, `Hunyuan3D 2.1`, `Step1X-3D`, `InstantMesh`, `TripoSR`). Full neural sculpts (`assets/neural_full.glb`) are grounded (`Y=0`), tangent-equipped, PBR texture-baked (`512px`), flagged `preserve_source_mesh: true`, and fast-pathed to Stage 5 + `agentrig-kit critic` (`inverted_volume` & manifold checks) without procedural YAML overwrites.
+- **Local Compute Routing, Pure-Rust Reconstruct & UCB Evolution (`verify/improve/local_gen3d.py`, `agentrig-kit route|reconstruct|evolve`):** Context-aware UCB1 + EMA router (`skills/ar3w_weights.json`) ranks `TRELLIS.2`, `Hunyuan3D`, `SPAR3D`, `SF3D`, `TripoSR`, and native CPU `agentrig-kit reconstruct` per `<archetype>:<device>`, promoting winning relief/grid hyperparameters automatically without an LLM loop. Verified sculpts (`assets/neural_full.glb`) are grounded, PBR-baked (`512px`), and gated via `agentrig-kit critic`.
+- **Self-Evolving `<8B` MCP Skill (`verify/improve/skill_3d_memory.py`, `verify/blender_mcp_bridge.py`, `.mcp.json`):** Exposes flat-schema MCP tools (`query_learned_skill`, `distill_asset_to_skill`, `scaffold_3d_asset`) that normalize small-model aliases, record `<8B` tool telemetry, and surface auto-tuned parameter examples directly in `tools/list`.
 - **Headless Blender PBR/LOD/Auto-Rig (`verify/blender_asset_pipeline.py`) & MCP (`verify/blender_mcp_bridge.py`):** Enforces explicit **triangle budget** decimation (`LOD0`, `LOD1`, `LOD2`), Smart-UV unwrapping, Cycles PBR baking, and **local auto-rigging (`--auto-rig`)** via GPU **UniRig** or morphology-aware medial-axis skeleton fitting (`Mixamo` humanoid, `quadruped`, `winged_biped`, `mechanical_prop`).
 - **Deterministic Pre-Check, Visual Rewards & `/hillclimb`:** Gate with `verify/scene_precheck.py` (Khronos **glTF-Validator**) and `verify/image_metrics.py`, score with `verify/improve/reward_models.py` (**Cosmos Reason** + **HPSv2**), and keep `SKILL.md` regressions blocked via `verify/improve/skill_eval.py` against `docs/agentrig/evals/evals.json` and `references/`.
 
@@ -75,7 +76,7 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **19** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **20** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -88,13 +89,13 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Materials, PBR Contrast & Surface Detail:**
-  - Proactively include: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions, silhouette, or seam attachment
   - Avoid part 'neural_sculpt_bounds' failed visual check — Refine 'neural_sculpt_bounds' proportions, silhouette, or seam attachment
+  - Avoid part 'bough_right' failed visual check — Refine 'bough_right' proportions, silhouette, or seam attachment
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: parts[0]: missing field `primitive` at line 59 column 3
-- engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error: invalid YAML blueprint: materials: invalid type: sequence, expected a map at line 14 column 1
 - interior volume only 73.021484375 m3 — walls too thick or the shell is nearly solid
 - [unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions
 - vision judge: not_a_flat_plate expected 'no', got 'yes'
+- [oak_tree/v1 bough_front] missing for 100/100: visibly misaligned/distorted; part 'bough_front' failed visual check -> Refine 'bough_front' proportions, silhouette
+- [oak_tree/v1 bough_right] part 'bough_right' failed visual check -> Refine 'bough_right' proportions, silhouette, or seam attachment
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

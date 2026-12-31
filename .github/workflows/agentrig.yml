@@ -280,6 +280,7 @@ jobs:
           python3 verify/test_improve.py
           python3 verify/test_judge_validity.py
           python3 verify/test_skill_gate.py
+          python3 verify/test_evolving_skill_mcp.py
           python3 verify/test_sandbox.py
           python3 verify/judge_agreement.py --self-test
           python3 verify/test_scaffold_intelligence.py
@@ -297,6 +298,19 @@ jobs:
           python3 verify/improve/skill_eval.py eval --skill docs/agentrig-video/SKILL.md --evals docs/agentrig-video/evals/evals.json
           python3 verify/video/test_video_skill.py
           python3 verify/video/video_skill_state.py --verify-evals --state skills/video_state.yml
+      - name: Run all active recipe pipelines, Rust reconstruct/critic, & MCP telemetry evolution
+        run: |
+          python3 scripts/run_all_pipelines_and_evolve.py --apply --fresh-policy --export-bundle evolved-bundle
+          python3 verify/test_skill_gate.py
+          python3 verify/test_evolving_skill_mcp.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: agentrig-evolved-weights-bundle
+          path: evolved-bundle/
+          if-no-files-found: ignore
+          retention-days: 14
+          include-hidden-files: true
 
   # ------------------------------------------------------- recipe gate (parallel, latest per kind)
   recipe-gate:

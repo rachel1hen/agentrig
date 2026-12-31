@@ -47,7 +47,7 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-pub fn decode_png_rgb_bytes(raw: &[u8], label: &str) -> Result<(usize, usize, Vec<[u8; 3]>), String> {
+pub fn decode_png_rgba_bytes(raw: &[u8], label: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     if raw.len() < 33 || &raw[0..8] != b"\x89PNG\r\n\x1a\n" {
         return Err(format!("{}: not a valid PNG", label));
     }
@@ -167,23 +167,23 @@ pub fn decode_png_rgb_bytes(raw: &[u8], label: &str) -> Result<(usize, usize, Ve
         match color_type {
             2 => {
                 for x in (0..stride).step_by(3) {
-                    pixels.push([scan[x], scan[x + 1], scan[x + 2]]);
+                    pixels.push([scan[x], scan[x + 1], scan[x + 2], 255]);
                 }
             }
             6 => {
                 for x in (0..stride).step_by(4) {
-                    pixels.push([scan[x], scan[x + 1], scan[x + 2]]);
+                    pixels.push([scan[x], scan[x + 1], scan[x + 2], scan[x + 3]]);
                 }
             }
             0 => {
                 for &v in &scan {
-                    pixels.push([v, v, v]);
+                    pixels.push([v, v, v, 255]);
                 }
             }
             4 => {
                 for x in (0..stride).step_by(2) {
                     let v = scan[x];
-                    pixels.push([v, v, v]);
+                    pixels.push([v, v, v, scan[x + 1]]);
                 }
             }
             _ => unreachable!(),
@@ -191,6 +191,21 @@ pub fn decode_png_rgb_bytes(raw: &[u8], label: &str) -> Result<(usize, usize, Ve
     }
 
     Ok((w, h, pixels))
+}
+
+pub fn decode_png_rgb_bytes(raw: &[u8], label: &str) -> Result<(usize, usize, Vec<[u8; 3]>), String> {
+    let (w, h, rgba) = decode_png_rgba_bytes(raw, label)?;
+    let rgb = rgba.into_iter().map(|p| [p[0], p[1], p[2]]).collect();
+    Ok((w, h, rgb))
+}
+
+pub fn load_png_rgba(path: &Path) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
+    let bytes = fs::read(path).map_err(|e| format!("read {}: {}", path.display(), e))?;
+    let label = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("image.png");
+    decode_png_rgba_bytes(&bytes, label)
 }
 
 pub fn load_png_rgb(path: &Path) -> Result<(usize, usize, Vec<[u8; 3]>), String> {

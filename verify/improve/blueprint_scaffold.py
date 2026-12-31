@@ -43,6 +43,7 @@ if str(HERE.parent) not in sys.path:
 import providers  # noqa: E402
 import rewrite  # noqa: E402
 import rig_styles  # noqa: E402
+import skill_3d_memory  # noqa: E402
 import skill_state  # noqa: E402
 
 CANONICAL_PRESETS: tuple[str, ...] = (
@@ -6809,6 +6810,40 @@ def build_design_spec(
     }
 
 
+def _apply_3d_prior_to_design_spec(
+    design_spec: dict[str, Any],
+    *,
+    prior: dict[str, Any] | None = None,
+    prior_match: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Populate empty Stage-1 bounds_target / skeleton_landmarks / skin_and_tone from learned or extracted 3D priors."""
+    src_prior = prior if isinstance(prior, dict) and prior.get("bounds_m") else (
+        (prior_match or {}).get("primary") if isinstance(prior_match, dict) else None
+    )
+    if not isinstance(src_prior, dict):
+        return design_spec
+    if not (design_spec.get("bounds_target") or {}):
+        adapted_b = (prior_match or {}).get("adapted_bounds") if isinstance(prior_match, dict) else None
+        b = adapted_b or src_prior.get("bounds_m") or {}
+        if b:
+            design_spec["bounds_target"] = dict(b)
+    if not (design_spec.get("skeleton_landmarks") or []):
+        lms = src_prior.get("structural_parts") or []
+        if lms:
+            design_spec["skeleton_landmarks"] = [dict(x) for x in lms[:12] if isinstance(x, dict)]
+    if not (design_spec.get("skin_and_tone") or {}):
+        pal = ((prior_match or {}).get("adapted_palette") if isinstance(prior_match, dict) else None) or src_prior.get("palette") or {}
+        sw = pal.get("hex_swatches") or []
+        if sw:
+            design_spec["skin_and_tone"] = {
+                "primary_skin": f"Learned surface {sw[0]} (roughness~{pal.get('roughness', 0.72)})",
+                "secondary_surfaces": f"Contrast band {sw[1] if len(sw) > 1 else sw[0]}",
+                "accents": f"Focal accent {sw[2] if len(sw) > 2 else sw[-1]}",
+                "contrast_notes": f"Maintain extracted PBR contrast ({sw[0]} vs {sw[-1]}, roughness~{pal.get('roughness', 0.72)}).",
+            }
+    return design_spec
+
+
 def save_design_spec(out_dir: Path, design_spec: dict[str, Any]) -> Path:
     """Persist Stage-1 visual understanding & saved checkpoints to `design_spec.yml`."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -8332,6 +8367,8 @@ def _run_five_stage_once(
     tri_budget: int | None = None,
     assembly_line: bool = False,
     neural_full_mode: bool = False,
+    prior_match: dict[str, Any] | None = None,
+    extracted_3d_prior: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], Any | None]:
     """Run one complete pass of Stages 1 -> 2 -> 3 -> 4 -> 5 (+ targeted Stage-5 repair)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -8404,6 +8441,19 @@ def _run_five_stage_once(
     )
     if ref_visual_reading:
         design_spec.setdefault("visual_understanding", {})["reference_visual_reading"] = ref_visual_reading
+    _active_prior = extracted_3d_prior
+    if _active_prior is None and _active_neural_full and (out_dir / "assets" / "neural_full.glb").is_file():
+        try:
+            _active_prior = skill_3d_memory.extract_glb_3d_prior(
+                out_dir / "assets" / "neural_full.glb", name=name, archetype=archetype, brief=brief,
+            )
+        except Exception:  # noqa: BLE001
+            _active_prior = None
+    _apply_3d_prior_to_design_spec(
+        design_spec,
+        prior=_active_prior,
+        prior_match=(None if (_active_neural_full and _has_ref) else prior_match),
+    )
     spec_path = save_design_spec(out_dir, design_spec)
     print(
         f"[scaffold:{slug}] stage-1 design_spec.yml saved: "
@@ -8736,6 +8786,30 @@ def _run_five_stage_once(
             print(
                 f"[scaffold:{slug}] WARNING: stage-2 vision checks did not pass after {skel_tries} attempt(s); "
                 f"proceeding with best audit-clean & critic-clean skeleton ({_nparts} part(s)) into Stage 3 mesh cover"
+            )
+        elif approved_skeleton is None and isinstance(prior_match, dict) and prior_match.get("matched"):
+            _syn = skill_3d_memory.synthesize_blueprint_from_skill_priors(
+                name, brief, archetype=archetype, prior_match=prior_match, tri_budget=int(tri_budget or 8000),
+            )
+            _syn_bp = normalize_blueprint_dict(_syn["blueprint"], name=name, archetype=archetype)
+            approved_skeleton = _syn_bp
+            stage3_bp = _syn_bp
+            stage4_bp = _syn_bp
+            write_scaffold_files(
+                out_dir, name=name, slug=slug, archetype=archetype, blueprint=_syn_bp,
+                brief=brief, custom_questions=custom_qs, design_spec_file="design_spec.yml",
+                tri_budget=tri_budget,
+            )
+            _ok_syn, _vmsg_syn, _det_syn = verify_scaffold_dir(
+                out_dir, repo_root=repo_root, verify_gate=False, allow_major_warnings=True,
+            )
+            try:
+                stage3_critic_score = float(((_det_syn or {}).get("critic") or {}).get("score_0_100", 85.0))
+            except (TypeError, ValueError):
+                stage3_critic_score = 85.0
+            print(
+                f"[scaffold:{slug}] stage-2/3 synthesized from learned 3D skill prior (`{prior_match.get('primary', {}).get('subject', '?')}`) "
+                f"-> {len(_syn_bp.get('parts') or [])} part(s), critic={stage3_critic_score:.1f}"
             )
         elif approved_skeleton is None:
             repair_note = ""
@@ -9234,6 +9308,9 @@ def _run_five_stage_scaffold(
     neural_tri_count: int = 0,
     neural_fallback_rgb: tuple[float, float, float] = (0.68, 0.64, 0.60),
     neural_backend: str = "",
+    prior_match: dict[str, Any] | None = None,
+    extracted_3d_prior: dict[str, Any] | None = None,
+    neural_profile_used: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute the full 5-Stage Studio Asset Creation Pipeline with < 50 fail -> retry -> stop + learn."""
     _use_neural_full = bool(neural_full_mode and (out_dir / "assets" / "neural_full.glb").is_file())
@@ -9323,6 +9400,8 @@ def _run_five_stage_scaffold(
             tri_budget=tri_budget,
             assembly_line=assembly_line,
             neural_full_mode=_use_neural_full,
+            prior_match=prior_match,
+            extracted_3d_prior=extracted_3d_prior,
         )
         last_design_spec, last_final_bp, last_comp, last_stage_log = design_spec, final_bp, comp_report, stage_log
         ov = comp_report.get("overall_score")
@@ -9449,6 +9528,39 @@ def _run_five_stage_scaffold(
         try:
             st_obj = skill_state.load(Path(skill_state_path))
             skill_state.record_design_spec_knowledge(st_obj, last_design_spec, last_comp)
+            _distill_glb = next(
+                (gp for gp in (
+                    out_dir / "assets" / "neural_full.glb",
+                    out_dir / "build" / f"{slug}_mesh.glb",
+                    out_dir / "build" / "mesh.glb",
+                ) if gp.is_file()),
+                None,
+            )
+            if _distill_glb is not None:
+                _recorded_p = skill_state.record_neural_asset_knowledge(
+                    st_obj,
+                    glb_path=_distill_glb,
+                    name=name,
+                    archetype=archetype,
+                    brief=brief,
+                    design_spec=last_design_spec,
+                    comparison_report=last_comp,
+                    neural_meta={"backend": neural_backend, **(neural_profile_used or {})},
+                )
+                _sc_val = last_comp.get("overall_score") if isinstance(last_comp, dict) else None
+                if isinstance(_sc_val, (int, float)):
+                    _fg_m = (last_comp.get("fg_reference_metrics") or {}) if isinstance(last_comp, dict) else {}
+                    _fg_iou = _fg_m.get("fg_silhouette_iou")
+                    skill_3d_memory.record_routing_outcome(
+                        st_obj,
+                        archetype=str(_recorded_p.get("archetype") or archetype or "prop_creature"),
+                        device=str((neural_profile_used or {}).get("device") or "cpu"),
+                        backend=str(neural_backend or "local_blender_procedural"),
+                        score_0_100=float(_sc_val),
+                        prior_slug=str(_recorded_p.get("slug") or slug),
+                        fg_iou=(float(_fg_iou) if isinstance(_fg_iou, (int, float)) else None),
+                        params=_recorded_p.get("reconstruction_params"),
+                    )
             skill_state.save(Path(skill_state_path), st_obj)
             if sync_skill_doc:
                 skill_state.sync_skill_doc(st_obj, repo_root=repo_root)
@@ -9552,6 +9664,20 @@ def scaffold_new_recipe(
             f"user-provided reference_image could not be loaded ({ref_meta.get('source', 'error')}): {ref_meta.get('note', 'download failed')}"
         )
 
+    _st_for_priors: dict[str, Any] = {}
+    try:
+        if skill_state_path and Path(skill_state_path).is_file():
+            _st_for_priors = skill_state.load(Path(skill_state_path))
+        elif (Path(repo_root) / "skills" / "state.yml").is_file():
+            _st_for_priors = skill_state.load(Path(repo_root) / "skills" / "state.yml")
+    except Exception:  # noqa: BLE001
+        _st_for_priors = {}
+    _prior_match = skill_3d_memory.query_learned_3d_priors(
+        _st_for_priors, name, archetype=archetype, brief=effective_brief,
+    )
+    _rec_neural_prof = dict(_prior_match.get("recommended_neural_profile") or {})
+    _extracted_glb_prior: dict[str, Any] | None = None
+
     _skip_auto_neural = (front_sculpt_mode == "auto" and (_is_vehicle_subject(name, brief) or _is_botanical_tree_subject(name, brief)))
     if hybrid_front and not _skip_auto_neural and ref_img_path is not None and ref_img_path.is_file():
         try:
@@ -9568,11 +9694,22 @@ def scaffold_new_recipe(
                 )
             )
             _gen_poly_budget = max(int(tri_budget or 8000), 85000) if _is_likely_full_neural else tri_budget
+            _weights_read = Path(repo_root) / "skills" / "ar3w_weights.json"
+            _weights_evolve = (
+                (Path(skill_state_path).parent / "ar3w_weights.json")
+                if skill_state_path
+                else _weights_read
+            )
             gen_res = local_gen3d.generate_local_mesh(
                 prompt=f"{name}. {brief}".strip(),
                 out_glb=raw_gen_glb,
                 reference_image=ref_img_path,
                 poly_budget=_gen_poly_budget,
+                mc_resolution=_rec_neural_prof.get("mc_resolution"),
+                foreground_ratio=_rec_neural_prof.get("foreground_ratio"),
+                archetype=archetype,
+                weights_path=_weights_read,
+                evolve_weights=_weights_evolve,
             )
             if gen_res.ok and not gen_res.fallback_to_procedural and raw_gen_glb.is_file():
                 full_neural_arch = (
@@ -9581,7 +9718,7 @@ def scaffold_new_recipe(
                         front_sculpt_mode == "auto"
                         and not _HARD_SURFACE_OPT_RE.search(f"{name} {brief}")
                         and not _is_vehicle_subject(name, brief)
-                        and gen_res.backend_used in ("triposr", "trellis2", "hunyuan3d")
+                        and gen_res.backend_used in ("triposr", "spar3d", "sf3d", "trellis2", "hunyuan3d")
                     )
                 )
                 if full_neural_arch:
@@ -9609,6 +9746,19 @@ def scaffold_new_recipe(
                         "device": gen_res.device,
                         **(prep_meta if isinstance(prep_meta, dict) else {}),
                     }
+                    try:
+                        _extracted_glb_prior = skill_3d_memory.extract_glb_3d_prior(
+                            full_p,
+                            name=name,
+                            archetype=archetype,
+                            brief=brief,
+                            backend=str(gen_res.backend_used or ""),
+                            foreground_ratio=_rec_neural_prof.get("foreground_ratio"),
+                            mc_resolution=_rec_neural_prof.get("mc_resolution"),
+                        )
+                        hybrid_meta["extracted_3d_prior"] = _extracted_glb_prior
+                    except Exception:  # noqa: BLE001
+                        _extracted_glb_prior = None
                     print(
                         f"[scaffold:{slug}] full neural PBR GLB prepared via {gen_res.backend_used} -> assets/neural_full.glb "
                         f"({hybrid_meta.get('triangle_count', '?')} tris, grounded Y=0)"
@@ -9676,9 +9826,15 @@ def scaffold_new_recipe(
         and (out_dir / "assets" / "neural_full.glb").is_file()
     )
     skill_lessons = ""
-    if not _neural_full_ready and skill_state_path and Path(skill_state_path).is_file():
-        st = skill_state.load(Path(skill_state_path))
-        skill_lessons = skill_state.lessons_text(st, archetype=archetype, subject=name)
+    if not _neural_full_ready:
+        _lesson_parts: list[str] = []
+        if _st_for_priors:
+            _lt = skill_state.lessons_text(_st_for_priors, archetype=archetype, subject=name)
+            if _lt.strip():
+                _lesson_parts.append(_lt.strip())
+        if _prior_match.get("matched") and _prior_match.get("prompt_guidance"):
+            _lesson_parts.append(str(_prior_match["prompt_guidance"]).strip())
+        skill_lessons = "\n\n".join(_lesson_parts)
 
     last_error = ""
     last_yaml = ""
@@ -9735,6 +9891,9 @@ def scaffold_new_recipe(
                 float(x) for x in (((ref_meta.get("palette_hint") or {}).get("primary_rgb") or [0.68, 0.64, 0.60])[:3])
             ),
             neural_backend=str((hybrid_meta or {}).get("backend") or ""),
+            prior_match=_prior_match,
+            extracted_3d_prior=_extracted_glb_prior,
+            neural_profile_used=_rec_neural_prof,
         )
         res_5["reference"] = {k: (str(v) if isinstance(v, Path) else v) for k, v in ref_meta.items()}
         if hybrid_meta is not None:

@@ -28,7 +28,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
+try:
+    import yaml  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover
+    yaml = None
+
+import skill_3d_memory as _s3d
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 SKILL_DOC_REL = Path("docs/agentrig/SKILL.md")
@@ -44,6 +49,9 @@ DEFAULT: dict[str, Any] = {
     "recipes": {},
     "skeleton_archetypes": {},
     "part_craft_rules": {},
+    "learned_3d_priors": {},
+    "routing_policy": {},
+    "mcp_tool_telemetry": {},
     "lessons": [],
     "axes_proven": [],
     "castle": {"attempts": 0, "best_score": 0, "history": []},
@@ -63,7 +71,8 @@ _NOISY_ONEOFF_RE = re.compile(
     r"|Floating/disconnected\s+part\s+'[^']+'\s+is\s+[\d.]+m\s+away"
     r"|Translate\s+'[^']+'\s+by\s+\["
     r"|Previous\s+attempt\s+for\s+.+?\s+scored\s+[\d.]+/100"
-    r"|Failed\s+<50\s+quality\s+gate\s+for\s+)",
+    r"|Failed\s+<50\s+quality\s+gate\s+for\s+"
+    r"|agentrig-kit\s+sculpt\s+failed.*at\s+line\s+\d+)",
     re.I,
 )
 
@@ -173,11 +182,19 @@ def load(path: Path, *, strict: bool = False) -> dict[str, Any]:
     if not p.exists():
         return json.loads(json.dumps(DEFAULT))
     raw_txt = p.read_text(encoding="utf-8")
+    _yaml_err_cls = getattr(yaml, "YAMLError", Exception) if yaml is not None else json.JSONDecodeError
     try:
-        state = yaml.safe_load(raw_txt) or {}
+        if yaml is not None:
+            state = yaml.safe_load(raw_txt) or {}
+        else:
+            state = json.loads(raw_txt) if raw_txt.strip() else {}
         if not isinstance(state, dict):
-            raise yaml.YAMLError("top-level state.yml is not a mapping")
-    except yaml.YAMLError as e:
+            raise _yaml_err_cls("top-level state.yml is not a mapping", raw_txt, 0) if _yaml_err_cls is json.JSONDecodeError else _yaml_err_cls("top-level state.yml is not a mapping")
+    except Exception as e:
+        if yaml is None and not strict:
+            return json.loads(json.dumps(DEFAULT))
+        if not isinstance(e, _yaml_err_cls) and yaml is not None:
+            raise
         if strict:
             raise
         backup = p.with_name(f"{p.stem}.corrupt.{int(time.time())}{p.suffix}")
@@ -199,7 +216,7 @@ def load(path: Path, *, strict: bool = False) -> dict[str, Any]:
                 canon_z = _LEGACY_ZONE_MAP.get(str(z), str(z))
                 if isinstance(rules, list):
                     dst[canon_z] = _dedupe_rules(list(dst.get(canon_z) or []) + [str(r) for r in rules], cap=12)
-        elif key in ("recipes", "castle", "skeleton_archetypes", "part_craft_rules") and isinstance(value, dict):
+        elif key in ("recipes", "castle", "skeleton_archetypes", "part_craft_rules", "learned_3d_priors", "routing_policy", "mcp_tool_telemetry") and isinstance(value, dict):
             merged[key].update(value)
         else:
             merged[key] = value
@@ -648,6 +665,97 @@ def merge(
     return state
 
 
+def _classify_mcp_error(error_msg: str) -> tuple[str, str]:
+    msg = str(error_msg or "").lower()
+    if "archetype" in msg:
+        return "invalid_archetype", "Valid archetype: biped|quadruped|creature|tree|vehicle|prop_creature."
+    if "prompt" in msg or "subject" in msg:
+        return "missing_prompt", "Pass 'prompt' (non-empty string), e.g. {'prompt': 'frost wizard'}."
+    if "name is required" in msg:
+        return "missing_name", "Pass both 'glb_path' and 'name'."
+    if "not found" in msg or "path" in msg or "confine" in msg:
+        return "missing_path", "Use an existing workspace-confined file path."
+    return "validation_error", "Check tool required fields and types."
+
+
+def record_mcp_tool_outcome(
+    state: dict[str, Any],
+    tool_name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    ok: bool,
+    error_msg: str = "",
+    repaired_aliases: list[str] | None = None,
+) -> dict[str, Any]:
+    """Track <8B MCP call outcomes & auto-distill compact usage hints for `tools/list`."""
+    tel = state.setdefault("mcp_tool_telemetry", {})
+    entry = tel.setdefault(
+        str(tool_name),
+        {
+            "calls": 0,
+            "successes": 0,
+            "error_counts": {},
+            "learned_hints": [],
+            "best_example": {},
+        },
+    )
+    entry["calls"] = int(entry.get("calls") or 0) + 1
+    hints = list(entry.get("learned_hints") or [])
+    err_counts = dict(entry.get("error_counts") or {})
+
+    for repair in (repaired_aliases or []):
+        key = f"alias:{repair}"
+        err_counts[key] = int(err_counts.get(key) or 0) + 1
+        h = f"Prefer canonical arg names ({repair}); aliases auto-normalized."
+        if h not in hints:
+            hints.append(h)
+
+    if ok:
+        entry["successes"] = int(entry.get("successes") or 0) + 1
+        ex: dict[str, Any] = {}
+        for k in ("prompt", "name", "archetype", "glb_path", "reference_image", "tri_budget", "filepath"):
+            if arguments and arguments.get(k) not in (None, ""):
+                val = arguments[k]
+                if isinstance(val, str):
+                    val = re.sub(r"^/tmp/agentrig_[^/]+/(?:mcp_box/(?:in|out)/)?", "", val)[:80]
+                ex[k] = val
+            if len(ex) >= 4:
+                break
+        if ex:
+            entry["best_example"] = ex
+    else:
+        cat, hint = _classify_mcp_error(error_msg)
+        err_counts[cat] = int(err_counts.get(cat) or 0) + 1
+        if hint not in hints:
+            hints.append(hint)
+
+    entry["error_counts"] = dict(sorted(err_counts.items())[-8:])
+    entry["learned_hints"] = hints[-4:]
+    return entry
+
+
+def format_mcp_tool_hint(state: dict[str, Any] | None, tool_name: str) -> str:
+    """Return a concise single-line <8B hint + canonical example from telemetry."""
+    if not isinstance(state, dict):
+        return ""
+    entry = (state.get("mcp_tool_telemetry") or {}).get(tool_name)
+    if not isinstance(entry, dict):
+        return ""
+    parts: list[str] = []
+    hints = [str(h).strip() for h in (entry.get("learned_hints") or []) if str(h).strip()]
+    if hints:
+        parts.append(hints[-1])
+    ex = entry.get("best_example")
+    if isinstance(ex, dict) and ex:
+        parts.append("ex=" + json.dumps(ex, ensure_ascii=True, separators=(",", ":")))
+    if not parts:
+        return ""
+    tip = " ".join(parts)
+    if len(tip) > 150:
+        tip = tip[:147] + "..."
+    return f" [<8B tip: {tip}]"
+
+
 def render_evolved_skill_section(state: dict[str, Any]) -> str:
     """Render compact, theme-agnostic evolved knowledge injected into SKILL.md."""
     run_no = int(state.get("run") or 0)
@@ -693,12 +801,29 @@ def render_evolved_skill_section(state: dict[str, Any]) -> str:
             lines.append(f"  - {_trim_word_boundary(str(r), 180)}")
     if not has_rules:
         lines += [
-            "- **Head, Headwear & Crown:** Seat helmets/hats/hoods cleanly over cranium with an inner rim or brim; zero skull clipping.",
-            "- **Torso, Outerwear & Layering:** Give coats, vests, cuirasses, capes, and belts real shell thickness and a clear waist break.",
-            "- **Limbs, Joints & Footwear:** Taper limbs organically around joints, keep flat grounded soles at `Z = 0`, and add crisp cuff/boot collars.",
-            "- **Held Props, Sockets & Attachments:** Mount handheld gear at positive `+Z_local` limb tail sockets with distinct grip/guard/barrel silhouettes.",
-            "- **Materials, PBR Contrast & Surface Detail:** Combine at least 3 contrasting PBR material classes (matte fabric/leather vs. satin/metallic hardware) with beveled creases.",
+            "- **Head & Torso:** Seat headwear cleanly over skull with rim overlap; keep torso layered and grounded at `Z = 0`.",
+            "- **Limbs & Sockets:** Taper limbs cleanly and attach props at positive `+Z` sockets (`attach_to` gap <= 0.004m).",
+            "- **Materials & PBR:** Pair >=3 contrasting PBR material classes (`512px+`) with smooth curved segments.",
         ]
+
+    priors = state.get("learned_3d_priors") or {}
+    if isinstance(priors, dict) and priors:
+        ranked_p = sorted(
+            [v for v in priors.values() if isinstance(v, dict) and v.get("z_slices")],
+            key=lambda pr: float(pr.get("quality_score") or 0.0),
+            reverse=True,
+        )
+        if ranked_p:
+            top_names = ", ".join(f"`{pr.get('subject', 'asset')}`" for pr in ranked_p[:4])
+            best_q = float(ranked_p[0].get("quality_score") or 0.0)
+            npf = ranked_p[0].get("neural_profile") or {}
+            lines += [
+                "",
+                "### Learned 3D Priors (Archive: `references/evolved_field_log.md`)",
+                f"- **{len(ranked_p)} distilled GLB(s)** ({top_names}; best `{best_q:.1f}/100`, "
+                f"TripoSR `fg={npf.get('foreground_ratio', 0.85)}, mc={npf.get('mc_resolution', 256)}`) "
+                "— retrieved automatically by `skill_3d_memory.py` and MCP.",
+            ]
 
     craft_lessons = [
         l for l in lessons
@@ -708,6 +833,14 @@ def render_evolved_skill_section(state: dict[str, Any]) -> str:
         lines += ["", "### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)"]
         for item in craft_lessons[-MAX_INLINE_LESSONS:]:
             lines.append(f"- {_trim_word_boundary(str(item), 180)}")
+
+    tel = state.get("mcp_tool_telemetry") or {}
+    rpol = state.get("routing_policy") or {}
+    if (isinstance(tel, dict) and tel) or (isinstance(rpol, dict) and rpol):
+        lines += [
+            "",
+            f"- **<8B MCP & Routing Telemetry:** {len(tel)} tool(s) tuned, {len(rpol)} UCB routing context(s) active (details in `references/evolved_field_log.md`).",
+        ]
 
     return "\n".join(lines).strip()
 
@@ -720,10 +853,13 @@ def extract_evolved_section(skill_doc_text: str) -> str:
     return ""
 
 
-def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "", subject: str = "") -> str:
-    """Compact cross-asset prompt block filtered by skeleton family and subject domain."""
+def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "", subject: str = "", brief: str = "") -> str:
+    """Compact cross-asset prompt block filtered by skeleton family, subject domain, and learned 3D priors."""
     dom = _canon_domain(rig_family, subject)
     chunks: list[str] = []
+    q_match = _s3d.query_learned_3d_priors(state, subject or rig_family, archetype=rig_family, brief=brief)
+    if q_match.get("matched") and q_match.get("prompt_guidance"):
+        chunks.append(str(q_match["prompt_guidance"]))
     arches = state.get("skeleton_archetypes") or {}
     fam = (rig_family or "").strip().lower()
     if fam and fam in arches and _lesson_matches_domain(f"[{fam}]", dom, subject):
@@ -745,6 +881,26 @@ def format_prompt_knowledge(state: dict[str, Any], *, rig_family: str = "", subj
         chunks.append("Cross-asset part-craft checkpoints (apply to equivalent parts on this asset):\n"
                       + "\n".join(rule_lines[:10]))
     return "\n\n".join(chunks)
+
+
+def _safe_score_float(val: Any) -> float:
+    """Coerce numeric or 'passed/total' strings cleanly to 0..100 float."""
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str):
+        st = val.strip()
+        if "/" in st:
+            try:
+                num, den = st.split("/", 1)
+                d = float(den)
+                return round(100.0 * float(num) / d, 2) if d > 0.0 else 0.0
+            except ValueError:
+                return 0.0
+        try:
+            return float(st)
+        except ValueError:
+            return 0.0
+    return 0.0
 
 
 def record_design_spec_knowledge(
@@ -821,7 +977,7 @@ def record_design_spec_knowledge(
             round(100.0 * passed_n / total_n, 1) if total_n > 0 else None
         )
         if pct is not None and pct >= 50.0:
-            arch_entry["best_score"] = max(float(arch_entry.get("best_score") or 0.0), pct)
+            arch_entry["best_score"] = max(_safe_score_float(arch_entry.get("best_score")), pct)
         if (isinstance(ov_score, (int, float)) and ov_score < 50.0) or comparison_report.get("status") in ("fail_below_threshold", "failed_quality_gate"):
             perceived = str(comparison_report.get("perceived_subject") or "").strip()
             fail_msg = f"[{fam}] Failed <50 quality gate for {name} (score={ov_score}/100"
@@ -849,6 +1005,63 @@ def record_design_spec_knowledge(
                     pr[zone] = _dedupe_rules(list(pr.get(zone) or []) + [f"Ensure {cat}: {q}"], cap=12)
     state["lessons"] = _dedupe_rules(list(state.get("lessons") or []) + new_lessons, cap=60)
     return state
+
+
+def record_neural_asset_knowledge(
+    state: dict[str, Any],
+    *,
+    glb_path: Path | str,
+    name: str,
+    archetype: str = "",
+    brief: str = "",
+    score: float | None = None,
+    design_spec: dict[str, Any] | None = None,
+    comparison_report: dict[str, Any] | None = None,
+    neural_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Distill real 3D geometry, Z-slice envelope, PBR palette, and neural settings from a generated GLB."""
+    ov_score = score
+    if ov_score is None and isinstance(comparison_report, dict):
+        if isinstance(comparison_report.get("overall_score"), (int, float)):
+            ov_score = float(comparison_report["overall_score"])
+        else:
+            tot = int(comparison_report.get("total") or 0)
+            pas = int(comparison_report.get("passed") or 0)
+            if tot > 0:
+                ov_score = round(100.0 * pas / tot, 1)
+    nmeta = neural_meta if isinstance(neural_meta, dict) else {}
+    prior = _s3d.record_glb_3d_prior(
+        state,
+        glb_path,
+        name=name,
+        archetype=archetype,
+        brief=brief,
+        score=float(ov_score or 0.0),
+        backend=str(nmeta.get("backend") or ""),
+        foreground_ratio=nmeta.get("foreground_ratio"),
+        mc_resolution=nmeta.get("mc_resolution"),
+        design_spec=design_spec,
+    )
+    fam = prior.get("archetype") or archetype or "creature"
+    if fam not in ("biped", "quadruped", "architecture"):
+        fam_key = "prop_creature" if fam == "prop_creature" else "creature"
+    else:
+        fam_key = fam
+    sk_map = state.setdefault("skeleton_archetypes", {})
+    arch_entry = sk_map.setdefault(fam_key, {"family": fam_key, "rig_type": fam_key, "recipes": [], "core_parts": [], "best_score": 0.0})
+    tag = f"{prior['slug']}/v1"
+    if tag not in arch_entry.setdefault("recipes", []):
+        arch_entry["recipes"].append(tag)
+        arch_entry["recipes"] = arch_entry["recipes"][-12:]
+    for sp in (prior.get("structural_parts") or [])[:12]:
+        pn = str(sp.get("part") or "").strip()
+        if pn and pn not in arch_entry.setdefault("core_parts", []):
+            arch_entry["core_parts"].append(pn)
+    arch_entry["core_parts"] = arch_entry["core_parts"][:24]
+    if ov_score is not None and float(ov_score) >= 50.0:
+        arch_entry["best_score"] = max(_safe_score_float(arch_entry.get("best_score")), float(ov_score))
+        arch_entry["best_quality"] = max(_safe_score_float(arch_entry.get("best_quality")), float(ov_score))
+    return prior
 
 
 def _gate_skill_edit(doc_path: Path, original: str, updated: str, state: dict[str, Any],
@@ -927,15 +1140,74 @@ def sync_skill_doc(state: dict[str, Any], *, repo_root: Path = ROOT) -> bool:
     # Archive full unbounded evolved field log in progressive-disclosure references/
     refs_src = repo_root / "docs" / "agentrig" / "references"
     refs_dst = repo_root / ".claude" / "skills" / "agentrig" / "references"
-    if refs_src.exists() or state.get("lessons"):
+    if refs_src.exists() or state.get("lessons") or state.get("learned_3d_priors") or state.get("routing_policy") or state.get("mcp_tool_telemetry"):
         refs_src.mkdir(parents=True, exist_ok=True)
         log_lines = [
             "# AgentRig Evolved Field Log (Full Archive)",
             "",
             f"- Run: `{int(state.get('run') or 0)}`",
-            "",
-            "## All Distilled Lessons",
         ]
+        priors_map = state.get("learned_3d_priors") or {}
+        if isinstance(priors_map, dict) and priors_map:
+            ranked_priors = sorted(
+                [v for v in priors_map.values() if isinstance(v, dict) and v.get("z_slices")],
+                key=lambda pr: float(pr.get("quality_score") or 0.0),
+                reverse=True,
+            )
+            if ranked_priors:
+                log_lines += [
+                    "",
+                    "## Learned 3D Morphological Priors (Extracted From Generated GLBs)",
+                    "",
+                    "| Subject | Archetype | Bounds (X×Y×Z m) | Swatches | Rough / Metal | Quality | TripoSR Profile |",
+                    "|---|---|---|---|---|---|---|",
+                ]
+                for pr in ranked_priors:
+                    bm = pr.get("bounds_m") or {}
+                    bstr = f"{bm.get('length_x', 0):.2f}×{bm.get('width_y', 0):.2f}×{bm.get('height_z', 0):.2f}"
+                    pal = pr.get("palette") or {}
+                    sw = ", ".join((pal.get("hex_swatches") or [])[:3]) or "—"
+                    rm = f"{float(pal.get('roughness', 0.55)):.2f} / {float(pal.get('metallic', 0.05)):.2f}"
+                    qstr = f"{float(pr.get('quality_score') or 0):.1f}/100"
+                    npf = pr.get("neural_profile") or {}
+                    nstr = f"fg={npf.get('foreground_ratio', 0.85)}, mc={npf.get('mc_resolution', 256)}"
+                    log_lines.append(f"| `{pr.get('subject', 'asset')}` | `{pr.get('archetype', 'biped')}` | {bstr} | {sw} | {rm} | {qstr} | {nstr} |")
+        rpol = state.get("routing_policy") or {}
+        if isinstance(rpol, dict) and rpol:
+            log_lines += [
+                "",
+                "## Evolved Backend Routing Scorecard (UCB1 + EMA)",
+                "",
+                "| Context (`arch:device`) | Backend | Runs | EMA Score | Best Score | Latency (ms) |",
+                "|---|---|---|---|---|---|",
+            ]
+            for ctx_k, bk_map in sorted(rpol.items()):
+                if isinstance(bk_map, dict):
+                    for bk_name, stats in sorted(bk_map.items()):
+                        if isinstance(stats, dict):
+                            log_lines.append(
+                                f"| `{ctx_k}` | `{bk_name}` | {int(stats.get('count') or 0)} | "
+                                f"{float(stats.get('ema_quality') or 0):.2f} | {float(stats.get('best_score') or 0):.1f} | "
+                                f"{float(stats.get('ema_latency_ms') or 0):.1f} |"
+                            )
+        tel = state.get("mcp_tool_telemetry") or {}
+        if isinstance(tel, dict) and tel:
+            log_lines += [
+                "",
+                "## <8B MCP Tool Telemetry & Auto-Tuned Hints",
+                "",
+                "| Tool | Calls / OK | Latest Learned Hint | Canonical Example |",
+                "|---|---|---|---|",
+            ]
+            for tname, tinfo in sorted(tel.items()):
+                if isinstance(tinfo, dict):
+                    hint_str = (tinfo.get("learned_hints") or ["—"])[-1]
+                    ex_str = json.dumps(tinfo.get("best_example") or {}, ensure_ascii=True)
+                    log_lines.append(
+                        f"| `{tname}` | {int(tinfo.get('calls') or 0)} / {int(tinfo.get('successes') or 0)} | "
+                        f"{hint_str} | `{ex_str[:80]}` |"
+                    )
+        log_lines += ["", "## All Distilled Lessons"]
         for l_item in (state.get("lessons") or [])[-MAX_LESSONS:]:
             if not _PROMO_LOG_RE.match(str(l_item).strip()):
                 log_lines.append(f"- {l_item}")
@@ -1041,8 +1313,10 @@ def merge_states(base_state: dict[str, Any], incoming_state: dict[str, Any]) -> 
             if isinstance(ainfo.get(k_list), list):
                 cur_a[k_list] = list(dict.fromkeys(list(cur_a.get(k_list) or []) + list(ainfo[k_list])))[-24:]
         for k_num in ("best_score", "best_quality"):
-            if isinstance(ainfo.get(k_num), (int, float)):
-                cur_a[k_num] = max(float(cur_a.get(k_num) or 0.0), float(ainfo[k_num]))
+            if ainfo.get(k_num) is not None:
+                v_in = _safe_score_float(ainfo.get(k_num))
+                if v_in > 0.0:
+                    cur_a[k_num] = max(_safe_score_float(cur_a.get(k_num)), v_in)
     dst_pcr = out.setdefault("part_craft_rules", {})
     for z, rules in (inc.get("part_craft_rules") or {}).items():
         if isinstance(rules, list):
@@ -1057,6 +1331,46 @@ def merge_states(base_state: dict[str, Any], incoming_state: dict[str, Any]) -> 
             seen_h.values(),
             key=lambda e: (-float(e.get("pass_rate", 0.0)), -float(e.get("mean_score", 0.0)), int(e.get("token_estimate", 0))),
         )[:8]
+    dst_priors = out.setdefault("learned_3d_priors", {})
+    for slug_k, p_info in (inc.get("learned_3d_priors") or {}).items():
+        if not isinstance(p_info, dict) or not p_info.get("z_slices"):
+            continue
+        cur_p = dst_priors.get(slug_k)
+        if cur_p is None:
+            dst_priors[slug_k] = dict(p_info)
+        else:
+            cur_q = float(cur_p.get("quality_score") or 0.0)
+            inc_q = float(p_info.get("quality_score") or 0.0)
+            merged_tags = sorted(set(cur_p.get("tags") or []) | set(p_info.get("tags") or []))[:28]
+            if inc_q >= cur_q:
+                dst_priors[slug_k] = dict(p_info, tags=merged_tags, quality_score=max(cur_q, inc_q))
+            else:
+                cur_p["tags"] = merged_tags
+    dst_pol = out.setdefault("routing_policy", {})
+    for ctx_k, bk_map in (inc.get("routing_policy") or {}).items():
+        if isinstance(bk_map, dict):
+            dst_ctx = dst_pol.setdefault(str(ctx_k), {})
+            for bk_name, stats in bk_map.items():
+                if isinstance(stats, dict):
+                    cur = dst_ctx.get(bk_name)
+                    if cur is None or int(stats.get("count") or 0) >= int(cur.get("count") or 0):
+                        dst_ctx[bk_name] = dict(stats)
+    dst_tel = out.setdefault("mcp_tool_telemetry", {})
+    for tname, tinfo in (inc.get("mcp_tool_telemetry") or {}).items():
+        if not isinstance(tinfo, dict):
+            continue
+        cur_t = dst_tel.get(tname)
+        if cur_t is None:
+            dst_tel[tname] = json.loads(json.dumps(tinfo))
+        else:
+            cur_t["calls"] = max(int(cur_t.get("calls") or 0), int(tinfo.get("calls") or 0))
+            cur_t["successes"] = max(int(cur_t.get("successes") or 0), int(tinfo.get("successes") or 0))
+            cur_ec = cur_t.setdefault("error_counts", {})
+            for ek, ev in (tinfo.get("error_counts") or {}).items():
+                cur_ec[ek] = max(int(cur_ec.get(ek) or 0), int(ev or 0))
+            cur_t["learned_hints"] = list(dict.fromkeys(list(cur_t.get("learned_hints") or []) + list(tinfo.get("learned_hints") or [])))[-4:]
+            if tinfo.get("best_example"):
+                cur_t["best_example"] = dict(tinfo["best_example"])
     if inc.get("eval_history") or out.get("eval_history"):
         out["eval_history"] = (list(out.get("eval_history") or []) + list(inc.get("eval_history") or []))[-25:]
     return out
@@ -1078,8 +1392,18 @@ def save(path: Path, state: dict[str, Any], *, force: bool = False) -> None:
             "with empty default state."
         )
     clean_state = {k: v for k, v in state.items() if not str(k).startswith("_")}
-    _atomic_write_text(p, yaml.safe_dump(clean_state, sort_keys=True, allow_unicode=True))
+    dumped = (
+        yaml.safe_dump(clean_state, sort_keys=True, allow_unicode=True)
+        if yaml is not None
+        else json.dumps(clean_state, indent=2, sort_keys=True) + "\n"
+    )
+    _atomic_write_text(p, dumped)
     _atomic_write_text(p.parent / "README.md", render_summary(clean_state))
+    if clean_state.get("learned_3d_priors") or clean_state.get("routing_policy"):
+        try:
+            _s3d.export_ar3w_weight_pack(clean_state, p.parent / "ar3w_weights.json")
+        except Exception:
+            pass
 
 
 def evolve_from_improve_dir(
@@ -1135,13 +1459,68 @@ def evolve_from_improve_dir(
     if recipes_root.is_dir():
         for spec_file in sorted(recipes_root.glob("*/*/design_spec.yml")):
             try:
-                dspec = yaml.safe_load(spec_file.read_text(encoding="utf-8")) or {}
-                comp_file = spec_file.parent / "stage_comparison.json"
+                rdir = spec_file.parent
+                dspec = _s3d.safe_load_yaml(spec_file)
+                comp_file = rdir / "stage_comparison.json"
                 comp_obj = json.loads(comp_file.read_text(encoding="utf-8")) if comp_file.is_file() else None
                 record_design_spec_knowledge(state, dspec, comp_obj)
+                man = _s3d.safe_load_yaml(rdir / "manifest.yml")
+                subj = dspec.get("subject") if isinstance(dspec.get("subject"), dict) else {}
+                slug_name = rdir.parent.name
+                ov_s = comp_obj.get("overall_score") if isinstance(comp_obj, dict) else None
+                if ov_s is None or float(ov_s) >= 50.0:
+                    glb_cands = [
+                        rdir / "assets" / "neural_full.glb",
+                        repo_root / "docs" / "assets" / "models" / f"{slug_name}_{rdir.name}.glb",
+                        rdir / str(man.get("mesh_out") or "build/mesh.glb"),
+                    ]
+                    glb_p = next((g for g in glb_cands if g.is_file()), None)
+                    if glb_p is not None:
+                        prior_ex = (state.get("learned_3d_priors") or {}).get(slug_name) or {}
+                        ex_bk = str((prior_ex.get("neural_profile") or {}).get("backend") or "").strip()
+                        inferred_bk = ex_bk or (
+                            "triposr"
+                            if glb_p == (rdir / "assets" / "neural_full.glb")
+                            else "local_blender_procedural"
+                        )
+                        rec_p = record_neural_asset_knowledge(
+                            state,
+                            glb_path=glb_p,
+                            name=str(subj.get("name") or slug_name.replace("_", " ").title()),
+                            archetype=str(subj.get("archetype") or ""),
+                            brief=str(man.get("brief") or subj.get("brief") or ""),
+                            score=(float(ov_s) if isinstance(ov_s, (int, float)) else None),
+                            design_spec=dspec,
+                            comparison_report=comp_obj,
+                            neural_meta={
+                                "backend": inferred_bk,
+                                **((prior_ex.get("neural_profile") or {}) if isinstance(prior_ex.get("neural_profile"), dict) else {}),
+                            },
+                        )
+                        if isinstance(ov_s, (int, float)):
+                            fg_m = (comp_obj.get("fg_reference_metrics") or {}) if isinstance(comp_obj, dict) else {}
+                            fg_iou = fg_m.get("fg_silhouette_iou")
+                            _s3d.record_routing_outcome(
+                                state,
+                                archetype=str(rec_p.get("archetype") or subj.get("archetype") or "prop_creature"),
+                                device="cpu",
+                                backend=inferred_bk,
+                                score_0_100=float(ov_s),
+                                prior_slug=str(rec_p.get("slug") or slug_name),
+                                fg_iou=(float(fg_iou) if isinstance(fg_iou, (int, float)) else None),
+                                params=rec_p.get("reconstruction_params"),
+                            )
                 spec_count += 1
             except Exception:  # noqa: BLE001
                 continue
+    ar3w_sidecar = Path(state_path).parent / "ar3w_weights.json"
+    if ar3w_sidecar.is_file():
+        try:
+            ar3w_obj = json.loads(ar3w_sidecar.read_text(encoding="utf-8"))
+            if isinstance(ar3w_obj, dict) and isinstance(ar3w_obj.get("routing_policy"), dict):
+                state = merge_states(state, {"routing_policy": ar3w_obj["routing_policy"]})
+        except Exception:  # noqa: BLE001
+            pass
     if merged_count > 0 or spec_count > 0 or extra_merged > 0:
         if merged_count > 0:
             state["run"] = int(state.get("run", 0)) + 1

@@ -6,6 +6,7 @@ mod geom;
 mod glb;
 mod imgmetrics;
 mod pbr;
+mod reconstruct;
 
 use crate::blueprint::{compact_schema_prompt, json_schema, Blueprint};
 use crate::caveman::{compress as caveman_compress, CavemanMode};
@@ -15,6 +16,7 @@ use crate::geom::sculpt_blueprint;
 use crate::glb::{graft_glb, polish_glb, write_sculpted_glb};
 use crate::imgmetrics::{compare_foreground_png_files, compare_png_files};
 use crate::pbr::{bake_material, BakedPbr};
+use crate::reconstruct::{evolve_weight_bank, reconstruct_from_image, reconstruct_with_options, route_backend, ReconstructionParams, ReconstructionParamsOverride};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -36,6 +38,9 @@ fn print_help() {
            agentrig-kit schema  [--compact | --json-schema]\n\
            agentrig-kit graph   <index|query|stats> [flags]\n\
            agentrig-kit caveman [--in <file> | --text <str>] [--out <file>] [--mode lite|full|ultra] [--json]\n\
+           agentrig-kit reconstruct --image <ref.png> --out <mesh.glb> [--prior <p.json>] [--weights <w.json|dir>] [--evolve <w.json>] [--subject <name>] [--archetype <arch>] [--res 72] [--tex-size 512] [--depth-exp 0.42] [--relief-scale 0.045] [--thickness-scale 1.0] [--taubin-passes 2] [--back-mix 0.38] [--json]\n\
+           agentrig-kit route       [--archetype <arch>] [--device cpu|cuda|mps] [--has-image] [--available b1,b2] [--weights <w.json>] [--json]\n\
+           agentrig-kit evolve      --weights <w.json> --backend <name> --score <0..100> [--archetype <arch>] [--device cpu|cuda|mps] [--latency-ms 0] [--prior-slug <slug>] [--fg-iou 0.0] [--signed-vol 0.0] [--params-json <json>] [--json]\n\
            agentrig-kit metrics --a <img_a.png> --b <img_b.png> [--pixel-tol 12.0] [--foreground] [--fg-size 128] [--json]\n\
            agentrig-kit --version | --help",
         VERSION
@@ -614,6 +619,303 @@ fn cmd_metrics(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+
+fn cmd_reconstruct(args: &[String]) -> Result<(), String> {
+    let mut image_path: Option<PathBuf> = None;
+    let mut out_path: Option<PathBuf> = None;
+    let mut prior_path: Option<PathBuf> = None;
+    let mut weights_path: Option<PathBuf> = None;
+    let mut evolve_path: Option<PathBuf> = None;
+    let mut subject = String::new();
+    let mut archetype = String::new();
+    let mut res_opt: Option<usize> = None;
+    let mut tex_size: usize = 512;
+    let mut ov = ReconstructionParamsOverride::default();
+    let mut has_ov = false;
+    let mut as_json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--image" | "-i" => {
+                i += 1;
+                image_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--image requires a path")?,
+                ));
+            }
+            "--out" | "-o" => {
+                i += 1;
+                out_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--out requires a path")?,
+                ));
+            }
+            "--prior" => {
+                i += 1;
+                prior_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--prior requires a path")?,
+                ));
+            }
+            "--weights" | "--state" => {
+                i += 1;
+                weights_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--weights requires a path")?,
+                ));
+            }
+            "--evolve" => {
+                i += 1;
+                evolve_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--evolve requires a weight bank path")?,
+                ));
+            }
+            "--subject" => {
+                i += 1;
+                subject = args.get(i).ok_or("--subject requires a string")?.clone();
+            }
+            "--archetype" => {
+                i += 1;
+                archetype = args.get(i).ok_or("--archetype requires a string")?.clone();
+            }
+            "--res" => {
+                i += 1;
+                let s = args.get(i).ok_or("--res requires an integer")?;
+                res_opt = Some(s.parse::<usize>().map_err(|_| format!("invalid --res '{}'", s))?);
+            }
+            "--tex-size" => {
+                i += 1;
+                let s = args.get(i).ok_or("--tex-size requires an integer")?;
+                tex_size = s.parse::<usize>().map_err(|_| format!("invalid --tex-size '{}'", s))?;
+            }
+            "--depth-exp" => {
+                i += 1;
+                let s = args.get(i).ok_or("--depth-exp requires a float")?;
+                ov.depth_exponent = Some(s.parse::<f32>().map_err(|_| format!("invalid --depth-exp '{}'", s))?);
+                has_ov = true;
+            }
+            "--relief-scale" => {
+                i += 1;
+                let s = args.get(i).ok_or("--relief-scale requires a float")?;
+                ov.relief_scale = Some(s.parse::<f32>().map_err(|_| format!("invalid --relief-scale '{}'", s))?);
+                has_ov = true;
+            }
+            "--thickness-scale" => {
+                i += 1;
+                let s = args.get(i).ok_or("--thickness-scale requires a float")?;
+                ov.thickness_scale = Some(s.parse::<f32>().map_err(|_| format!("invalid --thickness-scale '{}'", s))?);
+                has_ov = true;
+            }
+            "--taubin-passes" => {
+                i += 1;
+                let s = args.get(i).ok_or("--taubin-passes requires an integer")?;
+                ov.taubin_passes = Some(s.parse::<u8>().map_err(|_| format!("invalid --taubin-passes '{}'", s))?);
+                has_ov = true;
+            }
+            "--back-mix" => {
+                i += 1;
+                let s = args.get(i).ok_or("--back-mix requires a float")?;
+                ov.back_delight_mix = Some(s.parse::<f32>().map_err(|_| format!("invalid --back-mix '{}'", s))?);
+                has_ov = true;
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown reconstruct flag '{}'", other)),
+        }
+        i += 1;
+    }
+    let img = image_path.ok_or("reconstruct requires --image <ref.png>")?;
+    let out = out_path.ok_or("reconstruct requires --out <mesh.glb>")?;
+    let summary = reconstruct_with_options(
+        &img,
+        &out,
+        prior_path.as_deref(),
+        weights_path.as_deref(),
+        &subject,
+        &archetype,
+        res_opt,
+        tex_size,
+        if has_ov { Some(&ov) } else { None },
+        evolve_path.as_deref(),
+    )?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+    } else {
+        println!(
+            "Reconstructed {} ({} verts, {} tris, prior={}, vol={:.4} m3, critic={:?}) -> {}",
+            summary.out_path,
+            summary.vertex_count,
+            summary.triangle_count,
+            summary.prior_used,
+            summary.signed_volume_m3,
+            summary.critic_score,
+            summary.weights_source
+        );
+    }
+    Ok(())
+}
+
+fn cmd_route(args: &[String]) -> Result<(), String> {
+    let mut archetype = String::from("prop_creature");
+    let mut device = String::from("cpu");
+    let mut has_image = false;
+    let mut available: Vec<String> = Vec::new();
+    let mut weights_path: Option<PathBuf> = None;
+    let mut as_json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--archetype" => {
+                i += 1;
+                archetype = args.get(i).ok_or("--archetype requires a string")?.clone();
+            }
+            "--device" => {
+                i += 1;
+                device = args.get(i).ok_or("--device requires a string")?.clone();
+            }
+            "--has-image" => has_image = true,
+            "--no-image" => has_image = false,
+            "--available" => {
+                i += 1;
+                let s = args.get(i).ok_or("--available requires comma-separated backends")?;
+                available = s
+                    .split(',')
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect();
+            }
+            "--weights" | "--state" => {
+                i += 1;
+                weights_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--weights requires a path")?,
+                ));
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown route flag '{}'", other)),
+        }
+        i += 1;
+    }
+    let decision = route_backend(
+        weights_path.as_deref(),
+        &archetype,
+        &device,
+        has_image,
+        &available,
+    );
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&decision).unwrap());
+    } else {
+        println!(
+            "Route [{}] -> {} (ranked={}, source={})",
+            decision.context_key,
+            decision.selected_backend,
+            decision.ranked_backends.join(">"),
+            decision.weights_source
+        );
+    }
+    Ok(())
+}
+
+fn cmd_evolve(args: &[String]) -> Result<(), String> {
+    let mut weights_path: Option<PathBuf> = None;
+    let mut archetype = String::from("prop_creature");
+    let mut device = String::from("cpu");
+    let mut backend = String::new();
+    let mut score: Option<f32> = None;
+    let mut latency_ms: f32 = 0.0;
+    let mut prior_slug: Option<String> = None;
+    let mut fg_iou: Option<f32> = None;
+    let mut signed_vol: Option<f32> = None;
+    let mut params_json: Option<String> = None;
+    let mut as_json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--weights" | "--state" => {
+                i += 1;
+                weights_path = Some(PathBuf::from(
+                    args.get(i).ok_or("--weights requires a path")?,
+                ));
+            }
+            "--archetype" => {
+                i += 1;
+                archetype = args.get(i).ok_or("--archetype requires a string")?.clone();
+            }
+            "--device" => {
+                i += 1;
+                device = args.get(i).ok_or("--device requires a string")?.clone();
+            }
+            "--backend" => {
+                i += 1;
+                backend = args.get(i).ok_or("--backend requires a string")?.clone();
+            }
+            "--score" => {
+                i += 1;
+                let s = args.get(i).ok_or("--score requires a float")?;
+                score = Some(s.parse::<f32>().map_err(|_| format!("invalid --score '{}'", s))?);
+            }
+            "--latency-ms" => {
+                i += 1;
+                let s = args.get(i).ok_or("--latency-ms requires a float")?;
+                latency_ms = s.parse::<f32>().map_err(|_| format!("invalid --latency-ms '{}'", s))?;
+            }
+            "--prior-slug" => {
+                i += 1;
+                prior_slug = Some(args.get(i).ok_or("--prior-slug requires a string")?.clone());
+            }
+            "--fg-iou" => {
+                i += 1;
+                let s = args.get(i).ok_or("--fg-iou requires a float")?;
+                fg_iou = Some(s.parse::<f32>().map_err(|_| format!("invalid --fg-iou '{}'", s))?);
+            }
+            "--signed-vol" => {
+                i += 1;
+                let s = args.get(i).ok_or("--signed-vol requires a float")?;
+                signed_vol = Some(s.parse::<f32>().map_err(|_| format!("invalid --signed-vol '{}'", s))?);
+            }
+            "--params-json" => {
+                i += 1;
+                params_json = Some(args.get(i).ok_or("--params-json requires a JSON string")?.clone());
+            }
+            "--json" => as_json = true,
+            other => return Err(format!("unknown evolve flag '{}'", other)),
+        }
+        i += 1;
+    }
+    let wp = weights_path.ok_or("evolve requires --weights <w.json>")?;
+    if backend.is_empty() {
+        return Err("evolve requires --backend <name>".to_string());
+    }
+    let sc = score.ok_or("evolve requires --score <0..100>")?;
+    let parsed_params: Option<ReconstructionParams> = if let Some(pj) = params_json {
+        Some(serde_json::from_str::<ReconstructionParams>(&pj).map_err(|e| format!("invalid --params-json: {}", e))?)
+    } else {
+        None
+    };
+    let summary = evolve_weight_bank(
+        &wp,
+        &archetype,
+        &device,
+        &backend,
+        sc,
+        latency_ms,
+        prior_slug.as_deref(),
+        fg_iou,
+        signed_vol,
+        parsed_params.as_ref(),
+    )?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+    } else {
+        println!(
+            "Evolved {} [{} / {}] -> score={:.1}, ema={:.2}, count={}, promoted={}",
+            summary.weights_path,
+            summary.context_key,
+            summary.backend,
+            summary.score_recorded,
+            summary.ema_quality_after,
+            summary.count_after,
+            summary.promoted_params
+        );
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -628,6 +930,9 @@ fn main() {
         "schema" => cmd_schema(&args[2..]),
         "graph" => cmd_graph(&args[2..]),
         "caveman" => cmd_caveman(&args[2..]),
+        "reconstruct" => cmd_reconstruct(&args[2..]),
+        "route" => cmd_route(&args[2..]),
+        "evolve" => cmd_evolve(&args[2..]),
         "metrics" => cmd_metrics(&args[2..]),
         "--version" | "-V" => {
             println!("agentrig-kit {}", VERSION);
@@ -1657,4 +1962,193 @@ parts:
         }
         let _ = fs::remove_file(&glb_p);
     }
+
+    #[test]
+    fn test_reconstruct_from_png_with_prior_and_critic_pass() {
+        let w = 64u32;
+        let h = 64u32;
+        let mut rgb = vec![245u8; (w * h * 3) as usize];
+        // Draw centered silhouette (pointed hat + blue torso + split legs) on light studio backdrop
+        for py in 0..h {
+            for px in 0..w {
+                let nx = (px as f32 / w as f32) - 0.5;
+                let ny = py as f32 / h as f32;
+                let inside_hat = ny >= 0.08 && ny < 0.34 && nx.abs() <= (ny - 0.08) * 0.72 + 0.03;
+                let inside_torso = ny >= 0.34 && ny < 0.68 && nx.abs() <= 0.22;
+                let inside_legs = ny >= 0.68 && ny <= 0.92 && (nx.abs() >= 0.05 && nx.abs() <= 0.20);
+                if inside_hat || inside_torso || inside_legs {
+                    let idx = ((py * w + px) * 3) as usize;
+                    rgb[idx] = 56;
+                    rgb[idx + 1] = 104;
+                    rgb[idx + 2] = 188;
+                }
+            }
+        }
+        let png_p = tmp_path("recon_wizard.png");
+        fs::write(&png_p, pbr::encode_png_rgb(w, h, &rgb)).expect("write test png");
+        let prior_p = tmp_path("recon_prior.json");
+        let prior_json = serde_json::json!({
+            "slug": "wizard_test",
+            "subject": "Wizard",
+            "archetype": "biped",
+            "quality_score": 91.5,
+            "bounds_m": { "length_x": 0.48, "width_y": 0.72, "height_z": 1.04 },
+            "palette": { "roughness": 0.58, "metallic": 0.04 },
+            "z_slices": [
+                { "idx": 0, "z_frac": 0.06, "cx": 0.0, "cy": 0.0, "rx": 0.16, "ry": 0.18, "density": 0.1 },
+                { "idx": 1, "z_frac": 0.50, "cx": 0.0, "cy": 0.0, "rx": 0.20, "ry": 0.26, "density": 0.2 },
+                { "idx": 2, "z_frac": 0.92, "cx": 0.0, "cy": 0.0, "rx": 0.09, "ry": 0.09, "density": 0.1 }
+            ]
+        });
+        fs::write(&prior_p, serde_json::to_string(&prior_json).unwrap()).expect("write prior json");
+        let out_p = tmp_path("recon_wizard.glb");
+        let sum = reconstruct_from_image(&png_p, &out_p, Some(&prior_p), None, "Frost Wizard", "biped", 48, 128)
+            .expect("reconstruct_from_image");
+        assert!(sum.vertex_count > 100 && sum.triangle_count > 150, "mesh too small: {:?}", sum);
+        assert!(sum.signed_volume_m3 > 0.01, "expected positive outward signed volume: {}", sum.signed_volume_m3);
+        assert!((sum.bounds_zup_min[2]).abs() < 0.02, "expected grounded z=0: {:?}", sum.bounds_zup_min);
+        let rep = critic_glb(&out_p, None, Some(0.0)).expect("critic_glb");
+        assert_eq!(rep.major_count, 0, "expected 0 major findings: {:?}", rep.findings);
+        let _ = fs::remove_file(&png_p);
+        let _ = fs::remove_file(&prior_p);
+        let _ = fs::remove_file(&out_p);
+    }
+
+    #[test]
+    fn test_ucb_routing_and_weight_bank_evolution() {
+        let w = 48u32;
+        let h = 48u32;
+        let mut rgb = vec![245u8; (w * h * 3) as usize];
+        for py in 0..h {
+            for px in 0..w {
+                let nx = (px as f32 / w as f32) - 0.5;
+                let ny = py as f32 / h as f32;
+                if ny >= 0.14 && ny <= 0.88 && nx.abs() <= 0.24 {
+                    let idx = ((py * w + px) * 3) as usize;
+                    rgb[idx] = 74;
+                    rgb[idx + 1] = 128;
+                    rgb[idx + 2] = 196;
+                }
+            }
+        }
+        let png_p = tmp_path("evolve_recon.png");
+        fs::write(&png_p, pbr::encode_png_rgb(w, h, &rgb)).expect("write png");
+        let bank_p = tmp_path("evolve_bank.json");
+        let bank_json = serde_json::json!({
+            "version": 1,
+            "format": "agentrig_ar3w_v1",
+            "generator_sources": ["triposr", "sf3d", "spar3d", "agentrig_kit_reconstruct"],
+            "priors": {
+                "wizard_evolve_test": {
+                    "slug": "wizard_evolve_test",
+                    "subject": "Wizard",
+                    "archetype": "biped",
+                    "quality_score": 88.0,
+                    "bounds_m": { "length_x": 0.45, "width_y": 0.65, "height_z": 1.0 },
+                    "palette": { "roughness": 0.55, "metallic": 0.05 },
+                    "z_slices": [
+                        { "idx": 0, "z_frac": 0.10, "cx": 0.0, "cy": 0.0, "rx": 0.16, "ry": 0.18, "density": 0.2 },
+                        { "idx": 1, "z_frac": 0.55, "cx": 0.0, "cy": 0.0, "rx": 0.18, "ry": 0.22, "density": 0.3 }
+                    ]
+                }
+            }
+        });
+        fs::write(&bank_p, serde_json::to_string_pretty(&bank_json).unwrap()).expect("write bank");
+        let out_p = tmp_path("evolve_out.glb");
+        let ov = ReconstructionParamsOverride {
+            depth_exponent: Some(0.51),
+            relief_scale: Some(0.062),
+            thickness_scale: Some(1.08),
+            grid_res: Some(44),
+            taubin_passes: Some(2),
+            back_delight_mix: Some(0.42),
+        };
+        let sum = reconstruct_with_options(
+            &png_p,
+            &out_p,
+            None,
+            Some(&bank_p),
+            "Wizard",
+            "biped",
+            None,
+            96,
+            Some(&ov),
+            Some(&bank_p),
+        )
+        .expect("reconstruct with evolve");
+        assert!(sum.evolved.is_some(), "expected evolve summary");
+        let ev = sum.evolved.as_ref().unwrap();
+        assert_eq!(ev.count_after, 1);
+        assert!(ev.promoted_params);
+
+        // Promote SF3D even higher, verify UCB picks SF3D when available and agentrig_kit_reconstruct retains promoted params
+        let custom_params = ReconstructionParams {
+            depth_exponent: 0.49,
+            relief_scale: 0.055,
+            thickness_scale: 1.05,
+            grid_res: 80,
+            taubin_passes: 3,
+            back_delight_mix: 0.35,
+        };
+        let ev2 = evolve_weight_bank(
+            &bank_p,
+            "biped",
+            "cpu",
+            "sf3d",
+            99.5,
+            420.0,
+            Some("wizard_evolve_test"),
+            Some(0.84),
+            Some(0.22),
+            Some(&custom_params),
+        )
+        .expect("evolve sf3d");
+        assert_eq!(ev2.prior_updated, "wizard_evolve_test");
+        assert!(ev2.promoted_params);
+
+        // Lower triposr & agentrig_kit_reconstruct EMA below sf3d=99.5 so UCB selection is unambiguous
+        for _ in 0..2 {
+            let _ = evolve_weight_bank(
+                &bank_p,
+                "biped",
+                "cpu",
+                "agentrig_kit_reconstruct",
+                70.0,
+                310.0,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("evolve rust lower");
+        }
+        let _ = evolve_weight_bank(
+            &bank_p,
+            "biped",
+            "cpu",
+            "triposr",
+            61.0,
+            900.0,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("evolve triposr");
+
+        let avail = vec![
+            "triposr".to_string(),
+            "sf3d".to_string(),
+            "agentrig_kit_reconstruct".to_string(),
+        ];
+        let dec = route_backend(Some(&bank_p), "biped", "cpu", true, &avail);
+        assert_eq!(dec.selected_backend, "sf3d");
+        assert!((dec.recommended_params.depth_exponent - 0.49).abs() < 1e-4);
+        assert_eq!(dec.recommended_params.grid_res, 80);
+
+        let _ = fs::remove_file(&png_p);
+        let _ = fs::remove_file(&bank_p);
+        let _ = fs::remove_file(&out_p);
+    }
+
 }
