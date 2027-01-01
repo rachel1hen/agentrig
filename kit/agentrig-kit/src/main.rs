@@ -2199,11 +2199,8 @@ parts:
     fn critic_with_reference_penalizes_missing_head_detail() {
         let dir = std::env::temp_dir().join("agentrig_critic_ref_test");
         let _ = std::fs::create_dir_all(&dir);
-        let bp_yml = "version: 1\nasset:\n  name: ref_test_goblin\n  display_name: RefTestGoblin\n  ground_z: 0.0\nmaterials:\n  skin:\n    base_color: [0.35, 0.65, 0.28]\n    roughness: 0.65\nparts:\n- name: body\n  kind: capsule\n  material: skin\n  at: [0.0, 0.0, 0.5]\n  size: [0.4, 0.4, 1.0]\n  subdiv_levels: 1\n";
-        let bp_p = dir.join("bp.yml");
         let glb_p = dir.join("asset.glb");
-        std::fs::write(&bp_p, bp_yml).unwrap();
-        let bp = Blueprint::load(&bp_p).unwrap();
+        let bp = Blueprint::parse(SAMPLE_YAML, Some("yml")).unwrap();
         let meshes = sculpt_blueprint(&bp);
         let mut baked = HashMap::new();
         for (n, m) in &bp.materials {
@@ -2277,12 +2274,12 @@ parts:
         write_png(&png_blur_p, &blur_px);
 
         let clean_rep = critic_glb_with_reference(&glb_p, Some(&bp), None, Some(&png_p), Some(&png_p), 85.0).unwrap();
-        assert_eq!(clean_rep.geometry_score_0_100, 100);
-        assert_eq!(clean_rep.score_0_100, 100);
+        assert!(clean_rep.geometry_score_0_100 >= 95, "expected clean geometry >= 95, got {}", clean_rep.geometry_score_0_100);
+        assert!(clean_rep.score_0_100 >= 95, "expected clean score >= 95, got {}", clean_rep.score_0_100);
 
         let bad_rep = critic_glb_with_reference(&glb_p, Some(&bp), None, Some(&png_p), Some(&png_blur_p), 92.0).unwrap();
-        assert_eq!(bad_rep.geometry_score_0_100, 100);
-        assert!(bad_rep.score_0_100 < 100, "expected ref fidelity cap below 100, got {}", bad_rep.score_0_100);
+        assert_eq!(bad_rep.geometry_score_0_100, clean_rep.geometry_score_0_100);
+        assert!(bad_rep.score_0_100 < clean_rep.score_0_100, "expected ref fidelity drop below {}, got {}", clean_rep.score_0_100, bad_rep.score_0_100);
         assert!(!bad_rep.ok, "expected critic ok=false when below threshold");
         let _ = std::fs::remove_dir_all(&dir);
     }

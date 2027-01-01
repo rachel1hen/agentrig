@@ -573,8 +573,9 @@ pub fn compare_foreground_png_files(
     let ar_ratio = a_ar.min(b_ar) / a_ar.max(b_ar).max(1e-6);
     let color_sim = (1.0 - (m.delta_e.min(50.0) / 50.0)).max(0.0);
     let feature_mix =
-        0.24 * m.silhouette_iou + 0.22 * m.ssim + 0.24 * edge_sim + 0.12 * color_sim + 0.18 * head_sim;
-    let fg_score = round_dec(100.0 * feature_mix * (0.55 + 0.45 * ar_ratio), 2);
+        0.20 * m.silhouette_iou + 0.18 * m.ssim + 0.26 * edge_sim + 0.10 * color_sim + 0.26 * head_sim;
+    let detail_gate = (0.70 + 0.30 * (0.50 * edge_sim + 0.50 * head_sim)).clamp(0.55, 1.0);
+    let fg_score = round_dec(100.0 * feature_mix * (0.55 + 0.45 * ar_ratio) * detail_gate, 2);
     Ok(ForegroundMetrics {
         fg_ssim: m.ssim,
         fg_delta_e: m.delta_e,
