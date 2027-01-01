@@ -3132,9 +3132,9 @@ def test_reference_sheet_renders_three_panel_strip_with_slate_matte() -> None:
         assert px[:3] == (38, 42, 50), px
         center_px = sheet.getpixel((210, 194))
         assert center_px[:3] == (200, 180, 160), center_px
-        # Bottom row (y >= 360) must also render the close-up head/upper crops
-        head_crop_px = sheet.getpixel((210, 440))
-        assert head_crop_px[:3] != (28, 30, 36), head_crop_px
+        # Bottom row (y >= 360) must render zoomed-in head/upper close-up crops
+        head_crop_px = sheet.getpixel((210, 520))
+        assert head_crop_px[:3] == (200, 180, 160), head_crop_px
 
 
 

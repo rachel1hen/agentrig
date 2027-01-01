@@ -1826,7 +1826,12 @@ def build_reference_comparison_sheet(ref_img: Path, render_imgs: list[Path], out
             else:
                 crop_src = _crop_upper_head_region(im)
                 crop_label = "REF HEAD CROP" if idx == 0 else "3D HEAD/EYES CROP"
-            crop_src.thumbnail((pw - 24, crop_h - 44))
+            cw_c, ch_c = crop_src.size
+            cscale = min((pw - 24) / max(1, cw_c), (crop_h - 44) / max(1, ch_c))
+            crop_src = crop_src.resize(
+                (max(1, int(round(cw_c * cscale))), max(1, int(round(ch_c * cscale)))),
+                Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS,
+            )
             cox = idx * pw + (pw - crop_src.width) // 2
             coy = ph + 34 + (crop_h - 40 - crop_src.height) // 2
             canvas.paste(crop_src, (cox, coy))
