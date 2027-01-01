@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 22
+  attempts: 23
   best_score: 96
   history:
   - lessons:
@@ -209,6 +209,14 @@ castle:
     run: 24
     score: 75
     target: castle
+  - lessons:
+    - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
+      invalid JSON blueprint: missing field `stations` at line 1 column 2662'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 25
+    score: 0
+    target: castle
 eval_history:
 - baseline_hash: 1397116f6050
   candidate_hash: 906730a19676
@@ -244,6 +252,14 @@ eval_history:
   verdict: PROMOTE
 - baseline_hash: 20f4db9f0a86
   candidate_hash: 266644c89889
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: PROMOTE
+- baseline_hash: fbf1a02c32ab
+  candidate_hash: acd757007f7d
   mean_score_delta: 0.0
   pass_rate_delta: 0.0
   regressed_cases: []
@@ -364,10 +380,10 @@ skeleton_archetypes:
 skill_gate:
   apply: true
   baseline_pass_rate: 1.0
-  content_retention: 0.9807
+  content_retention: 0.9619
   pass_rate: 1.0
   regressed_cases: []
-  token_estimate: 2870
+  token_estimate: 2860
   verdict: PROMOTE
-stage: packs
+stage: castle
 version: 2
