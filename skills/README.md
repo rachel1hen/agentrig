@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 21
+- **Run:** 22
 - **Last stage:** castle
-- **Benchmark attempts:** 19 (best score: 96/100)
+- **Benchmark attempts:** 20 (best score: 96/100)
 
 ## Proven Recipe Winners
 - `goblin/v1`: `base` (score `7`)
@@ -16,7 +16,7 @@
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **21** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **22** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
