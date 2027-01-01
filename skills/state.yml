@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 21
+  attempts: 22
   best_score: 96
   history:
   - lessons:
@@ -195,6 +195,20 @@ castle:
     run: 23
     score: 0
     target: castle
+  - lessons:
+    - 'vision judge: castle_silhouette expected ''yes'', got ''no'''
+    - 'vision judge: spires expected ''yes'', got ''no'''
+    - 'vision judge: detail expected ''yes'', got ''no'''
+    - interior volume only 180.891990661621 m3 — walls too thick or the shell is nearly
+      solid
+    parts:
+    - 50 separate meshes
+    - extent 28.0x44.0x22.0 m
+    - 181 m3 interior
+    - 6.6 m headroom
+    run: 24
+    score: 75
+    target: castle
 eval_history:
 - baseline_hash: 1397116f6050
   candidate_hash: 906730a19676
@@ -257,7 +271,8 @@ lessons:
 - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
   invalid YAML blueprint: materials: invalid type: sequence, expected a map at line
   14 column 1'
-- interior volume only 73.021484375 m3 — walls too thick or the shell is nearly solid
+- interior volume only 180.891990661621 m3 — walls too thick or the shell is nearly
+  solid
 - '[unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted;
   part ''neural_sculpt_bounds'' failed visual check -> Refine ''neural_sculpt_bounds''
   proportions, silhouette, or seam attachment'
@@ -299,7 +314,7 @@ recipes:
     score: 6
     winner: base
 routing_policy: {}
-run: 23
+run: 24
 skeleton_archetypes:
   biped:
     best_quality: 88.8
