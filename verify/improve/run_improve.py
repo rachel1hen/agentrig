@@ -133,6 +133,97 @@ def _resolve_reference_image(manifest: dict, rdir_hint: Path | None = None) -> P
     return None
 
 
+
+def _pick_front_render(imgs: list[Path]) -> Path | None:
+    """Pick the front-facing render PNG if available, otherwise fall back to first render."""
+    if not imgs:
+        return None
+    for p in imgs:
+        if p.name.lower() == "front.png":
+            return p
+    for p in imgs:
+        if "front" in p.name.lower():
+            return p
+    return imgs[0]
+
+
+def _deterministic_ref_eval(
+    manifest: dict,
+    recipe_or_out_dir: Path,
+    imgs: list[Path],
+    ref_img: Path | None,
+) -> dict[str, Any]:
+    """Run Rust `agentrig-kit critic --ref-image` (or `metrics --foreground`) on the front render."""
+    if ref_img is None or not ref_img.is_file() or not imgs:
+        return {}
+    front_png = _pick_front_render(imgs)
+    if front_png is None or not front_png.is_file():
+        return {}
+    kit_bin = shutil.which("agentrig-kit")
+    if not kit_bin:
+        cand_kit = ROOT / "kit" / "target" / "release" / ("agentrig-kit.exe" if os.name == "nt" else "agentrig-kit")
+        if cand_kit.is_file():
+            kit_bin = str(cand_kit)
+    if not kit_bin:
+        return {}
+    ref_thresh = float(manifest.get("ref_fidelity_threshold") or 85.0)
+    glb_cand = None
+    nf_rel = manifest.get("neural_full_glb")
+    for c in (
+        recipe_or_out_dir / "out" / f"{str(manifest.get('id') or 'asset').split('/')[0]}.glb",
+        recipe_or_out_dir / str(manifest.get("mesh_out") or "build/mesh.glb"),
+        recipe_or_out_dir / str(nf_rel or ""),
+    ):
+        if c and Path(c).is_file():
+            glb_cand = Path(c)
+            break
+    try:
+        if glb_cand is not None:
+            cmd = [
+                kit_bin, "critic",
+                "--in", str(glb_cand),
+                "--ref-image", str(ref_img),
+                "--render", str(front_png),
+                "--ref-threshold", f"{ref_thresh:.1f}",
+                "--json",
+            ]
+            proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
+            if proc.returncode == 0 and proc.stdout.strip():
+                rep = json.loads(proc.stdout)
+                rm = rep.get("ref_metrics") if isinstance(rep.get("ref_metrics"), dict) else {}
+                return {
+                    "ref_fidelity_score": rep.get("ref_fidelity_score") or rm.get("fg_similarity_score_0_100"),
+                    "geometry_score": rep.get("geometry_score_0_100"),
+                    "fg_head_crop_similarity": rm.get("fg_head_crop_similarity"),
+                    "fg_edge_similarity": rm.get("fg_edge_similarity"),
+                    "fg_silhouette_iou": rm.get("fg_silhouette_iou"),
+                    "aspect_match": rm.get("aspect_match"),
+                    "findings": [f for f in (rep.get("findings") or []) if isinstance(f, dict) and str(f.get("code") or "").startswith("ref_")],
+                }
+        cmd_m = [
+            kit_bin, "metrics",
+            "--foreground",
+            "--a", str(front_png),
+            "--b", str(ref_img),
+            "--fg-size", "128",
+            "--json",
+        ]
+        proc_m = subprocess.run(cmd_m, cwd=ROOT, capture_output=True, text=True, timeout=30)
+        if proc_m.returncode == 0 and proc_m.stdout.strip():
+            rm = json.loads(proc_m.stdout)
+            return {
+                "ref_fidelity_score": rm.get("fg_similarity_score_0_100"),
+                "fg_head_crop_similarity": rm.get("fg_head_crop_similarity"),
+                "fg_edge_similarity": rm.get("fg_edge_similarity"),
+                "fg_silhouette_iou": rm.get("fg_silhouette_iou"),
+                "aspect_match": rm.get("aspect_match"),
+                "findings": [],
+            }
+    except Exception:  # noqa: BLE001
+        return {}
+    return {}
+
+
 def _ref_quality_adjustment(
     reference_match: float | None,
     same_subject_and_style: bool | None = None,
@@ -697,7 +788,9 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
                   reward_score: float | None = None,
                   tri_budget: int | None = None,
                   reference_match: float | None = None,
-                  same_subject_and_style: bool | None = None) -> float:
+                  same_subject_and_style: bool | None = None,
+                  det_ref_fidelity: float | None = None,
+                  det_head_similarity: float | None = None) -> float:
     """Continuous 0..100 score supporting incremental hill-climbing up to 99-100."""
     j_frac = (passed / total) if (passed is not None and total) else 0.0
     gate_ok = verdict.get("status") == "PASS"
@@ -761,6 +854,12 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
             - defect_penalty
             - total_penalty
         )
+        if det_ref_fidelity is not None:
+            dr = max(0.0, min(100.0, float(det_ref_fidelity)))
+            if dr < 85.0 or (det_head_similarity is not None and float(det_head_similarity) < 0.68):
+                raw = min(raw, 55.0 + 0.45 * dr)
+            else:
+                raw = 0.85 * raw + 0.15 * dr
         return round(max(0.0, min(100.0, raw)), 2)
 
     j_pts = 60.0 * j_frac
@@ -768,7 +867,14 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
     rich_pts = 15.0 * (0.5 * critic_frac + 0.5 * rich_frac if kit_critic else rich_frac)
     rew_adj = ((float(reward_score) - 50.0) * 0.10) if reward_score is not None else 0.0
     ref_adj = _ref_quality_adjustment(reference_match, same_subject_and_style)
-    return round(max(0.0, min(100.0, j_pts + gate_pts + rich_pts + ab_pts + rew_adj + ref_adj - total_penalty)), 2)
+    raw2 = j_pts + gate_pts + rich_pts + ab_pts + rew_adj + ref_adj - total_penalty
+    if det_ref_fidelity is not None:
+        dr = max(0.0, min(100.0, float(det_ref_fidelity)))
+        if dr < 85.0 or (det_head_similarity is not None and float(det_head_similarity) < 0.68):
+            raw2 = min(raw2, 55.0 + 0.45 * dr)
+        else:
+            raw2 = 0.85 * raw2 + 0.15 * dr
+    return round(max(0.0, min(100.0, raw2)), 2)
 
 
 def _read_png_rgb(path: Path) -> np.ndarray | None:
@@ -1116,6 +1222,9 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 base_ref_cmp = alt_rc
         if base_ref_cmp.get("reference_match_score") is not None:
             result["judge"]["spend"] += 1
+    base_det_ref = _deterministic_ref_eval(manifest, rdir, imgs, ref_img) if ref_img is not None else {}
+    if base_det_ref.get("findings"):
+        base_defects = _merge_defects(base_defects, base_det_ref["findings"])
     base_ref_match = base_ref_cmp.get("reference_match_score") if isinstance(base_ref_cmp, dict) else None
     base_ref_same = base_ref_cmp.get("same_subject_and_style") if isinstance(base_ref_cmp, dict) else None
     base_craft = base_critique.get("craftsmanship_score")
@@ -1139,8 +1248,13 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             "reference_match_score": base_ref_match,
             "ref_silhouette_match": base_ref_cmp.get("silhouette_match"),
             "ref_color_match": base_ref_cmp.get("color_match"),
+            "ref_head_match": base_ref_cmp.get("head_match"),
             "same_subject_and_style": base_ref_same,
             "reference_comparison": base_ref_cmp or None,
+            "ref_fidelity_score": base_det_ref.get("ref_fidelity_score"),
+            "ref_head_score": base_det_ref.get("fg_head_crop_similarity"),
+            "ref_edge_score": base_det_ref.get("fg_edge_similarity"),
+            "ref_silhouette_iou": base_det_ref.get("fg_silhouette_iou"),
             "perceived_subject": base_critique.get("perceived_subject") or "",
             "vision_guidance": list(base_critique.get("guidance") or []),
             "part_scores": base_critique.get("part_scores") or {},
@@ -1158,6 +1272,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 tri_budget=manifest.get("tri_budget"),
                 reference_match=base_ref_match,
                 same_subject_and_style=base_ref_same,
+                det_ref_fidelity=base_det_ref.get("ref_fidelity_score"),
+                det_head_similarity=base_det_ref.get("fg_head_crop_similarity"),
             ),
             "judge_status": base_judge.get("status"), "exports": [p.name for p in variant_exports(base_out)],
             "structural": _structural(verdict)}
@@ -1241,6 +1357,25 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
     for _ad in base_suggestions:
         if _ad.get("source") == "blueprint_audit" and _ad.get("fix_hint"):
             round_notes.append(f"[{_ad['part']}] {_ad['issue']} -> {_ad['fix_hint']}")
+    _ref_thresh = float(manifest.get("ref_fidelity_threshold") or 85.0)
+    _det_rf = base_det_ref.get("ref_fidelity_score")
+    _det_hd = base_det_ref.get("fg_head_crop_similarity")
+    _vlm_hd = base_ref_cmp.get("head_match") if isinstance(base_ref_cmp, dict) else None
+    mesh_unlocked = bool(
+        _is_preserved_mesh
+        and ref_img is not None
+        and (
+            (_det_rf is not None and float(_det_rf) < _ref_thresh)
+            or (_det_hd is not None and float(_det_hd) < 0.68)
+            or (isinstance(base_ref_match, (int, float)) and float(base_ref_match) < _ref_thresh)
+            or (isinstance(_vlm_hd, (int, float)) and float(_vlm_hd) < 75.0)
+            or (base_ref_same is False)
+            or any(d.get("code") in ("ref_head_mismatch", "ref_edge_blur", "ref_silhouette_mismatch") for d in base_defects)
+        )
+    )
+    result["mesh_unlocked"] = mesh_unlocked
+    if mesh_unlocked:
+        _log(verbose, f"[{recipe_id}] unlocking frozen neural_full.glb for hybrid UV + focal-part refinement (det_ref={_det_rf}, det_head={_det_hd}, vlm_ref={base_ref_match})")
     prior_fps = _prior_version_fingerprints(rdir, manifest)
     state_lock = threading.Lock()
     decider_model = None
@@ -1270,6 +1405,8 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             rdir, workdir, fetch_cap, tried, grid=(round_no > 1),
             base_text_override=(best_script if best_name != "base" else None),
             mesh_text_override=(best_mesh_script if best_name != "base" else None),
+            mesh_unlocked=mesh_unlocked,
+            ref_img=ref_img,
         )
         candidates: list[sweep.Variant] = []
         for gv in raw_grid:
@@ -1753,6 +1890,12 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             or int(top.get("ab_wins") or 0) > 0
             or craft_gain
             or part_gain
+            or (
+                isinstance(top.get("ref_fidelity_score"), (int, float))
+                and isinstance(base.get("ref_fidelity_score"), (int, float))
+                and float(top["ref_fidelity_score"]) >= float(base["ref_fidelity_score"]) + 1.5
+                and top_q >= base_q + 0.5
+            )
         )
     )
     if beats_base and top is not None:
@@ -1850,7 +1993,14 @@ def _prior_version_fingerprints(rdir: Path, manifest: dict) -> dict[str, str]:
 
 
 def _candidate_mesh_changed(base_dir: Path, cand_dir: Path, manifest: dict) -> bool:
-    """True if cand_dir actually changed mesh.py / blueprint.yml vs base_dir (or if recipe has no mesh file)."""
+    """True if cand_dir actually changed mesh.py / blueprint.yml / neural_full_glb vs base_dir."""
+    nf_rel = manifest.get("neural_full_glb")
+    if nf_rel:
+        b_nf = base_dir / str(nf_rel)
+        c_nf = cand_dir / str(nf_rel)
+        if b_nf.is_file() and c_nf.is_file():
+            if hashlib.sha256(b_nf.read_bytes()).digest() != hashlib.sha256(c_nf.read_bytes()).digest():
+                return True
     mesh_rel, _ = sweep.resolve_mesh_source(manifest, base_dir)
     if not mesh_rel:
         return True
@@ -2069,11 +2219,20 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
             cand_ref_same = cand_ref_cmp.get("same_subject_and_style") if isinstance(cand_ref_cmp, dict) else None
             if cand_ref_match is not None:
                 spend_delta += 1
+        cand_det_ref = _deterministic_ref_eval(manifest, variant.recipe_dir, imgs, cand_ref_img) if cand_ref_img is not None else {}
+        if cand_det_ref.get("findings"):
+            cand_defects = _merge_defects(cand_defects, cand_det_ref["findings"])
+            q_defects = _merge_defects(q_defects, cand_det_ref["findings"])
         rec["reference_match_score"] = cand_ref_match
         rec["ref_silhouette_match"] = cand_ref_cmp.get("silhouette_match") if isinstance(cand_ref_cmp, dict) else None
         rec["ref_color_match"] = cand_ref_cmp.get("color_match") if isinstance(cand_ref_cmp, dict) else None
+        rec["ref_head_match"] = cand_ref_cmp.get("head_match") if isinstance(cand_ref_cmp, dict) else None
         rec["same_subject_and_style"] = cand_ref_same
         rec["reference_comparison"] = cand_ref_cmp or None
+        rec["ref_fidelity_score"] = cand_det_ref.get("ref_fidelity_score")
+        rec["ref_head_score"] = cand_det_ref.get("fg_head_crop_similarity")
+        rec["ref_edge_score"] = cand_det_ref.get("fg_edge_similarity")
+        rec["ref_silhouette_iou"] = cand_det_ref.get("fg_silhouette_iou")
         q_ref = None
         q_ref_same = None
         if base_has_ref:
@@ -2100,6 +2259,8 @@ def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,
             tri_budget=manifest.get("tri_budget"),
             reference_match=q_ref,
             same_subject_and_style=q_ref_same,
+            det_ref_fidelity=cand_det_ref.get("ref_fidelity_score"),
+            det_head_similarity=cand_det_ref.get("fg_head_crop_similarity"),
         )
         rec["judge_id"] = getattr(provider, "id", None)
         rec["judge_model"] = getattr(provider, "model", None) or "auto"
@@ -2140,7 +2301,21 @@ def _record(variant, passed, total, failures, structural, rc, jrep=None) -> dict
 def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],
                 grid: bool = False,
                 base_text_override: str | None = None,
-                mesh_text_override: str | None = None):
+                mesh_text_override: str | None = None,
+                mesh_unlocked: bool = False,
+                ref_img: Path | None = None):
+    mpath = Path(rdir) / "manifest.yml"
+    manifest = yaml.safe_load(mpath.read_text(encoding="utf-8")) if mpath.is_file() else {}
+    is_neural_mesh = isinstance(manifest, dict) and bool(
+        manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb")
+    )
+    if is_neural_mesh and mesh_unlocked and ref_img is not None:
+        cap = min(max_variants, 3 if not grid else max_variants)
+        refined = sweep.build_neural_refinement_variants(
+            rdir, workdir / "variants", ref_image=ref_img, max_variants=max(1, cap), skip=tried, origin="grid",
+        )
+        if refined:
+            return refined
     single = sweep.build_variants(rdir, workdir / "variants", max_variants=max_variants,
                                   grid=False, skip=tried,
                                   base_text_override=base_text_override,
@@ -2154,14 +2329,11 @@ def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],
                                      mesh_text_override=mesh_text_override)
         if combo:
             return combo
-    mpath = Path(rdir) / "manifest.yml"
-    manifest = yaml.safe_load(mpath.read_text(encoding="utf-8")) if mpath.is_file() else {}
-    if isinstance(manifest, dict) and (manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb")):
-        if not sweep.load_axes(rdir):
-            cap = min(max_variants, 2 if not grid else max_variants)
-            return sweep.build_neural_polish_variants(
-                rdir, workdir / "variants", max_variants=max(1, cap), skip=tried, origin="grid",
-            )
+    if is_neural_mesh and not sweep.load_axes(rdir):
+        cap = min(max_variants, 2 if not grid else max_variants)
+        return sweep.build_neural_polish_variants(
+            rdir, workdir / "variants", max_variants=max(1, cap), skip=tried, origin="grid",
+        )
     return []
 
 
@@ -2579,6 +2751,11 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
         for p in sorted(src.iterdir()):
             if p.is_file() and p.name != "verdict.json":
                 shutil.copy2(p, best / p.name)
+            elif p.is_dir() and p.name not in ("out", "renders", "__pycache__", ".pytest_cache"):
+                shutil.copytree(
+                    p, best / p.name, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
+                )
         src_out = src / "out"
         if src_out.is_dir():
             for p in sorted(src_out.iterdir()):

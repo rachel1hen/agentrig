@@ -19,6 +19,8 @@ pub struct ForegroundMetrics {
     pub fg_ssim: f64,
     pub fg_delta_e: f64,
     pub fg_silhouette_iou: f64,
+    pub fg_edge_similarity: f64,
+    pub fg_head_crop_similarity: f64,
     pub render_aspect_w_over_h: f64,
     pub ref_aspect_w_over_h: f64,
     pub aspect_match: f64,
@@ -480,6 +482,70 @@ pub fn compare_png_files(path_a: &Path, path_b: &Path, pixel_tol: f64) -> Result
     Ok(compare_rgb_buffers(wa, ha, &px_a, wb, hb, &px_b, pixel_tol))
 }
 
+fn sobel_gradient_vec(w: usize, h: usize, px: &[[u8; 3]]) -> Vec<f64> {
+    let mut out = vec![0.0f64; w * h];
+    if w < 3 || h < 3 || px.len() != w * h {
+        return out;
+    }
+    let luma: Vec<f64> = px
+        .iter()
+        .map(|p| 0.299 * (p[0] as f64) + 0.587 * (p[1] as f64) + 0.114 * (p[2] as f64))
+        .collect();
+    for y in 1..(h - 1) {
+        for x in 1..(w - 1) {
+            let tl = luma[(y - 1) * w + (x - 1)];
+            let tc = luma[(y - 1) * w + x];
+            let tr = luma[(y - 1) * w + (x + 1)];
+            let ml = luma[y * w + (x - 1)];
+            let mr = luma[y * w + (x + 1)];
+            let bl = luma[(y + 1) * w + (x - 1)];
+            let bc = luma[(y + 1) * w + x];
+            let br = luma[(y + 1) * w + (x + 1)];
+            let gx = -tl + tr - 2.0 * ml + 2.0 * mr - bl + br;
+            let gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+            out[y * w + x] = (gx * gx + gy * gy).sqrt();
+        }
+    }
+    out
+}
+
+fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+    let mut dot = 0.0f64;
+    let mut na = 0.0f64;
+    let mut nb = 0.0f64;
+    for i in 0..a.len() {
+        dot += a[i] * b[i];
+        na += a[i] * a[i];
+        nb += b[i] * b[i];
+    }
+    if na < 1e-12 && nb < 1e-12 {
+        return 1.0;
+    }
+    if na < 1e-12 || nb < 1e-12 {
+        return 0.0;
+    }
+    (dot / (na.sqrt() * nb.sqrt())).clamp(0.0, 1.0)
+}
+
+fn compute_head_crop_similarity(size: usize, ra_u8: &[[u8; 3]], rb_u8: &[[u8; 3]]) -> f64 {
+    let head_h = ((size * 42) / 100).max(8).min(size);
+    let len = size * head_h;
+    if ra_u8.len() < len || rb_u8.len() < len {
+        return 0.0;
+    }
+    let ha_slice = &ra_u8[..len];
+    let hb_slice = &rb_u8[..len];
+    let hm = compare_rgb_buffers(size, head_h, ha_slice, size, head_h, hb_slice, 18.0);
+    let ea = sobel_gradient_vec(size, head_h, ha_slice);
+    let eb = sobel_gradient_vec(size, head_h, hb_slice);
+    let head_edge = cosine_similarity(&ea, &eb);
+    let head_col = (1.0 - (hm.delta_e.min(50.0) / 50.0)).max(0.0);
+    (0.35 * hm.ssim + 0.45 * head_edge + 0.20 * head_col).clamp(0.0, 1.0)
+}
+
 pub fn compare_foreground_png_files(
     render_png: &Path,
     ref_png: &Path,
@@ -489,7 +555,6 @@ pub fn compare_foreground_png_files(
     let (wb, hb, px_b) = load_png_rgb(ref_png)?;
     let (ca_w, ca_h, ca_px, a_ar) = crop_foreground_box(wa, ha, &px_a);
     let (cb_w, cb_h, cb_px, b_ar) = crop_foreground_box(wb, hb, &px_b);
-
     let ra = resize_nearest(ca_w, ca_h, &ca_px, size, size);
     let rb = resize_nearest(cb_w, cb_h, &cb_px, size, size);
     let ra_u8: Vec<[u8; 3]> = ra
@@ -501,13 +566,22 @@ pub fn compare_foreground_png_files(
         .map(|p| [p[0].round() as u8, p[1].round() as u8, p[2].round() as u8])
         .collect();
     let m = compare_rgb_buffers(size, size, &ra_u8, size, size, &rb_u8, 18.0);
+    let edge_a = sobel_gradient_vec(size, size, &ra_u8);
+    let edge_b = sobel_gradient_vec(size, size, &rb_u8);
+    let edge_sim = cosine_similarity(&edge_a, &edge_b);
+    let head_sim = compute_head_crop_similarity(size, &ra_u8, &rb_u8);
     let ar_ratio = a_ar.min(b_ar) / a_ar.max(b_ar).max(1e-6);
-    let fg_score = round_dec(0.55 * m.similarity_score_0_100 + 45.0 * ar_ratio, 2);
-
+    let color_sim = (1.0 - (m.delta_e.min(50.0) / 50.0)).max(0.0);
+    let feature_mix =
+        0.20 * m.silhouette_iou + 0.18 * m.ssim + 0.26 * edge_sim + 0.10 * color_sim + 0.26 * head_sim;
+    let detail_gate = (0.70 + 0.30 * (0.50 * edge_sim + 0.50 * head_sim)).clamp(0.55, 1.0);
+    let fg_score = round_dec(100.0 * feature_mix * (0.55 + 0.45 * ar_ratio) * detail_gate, 2);
     Ok(ForegroundMetrics {
         fg_ssim: m.ssim,
         fg_delta_e: m.delta_e,
         fg_silhouette_iou: m.silhouette_iou,
+        fg_edge_similarity: round_dec(edge_sim, 4),
+        fg_head_crop_similarity: round_dec(head_sim, 4),
         render_aspect_w_over_h: round_dec(a_ar, 3),
         ref_aspect_w_over_h: round_dec(b_ar, 3),
         aspect_match: round_dec(ar_ratio, 3),
@@ -611,5 +685,47 @@ mod tests {
         assert!(diff.ssim < 0.85, "expected lower ssim, got {}", diff.ssim);
         assert!(diff.silhouette_iou < 0.5, "expected partial IoU, got {}", diff.silhouette_iou);
         assert!(diff.delta_e > 10.0, "expected large delta_e, got {}", diff.delta_e);
+    }
+
+    #[test]
+    fn foreground_metrics_penalizes_missing_eyes_and_head_blur() {
+        let w = 48usize;
+        let h = 48usize;
+        let mut ref_img = vec![[240u8, 240, 240]; w * h];
+        let mut blur_img = vec![[240u8, 240, 240]; w * h];
+        for y in 6..42 {
+            for x in 14..34 {
+                ref_img[y * w + x] = [95, 165, 72];
+                blur_img[y * w + x] = [95, 165, 72];
+            }
+        }
+        for y in 11..15 {
+            for x in 17..21 {
+                ref_img[y * w + x] = [20, 20, 25];
+            }
+            for x in 27..31 {
+                ref_img[y * w + x] = [20, 20, 25];
+            }
+        }
+        for x in 18..30 {
+            ref_img[19 * w + x] = [30, 50, 20];
+        }
+        let dir = std::env::temp_dir().join("agentrig_imgmetrics_fg_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let p_ref = dir.join("ref.png");
+        let p_blur = dir.join("blur.png");
+        std::fs::write(&p_ref, encode_rgb_png_paeth(w, h, &ref_img)).unwrap();
+        std::fs::write(&p_blur, encode_rgb_png_paeth(w, h, &blur_img)).unwrap();
+
+        let same = compare_foreground_png_files(&p_ref, &p_ref, 48).unwrap();
+        assert_eq!(same.fg_similarity_score_0_100, 100.0);
+        assert_eq!(same.fg_edge_similarity, 1.0);
+        assert_eq!(same.fg_head_crop_similarity, 1.0);
+
+        let mismatch = compare_foreground_png_files(&p_blur, &p_ref, 48).unwrap();
+        assert!(mismatch.fg_edge_similarity < 0.85, "expected edge drop, got {}", mismatch.fg_edge_similarity);
+        assert!(mismatch.fg_head_crop_similarity < 0.85, "expected head crop drop, got {}", mismatch.fg_head_crop_similarity);
+        assert!(mismatch.fg_similarity_score_0_100 < 90.0, "expected lower overall fg score, got {}", mismatch.fg_similarity_score_0_100);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

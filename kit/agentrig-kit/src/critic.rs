@@ -1,5 +1,6 @@
 use crate::blueprint::Blueprint;
 use crate::glb::{load_glb, read_accessor_f32, read_accessor_u32, yup_to_zup, GlbDoc};
+use crate::imgmetrics::{compare_foreground_png_files, ForegroundMetrics};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -31,6 +32,11 @@ pub struct CriticReport {
     pub file: String,
     pub ok: bool,
     pub score_0_100: u32,
+    pub geometry_score_0_100: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ref_fidelity_score: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ref_metrics: Option<ForegroundMetrics>,
     pub major_count: usize,
     pub minor_count: usize,
     pub mesh_count: usize,
@@ -228,8 +234,19 @@ pub fn critic_glb(
     bp: Option<&Blueprint>,
     ground_z_override: Option<f32>,
 ) -> Result<CriticReport, String> {
+    critic_glb_with_reference(glb_path, bp, ground_z_override, None, None, 85.0)
+}
+
+pub fn critic_glb_with_reference(
+    glb_path: &Path,
+    bp: Option<&Blueprint>,
+    ground_z_override: Option<f32>,
+    ref_image: Option<&Path>,
+    render_image: Option<&Path>,
+    ref_threshold: f32,
+) -> Result<CriticReport, String> {
     let glb = load_glb(glb_path)?;
-    critic_doc(
+    critic_doc_with_reference(
         &glb,
         &glb_path
             .file_name()
@@ -237,6 +254,9 @@ pub fn critic_glb(
             .unwrap_or_else(|| glb_path.display().to_string()),
         bp,
         ground_z_override,
+        ref_image,
+        render_image,
+        ref_threshold,
     )
 }
 
@@ -245,6 +265,18 @@ pub fn critic_doc(
     file_label: &str,
     bp: Option<&Blueprint>,
     ground_z_override: Option<f32>,
+) -> Result<CriticReport, String> {
+    critic_doc_with_reference(glb, file_label, bp, ground_z_override, None, None, 85.0)
+}
+
+pub fn critic_doc_with_reference(
+    glb: &GlbDoc,
+    file_label: &str,
+    bp: Option<&Blueprint>,
+    ground_z_override: Option<f32>,
+    ref_image: Option<&Path>,
+    render_image: Option<&Path>,
+    ref_threshold: f32,
 ) -> Result<CriticReport, String> {
     let ground_z = ground_z_override
         .or_else(|| bp.map(|b| b.asset.ground_z))
@@ -997,16 +1029,84 @@ pub fn critic_doc(
         });
     }
 
+    let geom_major = findings.iter().filter(|f| f.severity == "major").count();
+    let geom_minor = findings.iter().filter(|f| f.severity == "minor").count();
+    let geom_penalty = (geom_major as i32) * 18 + (geom_minor as i32) * 5;
+    let geometry_score_0_100 = (100 - geom_penalty).clamp(0, 100) as u32;
+
+    let mut ref_fidelity_score: Option<f32> = None;
+    let mut ref_metrics: Option<ForegroundMetrics> = None;
+    if let (Some(ref_p), Some(ren_p)) = (ref_image, render_image) {
+        if ref_p.is_file() && ren_p.is_file() {
+            let fg = compare_foreground_png_files(ren_p, ref_p, 128)?;
+            let fscore = fg.fg_similarity_score_0_100 as f32;
+            ref_fidelity_score = Some((fscore * 100.0).round() / 100.0);
+            if fg.fg_head_crop_similarity < 0.68 {
+                findings.push(CriticFinding {
+                    severity: "major".into(),
+                    part: "head_face".into(),
+                    code: "ref_head_mismatch".into(),
+                    issue: format!(
+                        "Head/upper region similarity vs reference image is {:.3} (< 0.68).",
+                        fg.fg_head_crop_similarity
+                    ),
+                    fix_hint: "Unlock mesh, project sharp front reference UV texture, and refine procedural eyes/horn/head sub-parts.".into(),
+                });
+            }
+            if fg.fg_edge_similarity < 0.58 {
+                findings.push(CriticFinding {
+                    severity: "minor".into(),
+                    part: "surface_detail".into(),
+                    code: "ref_edge_blur".into(),
+                    issue: format!(
+                        "Edge/contour similarity vs reference image is {:.3} (< 0.58).",
+                        fg.fg_edge_similarity
+                    ),
+                    fix_hint: "Sweep higher grid_res, reduce taubin_passes, and increase front UV sharpness.".into(),
+                });
+            }
+            if fg.fg_silhouette_iou < 0.62 || fg.aspect_match < 0.78 {
+                findings.push(CriticFinding {
+                    severity: "major".into(),
+                    part: "silhouette".into(),
+                    code: "ref_silhouette_mismatch".into(),
+                    issue: format!(
+                        "Silhouette/aspect vs reference image too low (iou={:.3}, aspect={:.3}).",
+                        fg.fg_silhouette_iou, fg.aspect_match
+                    ),
+                    fix_hint: "Re-reconstruct mesh and adjust depth_exponent/relief_scale/thickness_scale.".into(),
+                });
+            } else if fscore < ref_threshold {
+                findings.push(CriticFinding {
+                    severity: "major".into(),
+                    part: "asset".into(),
+                    code: "ref_fidelity_below_threshold".into(),
+                    issue: format!(
+                        "Deterministic reference fidelity {:.2}/100 is below threshold {:.1}.",
+                        fscore, ref_threshold
+                    ),
+                    fix_hint: "Unlock mesh and sweep reconstruction/UV/procedural focal-part parameters.".into(),
+                });
+            }
+            ref_metrics = Some(fg);
+        }
+    }
+
     let major_count = findings.iter().filter(|f| f.severity == "major").count();
     let minor_count = findings.iter().filter(|f| f.severity == "minor").count();
-
-    let penalty = (major_count as i32) * 18 + (minor_count as i32) * 5;
-    let score_0_100 = (100 - penalty).clamp(0, 100) as u32;
-
+    let score_0_100 = if let Some(rf) = ref_fidelity_score {
+        let blended = (0.40 * (geometry_score_0_100 as f32) + 0.60 * rf).round() as i32;
+        blended.min(geometry_score_0_100 as i32).clamp(0, 100) as u32
+    } else {
+        geometry_score_0_100
+    };
     Ok(CriticReport {
         file: file_label.to_string(),
         ok: major_count == 0,
         score_0_100,
+        geometry_score_0_100,
+        ref_fidelity_score,
+        ref_metrics,
         major_count,
         minor_count,
         mesh_count: parts.len(),

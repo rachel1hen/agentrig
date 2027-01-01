@@ -387,3 +387,205 @@ def build_neural_polish_variants(
         changes = [str(c) for c in (sp.get("changes") or ["neural_pbr_polish"])]
         written.append(Variant(name, dest, origin, changes))
     return written
+
+
+NEURAL_REFINE_PRESETS: tuple[dict, ...] = (
+    {
+        "name": "ref_uv_focal_crisp",
+        "changes": ["uv_front_sharpness=0.86", "procedural_focal_parts=auto", "normal_strength=2.9"],
+        "uv_front_sharpness": 0.86,
+        "procedural_focal_parts": "auto",
+        "polish": {
+            "normal_strength": 2.9,
+            "normal_scale": 0.96,
+            "contrast_boost": 1.05,
+            "luma_gain": 1.02,
+        },
+        "params": {
+            "grid_res": 84,
+            "taubin_passes": 1,
+            "relief_scale": 0.055,
+            "depth_exponent": 0.44,
+            "back_delight_mix": 0.40,
+            "uv_front_sharpness": 0.86,
+            "procedural_focal_parts": "auto",
+        },
+    },
+    {
+        "name": "ref_uv_focal_strong",
+        "changes": ["uv_front_sharpness=0.95", "procedural_focal_parts=head_and_horn", "normal_strength=3.2"],
+        "uv_front_sharpness": 0.95,
+        "procedural_focal_parts": "head_and_horn",
+        "polish": {
+            "normal_strength": 3.2,
+            "normal_scale": 1.00,
+            "contrast_boost": 1.08,
+            "luma_gain": 1.03,
+        },
+        "params": {
+            "grid_res": 92,
+            "taubin_passes": 0,
+            "relief_scale": 0.064,
+            "depth_exponent": 0.48,
+            "back_delight_mix": 0.44,
+            "uv_front_sharpness": 0.95,
+            "procedural_focal_parts": "head_and_horn",
+        },
+    },
+    {
+        "name": "reconstruct_hybrid_rust",
+        "mode": "reconstruct",
+        "changes": ["reconstruct=agentrig_kit_reconstruct", "grid_res=92", "taubin_passes=1", "uv_front_sharpness=0.88", "procedural_focal_parts=auto"],
+        "uv_front_sharpness": 0.88,
+        "procedural_focal_parts": "auto",
+        "params": {
+            "grid_res": 92,
+            "taubin_passes": 1,
+            "relief_scale": 0.062,
+            "depth_exponent": 0.46,
+            "thickness_scale": 1.05,
+            "back_delight_mix": 0.42,
+            "uv_front_sharpness": 0.88,
+            "procedural_focal_parts": "auto",
+        },
+    },
+)
+
+
+def build_neural_refinement_variants(
+    base_recipe: Path,
+    outdir: Path,
+    *,
+    ref_image: Path | None = None,
+    max_variants: int = 3,
+    skip: set[str] | None = None,
+    specs: list[dict] | None = None,
+    origin: str = "grid",
+    allow_reconstruct: bool = True,
+) -> list[Variant]:
+    """Unlock frozen `neural_full.glb` meshes on ref-fidelity failure: project sharp front UV, attach eyes/horn, and sweep params."""
+    base_recipe = Path(base_recipe)
+    manifest = yaml.safe_load((base_recipe / "manifest.yml").read_text(encoding="utf-8")) or {}
+    raw_rel = manifest.get("neural_full_glb")
+    if not raw_rel:
+        return []
+    src_glb = base_recipe / str(raw_rel)
+    if not src_glb.is_file():
+        return []
+    eff_ref = Path(ref_image) if ref_image else None
+    if eff_ref is None or not eff_ref.is_file():
+        r_str = str(manifest.get("reference_image") or "").strip()
+        if r_str:
+            cand = base_recipe / r_str
+            if cand.is_file():
+                eff_ref = cand
+    if eff_ref is None or not eff_ref.is_file():
+        return build_neural_polish_variants(base_recipe, outdir, max_variants=max_variants, skip=skip, origin=origin)
+
+    import hybrid_front as _hf
+    try:
+        import local_gen3d as _lg
+    except Exception:  # noqa: BLE001
+        _lg = None
+
+    subj_hint = str(manifest.get("kind") or manifest.get("id") or base_recipe.parent.name).split("/")[0].replace("_", " ").strip()
+    arch_hint = ""
+    dspec_p = base_recipe / str(manifest.get("design_spec") or "design_spec.yml")
+    if dspec_p.is_file():
+        try:
+            ds = yaml.safe_load(dspec_p.read_text(encoding="utf-8")) or {}
+            arch_hint = str(((ds.get("subject") or {}).get("archetype")) or "").strip()
+        except Exception:  # noqa: BLE001
+            pass
+
+    skip_set = set(skip or ())
+    cand_specs = list(specs) if specs is not None else [dict(p) for p in NEURAL_REFINE_PRESETS]
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    written: list[Variant] = []
+    seen: set[str] = set()
+    has_horn_subj = any(k in subj_hint.lower() for k in ("unicorn", "horn", "narwhal", "rhino", "triceratops", "demon", "imp"))
+
+    for sp in cand_specs:
+        if len(written) >= max_variants:
+            break
+        name = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(sp.get("name") or "ref_refine")).strip("_")
+        if not name or name in skip_set or name in seen:
+            continue
+        mode = str(sp.get("mode") or "refine")
+        focal_mode = str(sp.get("procedural_focal_parts") or "auto")
+        if focal_mode == "head_and_horn" and not has_horn_subj:
+            focal_mode = "eyes_only"
+        uv_sharp = float(sp.get("uv_front_sharpness", 0.86))
+        params = dict(sp.get("params") or {})
+        params["uv_front_sharpness"] = uv_sharp
+        params["procedural_focal_parts"] = focal_mode
+
+        seen.add(name)
+        dest = outdir / name
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        shutil.copytree(base_recipe, dest, ignore=shutil.ignore_patterns(AXES_FILE, "__pycache__", "*.pyc"))
+        dest_glb = dest / str(raw_rel)
+
+        ok_written = False
+        if mode == "reconstruct" and allow_reconstruct and _lg is not None:
+            raw_tmp = dest / "assets" / "_raw_reconstruct.glb"
+            try:
+                gres = _lg.generate_local_mesh(
+                    prompt=f"{subj_hint}. {manifest.get('brief') or ''}".strip(),
+                    out_glb=raw_tmp,
+                    reference_image=eff_ref,
+                    prefer_backend="agentrig_kit_reconstruct",
+                    strict_backend=True,
+                    skip_retopo=True,
+                    archetype=arch_hint,
+                    recon_params_override=params,
+                )
+                if gres.ok and raw_tmp.is_file() and raw_tmp.stat().st_size > 0:
+                    _hf.prepare_neural_full_glb(
+                        raw_tmp,
+                        dest_glb,
+                        bake_size=1024,
+                        source_backend=str(gres.backend_used or "agentrig_kit_reconstruct"),
+                        ref_image=eff_ref,
+                        uv_front_sharpness=uv_sharp,
+                        procedural_focal_parts=focal_mode,
+                        subject_hint=subj_hint,
+                        archetype_hint=arch_hint,
+                    )
+                    raw_tmp.unlink(missing_ok=True)
+                    ok_written = True
+            except Exception:  # noqa: BLE001
+                ok_written = False
+            if not ok_written:
+                raw_tmp.unlink(missing_ok=True)
+
+        if not ok_written and mode != "reconstruct":
+            polish_kw = {k: float(v) for k, v in (sp.get("polish") or {}).items() if isinstance(v, (int, float))}
+            try:
+                _hf.refine_neural_glb_with_reference(
+                    src_glb,
+                    dest_glb,
+                    ref_image=eff_ref,
+                    uv_front_sharpness=uv_sharp,
+                    procedural_focal_parts=focal_mode,
+                    subject_hint=subj_hint,
+                    archetype_hint=arch_hint,
+                    **polish_kw,
+                )
+                ok_written = True
+            except Exception:  # noqa: BLE001
+                ok_written = False
+
+        if not ok_written:
+            shutil.rmtree(dest, ignore_errors=True)
+            continue
+
+        cur_man = yaml.safe_load((dest / "manifest.yml").read_text(encoding="utf-8")) or {}
+        cur_man["unlocked_from_preserve"] = True
+        cur_man["reconstruction_params"] = params
+        (dest / "manifest.yml").write_text(yaml.safe_dump(cur_man, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        changes = [str(c) for c in (sp.get("changes") or ["neural_ref_refine"])]
+        written.append(Variant(name, dest, origin, changes))
+    return written

@@ -9356,6 +9356,8 @@ def _run_five_stage_scaffold(
                     )
                     if r_gen.ok and not r_gen.fallback_to_procedural and retry_raw.is_file():
                         full_p = out_dir / "assets" / "neural_full.glb"
+                        _rp_hint = locals().get("_recorded_p") or {}
+                        _rp_sub = _rp_hint.get("reconstruction_params") if isinstance(_rp_hint, dict) else {}
                         r_prep = hf_mod.prepare_neural_full_glb(
                             retry_raw,
                             full_p,
@@ -9363,6 +9365,10 @@ def _run_five_stage_scaffold(
                             bake_size=1024,
                             source_backend=str(r_gen.backend_used or neural_backend or ""),
                             ref_image=Path(reference_image),
+                            uv_front_sharpness=float((_rp_sub or {}).get("uv_front_sharpness", 0.72)),
+                            procedural_focal_parts=str((_rp_sub or {}).get("procedural_focal_parts", "auto")),
+                            subject_hint=str(name),
+                            archetype_hint=str(archetype),
                         )
                         neural_tri_count = max(int(neural_tri_count or 0), int(r_prep.get("triangle_count") or 0))
                         print(
@@ -9727,6 +9733,13 @@ def scaffold_new_recipe(
                     pal = ref_meta.get("palette_hint") or {}
                     fb_rgb = tuple(pal.get("primary_rgb") or [0.68, 0.64, 0.60])
                     try:
+                        _rp_sub2 = {}
+                        if skill_state_path and skill_3d_memory is not None and hasattr(skill_3d_memory, "select_backend_ucb"):
+                            try:
+                                _dec = skill_3d_memory.select_backend_ucb(skill_state_path, archetype=str(archetype or "prop_creature"))
+                                _rp_sub2 = _dec.get("recommended_params") or {}
+                            except Exception:
+                                _rp_sub2 = {}
                         prep_meta = hf_mod.prepare_neural_full_glb(
                             raw_gen_glb,
                             full_p,
@@ -9734,6 +9747,10 @@ def scaffold_new_recipe(
                             bake_size=1024,
                             source_backend=str(gen_res.backend_used or ""),
                             ref_image=ref_img_path,
+                            uv_front_sharpness=float(_rp_sub2.get("uv_front_sharpness", 0.72)),
+                            procedural_focal_parts=str(_rp_sub2.get("procedural_focal_parts", "auto")),
+                            subject_hint=str(name),
+                            archetype_hint=str(archetype),
                         )
                     except Exception as _prep_exc:  # noqa: BLE001
                         shutil.copy2(raw_gen_glb, full_p)

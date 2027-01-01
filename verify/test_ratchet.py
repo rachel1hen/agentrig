@@ -265,7 +265,7 @@ def _run_loop_scenario(judge_calls: dict, craft: dict) -> dict:
         return {"craftsmanship_score": craft[name_of(imgs)], "defects": [], "image": True,
                 "aesthetic_score": 4, "guidance": [], "part_scores": {}, "silhouette_match": 80.0}
 
-    def fake_grid(rd, wd, cap, tried, grid=False, base_text_override=None, mesh_text_override=None):
+    def fake_grid(rd, wd, cap, tried, grid=False, base_text_override=None, mesh_text_override=None, mesh_unlocked=False, **_kw):
         out = []
         for nm in ("g1", "g2"):
             if nm in tried:
@@ -425,7 +425,7 @@ def test_improve_compares_against_reference_image() -> None:
         return {"reference_match_score": 65, "silhouette_match": 65, "color_match": 60,
                 "same_subject_and_style": True, "mismatches": ["proportions diverge slightly"], "summary": "ok"}
 
-    def _fake_grid(rd, wd, cap, tried, grid=False, base_text_override=None, mesh_text_override=None):
+    def _fake_grid(rd, wd, cap, tried, grid=False, base_text_override=None, mesh_text_override=None, mesh_unlocked=False, **_kw):
         if "g_drift" in tried:
             return []
         vd = Path(wd) / "variants" / "g_drift"

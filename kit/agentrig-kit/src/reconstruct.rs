@@ -104,6 +104,10 @@ pub struct ReconstructionParams {
     pub taubin_passes: u8,
     #[serde(default = "default_back_delight_mix")]
     pub back_delight_mix: f32,
+    #[serde(default = "default_uv_front_sharpness")]
+    pub uv_front_sharpness: f32,
+    #[serde(default = "default_procedural_focal_parts")]
+    pub procedural_focal_parts: String,
 }
 
 fn default_depth_exp() -> f32 {
@@ -125,6 +129,14 @@ fn default_back_delight_mix() -> f32 {
     0.38
 }
 
+fn default_uv_front_sharpness() -> f32 {
+    0.72
+}
+
+fn default_procedural_focal_parts() -> String {
+    "auto".to_string()
+}
+
 impl Default for ReconstructionParams {
     fn default() -> Self {
         Self {
@@ -134,6 +146,8 @@ impl Default for ReconstructionParams {
             grid_res: default_grid_res(),
             taubin_passes: default_taubin_passes(),
             back_delight_mix: default_back_delight_mix(),
+            uv_front_sharpness: default_uv_front_sharpness(),
+            procedural_focal_parts: default_procedural_focal_parts(),
         }
     }
 }
@@ -146,6 +160,8 @@ pub struct ReconstructionParamsOverride {
     pub grid_res: Option<usize>,
     pub taubin_passes: Option<u8>,
     pub back_delight_mix: Option<f32>,
+    pub uv_front_sharpness: Option<f32>,
+    pub procedural_focal_parts: Option<String>,
 }
 
 impl ReconstructionParams {
@@ -168,6 +184,15 @@ impl ReconstructionParams {
         if let Some(v) = ov.back_delight_mix {
             self.back_delight_mix = v;
         }
+        if let Some(v) = ov.uv_front_sharpness {
+            self.uv_front_sharpness = v.clamp(0.0, 1.0);
+        }
+        if let Some(ref v) = ov.procedural_focal_parts {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                self.procedural_focal_parts = trimmed.to_string();
+            }
+        }
     }
 }
 
@@ -183,6 +208,10 @@ pub struct PriorEvalStats {
     pub uses: u32,
     #[serde(default)]
     pub wins: u32,
+    #[serde(default)]
+    pub ref_fidelity_score: f32,
+    #[serde(default)]
+    pub ref_head_score: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -600,6 +600,9 @@ def apply_promoted_recipes(
                 if (best_dir / cand).is_file() or (rdir / cand).is_file():
                     source_candidates.append(cand)
                     break
+        nf_rel = str(manifest.get("neural_full_glb") or "").strip()
+        if nf_rel and (best_dir / nf_rel).is_file():
+            source_candidates.append(nf_rel)
         candidates = list(source_candidates)
         if (best_dir / "parts_state.json").is_file():
             candidates.append("parts_state.json")
@@ -632,10 +635,13 @@ def apply_promoted_recipes(
                 if raw_b is None:
                     fp_p = base_d / rel
                     raw_b = fp_p.read_bytes() if fp_p.is_file() else b""
-                norm = "\n".join(
-                    ln.rstrip() for ln in raw_b.decode("utf-8", errors="replace").splitlines()
-                ).strip()
-                h.update(rel.encode("utf-8") + b"\0" + norm.encode("utf-8") + b"\0")
+                if rel.lower().endswith((".glb", ".gltf", ".png", ".bin")):
+                    h.update(rel.encode("utf-8") + b"\0" + raw_b + b"\0")
+                else:
+                    norm = "\n".join(
+                        ln.rstrip() for ln in raw_b.decode("utf-8", errors="replace").splitlines()
+                    ).strip()
+                    h.update(rel.encode("utf-8") + b"\0" + norm.encode("utf-8") + b"\0")
             return h.hexdigest()
 
         cand_overrides = {rel: data for rel, data in changed_files if rel in source_set}

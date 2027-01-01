@@ -1753,10 +1753,49 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
     }
 
 
+def _open_rgb_composite(src_p: Path):
+    from PIL import Image
+    raw_im = Image.open(src_p)
+    if raw_im.mode in ("RGBA", "LA") or ("transparency" in raw_im.info):
+        rgba = raw_im.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (38, 42, 50, 255))
+        return Image.alpha_composite(bg, rgba).convert("RGB")
+    return raw_im.convert("RGB")
+
+
+def _crop_upper_head_region(im):
+    """Crop the tight upper/head foreground region (top ~45% of non-background pixels)."""
+    try:
+        import numpy as np
+        arr = np.asarray(im, dtype=np.float32)
+        h, w = arr.shape[:2]
+        border = np.concatenate([arr[0, :], arr[-1, :], arr[:, 0], arr[:, -1]], axis=0)
+        bg = np.median(border, axis=0)
+        dist = np.max(np.abs(arr - bg[None, None, :]), axis=2)
+        ys, xs = np.where(dist > 18.0)
+        if len(ys) < 32:
+            return im.crop((0, 0, w, max(16, int(0.5 * h))))
+        y0, y1 = int(ys.min()), int(ys.max())
+        x0, x1 = int(xs.min()), int(xs.max())
+        fh = max(16, y1 - y0)
+        fw = max(16, x1 - x0)
+        pad_x = max(4, int(0.10 * fw))
+        pad_y = max(4, int(0.06 * fh))
+        cy0 = max(0, y0 - pad_y)
+        cy1 = min(h, y0 + max(24, int(0.46 * fh)) + pad_y)
+        cx0 = max(0, x0 - pad_x)
+        cx1 = min(w, x1 + pad_x)
+        return im.crop((cx0, cy0, cx1, cy1))
+    except Exception:  # noqa: BLE001
+        w, h = im.size
+        return im.crop((0, 0, w, max(16, int(0.48 * h))))
+
+
 def build_reference_comparison_sheet(ref_img: Path, render_imgs: list[Path], out_path: Path) -> Path:
-    """Create a comparison strip (`[REFERENCE | 3D FRONT | 3D 3/4]`) for direct multimodal VLM fidelity checking."""
+    """Create a 2-row strip (`[REF | 3D FRONT | 3D 3/4]` + `[REF HEAD CROP | 3D HEAD/EYES CROP | 3D UPPER CLOSEUP]`)."""
     front_r = next((p for p in render_imgs if p.name.lower() == "front.png" and p.is_file()), None)
     tq_r = next((p for p in render_imgs if "three_quarter" in p.name.lower() and p.is_file()), None)
+    close_r = next((p for p in render_imgs if "upper_closeup" in p.name.lower() and p.is_file()), None)
     fallback_r = next((p for p in render_imgs if p.is_file()), ref_img)
     panels: list[tuple[Path, str]] = [(ref_img, "REFERENCE IMAGE")]
     if front_r is not None and tq_r is not None and front_r != tq_r:
@@ -1767,27 +1806,41 @@ def build_reference_comparison_sheet(ref_img: Path, render_imgs: list[Path], out
     out_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         from PIL import Image, ImageDraw
-
-        pw, ph = (420, 420) if len(panels) >= 3 else (512, 512)
-        canvas = Image.new("RGB", (pw * len(panels), ph), (28, 30, 36))
+        pw, ph = (420, 360) if len(panels) >= 3 else (512, 420)
+        crop_h = 300
+        canvas = Image.new("RGB", (pw * len(panels), ph + crop_h), (28, 30, 36))
+        draw = ImageDraw.Draw(canvas)
         for idx, (src_p, label) in enumerate(panels):
-            raw_im = Image.open(src_p)
-            if raw_im.mode in ("RGBA", "LA") or ("transparency" in raw_im.info):
-                rgba = raw_im.convert("RGBA")
-                bg = Image.new("RGBA", rgba.size, (38, 42, 50, 255))
-                im = Image.alpha_composite(bg, rgba).convert("RGB")
-            else:
-                im = raw_im.convert("RGB")
-            im.thumbnail((pw - 24, ph - 48))
-            ox = idx * pw + (pw - im.width) // 2
-            oy = 36 + (ph - 44 - im.height) // 2
-            canvas.paste(im, (ox, oy))
-            draw = ImageDraw.Draw(canvas)
+            im = _open_rgb_composite(src_p)
+            im_full = im.copy()
+            im_full.thumbnail((pw - 24, ph - 48))
+            ox = idx * pw + (pw - im_full.width) // 2
+            oy = 36 + (ph - 44 - im_full.height) // 2
+            canvas.paste(im_full, (ox, oy))
             draw.rectangle([idx * pw, 0, (idx + 1) * pw - 1, 30], fill=(18, 20, 24))
             draw.text((idx * pw + 14, 10), label, fill=(235, 240, 248))
-        draw = ImageDraw.Draw(canvas)
+
+            if idx == len(panels) - 1 and close_r is not None:
+                crop_src = _open_rgb_composite(close_r)
+                crop_label = "3D UPPER CLOSEUP"
+            else:
+                crop_src = _crop_upper_head_region(im)
+                crop_label = "REF HEAD CROP" if idx == 0 else "3D HEAD/EYES CROP"
+            cw_c, ch_c = crop_src.size
+            cscale = min((pw - 24) / max(1, cw_c), (crop_h - 44) / max(1, ch_c))
+            crop_src = crop_src.resize(
+                (max(1, int(round(cw_c * cscale))), max(1, int(round(ch_c * cscale)))),
+                Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS,
+            )
+            cox = idx * pw + (pw - crop_src.width) // 2
+            coy = ph + 34 + (crop_h - 40 - crop_src.height) // 2
+            canvas.paste(crop_src, (cox, coy))
+            draw.rectangle([idx * pw, ph, (idx + 1) * pw - 1, ph + 28], fill=(22, 26, 34))
+            draw.text((idx * pw + 14, ph + 8), crop_label, fill=(250, 220, 140))
+
+        draw.line([(0, ph), (pw * len(panels), ph)], fill=(90, 96, 110), width=3)
         for div in range(1, len(panels)):
-            draw.line([(pw * div, 0), (pw * div, ph)], fill=(90, 96, 110), width=3)
+            draw.line([(pw * div, 0), (pw * div, ph + crop_h)], fill=(90, 96, 110), width=3)
         canvas.save(out_path, format="PNG")
         return out_path
     except Exception:  # noqa: BLE001
@@ -1814,6 +1867,7 @@ def compare_render_to_reference(
         "reference_match_score": None,
         "silhouette_match": None,
         "color_match": None,
+        "head_match": None,
         "same_subject_and_style": None,
         "mismatches": [],
         "summary": "",
@@ -1841,19 +1895,21 @@ def compare_render_to_reference(
                         "reference_match_score": {"type": "integer"},
                         "silhouette_match": {"type": "integer"},
                         "color_match": {"type": "integer"},
+                        "head_match": {"type": "integer"},
                         "same_subject_and_style": {"type": "boolean"},
                         "mismatches": {"type": "array", "items": {"type": "string"}},
                         "summary": {"type": "string"},
                     },
                     "required": [
-                        "reference_match_score", "silhouette_match", "color_match",
+                        "reference_match_score", "silhouette_match", "color_match", "head_match",
                         "same_subject_and_style", "mismatches", "summary",
                     ],
                 },
             },
         }
     q = (
-        f"Compare LEFT (`REFERENCE IMAGE`) vs the RIGHT panel(s) (`GENERATED 3D FRONT` / `GENERATED 3D 3/4` / `GENERATED 3D RENDER`) for `{subject_name}`{desc}.\n"
+        f"Compare LEFT (`REFERENCE IMAGE` + `REF HEAD CROP` below) vs the RIGHT panel(s) (`GENERATED 3D FRONT` / `GENERATED 3D 3/4` and bottom `3D HEAD/EYES CROP` / `3D UPPER CLOSEUP`) for `{subject_name}`{desc}.\n"
+        "Inspect the bottom close-up row carefully for eyes, pupils, snout/muzzle, horn/crest tip, ears, and facial symmetry — if eyes are missing/blurry/melted or head/horn shapes diverge, lower `head_match` and list each concrete facial mismatch.\n"
         "Judge strictly against what is shown in LEFT: ONLY expect what is visibly depicted in LEFT (plus explicit brief notes) — NEVER penalize for unshown body, torso, legs, wings, tail, or background props not present in LEFT.\n"
         "Be strictly objective — do NOT inflate the score:\n"
         "- 0-35: wrong shape/silhouette, broken/floating proportions, or wrong main color/subject vs LEFT.\n"
@@ -1896,6 +1952,7 @@ def compare_render_to_reference(
         "reference_match_score": _clamp_100(data.get("reference_match_score")),
         "silhouette_match": _clamp_100(data.get("silhouette_match")),
         "color_match": _clamp_100(data.get("color_match")),
+        "head_match": _clamp_100(data.get("head_match")),
         "same_subject_and_style": bool(same) if isinstance(same, bool) else None,
         "mismatches": mismatches,
         "summary": str(data.get("summary") or "").strip()[:260],

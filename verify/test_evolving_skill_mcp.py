@@ -519,6 +519,155 @@ def test_multi_recipe_pipeline_runner_and_routing_evolution() -> None:
         check(ar3w_tmp.is_file(), "save() alongside state exports ar3w_weights.json with routing_policy")
 
 
+
+
+def test_ref_image_avif_and_accept_negotiation() -> None:
+    import inspect
+    import ref_image
+    check(ref_image._detect_image_magic(b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00") == "avif", "ref_image detects ISO-BMFF AVIF magic bytes")
+    check(ref_image._detect_image_magic(b"\x00\x00\x00\x1cftypheic\x00\x00\x00\x00") == "heic", "ref_image detects ISO-BMFF HEIC magic bytes")
+    src = inspect.getsource(ref_image.download_reference_url)
+    check(
+        '"Accept": "image/png,image/jpeg,image/webp' in src,
+        "download_reference_url prefers PNG/JPEG/WebP over unsolicited AVIF CDN negotiation",
+    )
+
+
+
+
+def test_hybrid_ref_fidelity_uv_and_unlock_gate() -> None:
+    import skill_3d_memory as s3m
+    # 1. Parameter normalization for UV sharpness & focal parts
+    rp = s3m.normalize_reconstruction_params({"uv_front_sharpness": 1.4, "procedural_focal_parts": "head_and_horn"})
+    check(rp["uv_front_sharpness"] == 1.0, "uv_front_sharpness clamped cleanly to 1.0", str(rp))
+    check(rp["procedural_focal_parts"] == "head_and_horn", "procedural_focal_parts preserves head_and_horn", str(rp))
+    rp_bad = s3m.normalize_reconstruction_params({"procedural_focal_parts": "bogus"})
+    check(rp_bad["procedural_focal_parts"] == "auto", "invalid procedural_focal_parts falls back to auto", str(rp_bad))
+
+    # 2. Prior reliability + ref_fidelity ranking
+    st_rank = {
+        "learned_3d_priors": {
+            "weak_goblin": {
+                "slug": "weak_goblin", "subject": "Goblin", "archetype": "biped",
+                "tags": ["goblin"], "quality_score": 90.0,
+                "bounds_m": {"length_x": 0.5, "width_y": 0.5, "height_z": 1.0},
+                "z_slices": [{"idx": 0, "z_frac": 0.5, "cx": 0.0, "cy": 0.0, "rx": 0.2, "ry": 0.2, "hex": "#558844"}],
+                "eval_stats": {"uses": 5, "wins": 1, "ref_fidelity_score": 45.0},
+            },
+            "strong_goblin": {
+                "slug": "strong_goblin", "subject": "Goblin", "archetype": "biped",
+                "tags": ["goblin"], "quality_score": 90.0,
+                "bounds_m": {"length_x": 0.5, "width_y": 0.5, "height_z": 1.0},
+                "z_slices": [{"idx": 0, "z_frac": 0.5, "cx": 0.0, "cy": 0.0, "rx": 0.2, "ry": 0.2, "hex": "#558844"}],
+                "eval_stats": {"uses": 5, "wins": 5, "ref_fidelity_score": 92.0},
+            },
+        }
+    }
+    qres = s3m.query_learned_3d_priors(st_rank, "Goblin warrior", archetype="biped")
+    check(qres["primary"]["slug"] == "strong_goblin", "query_learned_3d_priors prioritizes higher wins/uses & ref_fidelity_score", str(qres.get("primary", {}).get("slug")))
+
+    # 3. record_routing_outcome persists ref_fidelity_score + ref_head_score
+    ev = s3m.record_routing_outcome(
+        st_rank, archetype="biped", device="cpu", backend="agentrig_kit_reconstruct",
+        score_0_100=91.0, prior_slug="strong_goblin", ref_fidelity_score=88.5, ref_head_score=0.81,
+    )
+    check(st_rank["learned_3d_priors"]["strong_goblin"]["eval_stats"]["ref_fidelity_score"] == 88.5, "record_routing_outcome records ref_fidelity_score", str(ev))
+    check(st_rank["learned_3d_priors"]["strong_goblin"]["eval_stats"]["ref_head_score"] == 0.81, "record_routing_outcome records ref_head_score", str(ev))
+
+    # 4. run_improve quality_score capping & neural_full.glb change detection (when PyYAML available in CI)
+    try:
+        import yaml  # noqa: F401
+        import importlib
+        sys.path.insert(0, str(ROOT / "verify" / "improve"))
+        ri = importlib.import_module("run_improve")
+        has_yaml = True
+    except Exception:
+        has_yaml = False
+    if has_yaml:
+        verdict_ok = {"status": "PASS", "glb": {"meshes": 4, "anim_channel_count": 10, "prim_vertex_counts": [3000]}, "kit_critic": {"score_0_100": 100}}
+        q_capped = ri.quality_score(verdict_ok, 5, 5, craftsmanship_score=95, silhouette_match=95, det_ref_fidelity=60.0, det_head_similarity=0.52)
+        q_good = ri.quality_score(verdict_ok, 5, 5, craftsmanship_score=95, silhouette_match=95, det_ref_fidelity=94.0, det_head_similarity=0.89)
+        check(q_capped < 85.0 and q_good > q_capped + 8.0, "deterministic ref fidelity caps bad head/eye scores below clean renders", f"capped={q_capped} good={q_good}")
+
+        with tempfile.TemporaryDirectory(prefix="agentrig_cmc_") as td:
+            bdir = Path(td) / "base"
+            cdir = Path(td) / "cand"
+            (bdir / "assets").mkdir(parents=True)
+            (cdir / "assets").mkdir(parents=True)
+            (bdir / "blueprint.yml").write_text("version: 1\n", encoding="utf-8")
+            (cdir / "blueprint.yml").write_text("version: 1\n", encoding="utf-8")
+            (bdir / "assets" / "neural_full.glb").write_bytes(b"glTF_old")
+            (cdir / "assets" / "neural_full.glb").write_bytes(b"glTF_new_refined")
+            man = {"mesh_blueprint": "blueprint.yml", "neural_full_glb": "assets/neural_full.glb"}
+            check(ri._candidate_mesh_changed(bdir, cdir, man), "_candidate_mesh_changed detects neural_full.glb refinements")
+
+    # 5. Full hybrid front UV + procedural eye/horn refinement (runs when numpy+PIL available, e.g., CI)
+    try:
+        import numpy  # noqa: F401
+        from PIL import Image  # noqa: F401
+        import hybrid_front as hf
+        has_deps = True
+    except Exception:
+        has_deps = False
+    if has_deps:
+        with tempfile.TemporaryDirectory(prefix="agentrig_hf_refine_") as td:
+            gob_glb = ROOT / "recipes" / "goblin" / "v1" / "assets" / "neural_full.glb"
+            gob_ref = ROOT / "recipes" / "goblin" / "v1" / "ref_front.png"
+            uni_glb = ROOT / "recipes" / "unicorn" / "v1" / "assets" / "neural_full.glb"
+            uni_ref = ROOT / "recipes" / "unicorn" / "v1" / "ref_front.png"
+            if gob_glb.is_file() and gob_ref.is_file():
+                out_g = Path(td) / "goblin_refined.glb"
+                rg = hf.refine_neural_glb_with_reference(
+                    gob_glb, out_g, ref_image=gob_ref, uv_front_sharpness=0.88,
+                    procedural_focal_parts="eyes_only", subject_hint="Goblin", archetype_hint="biped",
+                )
+                check(rg["ref_uv_projected"] is True, "goblin front reference projected onto UV atlas", str(rg))
+                check(any("eye_" in n for n in rg.get("focal_parts_added") or []), "goblin refined GLB includes procedural eyes", str(rg))
+            if uni_glb.is_file() and uni_ref.is_file():
+                out_u = Path(td) / "unicorn_refined.glb"
+                ru = hf.refine_neural_glb_with_reference(
+                    uni_glb, out_u, ref_image=uni_ref, uv_front_sharpness=0.88,
+                    procedural_focal_parts="head_and_horn", subject_hint="Unicorn", archetype_hint="quadruped",
+                )
+                check(ru["ref_uv_projected"] is True, "unicorn front reference projected onto UV atlas", str(ru))
+                check("horn_crest" in (ru.get("focal_parts_added") or []), "unicorn refined GLB includes procedural horn_crest", str(ru))
+            if has_yaml and gob_glb.is_file() and gob_ref.is_file():
+                import sweep as sw
+                v_dir = Path(td) / "sweep_out"
+                variants = sw.build_neural_refinement_variants(
+                    ROOT / "recipes" / "goblin" / "v1",
+                    v_dir,
+                    ref_image=gob_ref,
+                    max_variants=2,
+                    allow_reconstruct=False,
+                )
+                check(len(variants) == 2, "sweep.build_neural_refinement_variants builds 2 refinement variants without TypeError", str([v.name for v in variants]))
+                check((variants[0].recipe_dir / "assets" / "neural_full.glb").is_file(), "sweep refinement variant writes refined assets/neural_full.glb")
+                grid_vs = ri._grid_round(
+                    ROOT / "recipes" / "goblin" / "v1",
+                    Path(td) / "grid_wd",
+                    max_variants=2,
+                    tried={"base"},
+                    mesh_unlocked=True,
+                    ref_img=gob_ref,
+                )
+                check(len(grid_vs) == 2 and grid_vs[0].name.startswith("ref_uv_focal"), "_grid_round emits ref_uv_focal variants when mesh_unlocked=True", str([v.name for v in grid_vs]))
+                # Verify publish copies subdirectories like assets/neural_full.glb into best/
+                wd_pub = Path(td) / "pub_wd"
+                v_best = wd_pub / "variants" / "ref_uv_focal_crisp"
+                (v_best / "assets").mkdir(parents=True)
+                (v_best / "out").mkdir(parents=True)
+                (v_best / "manifest.yml").write_text("id: goblin/v1\nneural_full_glb: assets/neural_full.glb\n", encoding="utf-8")
+                (v_best / "assets" / "neural_full.glb").write_bytes(b"refined_glb")
+                (v_best / "out" / "goblin.glb").write_bytes(b"exported_glb")
+                pub_dir = ri.publish(
+                    {"recipe": "goblin/v1", "winner": "ref_uv_focal_crisp", "promoted": True, "variants": []},
+                    Path(td) / "pub_dest",
+                    wd_pub,
+                )
+                check((pub_dir / "best" / "assets" / "neural_full.glb").read_bytes() == b"refined_glb", "publish copies assets/neural_full.glb into best/")
+
+
 if __name__ == "__main__":
     test_real_glb_3d_prior_extraction()
     test_text_only_query_and_blueprint_synthesis()
@@ -527,6 +676,8 @@ if __name__ == "__main__":
     test_ucb_routing_and_parameter_evolution()
     test_small_model_mcp_hint_evolution()
     test_multi_recipe_pipeline_runner_and_routing_evolution()
+    test_ref_image_avif_and_accept_negotiation()
+    test_hybrid_ref_fidelity_uv_and_unlock_gate()
     test_skill_docs_mirror_in_sync()
     print(f"\n{'All evolving skill & MCP tests passed.' if not FAILS else f'FAILED: {len(FAILS)} check(s)'}")
     sys.exit(1 if FAILS else 0)

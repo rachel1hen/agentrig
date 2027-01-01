@@ -1683,8 +1683,8 @@ jobs:
                 git worktree add -q --detach _bot_promote_wt origin/main
                 (
                   cd _bot_promote_wt
-                  git -C .. diff --binary "${bot_sha}~1" "${bot_sha}" | git apply --index --3way 2>/dev/null ||                     git checkout "${bot_sha}" -- recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md
-                  git add -A -- recipes/ docs/assets/ docs/agentrig/SKILL.md .claude/skills/agentrig/SKILL.md skills/ README.md
+                  git -C .. diff --binary "${bot_sha}~1" "${bot_sha}" | git apply --index --3way 2>/dev/null ||                     git checkout "${bot_sha}" -- recipes/ docs/assets/ docs/agentrig/SKILL.md docs/agentrig/references/evolved_field_log.md .claude/skills/agentrig/SKILL.md .claude/skills/agentrig/references/evolved_field_log.md skills/ README.md
+                  git add -A -- recipes/ docs/assets/ docs/agentrig/SKILL.md docs/agentrig/references/evolved_field_log.md .claude/skills/agentrig/SKILL.md .claude/skills/agentrig/references/evolved_field_log.md skills/ README.md
                   if ! git diff --cached --quiet; then
                     # No [skip ci]: the promotion PR must be tested before it is merged.
                     git commit -q -m "chore(recipes,skill): promote winner and evolve cross-asset SKILL.md"

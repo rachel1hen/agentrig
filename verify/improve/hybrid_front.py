@@ -1004,6 +1004,438 @@ def _calibrate_vertex_luma_to_ref(
     return np.clip(cols * gain, 0.02, 0.96).astype(np.float32)
 
 
+
+def _load_reference_fg_rgba(ref_path: Path | None, size: int = 384) -> tuple[np.ndarray, np.ndarray] | None:
+    """Load `ref_path` cropped to its foreground bounding box -> `(fg_mask (size,size), rgb (size,size,3))`."""
+    if ref_path is None or not Path(ref_path).is_file():
+        return None
+    try:
+        from PIL import Image  # type: ignore[import-not-found]
+        with Image.open(ref_path) as im:
+            im = im.convert("RGBA")
+            arr = np.asarray(im, dtype=np.float32) / 255.0
+        rgb = arr[:, :, :3]
+        alpha = arr[:, :, 3]
+        luma = (0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]).astype(np.float32)
+        if float(alpha.min()) < 0.90:
+            fg = alpha >= 0.35
+        else:
+            border = np.concatenate([luma[0, :], luma[-1, :], luma[:, 0], luma[:, -1]])
+            border_rgb = np.concatenate([rgb[0, :], rgb[-1, :], rgb[:, 0], rgb[:, -1]], axis=0)
+            bg = float(np.median(border))
+            bg_rgb = np.median(border_rgb, axis=0)
+            dist = np.abs(luma - bg) + np.max(np.abs(rgb - bg_rgb[None, None, :]), axis=2) * 0.40
+            fg = dist > 0.085
+            if int(np.sum(fg)) < 24:
+                fg = np.abs(luma - bg) > 0.04
+        ys, xs = np.where(fg)
+        if len(ys) < 16:
+            return None
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        crop_rgb = np.clip(rgb[y0:y1, x0:x1] * 255.0, 0, 255).astype(np.uint8)
+        crop_fg = (fg[y0:y1, x0:x1].astype(np.uint8) * 255)
+        res_rgb = np.asarray(
+            Image.fromarray(crop_rgb, mode="RGB").resize((size, size), Image.Resampling.BILINEAR),
+            dtype=np.float32,
+        ) / 255.0
+        res_fg = np.asarray(
+            Image.fromarray(crop_fg, mode="L").resize((size, size), Image.Resampling.BILINEAR),
+            dtype=np.float32,
+        ) / 255.0
+        return (res_fg >= 0.45), np.clip(res_rgb, 0.0, 1.0).astype(np.float32)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _project_front_reference_onto_atlas(
+    alb_rgb: np.ndarray,
+    pos: np.ndarray,
+    nrm: np.ndarray,
+    uvs: np.ndarray,
+    ref_path: Path | None,
+    *,
+    sharpness: float = 0.72,
+) -> tuple[np.ndarray, bool]:
+    """Blend crisp orthographic front reference pixels onto the front-hemisphere UV atlas (`u < 0.50`)."""
+    sh = max(0.0, min(1.0, float(sharpness)))
+    if sh <= 0.01 or ref_path is None or len(pos) < 8 or len(uvs) != len(pos):
+        return alb_rgb, False
+    ref_data = _load_reference_fg_rgba(ref_path, size=min(512, max(128, alb_rgb.shape[0])))
+    if ref_data is None:
+        return alb_rgb, False
+    ref_fg, ref_rgb = ref_data
+    front_mask = (uvs[:, 0] > 0.005) & (uvs[:, 0] < 0.495)
+    if int(np.sum(front_mask)) < 12:
+        front_mask = pos[:, 0] >= float(0.5 * (pos[:, 0].min() + pos[:, 0].max()))
+    if int(np.sum(front_mask)) < 12:
+        return alb_rgb, False
+    fz = pos[front_mask, 2]
+    fy = pos[front_mask, 1]
+    fu = uvs[front_mask, 0]
+    fv = uvs[front_mask, 1]
+    z_span = max(1e-4, float(fz.max() - fz.min()))
+    y_span = max(1e-4, float(fy.max() - fy.min()))
+    # Linear fit u = a_u * z + b_u, v = a_v * y + b_v
+    if float(np.std(fz)) < 1e-4 or float(np.std(fy)) < 1e-4:
+        return alb_rgb, False
+    a_u, b_u = np.polyfit(fz, fu, 1)
+    a_v, b_v = np.polyfit(fy, fv, 1)
+    if abs(a_u) < 1e-4 or abs(a_v) < 1e-4:
+        return alb_rgb, False
+
+    tex_h, tex_w = alb_rgb.shape[:2]
+    # Splat frontness normal weight onto UV canvas so grazing side edges stay softly blended
+    fnx = np.clip(nrm[front_mask, 0], 0.0, 1.0)
+    f_grid = np.zeros((tex_h, tex_w), dtype=np.float32)
+    f_cnt = np.zeros((tex_h, tex_w), dtype=np.int32)
+    upx = np.clip((fu * (tex_w - 1)).astype(np.int32), 0, tex_w - 1)
+    upy = np.clip((fv * (tex_h - 1)).astype(np.int32), 0, tex_h - 1)
+    for dy in (-2, 0, 2):
+        for dx in (-2, 0, 2):
+            yy = np.clip(upy + dy, 0, tex_h - 1)
+            xx = np.clip(upx + dx, 0, tex_w - 1)
+            np.add.at(f_grid, (yy, xx), fnx)
+            np.add.at(f_cnt, (yy, xx), 1)
+    front_weight = np.where(f_cnt > 0, f_grid / np.maximum(f_cnt, 1), 0.72)
+    # Propagate nonzero weights slightly for triangle interiors
+    for _ in range(4):
+        empty = f_cnt == 0
+        if not np.any(empty):
+            break
+        acc = np.zeros_like(front_weight)
+        cnt = np.zeros_like(f_cnt)
+        for dy, dx in ((-2, 0), (2, 0), (0, -2), (0, 2)):
+            ys = slice(max(0, dy), tex_h + min(0, dy))
+            xs = slice(max(0, dx), tex_w + min(0, dx))
+            yd = slice(max(0, -dy), tex_h + min(0, -dy))
+            xd = slice(max(0, -dx), tex_w + min(0, -dx))
+            m = f_cnt[ys, xs] > 0
+            acc[yd, xd] += np.where(m, front_weight[ys, xs], 0.0)
+            cnt[yd, xd] += m.astype(np.int32)
+        upd = empty & (cnt > 0)
+        if not np.any(upd):
+            break
+        front_weight[upd] = acc[upd] / cnt[upd]
+        f_cnt[upd] = 1
+
+    u_min_f, u_max_f = float(fu.min()), float(fu.max())
+    v_min_f, v_max_f = float(fv.min()), float(fv.max())
+    y_min_f, y_max_f = float(fy.min()), float(fy.max())
+    z_min_f, z_max_f = float(fz.min()), float(fz.max())
+
+    u_coords = np.linspace(0.0, 1.0, tex_w, dtype=np.float32)[None, :]
+    v_coords = np.linspace(0.0, 1.0, tex_h, dtype=np.float32)[:, None]
+    in_atlas = (
+        (u_coords >= max(0.005, u_min_f - 0.02))
+        & (u_coords <= min(0.495, u_max_f + 0.02))
+        & (v_coords >= max(0.005, v_min_f - 0.02))
+        & (v_coords <= min(0.995, v_max_f + 0.02))
+    )
+    z_world = (u_coords - float(b_u)) / float(a_u)
+    y_world = (v_coords - float(b_v)) / float(a_v)
+    # Camera looks from +X toward -X: screen-left is +Z (ix=0), screen-right is -Z (ix=1)
+    ix_norm = (z_max_f - z_world) / z_span
+    iy_norm = (y_max_f - y_world) / y_span
+    valid_proj = in_atlas & (ix_norm >= 0.0) & (ix_norm <= 1.0) & (iy_norm >= 0.0) & (iy_norm <= 1.0)
+    if not np.any(valid_proj):
+        return alb_rgb, False
+
+    rh, rw = ref_rgb.shape[:2]
+    ix_f = np.clip(ix_norm * (rw - 1), 0.0, rw - 1.001)
+    iy_f = np.clip(iy_norm * (rh - 1), 0.0, rh - 1.001)
+    ix0 = np.floor(ix_f).astype(np.int32)
+    iy0 = np.floor(iy_f).astype(np.int32)
+    fx = (ix_f - ix0)[:, :, None]
+    fy_i = (iy_f - iy0)[:, :, None]
+    ix1 = np.minimum(ix0 + 1, rw - 1)
+    iy1 = np.minimum(iy0 + 1, rh - 1)
+    sampled_rgb = (
+        ref_rgb[iy0, ix0] * (1.0 - fx) * (1.0 - fy_i)
+        + ref_rgb[iy0, ix1] * fx * (1.0 - fy_i)
+        + ref_rgb[iy1, ix0] * (1.0 - fx) * fy_i
+        + ref_rgb[iy1, ix1] * fx * fy_i
+    )
+    sampled_fg = ref_fg[np.round(iy_f).astype(np.int32), np.round(ix_f).astype(np.int32)]
+
+    # Preserve subtle 3D ambient luma modulation while copying sharp facial/detail contrast
+    blend = np.where(valid_proj & sampled_fg, sh * (0.35 + 0.65 * np.clip(front_weight, 0.0, 1.0)), 0.0)
+    out_rgb = alb_rgb * (1.0 - blend[:, :, None]) + sampled_rgb * blend[:, :, None]
+    return np.clip(out_rgb, 0.0, 1.0).astype(np.float32), True
+
+
+def _detect_focal_landmarks(
+    ref_path: Path | None,
+    *,
+    subject_hint: str = "",
+    archetype_hint: str = "",
+    focal_mode: str = "auto",
+) -> dict[str, Any]:
+    """Detect symmetric eye landmarks & optional horn/crest peak from cropped reference image."""
+    mode = (focal_mode or "auto").strip().lower()
+    if mode == "off":
+        return {"eyes": [], "horn": None}
+    subj = (subject_hint or "").strip().lower()
+    arch = (archetype_hint or "").strip().lower()
+    non_creature = any(k in subj for k in ("tree", "oak", "pine", "castle", "tower", "house", "sword", "axe", "shield", "car", "bus", "ship", "rock"))
+    if non_creature or arch in ("architecture", "foliage", "vehicle", "weapon", "tool"):
+        return {"eyes": [], "horn": None}
+    is_character = (
+        arch in ("biped", "quadruped", "prop_creature", "creature")
+        or any(k in subj for k in ("goblin", "wizard", "unicorn", "ganesha", "elf", "orc", "hero", "knight", "dragon", "cat", "dog", "fox", "monster"))
+        or mode in ("eyes_only", "head_and_horn")
+    )
+    if not is_character:
+        return {"eyes": [], "horn": None}
+
+    ref_data = _load_reference_fg_rgba(ref_path, size=128)
+    eyes: list[tuple[float, float, float]] = []
+    horn: dict[str, float] | None = None
+    has_horn_kw = any(k in subj for k in ("unicorn", "horn", "narwhal", "rhino", "triceratops", "demon", "imp"))
+
+    if ref_data is not None:
+        fg, rgb = ref_data
+        h, w = fg.shape
+        luma = (0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]).astype(np.float32)
+        # Local contrast relative to 9x9 neighborhood in upper head region [0.14*H..0.46*H]
+        pad = np.pad(luma, 4, mode="edge")
+        blur = np.zeros_like(luma)
+        for dy in range(9):
+            for dx in range(9):
+                blur += pad[dy : dy + h, dx : dx + w]
+        blur /= 81.0
+        contrast = np.abs(luma - blur) * fg.astype(np.float32)
+        y_lo, y_hi = int(0.16 * h), int(0.44 * h)
+        lx_lo, lx_hi = int(0.24 * w), int(0.47 * w)
+        rx_lo, rx_hi = int(0.53 * w), int(0.76 * w)
+        left_patch = contrast[y_lo:y_hi, lx_lo:lx_hi]
+        right_patch = contrast[y_lo:y_hi, rx_lo:rx_hi]
+        if left_patch.size > 0 and right_patch.size > 0:
+            ly_r, lx_r = np.unravel_index(int(np.argmax(left_patch)), left_patch.shape)
+            ry_r, rx_r = np.unravel_index(int(np.argmax(right_patch)), right_patch.shape)
+            l_val = float(left_patch[ly_r, lx_r])
+            r_val = float(right_patch[ry_r, rx_r])
+            ly_n = (y_lo + int(ly_r)) / float(h)
+            lx_n = (lx_lo + int(lx_r)) / float(w)
+            ry_n = (y_lo + int(ry_r)) / float(h)
+            rx_n = (rx_lo + int(rx_r)) / float(w)
+            if l_val > 0.06 and r_val > 0.06 and abs(ly_n - ry_n) < 0.07:
+                avg_y = 0.5 * (ly_n + ry_n)
+                eyes = [(lx_n, avg_y, 0.026), (rx_n, avg_y, 0.026)]
+        if not eyes and mode in ("eyes_only", "head_and_horn"):
+            eyes = [(0.39, 0.27, 0.025), (0.61, 0.27, 0.025)]
+
+        if mode == "head_and_horn" or (mode == "auto" and has_horn_kw):
+            top_band = fg[: int(0.24 * h), int(0.32 * w) : int(0.68 * w)]
+            tys, txs = np.where(top_band)
+            if len(tys) >= 4:
+                tip_idx = int(np.argmin(tys))
+                tip_y = float(tys[tip_idx]) / float(h)
+                tip_x = (int(0.32 * w) + float(txs[tip_idx])) / float(w)
+                base_y = min(0.26, max(tip_y + 0.10, 0.18))
+                base_x = 0.50 * (tip_x + 0.50)
+                horn = {"tip_x": tip_x, "tip_y": tip_y, "base_x": base_x, "base_y": base_y}
+    else:
+        if mode in ("eyes_only", "head_and_horn"):
+            eyes = [(0.39, 0.27, 0.025), (0.61, 0.27, 0.025)]
+        if mode == "head_and_horn" or has_horn_kw:
+            horn = {"tip_x": 0.50, "tip_y": 0.03, "base_x": 0.50, "base_y": 0.18}
+    return {"eyes": eyes, "horn": horn}
+
+
+def _build_uv_sphere_geom(
+    center: np.ndarray,
+    radius: float,
+    rings: int = 10,
+    segs: int = 14,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Build outward-wound UV sphere `(pos, nrm, uv, tris)` in glTF Y-up."""
+    verts: list[list[float]] = []
+    nrms: list[list[float]] = []
+    uvs: list[list[float]] = []
+    for r_i in range(rings + 1):
+        phi = math.pi * (r_i / float(rings))
+        sp = math.sin(phi)
+        cp = math.cos(phi)
+        for s_i in range(segs + 1):
+            theta = 2.0 * math.pi * (s_i / float(segs))
+            nx = sp * math.cos(theta)
+            ny = cp
+            nz = sp * math.sin(theta)
+            verts.append([center[0] + radius * nx, center[1] + radius * ny, center[2] + radius * nz])
+            nrms.append([nx, ny, nz])
+            uvs.append([s_i / float(segs), r_i / float(rings)])
+    tris: list[list[int]] = []
+    stride = segs + 1
+    for r_i in range(rings):
+        for s_i in range(segs):
+            a = r_i * stride + s_i
+            b = a + stride
+            c = a + 1
+            d = b + 1
+            if r_i > 0:
+                tris.append([a, b, c])
+            if r_i < rings - 1:
+                tris.append([c, b, d])
+    pos_a = np.asarray(verts, dtype=np.float32)
+    nrm_a = np.asarray(nrms, dtype=np.float32)
+    uv_a = np.asarray(uvs, dtype=np.float32)
+    tri_a = np.asarray(tris, dtype=np.uint32)
+    # Verify outward winding via signed volume relative to center
+    rel = pos_a - center[None, :]
+    v0, v1, v2 = rel[tri_a[:, 0]], rel[tri_a[:, 1]], rel[tri_a[:, 2]]
+    if float(np.sum(np.einsum("ij,ij->i", v0, np.cross(v1, v2)))) < 0.0:
+        tri_a = tri_a[:, [0, 2, 1]]
+    return pos_a, nrm_a, uv_a, tri_a
+
+
+def _build_fluted_horn_geom(
+    base_pos: np.ndarray,
+    tip_pos: np.ndarray,
+    base_radius: float,
+    rings: int = 10,
+    segs: int = 12,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Build tapered fluted horn `(pos, nrm, uv, tris)` from `base_pos` to `tip_pos`."""
+    axis = tip_pos - base_pos
+    alen = max(1e-4, float(np.linalg.norm(axis)))
+    u_ax = axis / alen
+    ref_vec = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    if abs(float(np.dot(u_ax, ref_vec))) > 0.9:
+        ref_vec = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    t1 = np.cross(u_ax, ref_vec)
+    t1 = t1 / max(1e-6, float(np.linalg.norm(t1)))
+    t2 = np.cross(u_ax, t1)
+
+    verts: list[list[float]] = []
+    uvs: list[list[float]] = []
+    for r_i in range(rings + 1):
+        t = r_i / float(rings)
+        rad = max(0.002, base_radius * ((1.0 - t) ** 0.85))
+        c = base_pos + axis * t
+        twist = t * 2.4 * math.pi
+        for s_i in range(segs + 1):
+            ang = 2.0 * math.pi * (s_i / float(segs))
+            flute = 1.0 + 0.08 * math.cos(5.0 * ang + twist) * (1.0 - 0.5 * t)
+            rr = rad * flute
+            p = c + (t1 * math.cos(ang) + t2 * math.sin(ang)) * rr
+            verts.append([float(p[0]), float(p[1]), float(p[2])])
+            uvs.append([s_i / float(segs), t])
+    # Base cap center + tip point
+    base_center_idx = len(verts)
+    verts.append([float(base_pos[0]), float(base_pos[1]), float(base_pos[2])])
+    uvs.append([0.5, 0.0])
+
+    tris: list[list[int]] = []
+    stride = segs + 1
+    for r_i in range(rings):
+        for s_i in range(segs):
+            a = r_i * stride + s_i
+            b = a + stride
+            c = a + 1
+            d = b + 1
+            tris.append([a, c, b])
+            tris.append([c, d, b])
+    for s_i in range(segs):
+        tris.append([base_center_idx, s_i + 1, s_i])
+
+    pos_a = np.asarray(verts, dtype=np.float32)
+    uv_a = np.asarray(uvs, dtype=np.float32)
+    tri_a = np.asarray(tris, dtype=np.uint32)
+    mid = 0.5 * (base_pos + tip_pos)
+    rel = pos_a - mid[None, :]
+    v0, v1, v2 = rel[tri_a[:, 0]], rel[tri_a[:, 1]], rel[tri_a[:, 2]]
+    if float(np.sum(np.einsum("ij,ij->i", v0, np.cross(v1, v2)))) < 0.0:
+        tri_a = tri_a[:, [0, 2, 1]]
+    nrm_a = _compute_smooth_normals(pos_a, tri_a)
+    return pos_a, nrm_a, uv_a, tri_a
+
+
+def _inject_procedural_focal_parts(
+    pos: np.ndarray,
+    *,
+    ref_path: Path | None,
+    subject_hint: str = "",
+    archetype_hint: str = "",
+    focal_mode: str = "auto",
+) -> list[dict[str, Any]]:
+    """Build anchored procedural `eye_L`, `eye_R`, and `horn_crest` parts snapped onto `+X` surface."""
+    lm = _detect_focal_landmarks(
+        ref_path,
+        subject_hint=subject_hint,
+        archetype_hint=archetype_hint,
+        focal_mode=focal_mode,
+    )
+    if not lm["eyes"] and not lm["horn"]:
+        return []
+    lo = pos.min(axis=0)
+    hi = pos.max(axis=0)
+    h_world = max(0.2, float(hi[1] - lo[1]))
+    x_mid = float(0.5 * (lo[0] + hi[0]))
+    z_min, z_max = float(lo[2]), float(hi[2])
+    y_min, y_max = float(lo[1]), float(hi[1])
+    z_span = max(1e-4, z_max - z_min)
+    y_span = max(1e-4, y_max - y_min)
+    front_pts = pos[pos[:, 0] >= x_mid - 0.05 * float(hi[0] - lo[0])]
+    if len(front_pts) < 12:
+        front_pts = pos
+
+    def _snap_front_x(y_t: float, z_t: float, search_r: float) -> float:
+        d2 = (front_pts[:, 1] - y_t) ** 2 + (front_pts[:, 2] - z_t) ** 2
+        near = front_pts[d2 <= (search_r * search_r)]
+        if len(near) == 0:
+            idx_best = int(np.argmin(d2))
+            return float(front_pts[idx_best, 0])
+        return float(np.percentile(near[:, 0], 85.0))
+
+    parts: list[dict[str, Any]] = []
+    for idx, (ix_n, iy_n, rad_n) in enumerate(lm["eyes"][:2]):
+        z_t = z_max - float(ix_n) * z_span
+        y_t = y_max - float(iy_n) * y_span
+        r_eye = max(0.014, min(0.042, float(rad_n) * h_world))
+        x_surf = _snap_front_x(y_t, z_t, max(0.06 * h_world, r_eye * 2.5))
+        sclera_center = np.array([x_surf - 0.15 * r_eye, y_t, z_t], dtype=np.float32)
+        sp, sn, suv, stri = _build_uv_sphere_geom(sclera_center, r_eye, rings=10, segs=12)
+        side_name = "eye_L" if z_t >= 0.0 else "eye_R"
+        if idx == 1 and parts and parts[-1]["name"] == side_name:
+            side_name = "eye_R" if side_name == "eye_L" else "eye_L"
+        parts.append({
+            "name": side_name,
+            "pos": sp, "nrm": sn, "uv": suv, "tris": stri,
+            "base_color": [0.94, 0.94, 0.90, 1.0],
+            "roughness": 0.16,
+            "metallic": 0.02,
+        })
+        pupil_center = np.array([x_surf + 0.45 * r_eye, y_t, z_t], dtype=np.float32)
+        pp, pn, puv, ptri = _build_uv_sphere_geom(pupil_center, 0.56 * r_eye, rings=8, segs=10)
+        parts.append({
+            "name": f"{side_name}_pupil",
+            "pos": pp, "nrm": pn, "uv": puv, "tris": ptri,
+            "base_color": [0.05, 0.05, 0.07, 1.0],
+            "roughness": 0.06,
+            "metallic": 0.05,
+        })
+
+    if lm["horn"]:
+        hn = lm["horn"]
+        z_base = z_max - float(hn["base_x"]) * z_span
+        y_base = y_max - float(hn["base_y"]) * y_span
+        z_tip = z_max - float(hn["tip_x"]) * z_span
+        y_tip = max(y_max + 0.02 * h_world, y_max - float(hn["tip_y"]) * y_span)
+        x_base = _snap_front_x(y_base, z_base, 0.08 * h_world) - 0.015 * h_world
+        base_pos = np.array([x_base, y_base, z_base], dtype=np.float32)
+        tip_pos = np.array([x_base + 0.09 * h_world, y_tip, z_tip], dtype=np.float32)
+        hp, hnrm, huv, htri = _build_fluted_horn_geom(base_pos, tip_pos, base_radius=max(0.018, 0.032 * h_world))
+        parts.append({
+            "name": "horn_crest",
+            "pos": hp, "nrm": hnrm, "uv": huv, "tris": htri,
+            "base_color": [0.95, 0.90, 0.78, 1.0],
+            "roughness": 0.30,
+            "metallic": 0.08,
+        })
+    return parts
+
+
 def prepare_neural_full_glb(
     raw_glb: Path | str,
     out_glb: Path | str,
@@ -1015,6 +1447,10 @@ def prepare_neural_full_glb(
     source_backend: str = "",
     polish: bool = True,
     ref_image: Path | str | None = None,
+    uv_front_sharpness: float = 0.72,
+    procedural_focal_parts: str = "auto",
+    subject_hint: str = "",
+    archetype_hint: str = "",
 ) -> dict[str, Any]:
     """Normalize a full neural GLB (TripoSR/Hunyuan3D/TRELLIS.2): ground Y=0, keep +X front, bake COLOR_0 -> PBR PNG."""
     raw_p = Path(raw_glb)
@@ -1204,6 +1640,9 @@ def prepare_neural_full_glb(
 
     tan = _compute_tangents(pos, nrm, uvs, tris)
     alb_rgb, dom_rgb = _bake_vertex_colors_rgb(uvs, cols, fallback_rgb=fallback_rgb, size=bake_size, tris=tris)
+    alb_rgb, ref_uv_projected = _project_front_reference_onto_atlas(
+        alb_rgb, pos, nrm, uvs, ref_p, sharpness=uv_front_sharpness,
+    )
     png_bytes = _encode_rgb_png(np.clip(alb_rgb * 255.0, 0, 255).astype(np.uint8))
     nrm_png_bytes = _bake_sobel_normal_png(alb_rgb, strength=2.4)
     # Packed glTF ORM texture: R = cavity AO, G = micro-detail roughness map, B = metallic
@@ -1297,6 +1736,53 @@ def prepare_neural_full_glb(
         "bufferViews": bvs,
         "buffers": [{"byteLength": len(buf)}],
     }
+    focal_parts = _inject_procedural_focal_parts(
+        pos,
+        ref_path=ref_p,
+        subject_hint=subject_hint or out_p.stem,
+        archetype_hint=archetype_hint,
+        focal_mode=procedural_focal_parts,
+    )
+    focal_names: list[str] = []
+    extra_tris = 0
+    extra_verts = 0
+    for fp in focal_parts:
+        f_pos = fp["pos"]
+        f_nrm = fp["nrm"]
+        f_uv = fp["uv"]
+        f_tri = fp["tris"]
+        f_tan = _compute_tangents(f_pos, f_nrm, f_uv, f_tri)
+        fp_acc = add_arr(f_pos, "VEC3", 5126, 34962, minmax=True)
+        fn_acc = add_arr(f_nrm, "VEC3", 5126, 34962)
+        fu_acc = add_arr(f_uv, "VEC2", 5126, 34962)
+        ft_acc = add_arr(f_tan, "VEC4", 5126, 34962)
+        fi_acc = add_arr(f_tri.reshape(-1).astype(np.uint32), "SCALAR", 5125, 34963)
+        mat_idx = len(out_gltf["materials"])
+        out_gltf["materials"].append({
+            "name": f"{fp['name']}_pbr",
+            "doubleSided": True,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": fp["base_color"],
+                "metallicFactor": float(fp["metallic"]),
+                "roughnessFactor": float(fp["roughness"]),
+            },
+        })
+        mesh_idx = len(out_gltf["meshes"])
+        out_gltf["meshes"].append({
+            "name": fp["name"],
+            "primitives": [{
+                "attributes": {"POSITION": fp_acc, "NORMAL": fn_acc, "TEXCOORD_0": fu_acc, "TANGENT": ft_acc},
+                "indices": fi_acc,
+                "material": mat_idx,
+            }],
+        })
+        node_idx = len(out_gltf["nodes"])
+        out_gltf["nodes"].append({"name": fp["name"], "mesh": mesh_idx})
+        out_gltf["scenes"][0]["nodes"].append(node_idx)
+        focal_names.append(fp["name"])
+        extra_tris += int(len(f_tri))
+        extra_verts += int(len(f_pos))
+    out_gltf["buffers"][0]["byteLength"] = len(buf)
     write_glb_raw(out_p, out_gltf, buf)
     nmin = [round(float(x), 4) for x in pos.min(axis=0)]
     nmax = [round(float(x), 4) for x in pos.max(axis=0)]
@@ -1304,8 +1790,8 @@ def prepare_neural_full_glb(
         "status": "ok",
         "mode": "full_asset",
         "out_glb": str(out_p),
-        "triangle_count": int(len(tris)),
-        "vertex_count": int(len(pos)),
+        "triangle_count": int(len(tris) + extra_tris),
+        "vertex_count": int(len(pos) + extra_verts),
         "front_tint": dom_rgb,
         "images": 3,
         "normal_texture": True,
@@ -1313,6 +1799,8 @@ def prepare_neural_full_glb(
         "occlusion_texture": True,
         "polished_by_kit": polished_by_kit,
         "aligned_yaw_deg": aligned_yaw_deg,
+        "ref_uv_projected": bool(ref_uv_projected),
+        "focal_parts_added": focal_names,
         "bounds_yup": {"min": nmin, "max": nmax},
     }
 def _decode_png_rgb_float(raw_bytes: bytes) -> np.ndarray | None:
@@ -1464,4 +1952,229 @@ def polish_neural_glb_surface(
         "normal_texture": True,
         "roughness_texture": True,
         "occlusion_texture": True,
+    }
+
+
+def refine_neural_glb_with_reference(
+    src_glb: Path | str,
+    out_glb: Path | str,
+    *,
+    ref_image: Path | str | None = None,
+    uv_front_sharpness: float = 0.84,
+    procedural_focal_parts: str = "auto",
+    subject_hint: str = "",
+    archetype_hint: str = "",
+    normal_strength: float = 2.8,
+    normal_scale: float = 0.95,
+    contrast_boost: float = 1.06,
+    luma_gain: float = 1.03,
+) -> dict[str, Any]:
+    """Unlock & refine an already-baked neural GLB: project crisp front ref UV texture & attach procedural focal sub-parts."""
+    src_p = Path(src_glb)
+    out_p = Path(out_glb)
+    gltf, bin_bytes, _ = load_glb_raw(src_p)
+    meshes = gltf.get("meshes") or []
+    if not meshes:
+        raise ValueError(f"{src_p}: no meshes found")
+    # Keep only base neural_sculpt geometry so repeated refinements remain idempotent
+    base_mesh = meshes[0]
+    for m in meshes:
+        if str(m.get("name") or "").lower() in ("neural_sculpt", "mesh", "object"):
+            base_mesh = m
+            break
+    prim0 = (base_mesh.get("primitives") or [{}])[0]
+    attrs = prim0.get("attributes") or {}
+    if "POSITION" not in attrs:
+        raise ValueError(f"{src_p}: missing POSITION attribute")
+    pos = _read_accessor(gltf, bin_bytes, int(attrs["POSITION"])).astype(np.float32)
+    nrm = (
+        _read_accessor(gltf, bin_bytes, int(attrs["NORMAL"])).astype(np.float32)
+        if "NORMAL" in attrs
+        else np.zeros_like(pos)
+    )
+    uvs = (
+        _read_accessor(gltf, bin_bytes, int(attrs["TEXCOORD_0"])).astype(np.float32)
+        if "TEXCOORD_0" in attrs
+        else np.full((len(pos), 2), -1.0, dtype=np.float32)
+    )
+    if "indices" in prim0:
+        idx = _read_accessor(gltf, bin_bytes, int(prim0["indices"])).reshape(-1).astype(np.uint32)
+    else:
+        idx = np.arange(len(pos), dtype=np.uint32)
+    tris = idx[: (len(idx) // 3) * 3].reshape((-1, 3)).astype(np.uint32)
+
+    images = list(gltf.get("images") or [])
+    bvs = list(gltf.get("bufferViews") or [])
+    alb_rgb: np.ndarray | None = None
+    if images:
+        bv0 = bvs[int(images[0]["bufferView"])]
+        off = int(bv0.get("byteOffset") or 0)
+        ln = int(bv0.get("byteLength") or 0)
+        alb_rgb = _decode_png_rgb_float(bin_bytes[off : off + ln])
+    if alb_rgb is None:
+        alb_rgb = np.full((512, 512, 3), 0.65, dtype=np.float32)
+
+    if abs(float(contrast_boost) - 1.0) > 1e-3 or abs(float(luma_gain) - 1.0) > 1e-3:
+        mean_rgb = np.mean(alb_rgb, axis=(0, 1), keepdims=True)
+        alb_rgb = np.clip((alb_rgb - mean_rgb) * float(contrast_boost) + mean_rgb * float(luma_gain), 0.0, 1.0)
+
+    ref_p = Path(ref_image) if ref_image else None
+    alb_rgb, ref_uv_projected = _project_front_reference_onto_atlas(
+        alb_rgb, pos, nrm, uvs, ref_p, sharpness=uv_front_sharpness,
+    )
+    png_bytes = _encode_rgb_png(np.clip(alb_rgb * 255.0, 0, 255).astype(np.uint8))
+    nrm_png_bytes = _bake_sobel_normal_png(alb_rgb, strength=float(normal_strength))
+    luma_m = (0.299 * alb_rgb[:, :, 0] + 0.587 * alb_rgb[:, :, 1] + 0.114 * alb_rgb[:, :, 2]).astype(np.float32)
+    gx_m = np.abs(np.roll(luma_m, -1, axis=1) - np.roll(luma_m, 1, axis=1))
+    gy_m = np.abs(np.roll(luma_m, -1, axis=0) - np.roll(luma_m, 1, axis=0))
+    grad_m = np.clip(np.hypot(gx_m, gy_m) * 3.5, 0.0, 1.0)
+    ao_chan = np.clip(0.68 + 0.32 * luma_m - 0.18 * grad_m, 0.45, 1.0)
+    rough_chan = np.clip(0.86 + 0.14 * (1.0 - grad_m) - 0.12 * (luma_m - 0.5), 0.70, 1.0)
+    orm_rgb = np.stack([ao_chan, rough_chan, np.full_like(ao_chan, 0.03)], axis=-1)
+    orm_png_bytes = _encode_rgb_png(np.clip(orm_rgb * 255.0, 0, 255).astype(np.uint8))
+
+    nlens = np.linalg.norm(nrm, axis=1)
+    if float(np.min(nlens)) < 0.5:
+        nrm = _compute_smooth_normals(pos, tris)
+    else:
+        nrm = (nrm / np.maximum(nlens[:, None], 1e-8)).astype(np.float32)
+    tan = _compute_tangents(pos, nrm, uvs, tris)
+
+    buf = bytearray()
+    out_bvs: list[dict[str, Any]] = []
+    out_accs: list[dict[str, Any]] = []
+
+    def add_arr(arr: np.ndarray, atype: str, ctype: int, target: int | None = None, minmax: bool = False) -> int:
+        _align4_bytes(buf)
+        raw_b = np.ascontiguousarray(arr).tobytes()
+        off = len(buf)
+        buf.extend(raw_b)
+        bv_idx = len(out_bvs)
+        bv_obj: dict[str, Any] = {"buffer": 0, "byteOffset": off, "byteLength": len(raw_b)}
+        if target is not None:
+            bv_obj["target"] = target
+        out_bvs.append(bv_obj)
+        acc_idx = len(out_accs)
+        acc_obj: dict[str, Any] = {"bufferView": bv_idx, "componentType": ctype, "count": int(arr.shape[0]), "type": atype}
+        if minmax and len(arr) > 0:
+            acc_obj["min"] = [float(x) for x in arr.min(axis=0)]
+            acc_obj["max"] = [float(x) for x in arr.max(axis=0)]
+        out_accs.append(acc_obj)
+        return acc_idx
+
+    def add_bytes(raw_b: bytes) -> int:
+        _align4_bytes(buf)
+        off = len(buf)
+        buf.extend(raw_b)
+        bv_idx = len(out_bvs)
+        out_bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw_b)})
+        return bv_idx
+
+    pos_acc = add_arr(pos, "VEC3", 5126, 34962, minmax=True)
+    nrm_acc = add_arr(nrm, "VEC3", 5126, 34962)
+    uv_acc = add_arr(uvs, "VEC2", 5126, 34962)
+    tan_acc = add_arr(tan, "VEC4", 5126, 34962)
+    idx_acc = add_arr(tris.reshape(-1).astype(np.uint32), "SCALAR", 5125, 34963)
+    img_bv = add_bytes(png_bytes)
+    nrm_img_bv = add_bytes(nrm_png_bytes)
+    orm_img_bv = add_bytes(orm_png_bytes)
+
+    out_gltf: dict[str, Any] = {
+        "asset": {"version": "2.0", "generator": "agentrig-neural-refined"},
+        "scene": 0,
+        "scenes": [{"name": "Scene", "nodes": [0]}],
+        "nodes": [{"name": "neural_sculpt", "mesh": 0}],
+        "meshes": [{
+            "name": "neural_sculpt",
+            "primitives": [{
+                "attributes": {"POSITION": pos_acc, "NORMAL": nrm_acc, "TEXCOORD_0": uv_acc, "TANGENT": tan_acc},
+                "indices": idx_acc,
+                "material": 0,
+            }],
+        }],
+        "materials": [{
+            "name": "neural_sculpt_pbr",
+            "doubleSided": True,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                "baseColorTexture": {"index": 0},
+                "metallicFactor": 0.03,
+                "roughnessFactor": 0.56,
+                "metallicRoughnessTexture": {"index": 2},
+            },
+            "normalTexture": {"index": 1, "scale": float(normal_scale)},
+            "occlusionTexture": {"index": 2, "strength": 0.85},
+        }],
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
+        "images": [
+            {"bufferView": img_bv, "mimeType": "image/png"},
+            {"bufferView": nrm_img_bv, "mimeType": "image/png"},
+            {"bufferView": orm_img_bv, "mimeType": "image/png"},
+        ],
+        "textures": [
+            {"sampler": 0, "source": 0},
+            {"sampler": 0, "source": 1},
+            {"sampler": 0, "source": 2},
+        ],
+        "accessors": out_accs,
+        "bufferViews": out_bvs,
+        "buffers": [{"byteLength": len(buf)}],
+    }
+
+    focal_parts = _inject_procedural_focal_parts(
+        pos,
+        ref_path=ref_p,
+        subject_hint=subject_hint or src_p.stem,
+        archetype_hint=archetype_hint,
+        focal_mode=procedural_focal_parts,
+    )
+    focal_names: list[str] = []
+    extra_tris = 0
+    extra_verts = 0
+    for fp in focal_parts:
+        f_pos = fp["pos"]
+        f_nrm = fp["nrm"]
+        f_uv = fp["uv"]
+        f_tri = fp["tris"]
+        f_tan = _compute_tangents(f_pos, f_nrm, f_uv, f_tri)
+        fp_acc = add_arr(f_pos, "VEC3", 5126, 34962, minmax=True)
+        fn_acc = add_arr(f_nrm, "VEC3", 5126, 34962)
+        fu_acc = add_arr(f_uv, "VEC2", 5126, 34962)
+        ft_acc = add_arr(f_tan, "VEC4", 5126, 34962)
+        fi_acc = add_arr(f_tri.reshape(-1).astype(np.uint32), "SCALAR", 5125, 34963)
+        mat_idx = len(out_gltf["materials"])
+        out_gltf["materials"].append({
+            "name": f"{fp['name']}_pbr",
+            "doubleSided": True,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": fp["base_color"],
+                "metallicFactor": float(fp["metallic"]),
+                "roughnessFactor": float(fp["roughness"]),
+            },
+        })
+        mesh_idx = len(out_gltf["meshes"])
+        out_gltf["meshes"].append({
+            "name": fp["name"],
+            "primitives": [{
+                "attributes": {"POSITION": fp_acc, "NORMAL": fn_acc, "TEXCOORD_0": fu_acc, "TANGENT": ft_acc},
+                "indices": fi_acc,
+                "material": mat_idx,
+            }],
+        })
+        node_idx = len(out_gltf["nodes"])
+        out_gltf["nodes"].append({"name": fp["name"], "mesh": mesh_idx})
+        out_gltf["scenes"][0]["nodes"].append(node_idx)
+        focal_names.append(fp["name"])
+        extra_tris += int(len(f_tri))
+        extra_verts += int(len(f_pos))
+    out_gltf["buffers"][0]["byteLength"] = len(buf)
+    write_glb_raw(out_p, out_gltf, buf)
+    return {
+        "status": "ok",
+        "mode": "neural_refined",
+        "out_glb": str(out_p),
+        "triangle_count": int(len(tris) + extra_tris),
+        "vertex_count": int(len(pos) + extra_verts),
+        "ref_uv_projected": bool(ref_uv_projected),
+        "focal_parts_added": focal_names,
     }
