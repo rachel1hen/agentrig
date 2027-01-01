@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 25
+  attempts: 26
   best_score: 96
   history:
   - lessons:
@@ -235,6 +235,15 @@ castle:
     run: 27
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
+      invalid YAML blueprint: parts[0]: missing field `primitive` at line 63 column
+      3'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 28
+    score: 0
+    target: castle
 eval_history:
 - baseline_hash: 1397116f6050
   candidate_hash: 906730a19676
@@ -300,6 +309,14 @@ eval_history:
   regression_detected: false
   retracted: false
   verdict: PROMOTE
+- baseline_hash: c90c430d0862
+  candidate_hash: 7d763e2ff44f
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: PROMOTE
 learned_3d_priors: {}
 lessons:
 - 'engine rejected the script: eval failed rc=1: error: pack_clips(): 3D clip ''idle''
@@ -317,7 +334,7 @@ lessons:
 - 'vision judge: interior_room expected ''yes'', got ''no'''
 - no walkable doorway connecting exterior to a >=3m interior room
 - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
-  invalid YAML blueprint: parts[0]: missing field `primitive` at line 91 column 3'
+  invalid YAML blueprint: parts[0]: missing field `primitive` at line 63 column 3'
 - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
   invalid YAML blueprint: materials: invalid type: sequence, expected a map at line
   14 column 1'
@@ -419,5 +436,5 @@ skill_gate:
   regressed_cases: []
   token_estimate: 2860
   verdict: PROMOTE
-stage: packs
+stage: castle
 version: 2
