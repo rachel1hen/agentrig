@@ -21,8 +21,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.5367,
         "signed_volume_m3": 0.0618,
-        "uses": 5,
-        "wins": 5
+        "uses": 7,
+        "wins": 7
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -342,8 +342,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.0,
         "signed_volume_m3": 51.8977,
-        "uses": 5,
-        "wins": 5
+        "uses": 7,
+        "wins": 7
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -664,8 +664,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3774,
         "signed_volume_m3": 0.0509,
-        "uses": 5,
-        "wins": 5
+        "uses": 7,
+        "wins": 7
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -987,8 +987,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3537,
         "signed_volume_m3": 0.0962,
-        "uses": 5,
-        "wins": 5
+        "uses": 7,
+        "wins": 7
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -1322,7 +1322,7 @@
           "thickness_scale": 1.0
         },
         "best_score": 91.5,
-        "count": 4,
+        "count": 6,
         "ema_latency_ms": 0.0,
         "ema_quality": 91.5
       }
@@ -1352,7 +1352,7 @@
           "thickness_scale": 1.0
         },
         "best_score": 91.0,
-        "count": 2,
+        "count": 3,
         "ema_latency_ms": 0.0,
         "ema_quality": 91.0
       }
@@ -1382,7 +1382,7 @@
           "thickness_scale": 1.0
         },
         "best_score": 89.5,
-        "count": 2,
+        "count": 3,
         "ema_latency_ms": 0.0,
         "ema_quality": 89.5
       }
