@@ -155,8 +155,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.5367
       signed_volume_m3: 0.0618
-      uses: 11
-      wins: 11
+      uses: 13
+      wins: 13
     is_bust_like: false
     morphology_traits:
       has_tapered_peak: false
@@ -416,8 +416,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.0
       signed_volume_m3: 51.8977
-      uses: 11
-      wins: 11
+      uses: 13
+      wins: 13
     is_bust_like: true
     morphology_traits:
       has_tapered_peak: true
@@ -678,8 +678,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.3774
       signed_volume_m3: 0.0509
-      uses: 11
-      wins: 11
+      uses: 13
+      wins: 13
     is_bust_like: false
     morphology_traits:
       has_tapered_peak: true
@@ -941,8 +941,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.3537
       signed_volume_m3: 0.0962
-      uses: 11
-      wins: 11
+      uses: 13
+      wins: 13
     is_bust_like: true
     morphology_traits:
       has_tapered_peak: true
@@ -1319,7 +1319,7 @@ routing_policy:
         thickness_scale: 1.0
         uv_front_sharpness: 0.72
       best_score: 91.5
-      count: 10
+      count: 12
       ema_latency_ms: 0.0
       ema_quality: 91.5
   prop_creature:cpu:
@@ -1346,7 +1346,7 @@ routing_policy:
         thickness_scale: 1.0
         uv_front_sharpness: 0.72
       best_score: 91.0
-      count: 5
+      count: 6
       ema_latency_ms: 0.0
       ema_quality: 91.0
   quadruped:cpu:
@@ -1373,10 +1373,10 @@ routing_policy:
         thickness_scale: 1.0
         uv_front_sharpness: 0.72
       best_score: 89.5
-      count: 5
+      count: 6
       ema_latency_ms: 0.0
       ema_quality: 89.5
-run: 21
+run: 22
 skeleton_archetypes:
   biped:
     best_quality: 91.5
