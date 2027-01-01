@@ -1,6 +1,6 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 17
+- **Run:** 18
 - **Last stage:** promote
 - **Benchmark attempts:** 12 (best score: 81/100)
 
@@ -9,14 +9,14 @@
 - `medussa_head/v1`: `base` (score `11`)
 - `oak_tree/v1`: `base` (score `12`)
 - `unicorn/v1`: `base` (score `7`)
-- `wizard/v1`: `base` (score `6`)
+- `wizard/v1`: `base` (score `7`)
 
 ## Proven Sweep Axes
 - (none yet)
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **17** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **18** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -29,17 +29,17 @@
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
 - **Materials, PBR Contrast & Surface Detail:**
-  - Proactively include: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions, silhouette, or seam attachment
   - Avoid part 'neural_sculpt_bounds' failed visual check — Refine 'neural_sculpt_bounds' proportions, silhouette, or seam attachment
+  - Avoid part 'bough_right' failed visual check — Refine 'bough_right' proportions, silhouette, or seam attachment
 
 ### Learned 3D Priors (Archive: `references/evolved_field_log.md`)
 - **4 distilled GLB(s)** (`Goblin`, `Wizard`, `Oak Tree`, `Unicorn`; best `91.5/100`, TripoSR `fg=0.85, mc=256`) — retrieved automatically by `skill_3d_memory.py` and MCP.
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- vision judge: spires expected 'yes', got 'no'
-- vision judge: detail expected 'yes', got 'no'
 - vision judge: interior_room expected 'yes', got 'no'
 - no walkable doorway connecting exterior to a >=3m interior room
 - [unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions
+- [oak_tree/v1 bough_front] missing for 100/100: visibly misaligned/distorted; part 'bough_front' failed visual check -> Refine 'bough_front' proportions, silhouette
+- [oak_tree/v1 bough_right] part 'bough_right' failed visual check -> Refine 'bough_right' proportions, silhouette, or seam attachment
 
 - **<8B MCP & Routing Telemetry:** 4 tool(s) tuned, 3 UCB routing context(s) active (details in `references/evolved_field_log.md`).

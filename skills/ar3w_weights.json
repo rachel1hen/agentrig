@@ -21,8 +21,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.5367,
         "signed_volume_m3": 0.0618,
-        "uses": 3,
-        "wins": 3
+        "uses": 5,
+        "wins": 5
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -342,8 +342,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.0,
         "signed_volume_m3": 51.8977,
-        "uses": 3,
-        "wins": 3
+        "uses": 5,
+        "wins": 5
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -664,8 +664,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3774,
         "signed_volume_m3": 0.0509,
-        "uses": 3,
-        "wins": 3
+        "uses": 5,
+        "wins": 5
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -987,8 +987,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3537,
         "signed_volume_m3": 0.0962,
-        "uses": 3,
-        "wins": 3
+        "uses": 5,
+        "wins": 5
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -1316,13 +1316,13 @@
         "best_params": {
           "back_delight_mix": 0.38,
           "depth_exponent": 0.42,
-          "grid_res": 72,
+          "grid_res": 64,
           "relief_scale": 0.045,
           "taubin_passes": 2,
           "thickness_scale": 1.0
         },
         "best_score": 91.5,
-        "count": 2,
+        "count": 4,
         "ema_latency_ms": 0.0,
         "ema_quality": 91.5
       }
@@ -1346,13 +1346,13 @@
         "best_params": {
           "back_delight_mix": 0.38,
           "depth_exponent": 0.42,
-          "grid_res": 72,
+          "grid_res": 64,
           "relief_scale": 0.045,
           "taubin_passes": 2,
           "thickness_scale": 1.0
         },
         "best_score": 91.0,
-        "count": 1,
+        "count": 2,
         "ema_latency_ms": 0.0,
         "ema_quality": 91.0
       }
@@ -1376,13 +1376,13 @@
         "best_params": {
           "back_delight_mix": 0.38,
           "depth_exponent": 0.42,
-          "grid_res": 72,
+          "grid_res": 64,
           "relief_scale": 0.045,
           "taubin_passes": 2,
           "thickness_scale": 1.0
         },
         "best_score": 89.5,
-        "count": 1,
+        "count": 2,
         "ema_latency_ms": 0.0,
         "ema_quality": 89.5
       }
