@@ -2231,7 +2231,7 @@ parts:
                 ref_px[y * w + x] = [18, 18, 24];
             }
         }
-        let write_png = |path: &Path, px: &[[u8; 3]]| {
+        let write_png = |path: &std::path::Path, px: &[[u8; 3]]| {
             use flate2::write::ZlibEncoder;
             use flate2::Compression;
             use std::io::Write;

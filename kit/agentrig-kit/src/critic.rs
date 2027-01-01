@@ -246,7 +246,7 @@ pub fn critic_glb_with_reference(
     ref_threshold: f32,
 ) -> Result<CriticReport, String> {
     let glb = load_glb(glb_path)?;
-    critic_doc(
+    critic_doc_with_reference(
         &glb,
         &glb_path
             .file_name()
@@ -254,6 +254,9 @@ pub fn critic_glb_with_reference(
             .unwrap_or_else(|| glb_path.display().to_string()),
         bp,
         ground_z_override,
+        ref_image,
+        render_image,
+        ref_threshold,
     )
 }
 
@@ -262,6 +265,18 @@ pub fn critic_doc(
     file_label: &str,
     bp: Option<&Blueprint>,
     ground_z_override: Option<f32>,
+) -> Result<CriticReport, String> {
+    critic_doc_with_reference(glb, file_label, bp, ground_z_override, None, None, 85.0)
+}
+
+pub fn critic_doc_with_reference(
+    glb: &GlbDoc,
+    file_label: &str,
+    bp: Option<&Blueprint>,
+    ground_z_override: Option<f32>,
+    ref_image: Option<&Path>,
+    render_image: Option<&Path>,
+    ref_threshold: f32,
 ) -> Result<CriticReport, String> {
     let ground_z = ground_z_override
         .or_else(|| bp.map(|b| b.asset.ground_z))
