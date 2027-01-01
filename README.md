@@ -8,25 +8,24 @@ AgentRig turns a text prompt or reference image into verified, engine-ready `.gl
 
 ## How AgentRig Generates & Verifies 3D Assets
 
-Depending on your hardware and input, AgentRig routes through two local paths and validates every export in headless Blender, Godot 4, Three.js, and Khronos `glTF-Validator`:
+Depending on your hardware and input, AgentRig routes through pure-Rust AR3W reconstruction, open-weight neural backends, or 5-stage procedural sculpting, and validates every export in headless Blender, Godot 4, Three.js, and Khronos `glTF-Validator`:
 
-1. **Image-to-3D Neural Sculpt Preservation (`neural_full_glb`):**
-   When a reference image is provided and a local open-weight backend is available (fast CPU/GPU `TripoSR` via [`scripts/runners/triposr_fast.py`](scripts/runners/triposr_fast.py) at `mc-resolution 256`, or `Hunyuan3D 2.1`, `TRELLIS.2`, `Step1X-3D`, `InstantMesh` on CUDA/MPS), `verify/improve/local_gen3d.py` + `hybrid_front.py` generate the mesh, orient it to `+Y` up / `+X` front, run Rust `agentrig-kit polish` (seam vertex welding, outward smooth normals, Taubin denoising, Mikktspace tangents), bake front/back PBR textures (`512–768px`) plus Sobel tangent-space `normalTexture` relief, and preserve the sculpted geometry verbatim (`preserve_source_mesh: true`).
-2. **5-Stage Micro-Zone Procedural Sculpting (`pipeline_mode: direct_mesh`):**
-   For vehicles, hard-surface props, botanical trees, or CPU-only fallback without neural backends, `verify/improve/blueprint_scaffold.py` + `assembly_line.py` decompose any asset into bounded spatial micro-zones (`design_spec.yml` -> `skeleton_blueprint.yml` -> `blueprint.yml`) compiled directly by the pure-Rust [`agentrig-kit`](kit/agentrig-kit/) sculptor at default **`8k` smooth detail** (`lowpoly` opt-in).
-3. **Strict Reference Fidelity & Multi-Engine Gate:**
-   Explicit `--reference-image` URLs fail loudly if unfetchable (zero silent fallback). Stage 5 renders a 3-panel slate-matted strip (`[REFERENCE | FRONT | 3/4]` in `ref_vs_render.png`) alongside `agentrig-kit critic`, Khronos `glTF-Validator`, SSIM/IoU pixel checks, and canary-guarded VLM judging before promoting or saving skill lessons.
-4. **Cloud-Reasoner -> Local-Worker Delegation (`cloud_local_handoff.py`):**
-   Adapted from [NeuralSplice](https://github.com/joshuaswarren/neuralsplice)'s stateless `HandoffRouter`, passing `--split-cloud-local` (or `AGENTRIG_SPLIT_CLOUD_LOCAL=1`) lets cloud models handle spatial/diagnostic reasoning while local GGUF workers (`llama-server` `:8080/v1`, Ollama `:11434/v1`, or NeuralSplice `:18092/v1`) compile strict zero-CoT JSON/Python/text deliverables with deterministic validation and automatic cloud fallback.
-
-5. **Continuous Hill-Climbing & Skill Evolution:**
-   Accepted recipes advance in `improve-loop` (part-by-part `0–100` scoring, auto-lock at `>=99`, `>=70.0` / `>=75%` promotion floor, rolling 3-version buffer) while [`docs/agentrig/SKILL.md`](docs/agentrig/SKILL.md) evolves against [`docs/agentrig/evals/evals.json`](docs/agentrig/evals/evals.json).
+1. **Pure-Rust AR3W Reconstructor & Contextual UCB1 Routing (`agentrig-kit reconstruct`, `route`, `evolve`):**
+   Pure-Rust [`kit/agentrig-kit`](kit/agentrig-kit/) reconstructs watertight, grounded PBR `.glb` meshes directly from a single reference image on CPU (~220–290 ms at `res=64`) using distilled 8-slice Z-envelope & palette priors stored in [`skills/ar3w_weights.json`](skills/ar3w_weights.json). A **UCB1 + EMA contextual router** (`agentrig-kit route` & `skill_3d_memory.py`) scores and promotes backends (`agentrig_kit_reconstruct`, `spar3d`, `sf3d`, `triposr`, `local_blender_procedural`) and reconstruction hyperparameters per `archetype:device` context.
+2. **Open-Weight Neural Sculpting (`TripoSR`, `SPAR3D`, `SF3D`, `Hunyuan3D 2.1`, `TRELLIS.2`):**
+   When an open-weight 3D backend is installed (`scripts/runners/triposr_fast.py` or `scripts/runners/spar3d_sf3d_fast.py` on CPU/CUDA), `verify/improve/local_gen3d.py` + `hybrid_front.py` generate the mesh, orient it to `+Y` up / `+X` front, run Rust `agentrig-kit polish` (seam vertex welding, outward smooth normals, Taubin denoising, Mikktspace tangents), bake front/back PBR textures plus Sobel `normalTexture` relief, and preserve geometry cleanly (`neural_full_glb`).
+3. **Zero-Image Skill Synthesis & `<8B` MCP Server (`verify/blender_mcp_bridge.py`):**
+   When no reference image is provided, `query_learned_skill` and `scaffold_3d_asset` query [`skills/state.yml`](skills/state.yml) / [`skills/ar3w_weights.json`](skills/ar3w_weights.json) to synthesize anatomically grounded blueprints & Rust GLBs from learned 3D priors (`goblin`, `oak_tree`, `unicorn`, `wizard`), while `mcp_tool_telemetry` auto-normalizes `<8B` model argument aliases and tunes tool hints.
+4. **5-Stage Micro-Zone Procedural Sculpting & Multi-Engine Gate (`pipeline_mode: direct_mesh`):**
+   For vehicles, hard-surface props, botanical trees, or multi-part concepts, `verify/improve/blueprint_scaffold.py` + `assembly_line.py` decompose assets into bounded spatial micro-zones compiled by Rust `agentrig-kit sculpt`, verified via `agentrig-kit critic`, Khronos `glTF-Validator`, headless Blender/Godot/Three.js, SSIM/IoU metrics, and Stage-5 `[REFERENCE | FRONT | 3/4]` vision judging.
+5. **Continuous Evolution Across All Recipes (`scripts/run_all_pipelines_and_evolve.py` & `improve-loop`):**
+   `scripts/run_all_pipelines_and_evolve.py --apply` runs all active recipes (`goblin/v1`, `oak_tree/v1`, `unicorn/v1`, `wizard/v1`), executes Rust `reconstruct --evolve` + `critic` and MCP telemetry, and updates `skills/ar3w_weights.json`, `skills/state.yml`, [`docs/agentrig/SKILL.md`](docs/agentrig/SKILL.md), and [`docs/agentrig/references/evolved_field_log.md`](docs/agentrig/references/evolved_field_log.md) (A/B-gated against [`docs/agentrig/evals/evals.json`](docs/agentrig/evals/evals.json)).
 
 ---
 
 ## Quick Start
 
-### 1. Build `agentrig-kit` (Pure-Rust Sculptor, Grafter & Critic)
+### 1. Build `agentrig-kit` (Pure-Rust Sculptor, Reconstructor, Router & Critic)
 
 ```bash
 cargo test --manifest-path kit/Cargo.toml --release
@@ -34,39 +33,40 @@ cargo build --manifest-path kit/Cargo.toml --release
 kit/target/release/agentrig-kit schema --compact
 ```
 
-### 2. Verify a Recipe Multi-Engine Export
+### 2. Reconstruct 3D `.glb` on CPU & Route/Evolve `ar3w_weights.json`
 
 ```bash
-python3 verify/run_pipeline.py \
-  --manifest recipes/oak_tree/v1/manifest.yml \
-  --outdir out/oak_tree_v1 \
-  --report out/oak_tree_v1.verdict.json
+# Pick best backend via contextual UCB1 + EMA scorecard
+kit/target/release/agentrig-kit route --archetype biped --device cpu --has-image --weights skills/ar3w_weights.json --json
+
+# Reconstruct grounded PBR mesh from reference image + evolve routing & prior stats
+kit/target/release/agentrig-kit reconstruct   --image recipes/wizard/v1/ref_front.png   --out out/wizard_cpu.glb   --weights skills/ar3w_weights.json   --evolve skills/ar3w_weights.json   --subject Wizard --archetype biped --res 64 --json
 ```
 
-### 3. Generate a New Asset From Prompt or Reference Image
+### 3. Run All Recipe Pipelines & Evolve Skills / Weights
 
 ```bash
-# Inspect local GPU/MPS/CPU 3D backends, Blender & gltf-validator
+# Verify every active recipe pipeline + Rust reconstruct/critic + <8B MCP telemetry
+python3 scripts/run_all_pipelines_and_evolve.py --apply --fresh-policy
+
+# Or run a single recipe multi-engine export
+python3 verify/run_pipeline.py   --manifest recipes/oak_tree/v1/manifest.yml   --outdir out/oak_tree_v1   --report out/oak_tree_v1.verdict.json
+```
+
+### 4. Generate a New Asset From Prompt or Reference Image
+
+```bash
 python3 verify/improve/local_gen3d.py --probe
-
-# Scaffold a new asset with optional reference image (local CPU or GPU)
-python3 verify/improve/blueprint_scaffold.py \
-  --name "Medusa Head" \
-  --brief "Classical bronze bust with coiled snakes" \
-  --reference-image https://example.com/medusa.png \
-  --out recipes/medusa_head/v1
+python3 verify/improve/blueprint_scaffold.py   --name "Medusa Head"   --brief "Classical bronze bust with coiled snakes"   --reference-image https://example.com/medusa.png   --out recipes/medusa_head/v1
 ```
 
-### 4. Run on GitHub Actions (`workflow_dispatch`)
+### 5. Run Full Matrix on GitHub Actions (`workflow_dispatch`)
 
-Open **Actions → AgentRig → Run workflow** and configure:
-- `recipe`: `auto` (existing recipes), `oak_tree/v1`, or a brand-new asset name (e.g., `Medusa Head`, `Lamborghini`)
-- `reference_image`: optional URL or path for strict reference-matched 3D reconstruction
-- `provider_mode`: `hybrid` *(NIM cloud + local `Qwen/Qwen3-VL-4B-Instruct-GGUF` fallback)*, `local_gguf` *(100% local `Qwen3-VL-4B` CPU)*, or `cloud` *(NVIDIA NIM only)*
-- `split_cloud_local`: `true` to let cloud models plan/reason while local `Qwen3-VL-4B-Instruct` compiles final strict output
-- `poly_budget`: `8k` *(default smooth detail)*, `lowpoly`, or `hero`
-
----
+Push commits touching only `docs/`, `skills/`, or `scripts/` run fast self-tests and skip heavy downstream jobs; to run the **full matrix** (`recipe-gate`, `Blender 4/5 import`, `Godot 4 import`, `three.js import`, `improve-loop`, `improve-promote`, `skill-loop`), open **Actions -> AgentRig -> Run workflow**:
+- `recipe`: `auto` *(all active recipes)*, `oak_tree/v1`, or a brand-new asset name (e.g., `Ganesha`, `Medusa Head`)
+- `reference_image`: optional HTTPS URL or repo-relative path (`none` to disable)
+- `provider_mode`: `hybrid` *(NIM cloud + local `Qwen/Qwen3-VL-4B-Instruct-GGUF`)*, `local_gguf`, or `cloud`
+- `rounds` / `max_variants`: hill-climb rounds & variants per round
 
 ---
 
@@ -113,21 +113,50 @@ AgentRig began ~60% Rust and grew Python verification tooling to ~80% of LOC whi
 
 Every image and `.glb` below was generated, verified, and rendered in headless Chromium ([`verify/web/render_shots.mjs`](verify/web/render_shots.mjs)) by CI — never exported by hand.
 
-<p align="center">
-  <img src="docs/assets/oak_tree_v1.png" alt="oak_tree/v1 Mature Oak Tree — botanical bark trunk, boughs & layered leaf_spray foliage" width="48%" />
-</p>
-
-<p align="center">
-  <img src="docs/assets/oak_tree_v1_turnaround.png" alt="oak_tree/v1 eight-view studio turnaround" width="90%" />
-</p>
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/goblin_v1.png" alt="goblin/v1" width="95%" /><br/>
+      <b><code>goblin/v1</code></b> (`biped`, `91.5/100`) · <a href="docs/assets/models/goblin_v1.glb">GLB</a> · <a href="docs/assets/goblin_v1_turnaround.png">Turnaround</a>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/wizard_v1.png" alt="wizard/v1" width="95%" /><br/>
+      <b><code>wizard/v1</code></b> (`biped`, `91.5/100`) · <a href="docs/assets/models/wizard_v1.glb">GLB</a> · <a href="docs/assets/wizard_v1_turnaround.png">Turnaround</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/oak_tree_v1.png" alt="oak_tree/v1" width="95%" /><br/>
+      <b><code>oak_tree/v1</code></b> (`prop_creature`, `91.0/100`) · <a href="docs/assets/models/oak_tree_v1.glb">GLB</a> · <a href="docs/assets/oak_tree_v1_turnaround.png">Turnaround</a>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/unicorn_v1.png" alt="unicorn/v1" width="95%" /><br/>
+      <b><code>unicorn/v1</code></b> (`quadruped`, `89.5/100`) · <a href="docs/assets/models/unicorn_v1.glb">GLB</a> · <a href="docs/assets/unicorn_v1_turnaround.png">Turnaround</a>
+    </td>
+  </tr>
+</table>
 
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `unicorn/v1` | `base` | shipped (`base`) | 7/7 | 86.3 | 6/10 |
+| `goblin/v1` | `base` | shipped (`base`) | 5/5 | 91.5 | 8/10 |
+| `wizard/v1` | `base` | shipped (`base`) | 5/5 | 91.5 | 8/10 |
+| `oak_tree/v1` | `base` | shipped (`base`) | 5/5 | 91.0 | 7/10 |
+| `unicorn/v1` | `base` | shipped (`base`) | 7/7 | 89.5 | 7/10 |
 <!-- AGENTRIG_SHOWCASE:END -->
 
-Exported `.glb` models live in [`docs/assets/models/`](docs/assets/models/) and refresh automatically whenever `improve-promote` promotes a stronger variant.
+### Evolved AR3W Routing & Weight Pack (`skills/ar3w_weights.json`)
+
+| Context (`arch:device`) | Backend | Runs | EMA Score | Best Score | Latency (ms) |
+|---|---|---|---|---|---|
+| `biped:cpu` | `agentrig_kit_reconstruct` | 2 | 100.00 | 100.0 | 252.4 |
+| `biped:cpu` | `triposr` | 2 | 91.50 | 91.5 | — |
+| `prop_creature:cpu` | `agentrig_kit_reconstruct` | 1 | 100.00 | 100.0 | 290.8 |
+| `prop_creature:cpu` | `triposr` | 1 | 91.00 | 91.0 | — |
+| `quadruped:cpu` | `agentrig_kit_reconstruct` | 1 | 100.00 | 100.0 | 287.1 |
+| `quadruped:cpu` | `triposr` | 1 | 89.50 | 89.5 | — |
+
+Exported `.glb` models live in [`docs/assets/models/`](docs/assets/models/) and refresh automatically whenever `improve-promote` promotes a stronger variant; full routing & `<8B` MCP telemetry is archived in [`docs/agentrig/references/evolved_field_log.md`](docs/agentrig/references/evolved_field_log.md).
 
 ---
 
@@ -139,6 +168,9 @@ Exported `.glb` models live in [`docs/assets/models/`](docs/assets/models/) and 
 
 | Subcommand | Purpose |
 |---|---|
+| `agentrig-kit reconstruct` | Pure-Rust CPU single-image -> grounded PBR `.glb` sculptor guided by `skills/ar3w_weights.json` (8-slice Z-envelopes, `eval_stats`, `--evolve` hyperparameter promotion). |
+| `agentrig-kit route` | Contextual UCB1 + EMA backend selector (`--archetype`, `--device`, `--has-image`, `--available`) reading `skills/ar3w_weights.json`. |
+| `agentrig-kit evolve` | Records verified quality, latency, `fg_iou`, signed volume, and promoted reconstruction parameters directly into `skills/ar3w_weights.json`. |
 | `agentrig-kit sculpt` | Compiles YAML/JSON blueprints (**11 primitives**: `beveled_box`, `loft`, `lathe`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus`, `sdf_blend`, `botanical_branch`, `leaf_spray`; `repeat` arrays + `mirror_y`, `crease_deg`, Hoppe/DeRose crease-aware Loop `subdiv_levels`, corner-pinned Taubin `smooth_passes`, Mikktspace tangents, **21 procedural PBR presets**) into `.glb`. |
 | `agentrig-kit polish` | Welds duplicate marching-cubes/neural seam vertices, recomputes area-weighted outward smooth normals, applies crease-aware Taubin denoising, and builds Mikktspace tangents (`glb_polish` library entrypoint). |
 | `agentrig-kit graft` | Position-verified, permutation-safe UV/tangent/PBR transfer matched by normalized mesh name + centroid/extents and spatial hash. |
@@ -246,10 +278,11 @@ python3 os/scripts/pack_and_run.py \
 |---|---|
 | `kit/agentrig-kit/` | Pure-Rust sculptor, PBR grafter, critic, and schema generator |
 | `os/` | Pure-Rust `no_std` bare-metal **AgentOS** x86_64 unikernel, GGUF engine, QEMU/KVM runner & disk debloater |
-| `recipes/` | Asset recipes (`recipes/oak_tree/v1/` baseline + `registry.yml`) |
+| `recipes/` | Active verified asset recipes (`goblin/v1`, `oak_tree/v1`, `unicorn/v1`, `wizard/v1` + `registry.yml`) |
 | `verify/` | Pipeline orchestrator (`run_pipeline.py`), `glb_validate.py`, `scene_precheck.py`, `image_metrics.py`, `blender_asset_pipeline.py`, `blender_mcp_bridge.py`, `judge_vision.py`, and test suites |
 | `verify/improve/` | Neural/hybrid routing (`local_gen3d.py`, `hybrid_front.py`), Cloud->Local handoff (`cloud_local_handoff.py`), micro-zone assembly (`assembly_line.py`), surgical repair (`surgical_repair.py`), coordinate audit (`coordinate_audit.py`), rewards (`reward_models.py`), skill evals (`skill_eval.py`), and scaffolder (`blueprint_scaffold.py`, `run_improve.py`) |
-| `scripts/runners/` | Tuned local 3D model runners (`triposr_fast.py` CPU/CUDA fast TripoSR, `hunyuan3d21_runner.py`, `trellis2_runner.py`) |
+| `scripts/` & `scripts/runners/` | Multi-recipe pipeline evolution (`run_all_pipelines_and_evolve.py`) + local 3D runners (`triposr_fast.py`, `spar3d_sf3d_fast.py`, `hunyuan3d21_runner.py`, `trellis2_runner.py`) |
+| `skills/` | Evolved skill memory (`state.yml`), AR3W weights + UCB routing policy (`ar3w_weights.json`), and auto-notebook (`README.md`) |
 | `docs/agentrig/` | Core authoring skill (`SKILL.md`, mirrored to `.claude/skills/agentrig/SKILL.md`), progressive references, and `evals/evals.json` |
 | `docs/agentrig-video/` & `verify/video/` | Composable `agentrig-video` sub-skill for 2D/3D video production |
 | `docs/assets/` | CI-rendered showcase PNGs and exported `.glb` models |

@@ -53,6 +53,12 @@ def _detect_image_magic(data: bytes) -> str | None:
         return "webp"
     if data[:6] in (b"GIF87a", b"GIF89a"):
         return "gif"
+    if data[4:8] == b"ftyp":
+        brand = data[8:12]
+        if brand in (b"avif", b"avis"):
+            return "avif"
+        if brand in (b"heic", b"heix", b"hevc", b"mif1", b"msf1"):
+            return "heic"
     return None
 
 
@@ -118,7 +124,7 @@ def download_reference_url(url: str, out_path: Path, *, timeout: float = 20.0) -
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
     )
     for ua in user_agents:
-        req = urllib.request.Request(u, headers={"User-Agent": ua, "Accept": "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8"})
+        req = urllib.request.Request(u, headers={"User-Agent": ua, "Accept": "image/png,image/jpeg,image/webp,image/*;q=0.8,*/*;q=0.5"})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 ctype = str(resp.headers.get("Content-Type") or "").lower()

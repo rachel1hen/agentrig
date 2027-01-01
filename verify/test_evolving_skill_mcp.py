@@ -519,6 +519,20 @@ def test_multi_recipe_pipeline_runner_and_routing_evolution() -> None:
         check(ar3w_tmp.is_file(), "save() alongside state exports ar3w_weights.json with routing_policy")
 
 
+
+
+def test_ref_image_avif_and_accept_negotiation() -> None:
+    import inspect
+    import ref_image
+    check(ref_image._detect_image_magic(b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00") == "avif", "ref_image detects ISO-BMFF AVIF magic bytes")
+    check(ref_image._detect_image_magic(b"\x00\x00\x00\x1cftypheic\x00\x00\x00\x00") == "heic", "ref_image detects ISO-BMFF HEIC magic bytes")
+    src = inspect.getsource(ref_image.download_reference_url)
+    check(
+        '"Accept": "image/png,image/jpeg,image/webp' in src,
+        "download_reference_url prefers PNG/JPEG/WebP over unsolicited AVIF CDN negotiation",
+    )
+
+
 if __name__ == "__main__":
     test_real_glb_3d_prior_extraction()
     test_text_only_query_and_blueprint_synthesis()
@@ -527,6 +541,7 @@ if __name__ == "__main__":
     test_ucb_routing_and_parameter_evolution()
     test_small_model_mcp_hint_evolution()
     test_multi_recipe_pipeline_runner_and_routing_evolution()
+    test_ref_image_avif_and_accept_negotiation()
     test_skill_docs_mirror_in_sync()
     print(f"\n{'All evolving skill & MCP tests passed.' if not FAILS else f'FAILED: {len(FAILS)} check(s)'}")
     sys.exit(1 if FAILS else 0)
