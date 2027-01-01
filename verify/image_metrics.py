@@ -366,6 +366,63 @@ def _crop_foreground_box(arr: Any) -> tuple[Any, float]:
     return cropped, float(x1 - x0) / max(1.0, float(y1 - y0))
 
 
+def _sobel_gradient_list(arr: Any) -> list[float]:
+    if np is not None and isinstance(arr, np.ndarray):
+        h, w = int(arr.shape[0]), int(arr.shape[1])
+        rows = arr.tolist()
+    else:
+        rows = arr
+        h = len(rows)
+        w = len(rows[0]) if h else 0
+    out = [0.0] * (w * h)
+    if w < 3 or h < 3:
+        return out
+    luma = [
+        0.299 * float(rows[y][x][0]) + 0.587 * float(rows[y][x][1]) + 0.114 * float(rows[y][x][2])
+        for y in range(h)
+        for x in range(w)
+    ]
+    for y in range(1, h - 1):
+        for x in range(1, w - 1):
+            tl = luma[(y - 1) * w + (x - 1)]
+            tc = luma[(y - 1) * w + x]
+            tr = luma[(y - 1) * w + (x + 1)]
+            ml = luma[y * w + (x - 1)]
+            mr = luma[y * w + (x + 1)]
+            bl = luma[(y + 1) * w + (x - 1)]
+            bc = luma[(y + 1) * w + x]
+            br = luma[(y + 1) * w + (x + 1)]
+            gx = -tl + tr - 2.0 * ml + 2.0 * mr - bl + br
+            gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br
+            out[y * w + x] = math.sqrt(gx * gx + gy * gy)
+    return out
+
+
+def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    if len(a) != len(b) or not a:
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = sum(x * x for x in a)
+    nb = sum(y * y for y in b)
+    if na < 1e-12 and nb < 1e-12:
+        return 1.0
+    if na < 1e-12 or nb < 1e-12:
+        return 0.0
+    return max(0.0, min(1.0, dot / (math.sqrt(na) * math.sqrt(nb))))
+
+
+def _head_crop_similarity(a_rs: Any, b_rs: Any, size: int) -> float:
+    head_h = min(size, max(8, (size * 42) // 100))
+    ha = a_rs[:head_h, :, :] if (np is not None and isinstance(a_rs, np.ndarray)) else a_rs[:head_h]
+    hb = b_rs[:head_h, :, :] if (np is not None and isinstance(b_rs, np.ndarray)) else b_rs[:head_h]
+    hm = compare_arrays(ha, hb, pixel_tol=18.0)
+    ea = _sobel_gradient_list(ha)
+    eb = _sobel_gradient_list(hb)
+    head_edge = _cosine_similarity(ea, eb)
+    head_col = max(0.0, 1.0 - min(float(hm.get("delta_e", 0.0)), 50.0) / 50.0)
+    return max(0.0, min(1.0, 0.35 * float(hm.get("ssim", 0.0)) + 0.45 * head_edge + 0.20 * head_col))
+
+
 def compare_foreground_to_reference(render_png: Path, ref_png: Path, *, size: int = 128) -> dict[str, Any]:
     """Compare foreground-cropped render against foreground-cropped reference (handles framed studio/photo refs)."""
     if render_png.suffix.lower() == ".png" and ref_png.suffix.lower() == ".png":
@@ -379,15 +436,25 @@ def compare_foreground_to_reference(render_png: Path, ref_png: Path, *, size: in
     a_rs = _resize_nearest(a_crop, size, size)
     b_rs = _resize_nearest(b_crop, size, size)
     m = compare_arrays(a_rs, b_rs, pixel_tol=18.0)
+    edge_sim = _cosine_similarity(_sobel_gradient_list(a_rs), _sobel_gradient_list(b_rs))
+    head_sim = _head_crop_similarity(a_rs, b_rs, size)
     ar_ratio = min(a_ar, b_ar) / max(1e-6, max(a_ar, b_ar))
-    fg_score = round(
-        0.55 * float(m.get("similarity_score_0_100", 0.0)) + 45.0 * ar_ratio,
-        2,
+    color_sim = max(0.0, 1.0 - min(float(m.get("delta_e", 0.0)), 50.0) / 50.0)
+    feature_mix = (
+        0.20 * float(m.get("silhouette_iou", 0.0))
+        + 0.18 * float(m.get("ssim", 0.0))
+        + 0.26 * edge_sim
+        + 0.10 * color_sim
+        + 0.26 * head_sim
     )
+    detail_gate = max(0.55, min(1.0, 0.70 + 0.30 * (0.50 * edge_sim + 0.50 * head_sim)))
+    fg_score = round(100.0 * feature_mix * (0.55 + 0.45 * ar_ratio) * detail_gate, 2)
     return {
         "fg_ssim": m.get("ssim"),
         "fg_delta_e": m.get("delta_e"),
         "fg_silhouette_iou": m.get("silhouette_iou"),
+        "fg_edge_similarity": round(edge_sim, 4),
+        "fg_head_crop_similarity": round(head_sim, 4),
         "render_aspect_w_over_h": round(a_ar, 3),
         "ref_aspect_w_over_h": round(b_ar, 3),
         "aspect_match": round(ar_ratio, 3),
