@@ -1,8 +1,8 @@
 # AgentRig Skill Auto-Notebook
 
 - **Run:** 26
-- **Last stage:** packs
-- **Benchmark attempts:** 23 (best score: 96/100)
+- **Last stage:** castle
+- **Benchmark attempts:** 24 (best score: 96/100)
 
 ## Proven Recipe Winners
 - `goblin/v1`: `base` (score `7`)
