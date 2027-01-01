@@ -3126,12 +3126,15 @@ def test_reference_sheet_renders_three_panel_strip_with_slate_matte() -> None:
         res = jv.build_reference_comparison_sheet(ref_p, [front_p, tq_p], out_p)
         assert res == out_p and out_p.is_file()
         sheet = Image.open(out_p)
-        assert sheet.size == (420 * 3, 420), sheet.size
-        # Check transparent reference region inside panel (ox=24, oy=38) was matted over slate (38, 42, 50), not black
-        px = sheet.getpixel((30, 44))
+        assert sheet.size == (420 * 3, 360 + 300), sheet.size
+        # Top row thumbnails 400x400 -> 312x312 at ox=54, oy=38; transparent corner must be matted over slate (38, 42, 50)
+        px = sheet.getpixel((60, 44))
         assert px[:3] == (38, 42, 50), px
-        center_px = sheet.getpixel((210, 224))
+        center_px = sheet.getpixel((210, 194))
         assert center_px[:3] == (200, 180, 160), center_px
+        # Bottom row (y >= 360) must also render the close-up head/upper crops
+        head_crop_px = sheet.getpixel((210, 440))
+        assert head_crop_px[:3] != (28, 30, 36), head_crop_px
 
 
 
