@@ -497,6 +497,7 @@ def compare_reference_with(
             "reference_match_score": None,
             "silhouette_match": None,
             "color_match": None,
+            "head_match": None,
             "same_subject_and_style": None,
             "mismatches": [],
             "summary": "",

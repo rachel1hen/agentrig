@@ -11,7 +11,7 @@ mod reconstruct;
 use crate::blueprint::{compact_schema_prompt, json_schema, Blueprint};
 use crate::caveman::{compress as caveman_compress, CavemanMode};
 use crate::codegraph::{build_index as build_codegraph, query_index as query_codegraph, render_agent_map};
-use crate::critic::critic_glb;
+use crate::critic::{critic_glb, critic_glb_with_reference};
 use crate::geom::sculpt_blueprint;
 use crate::glb::{graft_glb, polish_glb, write_sculpted_glb};
 use crate::imgmetrics::{compare_foreground_png_files, compare_png_files};
@@ -34,11 +34,11 @@ fn print_help() {
            agentrig-kit sculpt  --in <blueprint.yml|json> --out <mesh.glb> [--tex-size 512] [--json]\n\
            agentrig-kit graft   --source <mesh.glb> --target <variant.glb> [--target <v2.glb>...] [--json]\n\
            agentrig-kit polish  --in <mesh.glb> --out <polished.glb> [--taubin-passes 3] [--sharpen 0.22] [--crease-deg 45] [--json]\n\
-           agentrig-kit critic  --in <asset.glb> [--blueprint <bp.yml>] [--ground-z 0.0] [--json]\n\
+           agentrig-kit critic  --in <asset.glb> [--blueprint <bp.yml>] [--ground-z 0.0] [--ref-image <ref.png>] [--render <front.png>] [--ref-threshold 85.0] [--json]\n\
            agentrig-kit schema  [--compact | --json-schema]\n\
            agentrig-kit graph   <index|query|stats> [flags]\n\
            agentrig-kit caveman [--in <file> | --text <str>] [--out <file>] [--mode lite|full|ultra] [--json]\n\
-           agentrig-kit reconstruct --image <ref.png> --out <mesh.glb> [--prior <p.json>] [--weights <w.json|dir>] [--evolve <w.json>] [--subject <name>] [--archetype <arch>] [--res 72] [--tex-size 512] [--depth-exp 0.42] [--relief-scale 0.045] [--thickness-scale 1.0] [--taubin-passes 2] [--back-mix 0.38] [--json]\n\
+           agentrig-kit reconstruct --image <ref.png> --out <mesh.glb> [--prior <p.json>] [--weights <w.json|dir>] [--evolve <w.json>] [--subject <name>] [--archetype <arch>] [--res 72] [--tex-size 512] [--depth-exp 0.42] [--relief-scale 0.045] [--thickness-scale 1.0] [--taubin-passes 2] [--back-mix 0.38] [--uv-front-sharpness 0.72] [--focal-parts auto] [--json]\n\
            agentrig-kit route       [--archetype <arch>] [--device cpu|cuda|mps] [--has-image] [--available b1,b2] [--weights <w.json>] [--json]\n\
            agentrig-kit evolve      --weights <w.json> --backend <name> --score <0..100> [--archetype <arch>] [--device cpu|cuda|mps] [--latency-ms 0] [--prior-slug <slug>] [--fg-iou 0.0] [--signed-vol 0.0] [--params-json <json>] [--json]\n\
            agentrig-kit metrics --a <img_a.png> --b <img_b.png> [--pixel-tol 12.0] [--foreground] [--fg-size 128] [--json]\n\
@@ -178,6 +178,9 @@ fn cmd_critic(args: &[String]) -> Result<(), String> {
     let mut in_path: Option<PathBuf> = None;
     let mut bp_path: Option<PathBuf> = None;
     let mut ground_z: Option<f32> = None;
+    let mut ref_image: Option<PathBuf> = None;
+    let mut render_image: Option<PathBuf> = None;
+    let mut ref_threshold: f32 = 85.0;
     let mut as_json = false;
 
     let mut i = 0;
@@ -203,6 +206,25 @@ fn cmd_critic(args: &[String]) -> Result<(), String> {
                         .map_err(|_| format!("invalid --ground-z '{}'", s))?,
                 );
             }
+            "--ref-image" => {
+                i += 1;
+                ref_image = Some(PathBuf::from(
+                    args.get(i).ok_or("--ref-image requires a path")?,
+                ));
+            }
+            "--render" => {
+                i += 1;
+                render_image = Some(PathBuf::from(
+                    args.get(i).ok_or("--render requires a path")?,
+                ));
+            }
+            "--ref-threshold" => {
+                i += 1;
+                let s = args.get(i).ok_or("--ref-threshold requires a float")?;
+                ref_threshold = s
+                    .parse::<f32>()
+                    .map_err(|_| format!("invalid --ref-threshold '{}'", s))?;
+            }
             "--json" => as_json = true,
             other => return Err(format!("unknown critic flag '{}'", other)),
         }
@@ -214,7 +236,14 @@ fn cmd_critic(args: &[String]) -> Result<(), String> {
         Some(p) => Some(Blueprint::load(&p)?),
         None => None,
     };
-    let report = critic_glb(&in_path, bp.as_ref(), ground_z)?;
+    let report = critic_glb_with_reference(
+        &in_path,
+        bp.as_ref(),
+        ground_z,
+        ref_image.as_deref(),
+        render_image.as_deref(),
+        ref_threshold,
+    )?;
 
     if as_json {
         println!(
@@ -601,8 +630,8 @@ fn cmd_metrics(args: &[String]) -> Result<(), String> {
             println!("{}", serde_json::to_string_pretty(&fg).map_err(|e| e.to_string())?);
         } else {
             println!(
-                "fg_metrics: score={:.2}/100 ssim={:.4} iou={:.4} dE={:.2} aspect_match={:.3}",
-                fg.fg_similarity_score_0_100, fg.fg_ssim, fg.fg_silhouette_iou, fg.fg_delta_e, fg.aspect_match
+                "fg_metrics: score={:.2}/100 ssim={:.4} iou={:.4} edge={:.4} head={:.4} dE={:.2} aspect_match={:.3}",
+                fg.fg_similarity_score_0_100, fg.fg_ssim, fg.fg_silhouette_iou, fg.fg_edge_similarity, fg.fg_head_crop_similarity, fg.fg_delta_e, fg.aspect_match
             );
         }
     } else {
@@ -712,6 +741,18 @@ fn cmd_reconstruct(args: &[String]) -> Result<(), String> {
                 i += 1;
                 let s = args.get(i).ok_or("--back-mix requires a float")?;
                 ov.back_delight_mix = Some(s.parse::<f32>().map_err(|_| format!("invalid --back-mix '{}'", s))?);
+                has_ov = true;
+            }
+            "--uv-front-sharpness" => {
+                i += 1;
+                let s = args.get(i).ok_or("--uv-front-sharpness requires a float")?;
+                ov.uv_front_sharpness = Some(s.parse::<f32>().map_err(|_| format!("invalid --uv-front-sharpness '{}'", s))?);
+                has_ov = true;
+            }
+            "--focal-parts" => {
+                i += 1;
+                let s = args.get(i).ok_or("--focal-parts requires a mode")?.clone();
+                ov.procedural_focal_parts = Some(s);
                 has_ov = true;
             }
             "--json" => as_json = true,
@@ -2062,6 +2103,7 @@ parts:
             grid_res: Some(44),
             taubin_passes: Some(2),
             back_delight_mix: Some(0.42),
+            ..Default::default()
         };
         let sum = reconstruct_with_options(
             &png_p,
@@ -2089,6 +2131,7 @@ parts:
             grid_res: 80,
             taubin_passes: 3,
             back_delight_mix: 0.35,
+            ..Default::default()
         };
         let ev2 = evolve_weight_bank(
             &bank_p,
@@ -2151,4 +2194,96 @@ parts:
         let _ = fs::remove_file(&out_p);
     }
 
+
+    #[test]
+    fn critic_with_reference_penalizes_missing_head_detail() {
+        let dir = std::env::temp_dir().join("agentrig_critic_ref_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let bp_yml = "version: 1\nasset:\n  name: ref_test_goblin\n  display_name: RefTestGoblin\n  ground_z: 0.0\nmaterials:\n  skin:\n    base_color: [0.35, 0.65, 0.28]\n    roughness: 0.65\nparts:\n- name: body\n  kind: capsule\n  material: skin\n  at: [0.0, 0.0, 0.5]\n  size: [0.4, 0.4, 1.0]\n  subdiv_levels: 1\n";
+        let bp_p = dir.join("bp.yml");
+        let glb_p = dir.join("asset.glb");
+        std::fs::write(&bp_p, bp_yml).unwrap();
+        let bp = Blueprint::load(&bp_p).unwrap();
+        let meshes = sculpt_blueprint(&bp);
+        let mut baked = HashMap::new();
+        for (n, m) in &bp.materials {
+            baked.insert(n.clone(), bake_material(n, m, 64));
+        }
+        write_sculpted_glb(&glb_p, &bp, &meshes, &baked).unwrap();
+
+        let png_p = dir.join("img_ref.png");
+        let png_blur_p = dir.join("img_blur.png");
+        let w = 48usize;
+        let h = 48usize;
+        let mut ref_px = vec![[240u8, 240, 240]; w * h];
+        let mut blur_px = vec![[240u8, 240, 240]; w * h];
+        for y in 6..42 {
+            for x in 14..34 {
+                ref_px[y * w + x] = [95, 165, 72];
+                blur_px[y * w + x] = [95, 165, 72];
+            }
+        }
+        for y in 10..15 {
+            for x in 17..21 {
+                ref_px[y * w + x] = [18, 18, 24];
+            }
+            for x in 27..31 {
+                ref_px[y * w + x] = [18, 18, 24];
+            }
+        }
+        let write_png = |path: &Path, px: &[[u8; 3]]| {
+            use flate2::write::ZlibEncoder;
+            use flate2::Compression;
+            use std::io::Write;
+            let mut raw = Vec::new();
+            for y in 0..h {
+                raw.push(0u8);
+                for x in 0..w {
+                    raw.extend_from_slice(&px[y * w + x]);
+                }
+            }
+            let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(&raw).unwrap();
+            let z = enc.finish().unwrap();
+            let crc = |d: &[u8]| -> u32 {
+                let mut c = 0xFFFF_FFFFu32;
+                for &b in d {
+                    c ^= b as u32;
+                    for _ in 0..8 {
+                        let m = (c & 1).wrapping_neg();
+                        c = (c >> 1) ^ (0xEDB8_8320u32 & m);
+                    }
+                }
+                !c
+            };
+            let push = |out: &mut Vec<u8>, tag: &[u8; 4], pay: &[u8]| {
+                out.extend_from_slice(&(pay.len() as u32).to_be_bytes());
+                out.extend_from_slice(tag);
+                out.extend_from_slice(pay);
+                let mut body = tag.to_vec();
+                body.extend_from_slice(pay);
+                out.extend_from_slice(&crc(&body).to_be_bytes());
+            };
+            let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+            let mut ihdr = (w as u32).to_be_bytes().to_vec();
+            ihdr.extend_from_slice(&(h as u32).to_be_bytes());
+            ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+            push(&mut png, b"IHDR", &ihdr);
+            push(&mut png, b"IDAT", &z);
+            push(&mut png, b"IEND", &[]);
+            std::fs::write(path, png).unwrap();
+        };
+        write_png(&png_p, &ref_px);
+        write_png(&png_blur_p, &blur_px);
+
+        let clean_rep = critic_glb_with_reference(&glb_p, Some(&bp), None, Some(&png_p), Some(&png_p), 85.0).unwrap();
+        assert_eq!(clean_rep.geometry_score_0_100, 100);
+        assert_eq!(clean_rep.score_0_100, 100);
+
+        let bad_rep = critic_glb_with_reference(&glb_p, Some(&bp), None, Some(&png_p), Some(&png_blur_p), 92.0).unwrap();
+        assert_eq!(bad_rep.geometry_score_0_100, 100);
+        assert!(bad_rep.score_0_100 < 100, "expected ref fidelity cap below 100, got {}", bad_rep.score_0_100);
+        assert!(!bad_rep.ok, "expected critic ok=false when below threshold");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

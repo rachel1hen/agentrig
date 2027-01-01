@@ -435,6 +435,10 @@ def _run_local_neural_runner(
             cmd += ["--taubin-passes", str(rp["taubin_passes"])]
         if "back_delight_mix" in rp:
             cmd += ["--back-mix", str(rp["back_delight_mix"])]
+        if "uv_front_sharpness" in rp:
+            cmd += ["--uv-front-sharpness", str(rp["uv_front_sharpness"])]
+        if "procedural_focal_parts" in rp and str(rp["procedural_focal_parts"]).strip():
+            cmd += ["--focal-parts", str(rp["procedural_focal_parts"]).strip()]
         w_cand = weights_path if (weights_path and Path(weights_path).is_file()) else (ROOT / "skills" / "ar3w_weights.json")
         if w_cand.is_file():
             cmd += ["--weights", str(w_cand)]
@@ -635,6 +639,7 @@ def generate_local_mesh(
     archetype: str = "",
     weights_path: str | Path | None = None,
     evolve_weights: str | Path | None = None,
+    recon_params_override: dict[str, Any] | None = None,
 ) -> Gen3DResult:
     """Route 3D mesh creation across local GPU open-weight models or local CPU Blender/Rust reconstructor."""
     t0 = time.monotonic()
@@ -681,6 +686,10 @@ def generate_local_mesh(
         if prefer_backend == "auto" and decision.get("ranked_backends"):
             active_candidates = list(decision["ranked_backends"])
             notes.append(f"ucb_route[{decision['context_key']}]: {' > '.join(active_candidates)}")
+    if isinstance(recon_params_override, dict) and recon_params_override:
+        merged_rp = dict(recon_params or {})
+        merged_rp.update(recon_params_override)
+        recon_params = merged_rp
 
     if active_candidates:
         neural_candidates = active_candidates

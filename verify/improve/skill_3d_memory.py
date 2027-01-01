@@ -846,8 +846,15 @@ def query_learned_3d_priors(
         union_n = max(1, len(q_exp | p_exp))
         tok_sim = (exact_overlap * 2.0 + fam_overlap) / (union_n + exact_overlap + 1.0)
         arch_bonus = 0.28 if (req_arch and str(pr.get("archetype") or "").lower() == req_arch) else 0.0
-        q_bonus = 0.12 * min(1.0, float(pr.get("quality_score") or 50.0) / 100.0)
-        score = round(tok_sim + arch_bonus + q_bonus, 4)
+        q_bonus = 0.10 * min(1.0, float(pr.get("quality_score") or 50.0) / 100.0)
+        ev_s = pr.get("eval_stats") if isinstance(pr.get("eval_stats"), dict) else {}
+        uses_n = max(0, int(ev_s.get("uses") or 0))
+        wins_n = max(0, min(uses_n, int(ev_s.get("wins") or 0)))
+        win_rate = (wins_n / uses_n) if uses_n > 0 else 0.5
+        conf_w = min(1.0, uses_n / 5.0)
+        ref_fid = float(ev_s.get("ref_fidelity_score") or 75.0) / 100.0
+        rel_bonus = 0.08 * conf_w * win_rate + 0.06 * min(1.0, max(0.0, ref_fid))
+        score = round(tok_sim + arch_bonus + q_bonus + rel_bonus, 4)
         ranked.append((score, pr))
 
     ranked.sort(key=lambda item: item[0], reverse=True)
@@ -1488,11 +1495,16 @@ DEFAULT_RECONSTRUCTION_PARAMS: dict[str, Any] = {
     "grid_res": 72,
     "taubin_passes": 2,
     "back_delight_mix": 0.38,
+    "uv_front_sharpness": 0.72,
+    "procedural_focal_parts": "auto",
 }
 
 
 def normalize_reconstruction_params(raw: dict[str, Any] | None) -> dict[str, Any]:
     r = raw if isinstance(raw, dict) else {}
+    focal_raw = str(r.get("procedural_focal_parts", DEFAULT_RECONSTRUCTION_PARAMS["procedural_focal_parts"]) or "auto").strip().lower()
+    if focal_raw not in ("auto", "eyes_only", "head_and_horn", "off"):
+        focal_raw = "auto"
     return {
         "depth_exponent": round(max(0.22, min(0.85, float(r.get("depth_exponent", DEFAULT_RECONSTRUCTION_PARAMS["depth_exponent"])))), 4),
         "relief_scale": round(max(0.0, min(0.14, float(r.get("relief_scale", DEFAULT_RECONSTRUCTION_PARAMS["relief_scale"])))), 4),
@@ -1500,6 +1512,8 @@ def normalize_reconstruction_params(raw: dict[str, Any] | None) -> dict[str, Any
         "grid_res": int(max(28, min(128, int(r.get("grid_res", DEFAULT_RECONSTRUCTION_PARAMS["grid_res"]))))),
         "taubin_passes": int(max(0, min(6, int(r.get("taubin_passes", DEFAULT_RECONSTRUCTION_PARAMS["taubin_passes"]))))),
         "back_delight_mix": round(max(0.05, min(0.85, float(r.get("back_delight_mix", DEFAULT_RECONSTRUCTION_PARAMS["back_delight_mix"])))), 4),
+        "uv_front_sharpness": round(max(0.0, min(1.0, float(r.get("uv_front_sharpness", DEFAULT_RECONSTRUCTION_PARAMS["uv_front_sharpness"])))), 4),
+        "procedural_focal_parts": focal_raw,
     }
 
 
@@ -1624,6 +1638,8 @@ def record_routing_outcome(
     fg_iou: float | None = None,
     signed_vol: float | None = None,
     params: dict[str, Any] | None = None,
+    ref_fidelity_score: float | None = None,
+    ref_head_score: float | None = None,
 ) -> dict[str, Any]:
     """Update `routing_policy` EMA + best_params and `eval_stats` cleanly (alpha=0.35)."""
     arch = (archetype or "prop_creature").strip().lower() or "prop_creature"
@@ -1663,6 +1679,10 @@ def record_routing_outcome(
         es["uses"] = int(es.get("uses") or 0) + 1
         if sc >= 70.0:
             es["wins"] = int(es.get("wins") or 0) + 1
+        if ref_fidelity_score is not None:
+            es["ref_fidelity_score"] = round(max(0.0, min(100.0, float(ref_fidelity_score))), 2)
+        if ref_head_score is not None:
+            es["ref_head_score"] = round(max(0.0, min(1.0, float(ref_head_score))), 4)
         if sc >= float(es.get("critic_score") or 0.0):
             es["critic_score"] = round(sc, 2)
             if fg_iou is not None:
