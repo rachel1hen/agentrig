@@ -631,6 +631,41 @@ def test_hybrid_ref_fidelity_uv_and_unlock_gate() -> None:
                 )
                 check(ru["ref_uv_projected"] is True, "unicorn front reference projected onto UV atlas", str(ru))
                 check("horn_crest" in (ru.get("focal_parts_added") or []), "unicorn refined GLB includes procedural horn_crest", str(ru))
+            if has_yaml and gob_glb.is_file() and gob_ref.is_file():
+                import sweep as sw
+                v_dir = Path(td) / "sweep_out"
+                variants = sw.build_neural_refinement_variants(
+                    ROOT / "recipes" / "goblin" / "v1",
+                    v_dir,
+                    ref_image=gob_ref,
+                    max_variants=2,
+                    allow_reconstruct=False,
+                )
+                check(len(variants) == 2, "sweep.build_neural_refinement_variants builds 2 refinement variants without TypeError", str([v.name for v in variants]))
+                check((variants[0].recipe_dir / "assets" / "neural_full.glb").is_file(), "sweep refinement variant writes refined assets/neural_full.glb")
+                grid_vs = ri._grid_round(
+                    ROOT / "recipes" / "goblin" / "v1",
+                    Path(td) / "grid_wd",
+                    max_variants=2,
+                    tried={"base"},
+                    mesh_unlocked=True,
+                    ref_img=gob_ref,
+                )
+                check(len(grid_vs) == 2 and grid_vs[0].name.startswith("ref_uv_focal"), "_grid_round emits ref_uv_focal variants when mesh_unlocked=True", str([v.name for v in grid_vs]))
+                # Verify publish copies subdirectories like assets/neural_full.glb into best/
+                wd_pub = Path(td) / "pub_wd"
+                v_best = wd_pub / "variants" / "ref_uv_focal_crisp"
+                (v_best / "assets").mkdir(parents=True)
+                (v_best / "out").mkdir(parents=True)
+                (v_best / "manifest.yml").write_text("id: goblin/v1\nneural_full_glb: assets/neural_full.glb\n", encoding="utf-8")
+                (v_best / "assets" / "neural_full.glb").write_bytes(b"refined_glb")
+                (v_best / "out" / "goblin.glb").write_bytes(b"exported_glb")
+                pub_dir = ri.publish(
+                    {"recipe": "goblin/v1", "winner": "ref_uv_focal_crisp", "promoted": True, "variants": []},
+                    Path(td) / "pub_dest",
+                    wd_pub,
+                )
+                check((pub_dir / "best" / "assets" / "neural_full.glb").read_bytes() == b"refined_glb", "publish copies assets/neural_full.glb into best/")
 
 
 if __name__ == "__main__":

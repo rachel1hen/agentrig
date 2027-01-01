@@ -525,7 +525,7 @@ def build_neural_refinement_variants(
         dest = outdir / name
         if dest.exists():
             shutil.rmtree(dest, ignore_errors=True)
-        shutil.copytree(base_recipe, dest, ignore_errors=shutil.ignore_patterns(AXES_FILE, "__pycache__", "*.pyc"))
+        shutil.copytree(base_recipe, dest, ignore=shutil.ignore_patterns(AXES_FILE, "__pycache__", "*.pyc"))
         dest_glb = dest / str(raw_rel)
 
         ok_written = False

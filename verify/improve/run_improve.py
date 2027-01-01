@@ -2304,6 +2304,18 @@ def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],
                 mesh_text_override: str | None = None,
                 mesh_unlocked: bool = False,
                 ref_img: Path | None = None):
+    mpath = Path(rdir) / "manifest.yml"
+    manifest = yaml.safe_load(mpath.read_text(encoding="utf-8")) if mpath.is_file() else {}
+    is_neural_mesh = isinstance(manifest, dict) and bool(
+        manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb")
+    )
+    if is_neural_mesh and mesh_unlocked and ref_img is not None:
+        cap = min(max_variants, 3 if not grid else max_variants)
+        refined = sweep.build_neural_refinement_variants(
+            rdir, workdir / "variants", ref_image=ref_img, max_variants=max(1, cap), skip=tried, origin="grid",
+        )
+        if refined:
+            return refined
     single = sweep.build_variants(rdir, workdir / "variants", max_variants=max_variants,
                                   grid=False, skip=tried,
                                   base_text_override=base_text_override,
@@ -2317,21 +2329,11 @@ def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],
                                      mesh_text_override=mesh_text_override)
         if combo:
             return combo
-    mpath = Path(rdir) / "manifest.yml"
-    manifest = yaml.safe_load(mpath.read_text(encoding="utf-8")) if mpath.is_file() else {}
-    if isinstance(manifest, dict) and (manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb")):
-        if mesh_unlocked and ref_img is not None:
-            cap = min(max_variants, 3 if not grid else max_variants)
-            refined = sweep.build_neural_refinement_variants(
-                rdir, workdir / "variants", ref_image=ref_img, max_variants=max(1, cap), skip=tried, origin="grid",
-            )
-            if refined:
-                return refined
-        if not sweep.load_axes(rdir):
-            cap = min(max_variants, 2 if not grid else max_variants)
-            return sweep.build_neural_polish_variants(
-                rdir, workdir / "variants", max_variants=max(1, cap), skip=tried, origin="grid",
-            )
+    if is_neural_mesh and not sweep.load_axes(rdir):
+        cap = min(max_variants, 2 if not grid else max_variants)
+        return sweep.build_neural_polish_variants(
+            rdir, workdir / "variants", max_variants=max(1, cap), skip=tried, origin="grid",
+        )
     return []
 
 
@@ -2749,6 +2751,11 @@ def publish(result: dict, dest: Path, workdir: Path) -> Path:
         for p in sorted(src.iterdir()):
             if p.is_file() and p.name != "verdict.json":
                 shutil.copy2(p, best / p.name)
+            elif p.is_dir() and p.name not in ("out", "renders", "__pycache__", ".pytest_cache"):
+                shutil.copytree(
+                    p, best / p.name, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
+                )
         src_out = src / "out"
         if src_out.is_dir():
             for p in sorted(src_out.iterdir()):
