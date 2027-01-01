@@ -1210,6 +1210,10 @@ lessons:
   or seam attachment'
 - '[oak_tree/v1 bough_right] part ''bough_right'' failed visual check -> Refine ''bough_right''
   proportions, silhouette, or seam attachment'
+- '[creature] Failed <50 quality gate for Ganesha (score=0.0/100) — enforce strict
+  Stage-2 skeleton symmetry, limb separation, and silhouette accuracy.'
+- '[creature] Failure lesson: Stage failure for Ganesha: user-provided reference_image
+  could not be loaded (url): unsupported or non-image payload'
 mcp_tool_telemetry:
   detect_local_compute:
     best_example: {}
@@ -1246,6 +1250,9 @@ mcp_tool_telemetry:
     successes: 4
 pareto_frontier: []
 part_craft_rules:
+  general_geometry:
+  - 'Stage failure for Ganesha: user-provided reference_image could not be loaded
+    (url): unsupported or non-image payload'
   materials_and_surface:
   - 'Proactively include: visibly misaligned/distorted; part ''neural_sculpt_bounds''
     failed visual check -> Refine ''neural_sculpt_bounds'' proportions, silhouette,
@@ -1390,6 +1397,7 @@ skeleton_archetypes:
     family: creature
     recipes:
     - oak_tree/v1
+    - ganesha/v1
     rig_type: creature
   prop_creature:
     best_quality: 91.0
