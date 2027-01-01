@@ -93,9 +93,9 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - Avoid part 'bough_right' failed visual check — Refine 'bough_right' proportions, silhouette, or seam attachment
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
-- interior volume only 73.021484375 m3 — walls too thick or the shell is nearly solid
 - [unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted; part 'neural_sculpt_bounds' failed visual check -> Refine 'neural_sculpt_bounds' proportions
 - vision judge: not_a_flat_plate expected 'no', got 'yes'
 - [oak_tree/v1 bough_front] missing for 100/100: visibly misaligned/distorted; part 'bough_front' failed visual check -> Refine 'bough_front' proportions, silhouette
 - [oak_tree/v1 bough_right] part 'bough_right' failed visual check -> Refine 'bough_right' proportions, silhouette, or seam attachment
+- vision judge: frames expected '12', got '8'
 <!-- AGENTRIG_SKILL_EVOLVED:END -->

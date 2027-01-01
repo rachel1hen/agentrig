@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 18
+  attempts: 19
   best_score: 96
   history:
   - lessons:
@@ -166,6 +166,18 @@ castle:
     run: 19
     score: 83
     target: knight
+  - lessons:
+    - 'vision judge: spires expected ''yes'', got ''no'''
+    - 'vision judge: detail expected ''yes'', got ''no'''
+    - 'vision judge: frames expected ''12'', got ''8'''
+    parts:
+    - 103 separate meshes
+    - extent 25.2x22.0x21.2 m
+    - 3636 m3 interior
+    - 10.5 m headroom
+    run: 21
+    score: 87
+    target: castle
 eval_history:
 - baseline_hash: 1397116f6050
   candidate_hash: 906730a19676
@@ -193,6 +205,14 @@ eval_history:
   verdict: NEUTRAL
 - baseline_hash: 7247f5bba224
   candidate_hash: 95de4287878e
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: PROMOTE
+- baseline_hash: 20f4db9f0a86
+  candidate_hash: 266644c89889
   mean_score_delta: 0.0
   pass_rate_delta: 0.0
   regressed_cases: []
@@ -230,6 +250,7 @@ lessons:
   or seam attachment'
 - '[oak_tree/v1 bough_right] part ''bough_right'' failed visual check -> Refine ''bough_right''
   proportions, silhouette, or seam attachment'
+- 'vision judge: frames expected ''12'', got ''8'''
 mcp_tool_telemetry: {}
 pareto_frontier: []
 part_craft_rules:
@@ -311,10 +332,10 @@ skeleton_archetypes:
 skill_gate:
   apply: true
   baseline_pass_rate: 1.0
-  content_retention: 0.9772
+  content_retention: 0.9807
   pass_rate: 1.0
   regressed_cases: []
   token_estimate: 2870
   verdict: PROMOTE
-stage: packs
+stage: castle
 version: 2
