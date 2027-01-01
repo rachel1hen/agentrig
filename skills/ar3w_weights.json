@@ -21,8 +21,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.5367,
         "signed_volume_m3": 0.0618,
-        "uses": 7,
-        "wins": 7
+        "uses": 9,
+        "wins": 9
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -65,9 +65,11 @@
         "back_delight_mix": 0.38,
         "depth_exponent": 0.42,
         "grid_res": 64,
+        "procedural_focal_parts": "auto",
         "relief_scale": 0.045,
         "taubin_passes": 2,
-        "thickness_scale": 1.0
+        "thickness_scale": 1.0,
+        "uv_front_sharpness": 0.72
       },
       "slug": "goblin",
       "source_glb": "neural_full.glb",
@@ -342,8 +344,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.0,
         "signed_volume_m3": 51.8977,
-        "uses": 7,
-        "wins": 7
+        "uses": 9,
+        "wins": 9
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -386,9 +388,11 @@
         "back_delight_mix": 0.38,
         "depth_exponent": 0.42,
         "grid_res": 64,
+        "procedural_focal_parts": "auto",
         "relief_scale": 0.045,
         "taubin_passes": 2,
-        "thickness_scale": 1.0
+        "thickness_scale": 1.0,
+        "uv_front_sharpness": 0.72
       },
       "slug": "oak_tree",
       "source_glb": "oak_tree_v1.glb",
@@ -664,8 +668,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3774,
         "signed_volume_m3": 0.0509,
-        "uses": 7,
-        "wins": 7
+        "uses": 9,
+        "wins": 9
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -708,9 +712,11 @@
         "back_delight_mix": 0.38,
         "depth_exponent": 0.42,
         "grid_res": 64,
+        "procedural_focal_parts": "auto",
         "relief_scale": 0.045,
         "taubin_passes": 2,
-        "thickness_scale": 1.0
+        "thickness_scale": 1.0,
+        "uv_front_sharpness": 0.72
       },
       "slug": "unicorn",
       "source_glb": "neural_full.glb",
@@ -987,8 +993,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3537,
         "signed_volume_m3": 0.0962,
-        "uses": 7,
-        "wins": 7
+        "uses": 9,
+        "wins": 9
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -1031,9 +1037,11 @@
         "back_delight_mix": 0.38,
         "depth_exponent": 0.42,
         "grid_res": 64,
+        "procedural_focal_parts": "auto",
         "relief_scale": 0.045,
         "taubin_passes": 2,
-        "thickness_scale": 1.0
+        "thickness_scale": 1.0,
+        "uv_front_sharpness": 0.72
       },
       "slug": "wizard",
       "source_glb": "neural_full.glb",
@@ -1317,12 +1325,14 @@
           "back_delight_mix": 0.38,
           "depth_exponent": 0.42,
           "grid_res": 64,
+          "procedural_focal_parts": "auto",
           "relief_scale": 0.045,
           "taubin_passes": 2,
-          "thickness_scale": 1.0
+          "thickness_scale": 1.0,
+          "uv_front_sharpness": 0.72
         },
         "best_score": 91.5,
-        "count": 6,
+        "count": 8,
         "ema_latency_ms": 0.0,
         "ema_quality": 91.5
       }
@@ -1347,12 +1357,14 @@
           "back_delight_mix": 0.38,
           "depth_exponent": 0.42,
           "grid_res": 64,
+          "procedural_focal_parts": "auto",
           "relief_scale": 0.045,
           "taubin_passes": 2,
-          "thickness_scale": 1.0
+          "thickness_scale": 1.0,
+          "uv_front_sharpness": 0.72
         },
         "best_score": 91.0,
-        "count": 3,
+        "count": 4,
         "ema_latency_ms": 0.0,
         "ema_quality": 91.0
       }
@@ -1377,12 +1389,14 @@
           "back_delight_mix": 0.38,
           "depth_exponent": 0.42,
           "grid_res": 64,
+          "procedural_focal_parts": "auto",
           "relief_scale": 0.045,
           "taubin_passes": 2,
-          "thickness_scale": 1.0
+          "thickness_scale": 1.0,
+          "uv_front_sharpness": 0.72
         },
         "best_score": 89.5,
-        "count": 3,
+        "count": 4,
         "ema_latency_ms": 0.0,
         "ema_quality": 89.5
       }
