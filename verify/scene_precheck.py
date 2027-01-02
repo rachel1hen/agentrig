@@ -204,11 +204,30 @@ def inspect_glb_trimesh(path: Path) -> dict[str, Any]:
                 connected_components += 1
                 main_face_counts.append(faces_n)
             else:
-                comps = gm.split(only_watertight=False)
-                c_len = len(comps) if comps else 1
+                faces_arr = gm.faces
+                n_v = int(len(gm.vertices))
+                par = list(range(n_v))
+                def _uf_find(x: int) -> int:
+                    while par[x] != x:
+                        par[x] = par[par[x]]
+                        x = par[x]
+                    return x
+                for a, b, c in faces_arr.tolist():
+                    ra = _uf_find(a)
+                    rb = _uf_find(b)
+                    rc = _uf_find(c)
+                    if rb != ra:
+                        par[rb] = ra
+                    if rc != ra:
+                        par[rc] = ra
+                root_counts: dict[int, int] = {}
+                for a in faces_arr[:, 0].tolist():
+                    r = _uf_find(a)
+                    root_counts[r] = root_counts.get(r, 0) + 1
+                fc_list = sorted(root_counts.values(), reverse=True)
+                c_len = len(fc_list) if fc_list else 1
                 connected_components += c_len
                 if c_len > 1:
-                    fc_list = sorted((int(len(c.faces)) for c in comps), reverse=True)
                     main_face_counts.append(fc_list[0])
                     floating_islands += sum(1 for fc in fc_list[1:] if fc < max(20, int(fc_list[0] * 0.25)))
                 else:

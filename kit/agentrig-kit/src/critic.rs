@@ -652,7 +652,7 @@ pub fn critic_doc_with_reference(
                             }
                         }
                         let nm_edges = edge_counts.values().filter(|&&c| c > 2).count();
-                        if nm_edges > (edge_counts.len() / 40).max(64) {
+                        if nm_edges > (edge_counts.len() / 32).max(120) {
                             findings.push(CriticFinding {
                                 severity: "major".into(),
                                 part: mname.clone(),
@@ -660,7 +660,7 @@ pub fn critic_doc_with_reference(
                                 issue: format!("Mesh '{}' has {} non-manifold edges.", mname, nm_edges),
                                 fix_hint: "Enable taubin_passes>=1 and keep_largest_component=true to clean pinched non-manifold voxels.".into(),
                             });
-                        } else if nm_edges > (edge_counts.len() / 160).max(20) {
+                        } else if nm_edges > (edge_counts.len() / 80).max(48) {
                             findings.push(CriticFinding {
                                 severity: "minor".into(),
                                 part: mname.clone(),

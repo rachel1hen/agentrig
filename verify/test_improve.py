@@ -6380,8 +6380,9 @@ def test_disconnected_island_critic_precheck_and_llm_reconstruct_agency(tmp: Pat
         return v, f
 
     all_v, all_f = [], []
-    v0, f0 = _tet((0.0, 0.0, 0.0), 1.0)
-    all_v.append(v0); all_f.append(f0)
+    main_sph = trimesh.creation.icosphere(subdivisions=2, radius=0.6)
+    all_v.append(np.asarray(main_sph.vertices, dtype=np.float32))
+    all_f.append(np.asarray(main_sph.faces, dtype=np.int32))
     for k in range(1, 5):
         vk, fk = _tet((1.5 * k, 0.2, 0.5), 0.15)
         all_f.append(fk + sum(len(x) for x in all_v))
