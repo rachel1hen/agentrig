@@ -21,8 +21,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.5367,
         "signed_volume_m3": 0.0618,
-        "uses": 19,
-        "wins": 19
+        "uses": 21,
+        "wins": 21
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -333,26 +333,26 @@
     "medussa_head": {
       "archetype": "prop_creature",
       "bounds_m": {
-        "aspect_x_over_h": 1.462,
-        "aspect_y_over_h": 1.311,
-        "height_z": 0.674,
-        "length_x": 0.986,
+        "aspect_x_over_h": 1.599,
+        "aspect_y_over_h": 1.518,
+        "height_z": 0.658,
+        "length_x": 1.052,
         "torso_bottom_z": 0.0,
-        "width_y": 0.884
+        "width_y": 0.999
       },
       "eval_stats": {
         "critic_score": 85.5,
         "fg_iou": 0.4256,
         "signed_volume_m3": 0.0,
-        "uses": 4,
-        "wins": 4
+        "uses": 8,
+        "wins": 8
       },
       "is_bust_like": true,
       "morphology_traits": {
         "has_tapered_peak": false,
         "has_upper_flare": false,
         "is_elongated_horizontally": true,
-        "waist_pinch_ratio": 0.763
+        "waist_pinch_ratio": 0.797
       },
       "neural_profile": {
         "backend": "triposr",
@@ -361,26 +361,26 @@
       },
       "palette": {
         "accent_rgb": [
-          0.373,
-          0.36,
-          0.339
+          0.38,
+          0.365,
+          0.343
         ],
         "hex_swatches": [
-          "#6a6966",
-          "#555455",
-          "#5f5c56"
+          "#3c3832",
+          "#322f2c",
+          "#615d57"
         ],
-        "metallic": 0.03,
+        "metallic": 0.04,
         "primary_rgb": [
-          0.417,
-          0.412,
-          0.401
+          0.24,
+          0.223,
+          0.201
         ],
-        "roughness": 0.58,
+        "roughness": 0.72,
         "secondary_rgb": [
-          0.332,
-          0.329,
-          0.332
+          0.24,
+          0.227,
+          0.209
         ]
       },
       "quality_score": 85.5,
@@ -407,7 +407,7 @@
             0.0,
             0.0
           ],
-          "world_span": "Z [0.0..0.08]m, r~0.29m"
+          "world_span": "Z [0.0..0.08]m, r~0.36m"
         },
         {
           "extends_along": "+Z",
@@ -419,7 +419,7 @@
             0.0,
             0.0
           ],
-          "world_span": "Z [0.08..0.17]m, r~0.35m"
+          "world_span": "Z [0.08..0.16]m, r~0.4m"
         },
         {
           "extends_along": "+Z",
@@ -431,7 +431,7 @@
             0.0,
             0.0
           ],
-          "world_span": "Z [0.17..0.25]m, r~0.41m"
+          "world_span": "Z [0.16..0.25]m, r~0.42m"
         },
         {
           "extends_along": "+Z",
@@ -443,7 +443,7 @@
             0.0,
             0.0
           ],
-          "world_span": "Z [0.25..0.34]m, r~0.42m"
+          "world_span": "Z [0.25..0.33]m, r~0.49m"
         },
         {
           "extends_along": "+Z",
@@ -455,7 +455,7 @@
             0.0,
             0.0
           ],
-          "world_span": "Z [0.34..0.42]m, r~0.46m"
+          "world_span": "Z [0.33..0.41]m, r~0.5m"
         },
         {
           "extends_along": "+Z",
@@ -467,7 +467,7 @@
             0.0,
             0.0
           ],
-          "world_span": "Z [0.42..0.51]m, r~0.47m"
+          "world_span": "Z [0.41..0.49]m, r~0.43m"
         },
         {
           "extends_along": "+Z",
@@ -479,7 +479,7 @@
             0.0,
             0.0
           ],
-          "world_span": "Z [0.51..0.59]m, r~0.41m"
+          "world_span": "Z [0.49..0.58]m, r~0.43m"
         },
         {
           "extends_along": "+Z",
@@ -491,7 +491,7 @@
             0.0,
             0.0
           ],
-          "world_span": "Z [0.59..0.67]m, r~0.25m"
+          "world_span": "Z [0.58..0.66]m, r~0.34m"
         }
       ],
       "subject": "Medussa head",
@@ -521,135 +521,135 @@
         "url",
         "width"
       ],
-      "vertex_count": 254976,
+      "vertex_count": 33666,
       "z_slices": [
         {
-          "cx": -0.024,
-          "cy": -0.001,
-          "density": 0.081,
-          "hex": "#2c2a27",
+          "cx": -0.037,
+          "cy": 0.0,
+          "density": 0.105,
+          "hex": "#23211f",
           "idx": 0,
           "rgb": [
-            0.172,
-            0.163,
-            0.153
+            0.138,
+            0.131,
+            0.123
           ],
-          "rx": 0.297,
-          "ry": 0.288,
+          "rx": 0.228,
+          "ry": 0.499,
           "z_frac": 0.062,
-          "z_m": 0.042
+          "z_m": 0.041
         },
         {
           "cx": 0.001,
-          "cy": -0.005,
-          "density": 0.093,
-          "hex": "#555455",
+          "cy": -0.022,
+          "density": 0.133,
+          "hex": "#322f2c",
           "idx": 1,
           "rgb": [
-            0.332,
-            0.329,
-            0.332
+            0.196,
+            0.185,
+            0.171
           ],
-          "rx": 0.376,
-          "ry": 0.334,
+          "rx": 0.32,
+          "ry": 0.477,
           "z_frac": 0.188,
-          "z_m": 0.127
+          "z_m": 0.123
         },
         {
-          "cx": 0.011,
-          "cy": 0.014,
-          "density": 0.101,
-          "hex": "#545456",
+          "cx": 0.004,
+          "cy": -0.008,
+          "density": 0.128,
+          "hex": "#3b3833",
           "idx": 2,
           "rgb": [
-            0.33,
-            0.331,
-            0.337
+            0.233,
+            0.218,
+            0.199
           ],
-          "rx": 0.417,
-          "ry": 0.394,
+          "rx": 0.359,
+          "ry": 0.486,
           "z_frac": 0.312,
-          "z_m": 0.211
+          "z_m": 0.206
         },
         {
-          "cx": 0.01,
-          "cy": 0.025,
-          "density": 0.119,
-          "hex": "#6a6967",
+          "cx": 0.009,
+          "cy": -0.019,
+          "density": 0.118,
+          "hex": "#423d39",
           "idx": 3,
           "rgb": [
-            0.417,
-            0.413,
-            0.403
+            0.257,
+            0.241,
+            0.222
           ],
-          "rx": 0.431,
-          "ry": 0.408,
+          "rx": 0.503,
+          "ry": 0.47,
           "z_frac": 0.438,
-          "z_m": 0.295
+          "z_m": 0.288
         },
         {
-          "cx": 0.007,
-          "cy": 0.0,
-          "density": 0.173,
-          "hex": "#6a6966",
+          "cx": 0.0,
+          "cy": 0.025,
+          "density": 0.149,
+          "hex": "#3c3832",
           "idx": 4,
           "rgb": [
-            0.417,
-            0.412,
-            0.401
+            0.236,
+            0.219,
+            0.198
           ],
-          "rx": 0.474,
-          "ry": 0.442,
+          "rx": 0.526,
+          "ry": 0.474,
           "z_frac": 0.562,
-          "z_m": 0.379
+          "z_m": 0.37
         },
         {
-          "cx": 0.002,
-          "cy": -0.003,
-          "density": 0.236,
-          "hex": "#5d5b56",
+          "cx": -0.0,
+          "cy": -0.01,
+          "density": 0.135,
+          "hex": "#56524b",
           "idx": 5,
           "rgb": [
-            0.365,
-            0.357,
-            0.339
+            0.339,
+            0.32,
+            0.294
           ],
-          "rx": 0.493,
-          "ry": 0.438,
+          "rx": 0.411,
+          "ry": 0.443,
           "z_frac": 0.688,
-          "z_m": 0.464
+          "z_m": 0.452
         },
         {
-          "cx": 0.022,
-          "cy": -0.022,
-          "density": 0.125,
-          "hex": "#5f5c56",
+          "cx": 0.006,
+          "cy": 0.008,
+          "density": 0.147,
+          "hex": "#615d57",
           "idx": 6,
           "rgb": [
-            0.373,
-            0.36,
-            0.339
+            0.38,
+            0.365,
+            0.343
           ],
-          "rx": 0.462,
-          "ry": 0.358,
+          "rx": 0.405,
+          "ry": 0.461,
           "z_frac": 0.812,
-          "z_m": 0.548
+          "z_m": 0.534
         },
         {
-          "cx": 0.061,
-          "cy": -0.015,
-          "density": 0.071,
-          "hex": "#57514b",
+          "cx": 0.039,
+          "cy": -0.039,
+          "density": 0.085,
+          "hex": "#514e49",
           "idx": 7,
           "rgb": [
-            0.341,
-            0.318,
-            0.293
+            0.319,
+            0.306,
+            0.287
           ],
-          "rx": 0.266,
-          "ry": 0.228,
+          "rx": 0.223,
+          "ry": 0.46,
           "z_frac": 0.938,
-          "z_m": 0.632
+          "z_m": 0.617
         }
       ]
     },
@@ -667,8 +667,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.0,
         "signed_volume_m3": 51.8977,
-        "uses": 19,
-        "wins": 19
+        "uses": 21,
+        "wins": 21
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -991,8 +991,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3774,
         "signed_volume_m3": 0.0509,
-        "uses": 19,
-        "wins": 19
+        "uses": 21,
+        "wins": 21
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -1316,8 +1316,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3537,
         "signed_volume_m3": 0.0962,
-        "uses": 19,
-        "wins": 19
+        "uses": 21,
+        "wins": 21
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -1655,7 +1655,7 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 91.5,
-        "count": 18,
+        "count": 20,
         "ema_latency_ms": 0.0,
         "ema_quality": 91.5
       }
@@ -1687,9 +1687,9 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 91.0,
-        "count": 11,
+        "count": 14,
         "ema_latency_ms": 0.0,
-        "ema_quality": 89.22
+        "ema_quality": 88.45
       }
     },
     "quadruped:cpu": {
@@ -1719,7 +1719,7 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 89.5,
-        "count": 9,
+        "count": 10,
         "ema_latency_ms": 0.0,
         "ema_quality": 89.5
       }

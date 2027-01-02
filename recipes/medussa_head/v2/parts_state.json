@@ -1,0 +1,19 @@
+{
+  "lock_threshold": 99.0,
+  "locked_count": 0,
+  "parts": {
+    "neural_sculpt_bounds": {
+      "best_score": 88.0,
+      "history": [
+        88.0,
+        88.0
+      ],
+      "locked": false,
+      "major_defects": 0,
+      "missing": "",
+      "score": 88.0
+    }
+  },
+  "total_parts": 1,
+  "version": 1
+}
