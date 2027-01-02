@@ -139,7 +139,7 @@ Every image and `.glb` below was generated, verified, and rendered in headless C
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `medussa_head/v1` | `base` | shipped (`base`) | 7/7 | 67.5 | 8/10 |
+| `medussa_head/v1 -> medussa_head/v2` | `reconstruct_hybrid_crisp` | **promoted** | 7/7 | 76.4 | 8/10 |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 ### Evolved AR3W Routing & Weight Pack (`skills/ar3w_weights.json`)

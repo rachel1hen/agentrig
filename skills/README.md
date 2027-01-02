@@ -1,6 +1,6 @@
 # AgentRig Skill Auto-Notebook
 
-- **Run:** 25
+- **Run:** 26
 - **Last stage:** promote
 - **Benchmark attempts:** 12 (best score: 81/100)
 
@@ -12,11 +12,15 @@
 - `wizard/v1`: `base` (score `7`)
 
 ## Proven Sweep Axes
-- (none yet)
+- `reconstruct=agentrig_kit_reconstruct`
+- `grid_res=108`
+- `taubin_passes=0`
+- `uv_front_sharpness=0.94`
+- `relief_scale=0.072`
 
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **25** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **26** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -24,7 +28,7 @@
 |---|---|---|---|---|---|---|
 | `biped` | rigid | 1 | 91.5/100 | 0/1 | `goblin/v1`, `wizard/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `creature` | skinned/rigid | — | 91.0 | — | — | Z=0 grounded, +X forward, positive +Z limb sockets |
-| `prop_creature` | rigid | 1 | 91.0/100 | 0/17 | `medussa_head/v1`, `oak_tree/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
+| `prop_creature` | skinned | 1 | 91.0/100 | 0/17 | `medussa_head/v1`, `oak_tree/v1` | Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 | `quadruped` | rigid | 1 | 89.5/100 | 0/1 | `unicorn/v1` | Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and swap only modular outer parts for new characters. |
 
 ### Cross-Asset Part-Craft Mastery Checklist (Theme-Agnostic)
