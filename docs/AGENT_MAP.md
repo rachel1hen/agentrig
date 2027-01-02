@@ -4,11 +4,11 @@ Read this file + `README.md` FIRST on fresh context. Zero broad repo grep loops.
 
 ## 1. Repo Footprint
 
-- Source files: **128** | Total LOC: **91987** | Rust share: **14915 LOC (16.2%)** | Graph edges: **108**
+- Source files: **128** | Total LOC: **91993** | Rust share: **14915 LOC (16.2%)** | Graph edges: **108**
 
 | Lang | Files | LOC | Share |
 |---|---:|---:|---:|
-| `python` | 87 | 72611 | 78.9% |
+| `python` | 87 | 72617 | 78.9% |
 | `rust` | 22 | 14915 | 16.2% |
 | `javascript` | 10 | 3210 | 3.5% |
 | `shell` | 6 | 704 | 0.8% |
@@ -125,7 +125,7 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 - `scripts/templates/castle_v1/mesh.py` (48L): repo_root@18, main@29
 
 ### `verify/` (29 files)
-- `verify/blender_asset_pipeline.py` (1553L): normalize_auto_rig_archetype@108, compute_lod_budgets@134, _rotate_tpl_frac@144, fit_skeleton_to_bounds@153
+- `verify/blender_asset_pipeline.py` (1559L): normalize_auto_rig_archetype@108, compute_lod_budgets@134, _rotate_tpl_frac@144, fit_skeleton_to_bounds@153
 - `verify/blender_import_check.py` (129L): check@29, main@122
 - `verify/blender_mcp_bridge.py` (787L): allowed_roots@70, validate_blender_code_ast@191, _find_kit_bin@223, _derive_asset_name@234
 - `verify/glb_graft.py` (341L): _read_png_bytes@27, _extract_source_parts@46, _write_glb_chunks@74, _triplanar_uvs@90

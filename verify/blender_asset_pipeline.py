@@ -228,16 +228,21 @@ def _detect_forward_axis_from_vertices(pts: list[tuple[float, float, float]], hi
     if h in ("+x", "-y"):
         return h
     if not pts:
-        return "+x"
+        return "-y"
     xs = [v[0] for v in pts]
     ys = [v[1] for v in pts]
     zs = [v[2] for v in pts]
     min_x, max_x = min(xs), max(xs)
     min_y, max_y = min(ys), max(ys)
+    sx = max(1e-4, max_x - min_x)
+    sy = max(1e-4, max_y - min_y)
     min_z, sz = min(zs), max(1e-4, max(zs) - min(zs))
     cx = 0.5 * (min_x + max_x)
     cy = 0.5 * (min_y + max_y)
-    # Check symmetry & forward snout/chest offset in upper 28% vs body center
+    # Bilateral X-spread with minimal Y depth (canonical Z-up T/A-pose or winged pose) -> -Y forward
+    if sy < 0.15 * sx and sx > 0.15 * sz:
+        return "-y"
+    # Check asymmetric upper snout/chest shift along +X vs -Y
     top = [v for v in pts if v[2] >= min_z + 0.72 * sz]
     if top:
         dx = (sum(v[0] for v in top) / len(top)) - cx
@@ -246,8 +251,10 @@ def _detect_forward_axis_from_vertices(pts: list[tuple[float, float, float]], hi
             return "+x"
         if -dy > abs(dx) * 1.1 and -dy > 0.01:
             return "-y"
-    # Legacy fallback when height is upright and X > Y
-    return "+x"
+    # Default -Y forward unless Y spread clearly exceeds X depth (AgentRig +X forward assets)
+    if sy > sx * 1.05:
+        return "+x"
+    return "-y"
 
 
 def detect_morphology_archetype(
@@ -275,6 +282,7 @@ def detect_morphology_archetype(
     fa = _detect_forward_axis_from_vertices(pts, forward_axis)
     lat_idx = 1 if fa == "+x" else 0
     lat_c = cy if fa == "+x" else cx
+    fwd_span = sx if fa == "+x" else sy
 
     upper_lat = [abs(v[lat_idx] - lat_c) for v in pts if min_z + 0.60 * sz <= v[2] <= min_z + 0.88 * sz]
     lower_lat = [abs(v[lat_idx] - lat_c) for v in pts if min_z + 0.08 * sz <= v[2] <= min_z + 0.35 * sz]
@@ -284,15 +292,13 @@ def detect_morphology_archetype(
     # Wide upper wingspan relative to height -> winged_biped
     if upper_span > sz * 1.15 and upper_span > lower_span * 2.1:
         return "winged_biped"
-    # Long horizontal body along forward/lateral axis relative to height -> quadruped
-    if max(sx, sy) > sz * 1.12:
-        # Distinguish bust (dense wide skirt on ground, narrow head) from quadruped (4 corner legs)
+    # Long horizontal body along forward axis relative to height -> quadruped (or bust)
+    if fwd_span > sz * 1.12 or (fa == "+x" and sy > sz * 1.12 and upper_span <= max(lower_span, 0.25) * 2.1):
         low_pts = [v for v in pts if v[2] <= min_z + 0.28 * sz]
         core_low = [
             v for v in low_pts
             if abs(v[0] - cx) <= 0.16 * sx and abs(v[1] - cy) <= 0.16 * sy
         ]
-        # Busts are solid across the bottom center; quadrupeds have leg clearance in center!
         if low_pts and len(core_low) / float(len(low_pts)) > 0.22:
             return "mechanical_prop"
         return "quadruped"

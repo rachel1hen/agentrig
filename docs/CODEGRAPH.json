@@ -1,14 +1,14 @@
 {
   "version": 1,
   "repo_files": 128,
-  "total_loc": 91987,
+  "total_loc": 91993,
   "rust_loc": 14915,
   "rust_loc_pct": 16.2,
   "languages": [
     {
       "lang": "python",
       "files": 87,
-      "loc": 72611,
+      "loc": 72617,
       "pct": 78.9
     },
     {
@@ -5025,7 +5025,7 @@
     {
       "path": "verify/blender_asset_pipeline.py",
       "lang": "python",
-      "loc": 1553,
+      "loc": 1559,
       "imports": [
         "__future__",
         "argparse",
@@ -5097,97 +5097,97 @@
         {
           "name": "detect_morphology_archetype",
           "kind": "fn",
-          "line": 253,
+          "line": 260,
           "sig": "def detect_morphology_archetype("
         },
         {
           "name": "fit_skeleton_to_mesh_vertices",
           "kind": "fn",
-          "line": 305,
+          "line": 311,
           "sig": "def fit_skeleton_to_mesh_vertices("
         },
         {
           "name": "_slice_center",
           "kind": "fn",
-          "line": 469,
+          "line": 475,
           "sig": "def _slice_center(z_norm: float) -> tuple[float, float]:"
         },
         {
           "name": "_map_pt",
           "kind": "fn",
-          "line": 502,
+          "line": 508,
           "sig": "def _map_pt(name: str, pt: tuple[float, float, float]) -> list[float]:"
         },
         {
           "name": "_compute_segment_weights",
           "kind": "fn",
-          "line": 542,
+          "line": 548,
           "sig": "def _compute_segment_weights("
         },
         {
           "name": "_axis_angle_quat_xyzw",
           "kind": "fn",
-          "line": 664,
+          "line": 670,
           "sig": "def _axis_angle_quat_xyzw(ax: float, ay: float, az: float, rad: float) -> tuple[float, float,..."
         },
         {
           "name": "_anim_angles_for_joint",
           "kind": "fn",
-          "line": 674,
+          "line": 680,
           "sig": "def _anim_angles_for_joint(joint_name: str, archetype: str, clip_name: str, phase: float) -> ..."
         },
         {
           "name": "autorig_glb_python_fallback",
           "kind": "fn",
-          "line": 740,
+          "line": 746,
           "sig": "def autorig_glb_python_fallback("
         },
         {
           "name": "_read_vec3_acc",
           "kind": "fn",
-          "line": 801,
+          "line": 807,
           "sig": "def _read_vec3_acc(acc_idx: int) -> list[tuple[float, float, float]]:"
         },
         {
           "name": "_bl_to_gltf",
           "kind": "fn",
-          "line": 834,
+          "line": 840,
           "sig": "def _bl_to_gltf(p: list[float] | tuple[float, float, float]) -> tuple[float, float, float]:"
         },
         {
           "name": "_append_bin",
           "kind": "fn",
-          "line": 893,
+          "line": 899,
           "sig": "def _append_bin(data: bytes) -> tuple[int, int]:"
         },
         {
           "name": "find_blender_bin",
           "kind": "fn",
-          "line": 1068,
+          "line": 1074,
           "sig": "def find_blender_bin() -> str | None:"
         },
         {
           "name": "build_blender_pipeline_cmd",
           "kind": "fn",
-          "line": 1080,
+          "line": 1086,
           "sig": "def build_blender_pipeline_cmd("
         },
         {
           "name": "run_blender_asset_pipeline",
           "kind": "fn",
-          "line": 1126,
+          "line": 1132,
           "sig": "def run_blender_asset_pipeline("
         },
         {
           "name": "_inside_blender_main",
           "kind": "fn",
-          "line": 1179,
+          "line": 1185,
           "sig": "def _inside_blender_main(argv: list[str]) -> int:"
         },
         {
           "name": "_scene_stats",
           "kind": "fn",
-          "line": 1230,
+          "line": 1236,
           "sig": "def _scene_stats() -> dict[str, Any]:"
         }
       ]
