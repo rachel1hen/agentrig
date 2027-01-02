@@ -6460,7 +6460,7 @@ def test_disconnected_island_critic_precheck_and_llm_reconstruct_agency(tmp: Pat
     )
     assert sheet_p is not None and sheet_p.is_file()
     with Image.open(sheet_p) as sim:
-        assert sim.size == (1280, 720), sim.size
+        assert sim.size == (1360, 600), sim.size
 
     # 4. Small LLM reconstruct proposal routes to build_neural_refinement_variants(..., allow_reconstruct=True)
     rdir_llm = tmp / "llm_recon_recipe"
