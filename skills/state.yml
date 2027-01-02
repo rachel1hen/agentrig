@@ -200,8 +200,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.5367
       signed_volume_m3: 0.0618
-      uses: 21
-      wins: 21
+      uses: 23
+      wins: 23
     is_bust_like: false
     morphology_traits:
       has_tapered_peak: false
@@ -461,8 +461,8 @@ learned_3d_priors:
       critic_score: 85.5
       fg_iou: 0.4256
       signed_volume_m3: 0.0
-      uses: 8
-      wins: 8
+      uses: 12
+      wins: 12
     is_bust_like: true
     morphology_traits:
       has_tapered_peak: false
@@ -722,8 +722,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.0
       signed_volume_m3: 51.8977
-      uses: 21
-      wins: 21
+      uses: 23
+      wins: 23
     is_bust_like: true
     morphology_traits:
       has_tapered_peak: true
@@ -984,8 +984,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.3774
       signed_volume_m3: 0.0509
-      uses: 21
-      wins: 21
+      uses: 23
+      wins: 23
     is_bust_like: false
     morphology_traits:
       has_tapered_peak: true
@@ -1247,8 +1247,8 @@ learned_3d_priors:
       critic_score: 100.0
       fg_iou: 0.3537
       signed_volume_m3: 0.0962
-      uses: 21
-      wins: 21
+      uses: 23
+      wins: 23
     is_bust_like: true
     morphology_traits:
       has_tapered_peak: true
@@ -1589,6 +1589,11 @@ recipes:
     judge_model: qwen3-vl-local
     score: 11
     winner: base
+  medussa_head/v2:
+    judge_class: local_cpu_vlm
+    judge_model: qwen3-vl-local
+    score: 7
+    winner: base
   oak_tree/v1:
     judge_class: local_cpu_vlm
     judge_model: qwen3-vl-local
@@ -1629,7 +1634,7 @@ routing_policy:
         thickness_scale: 1.0
         uv_front_sharpness: 0.72
       best_score: 91.5
-      count: 20
+      count: 22
       ema_latency_ms: 0.0
       ema_quality: 91.5
   prop_creature:cpu:
@@ -1656,9 +1661,9 @@ routing_policy:
         thickness_scale: 1.0
         uv_front_sharpness: 0.72
       best_score: 91.0
-      count: 14
+      count: 17
       ema_latency_ms: 0.0
-      ema_quality: 88.45
+      ema_quality: 88.24
   quadruped:cpu:
     agentrig_kit_reconstruct:
       best_params:
@@ -1683,10 +1688,10 @@ routing_policy:
         thickness_scale: 1.0
         uv_front_sharpness: 0.72
       best_score: 89.5
-      count: 10
+      count: 11
       ema_latency_ms: 0.0
       ema_quality: 89.5
-run: 26
+run: 27
 skeleton_archetypes:
   biped:
     best_quality: 91.5
@@ -1706,10 +1711,10 @@ skeleton_archetypes:
     recipes:
     - wizard/v1
     - goblin/v1
-    rig_mode: rigid
+    rig_mode: skinned
     rig_type: biped
     skeleton_rules:
-    - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
+    - Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
     total_parts: 1
     verified_recipes:
@@ -1741,13 +1746,14 @@ skeleton_archetypes:
     recipes:
     - oak_tree/v1
     - medussa_head/v1
-    rig_mode: skinned
+    rig_mode: rigid
     skeleton_rules:
     - Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
     total_parts: 17
     verified_recipes:
     - medussa_head/v1
+    - medussa_head/v2
     - oak_tree/v1
   quadruped:
     best_quality: 89.5
@@ -1766,10 +1772,10 @@ skeleton_archetypes:
     locked_parts: 0
     recipes:
     - unicorn/v1
-    rig_mode: rigid
+    rig_mode: skinned
     rig_type: quadruped
     skeleton_rules:
-    - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
+    - Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
     total_parts: 1
     verified_recipes:
