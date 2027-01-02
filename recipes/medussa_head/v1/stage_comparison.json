@@ -1,0 +1,150 @@
+{
+  "status": "pass",
+  "passed": 5,
+  "total": 5,
+  "pass_rate": 1.0,
+  "overall_score": 85.5,
+  "threshold": 50.0,
+  "threshold_passed": true,
+  "perceived_subject": "A sculpted Medusa head with coiled snakes around its base, rendered in stone-like material with a matte finish.",
+  "silhouette_match": 95,
+  "aesthetic_score": 8,
+  "renders": [
+    "recipes/medussa_head/v1/stage5_renders/composite_inspection.png",
+    "recipes/medussa_head/v1/stage5_renders/beauty.contact.png",
+    "recipes/medussa_head/v1/stage5_renders/shots/back.png",
+    "recipes/medussa_head/v1/stage5_renders/shots/front.png",
+    "recipes/medussa_head/v1/stage5_renders/shots/opposite_three_quarter.png",
+    "recipes/medussa_head/v1/stage5_renders/shots/pose_action.png",
+    "recipes/medussa_head/v1/stage5_renders/shots/pose_walk.png",
+    "recipes/medussa_head/v1/stage5_renders/shots/side_profile.png",
+    "recipes/medussa_head/v1/stage5_renders/shots/three_quarter.png",
+    "recipes/medussa_head/v1/stage5_renders/shots/upper_closeup.png",
+    "recipes/medussa_head/v1/stage5_renders/workbench/workbench_clay.png",
+    "recipes/medussa_head/v1/stage5_renders/workbench/workbench_wire.png",
+    "recipes/medussa_head/v1/stage5_renders/workbench/workbench_normals.png"
+  ],
+  "checkpoints": [
+    {
+      "id": "subject_identity",
+      "category": "silhouette",
+      "view": "three_quarter",
+      "question": "Looking strictly at the 3D silhouette, is this unmistakably a recognizable Medussa head ([Reference guidance (url): front swatches #787168, #362f27, #99948b; front width/height ~1.549] [STRICT REFERENCE FIDELITY: Match the exact silhouette, proportions, stance, primary color, and distinctive details visible in the reference image.] [Reference visual reading: The Medusa head presents a frontal, slightly angled view with a 1.549 width:height ratio, featuring a human face encircled by coiled snakes, all rendered in matte, off-white stone. Her closed eyes, serene expression, and tightly wound serpents form a unified, sculpted silhouette against a stark black background, with no visible metallic or glossy surfaces.]) rather than an unrelated creature, round egg/blob, or primitive block?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "side_profile_layout",
+      "category": "skeleton",
+      "view": "side_profile",
+      "question": "In side profile, does the Medussa head show accurate front-to-back structural proportions (distinct front/head separated from the main body, and any rear/tail extending cleanly backward rather than truncated or folded inside)?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "appendage_orientation",
+      "category": "skeleton",
+      "view": "three_quarter",
+      "question": "Are the Medussa head's major appendages or structural modules (such as limbs, wings, arms, fins, turrets, or spars) clearly extended, properly oriented, and well-proportioned rather than stubby, buried inside the body, or pointing in the wrong direction?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "ground_and_clearance",
+      "category": "skeleton",
+      "view": "side_profile",
+      "question": "Is the Medussa head grounded cleanly on the floor with realistic under-body leg/support clearance (not a fat belly scraping the ground with tiny stub feet)?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "id": "sculpted_silhouette",
+      "category": "mesh",
+      "view": "front",
+      "question": "Does the Medussa head show accurate sculpted primary focal geometry (head/snout/facade) plus contrasting PBR materials rather than mismatched cones or noisy blobs?",
+      "want": "yes",
+      "got": "yes",
+      "ok": true,
+      "why": ""
+    }
+  ],
+  "missed_points": [
+    {
+      "id": "reference_fidelity",
+      "category": "silhouette",
+      "view": "three_quarter",
+      "question": "Match reference image: proportions diverge slightly",
+      "want": "yes",
+      "got": "no",
+      "ok": false,
+      "why": "The 3D renders capture the Medusa head's silhouette and subject but show minor proportion and material texture deviations from the reference."
+    },
+    {
+      "id": "reference_fidelity",
+      "category": "silhouette",
+      "view": "three_quarter",
+      "question": "Match reference image: material texture differs",
+      "want": "yes",
+      "got": "no",
+      "ok": false,
+      "why": "The 3D renders capture the Medusa head's silhouette and subject but show minor proportion and material texture deviations from the reference."
+    }
+  ],
+  "guidance": [],
+  "handoff_directives": [
+    "[Stage-5 reference mismatch] proportions diverge slightly",
+    "[Stage-5 reference mismatch] material texture differs"
+  ],
+  "reference_metrics": {
+    "ssim": 0.2945,
+    "psnr_db": 10.99,
+    "delta_e": 21.7,
+    "silhouette_iou": 0.4025,
+    "diff_pixel_ratio": 0.957,
+    "similarity_score_0_100": 38.66
+  },
+  "fg_reference_metrics": {
+    "fg_ssim": 0.2294,
+    "fg_delta_e": 27.69,
+    "fg_silhouette_iou": 0.4256,
+    "render_aspect_w_over_h": 1.216,
+    "ref_aspect_w_over_h": 1.499,
+    "aspect_match": 0.811,
+    "fg_similarity_score_0_100": 55.27,
+    "matched_view": "front.png"
+  },
+  "reference_comparison": {
+    "reference_match_score": 65,
+    "silhouette_match": 65,
+    "color_match": 60,
+    "same_subject_and_style": true,
+    "mismatches": [
+      "proportions diverge slightly",
+      "material texture differs"
+    ],
+    "summary": "The 3D renders capture the Medusa head's silhouette and subject but show minor proportion and material texture deviations from the reference.",
+    "sheet": "recipes/medussa_head/v1/stage5_renders/ref_vs_render.png"
+  },
+  "repairs_run": [],
+  "generations": [
+    {
+      "generation": 1,
+      "overall_score": 85.5,
+      "saved_points": "5/5",
+      "status": "pass",
+      "perceived_subject": "A sculpted Medusa head with coiled snakes around its base, rendered in stone-like material with a matte finish.",
+      "missed_points": [
+        "reference_fidelity",
+        "reference_fidelity"
+      ]
+    }
+  ]
+}

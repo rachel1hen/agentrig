@@ -397,7 +397,7 @@ recipes:
     score: 6
     winner: base
 routing_policy: {}
-run: 29
+run: 30
 skeleton_archetypes:
   biped:
     best_quality: 88.8
@@ -452,5 +452,5 @@ skill_gate:
   regressed_cases: []
   token_estimate: 2860
   verdict: PROMOTE
-stage: castle
+stage: packs
 version: 2
