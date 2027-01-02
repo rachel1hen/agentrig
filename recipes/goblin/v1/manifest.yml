@@ -1,6 +1,7 @@
 id: goblin/v1
 pipeline_mode: direct_mesh
-rig: direct_mesh_rigid
+rig: direct_mesh_skinned
+auto_rig: humanoid
 mesh_blueprint: blueprint.yml
 mesh_out: build/goblin_mesh.glb
 mesh_tex_size: 1024
@@ -29,7 +30,8 @@ clips:
 expect:
   clips_count: 1
   animations_min: 1
-  rig_mode: rigid
+  rig_mode: skinned
+  skins_min: 1
 exports:
 - out/goblin.glb
 - out/goblin.godot.tscn

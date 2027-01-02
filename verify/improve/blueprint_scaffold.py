@@ -5409,10 +5409,37 @@ def synthesize_manifest(
 
     tex_sz = 1024 if (tri_budget and int(tri_budget) >= 4000) else 512
     eff_clips = list(clips) if clips else ["idle"]
+    _is_static_prop = (
+        archetype == "architecture"
+        or _is_botanical_tree_subject(label, brief)
+        or _is_vehicle_subject(label, brief)
+    )
+    if _is_static_prop:
+        auto_rig_kind = "none"
+    elif _is_bust_head_subject(label, brief):
+        auto_rig_kind = "mechanical_prop"
+    elif archetype == "quadruped":
+        auto_rig_kind = "quadruped"
+    elif re.search(r"\b(?:dragon|wyvern|griffin|gryphon|phoenix|bird|angel|winged)\b", f"{label} {brief}", re.I):
+        auto_rig_kind = "winged_biped"
+    elif archetype == "biped":
+        auto_rig_kind = "humanoid"
+    else:
+        auto_rig_kind = "auto"
+
+    expect_dict: dict[str, Any] = {
+        "clips_count": len(eff_clips),
+        "animations_min": len(eff_clips),
+        "rig_mode": "rigid" if auto_rig_kind == "none" else "skinned",
+    }
+    if auto_rig_kind != "none":
+        expect_dict["skins_min"] = 1
+
     manifest: dict[str, Any] = {
         "id": f"{slug}/v1",
         "pipeline_mode": "direct_mesh",
-        "rig": "direct_mesh_rigid",
+        "rig": "direct_mesh_rigid" if auto_rig_kind == "none" else "direct_mesh_skinned",
+        "auto_rig": auto_rig_kind,
         "mesh_blueprint": "blueprint.yml",
         "mesh_out": f"build/{slug}_mesh.glb",
         "mesh_tex_size": tex_sz,
@@ -5420,11 +5447,7 @@ def synthesize_manifest(
         "render_fx": synthesize_render_fx(archetype, name, brief),
         "fps": 30,
         "clips": eff_clips,
-        "expect": {
-            "clips_count": len(eff_clips),
-            "animations_min": len(eff_clips),
-            "rig_mode": "rigid",
-        },
+        "expect": expect_dict,
         "exports": [
             f"out/{slug}.glb",
             f"out/{slug}.godot.tscn",

@@ -1,21 +1,21 @@
 {
   "version": 1,
   "repo_files": 128,
-  "total_loc": 90830,
+  "total_loc": 91987,
   "rust_loc": 14915,
-  "rust_loc_pct": 16.4,
+  "rust_loc_pct": 16.2,
   "languages": [
     {
       "lang": "python",
       "files": 87,
-      "loc": 71454,
-      "pct": 78.7
+      "loc": 72611,
+      "pct": 78.9
     },
     {
       "lang": "rust",
       "files": 22,
       "loc": 14915,
-      "pct": 16.4
+      "pct": 16.2
     },
     {
       "lang": "javascript",
@@ -46,7 +46,7 @@
     {
       "path": "verify/improve/blueprint_scaffold.py",
       "lang": "python",
-      "loc": 10298,
+      "loc": 10321,
       "in_degree": 5,
       "out_degree": 0,
       "symbol_count": 118,
@@ -64,10 +64,10 @@
     {
       "path": "verify/test_improve.py",
       "lang": "python",
-      "loc": 6292,
+      "loc": 6413,
       "in_degree": 0,
       "out_degree": 2,
-      "symbol_count": 124,
+      "symbol_count": 125,
       "top_symbols": [
         "_ensure_fixture_recipes_root@31",
         "_recipes_base@121",
@@ -5025,101 +5025,169 @@
     {
       "path": "verify/blender_asset_pipeline.py",
       "lang": "python",
-      "loc": 686,
+      "loc": 1553,
       "imports": [
         "__future__",
         "argparse",
         "json",
+        "math",
         "os",
         "pathlib",
         "shutil",
+        "struct",
         "subprocess",
         "sys",
         "typing"
       ],
       "symbols": [
         {
+          "name": "normalize_auto_rig_archetype",
+          "kind": "fn",
+          "line": 108,
+          "sig": "def normalize_auto_rig_archetype(value: str | None) -> str:"
+        },
+        {
           "name": "compute_lod_budgets",
           "kind": "fn",
-          "line": 76,
+          "line": 134,
           "sig": "def compute_lod_budgets(tri_budget: int) -> dict[str, int]:"
+        },
+        {
+          "name": "_rotate_tpl_frac",
+          "kind": "fn",
+          "line": 144,
+          "sig": "def _rotate_tpl_frac(pt: tuple[float, float, float], forward_axis: str) -> tuple[float, float..."
         },
         {
           "name": "fit_skeleton_to_bounds",
           "kind": "fn",
-          "line": 86,
+          "line": 153,
           "sig": "def fit_skeleton_to_bounds("
         },
         {
           "name": "_map",
           "kind": "fn",
-          "line": 99,
+          "line": 175,
           "sig": "def _map(pt: tuple[float, float, float]) -> list[float]:"
         },
         {
           "name": "detect_unirig",
           "kind": "fn",
-          "line": 139,
+          "line": 189,
           "sig": "def detect_unirig() -> dict[str, Any]:"
         },
         {
           "name": "run_unirig_autorig",
           "kind": "fn",
-          "line": 153,
+          "line": 203,
           "sig": "def run_unirig_autorig(in_mesh: Path, out_glb: Path, *, timeout_s: int = 300) -> dict[str, Any]:"
+        },
+        {
+          "name": "_sample_vertices",
+          "kind": "fn",
+          "line": 219,
+          "sig": "def _sample_vertices(vertices: list[tuple[float, float, float]], max_samples: int = 6000) -> ..."
+        },
+        {
+          "name": "_detect_forward_axis_from_vertices",
+          "kind": "fn",
+          "line": 226,
+          "sig": "def _detect_forward_axis_from_vertices(pts: list[tuple[float, float, float]], hint: str = \"au..."
         },
         {
           "name": "detect_morphology_archetype",
           "kind": "fn",
-          "line": 169,
+          "line": 253,
           "sig": "def detect_morphology_archetype("
         },
         {
           "name": "fit_skeleton_to_mesh_vertices",
           "kind": "fn",
-          "line": 206,
+          "line": 305,
           "sig": "def fit_skeleton_to_mesh_vertices("
         },
         {
           "name": "_slice_center",
           "kind": "fn",
-          "line": 270,
+          "line": 469,
           "sig": "def _slice_center(z_norm: float) -> tuple[float, float]:"
         },
         {
           "name": "_map_pt",
           "kind": "fn",
-          "line": 274,
+          "line": 502,
           "sig": "def _map_pt(name: str, pt: tuple[float, float, float]) -> list[float]:"
+        },
+        {
+          "name": "_compute_segment_weights",
+          "kind": "fn",
+          "line": 542,
+          "sig": "def _compute_segment_weights("
+        },
+        {
+          "name": "_axis_angle_quat_xyzw",
+          "kind": "fn",
+          "line": 664,
+          "sig": "def _axis_angle_quat_xyzw(ax: float, ay: float, az: float, rad: float) -> tuple[float, float,..."
+        },
+        {
+          "name": "_anim_angles_for_joint",
+          "kind": "fn",
+          "line": 674,
+          "sig": "def _anim_angles_for_joint(joint_name: str, archetype: str, clip_name: str, phase: float) -> ..."
+        },
+        {
+          "name": "autorig_glb_python_fallback",
+          "kind": "fn",
+          "line": 740,
+          "sig": "def autorig_glb_python_fallback("
+        },
+        {
+          "name": "_read_vec3_acc",
+          "kind": "fn",
+          "line": 801,
+          "sig": "def _read_vec3_acc(acc_idx: int) -> list[tuple[float, float, float]]:"
+        },
+        {
+          "name": "_bl_to_gltf",
+          "kind": "fn",
+          "line": 834,
+          "sig": "def _bl_to_gltf(p: list[float] | tuple[float, float, float]) -> tuple[float, float, float]:"
+        },
+        {
+          "name": "_append_bin",
+          "kind": "fn",
+          "line": 893,
+          "sig": "def _append_bin(data: bytes) -> tuple[int, int]:"
         },
         {
           "name": "find_blender_bin",
           "kind": "fn",
-          "line": 298,
+          "line": 1068,
           "sig": "def find_blender_bin() -> str | None:"
         },
         {
           "name": "build_blender_pipeline_cmd",
           "kind": "fn",
-          "line": 310,
+          "line": 1080,
           "sig": "def build_blender_pipeline_cmd("
         },
         {
           "name": "run_blender_asset_pipeline",
           "kind": "fn",
-          "line": 348,
+          "line": 1126,
           "sig": "def run_blender_asset_pipeline("
         },
         {
           "name": "_inside_blender_main",
           "kind": "fn",
-          "line": 395,
+          "line": 1179,
           "sig": "def _inside_blender_main(argv: list[str]) -> int:"
         },
         {
           "name": "_scene_stats",
           "kind": "fn",
-          "line": 433,
+          "line": 1230,
           "sig": "def _scene_stats() -> dict[str, Any]:"
         }
       ]
@@ -5882,7 +5950,7 @@
     {
       "path": "verify/improve/blueprint_scaffold.py",
       "lang": "python",
-      "loc": 10298,
+      "loc": 10321,
       "imports": [
         "__future__",
         "argparse",
@@ -6303,313 +6371,313 @@
         {
           "name": "_archetype_guidance",
           "kind": "fn",
-          "line": 5540,
+          "line": 5563,
           "sig": "def _archetype_guidance(name: str, archetype: str, brief: str = \"\") -> str:"
         },
         {
           "name": "_skeleton_archetype_guidance",
           "kind": "fn",
-          "line": 5621,
+          "line": 5644,
           "sig": "def _skeleton_archetype_guidance(name: str, archetype: str, brief: str = \"\") -> str:"
         },
         {
           "name": "_sanitize_saved_points",
           "kind": "fn",
-          "line": 5706,
+          "line": 5729,
           "sig": "def _sanitize_saved_points("
         },
         {
           "name": "_sanitize_skeleton_plan",
           "kind": "fn",
-          "line": 5798,
+          "line": 5821,
           "sig": "def _sanitize_skeleton_plan(raw_obj: Any) -> dict[str, Any] | None:"
         },
         {
           "name": "_invoke_blueprint_with_rescue",
           "kind": "fn",
-          "line": 5934,
+          "line": 5957,
           "sig": "def _invoke_blueprint_with_rescue("
         },
         {
           "name": "_inspect_reference_image_with_vlm",
           "kind": "fn",
-          "line": 6038,
+          "line": 6061,
           "sig": "def _inspect_reference_image_with_vlm("
         },
         {
           "name": "plan_asset_skeleton",
           "kind": "fn",
-          "line": 6093,
+          "line": 6116,
           "sig": "def plan_asset_skeleton("
         },
         {
           "name": "format_skeleton_plan",
           "kind": "fn",
-          "line": 6192,
+          "line": 6215,
           "sig": "def format_skeleton_plan(plan: dict[str, Any] | None) -> str:"
         },
         {
           "name": "build_scaffold_prompt",
           "kind": "fn",
-          "line": 6218,
+          "line": 6241,
           "sig": "def build_scaffold_prompt("
         },
         {
           "name": "find_kit_binary",
           "kind": "fn",
-          "line": 6272,
+          "line": 6295,
           "sig": "def find_kit_binary(repo_root: Path = ROOT) -> Path | None:"
         },
         {
           "name": "_format_gate_failure",
           "kind": "fn",
-          "line": 6285,
+          "line": 6308,
           "sig": "def _format_gate_failure(gate_data: dict[str, Any] | None, stdout: str, stderr: str, returnco..."
         },
         {
           "name": "_run_pipeline_gate_once",
           "kind": "fn",
-          "line": 6300,
+          "line": 6323,
           "sig": "def _run_pipeline_gate_once(recipe_dir: Path, repo_root: Path) -> tuple[bool, str, dict[str, ..."
         },
         {
           "name": "verify_scaffold_dir",
           "kind": "fn",
-          "line": 6331,
+          "line": 6354,
           "sig": "def verify_scaffold_dir("
         },
         {
           "name": "write_scaffold_files",
           "kind": "fn",
-          "line": 6466,
+          "line": 6489,
           "sig": "def write_scaffold_files("
         },
         {
           "name": "_format_critic_floating_hints",
           "kind": "fn",
-          "line": 6585,
+          "line": 6608,
           "sig": "def _format_critic_floating_hints(critic_rep: dict[str, Any] | None) -> str:"
         },
         {
           "name": "_surgical_llm_repair_blueprint",
           "kind": "fn",
-          "line": 6634,
+          "line": 6657,
           "sig": "def _surgical_llm_repair_blueprint("
         },
         {
           "name": "build_design_spec",
           "kind": "fn",
-          "line": 6709,
+          "line": 6732,
           "sig": "def build_design_spec("
         },
         {
           "name": "_apply_3d_prior_to_design_spec",
           "kind": "fn",
-          "line": 6813,
+          "line": 6836,
           "sig": "def _apply_3d_prior_to_design_spec("
         },
         {
           "name": "save_design_spec",
           "kind": "fn",
-          "line": 6847,
+          "line": 6870,
           "sig": "def save_design_spec(out_dir: Path, design_spec: dict[str, Any]) -> Path:"
         },
         {
           "name": "ScaffoldQualityError",
           "kind": "class",
-          "line": 6855,
+          "line": 6878,
           "sig": "class ScaffoldQualityError(RuntimeError)"
         },
         {
           "name": "render_glb_turnaround",
           "kind": "fn",
-          "line": 6862,
+          "line": 6885,
           "sig": "def render_glb_turnaround("
         },
         {
           "name": "_pick_single_judge_image",
           "kind": "fn",
-          "line": 6903,
+          "line": 6926,
           "sig": "def _pick_single_judge_image(imgs: list[Path]) -> Path | None:"
         },
         {
           "name": "_format_judge_probes",
           "kind": "fn",
-          "line": 6918,
+          "line": 6941,
           "sig": "def _format_judge_probes(probes: list[dict[str, Any]]) -> str:"
         },
         {
           "name": "pick_scaffold_vision_judge",
           "kind": "fn",
-          "line": 6936,
+          "line": 6959,
           "sig": "def pick_scaffold_vision_judge("
         },
         {
           "name": "_run_judge_with_failover",
           "kind": "fn",
-          "line": 6976,
+          "line": 6999,
           "sig": "def _run_judge_with_failover("
         },
         {
           "name": "summarize_skeleton_anchors",
           "kind": "fn",
-          "line": 7016,
+          "line": 7039,
           "sig": "def summarize_skeleton_anchors(skel_bp: dict[str, Any]) -> str:"
         },
         {
           "name": "check_skeleton_anchor_lock",
           "kind": "fn",
-          "line": 7038,
+          "line": 7061,
           "sig": "def check_skeleton_anchor_lock(skel_bp: dict[str, Any], mesh_bp: dict[str, Any]) -> list[str]:"
         },
         {
           "name": "enforce_character_readability_and_contrast",
           "kind": "fn",
-          "line": 7060,
+          "line": 7083,
           "sig": "def enforce_character_readability_and_contrast("
         },
         {
           "name": "_mat_rgb",
           "kind": "fn",
-          "line": 7126,
+          "line": 7149,
           "sig": "def _mat_rgb(mat_obj: dict[str, Any]) -> list[float] | None:"
         },
         {
           "name": "_luma",
           "kind": "fn",
-          "line": 7132,
+          "line": 7155,
           "sig": "def _luma(rgb: list[float]) -> float:"
         },
         {
           "name": "_boost_organic_8k_smoothness",
           "kind": "fn",
-          "line": 7182,
+          "line": 7205,
           "sig": "def _boost_organic_8k_smoothness("
         },
         {
           "name": "apply_skin_tone_with_geometry_guard",
           "kind": "fn",
-          "line": 7338,
+          "line": 7361,
           "sig": "def apply_skin_tone_with_geometry_guard("
         },
         {
           "name": "_rank_reasoning_models",
           "kind": "fn",
-          "line": 7404,
+          "line": 7427,
           "sig": "def _rank_reasoning_models(models: list[Any]) -> list[Any]:"
         },
         {
           "name": "vision_improve_blueprint_with_critic",
           "kind": "fn",
-          "line": 7433,
+          "line": 7456,
           "sig": "def vision_improve_blueprint_with_critic("
         },
         {
           "name": "_invoke_model_json",
           "kind": "fn",
-          "line": 7507,
+          "line": 7530,
           "sig": "def _invoke_model_json("
         },
         {
           "name": "build_skeleton_prompt",
           "kind": "fn",
-          "line": 7525,
+          "line": 7548,
           "sig": "def build_skeleton_prompt("
         },
         {
           "name": "build_mesh_cover_prompt",
           "kind": "fn",
-          "line": 7582,
+          "line": 7605,
           "sig": "def build_mesh_cover_prompt("
         },
         {
           "name": "build_skin_tone_prompt",
           "kind": "fn",
-          "line": 7661,
+          "line": 7684,
           "sig": "def build_skin_tone_prompt("
         },
         {
           "name": "review_skeleton_end_to_end",
           "kind": "fn",
-          "line": 7706,
+          "line": 7729,
           "sig": "def review_skeleton_end_to_end("
         },
         {
           "name": "compute_stage5_overall_score",
           "kind": "fn",
-          "line": 7960,
+          "line": 7983,
           "sig": "def compute_stage5_overall_score("
         },
         {
           "name": "compare_final_against_spec",
           "kind": "fn",
-          "line": 7999,
+          "line": 8022,
           "sig": "def compare_final_against_spec("
         },
         {
           "name": "_extract_failure_lessons",
           "kind": "fn",
-          "line": 8254,
+          "line": 8277,
           "sig": "def _extract_failure_lessons(name: str, comp_report: dict[str, Any], stage_log: dict[str, Any..."
         },
         {
           "name": "_companion_neural_blueprint",
           "kind": "fn",
-          "line": 8286,
+          "line": 8309,
           "sig": "def _companion_neural_blueprint(name: str, slug: str, out_dir: Path, brief: str = \"\") -> dict..."
         },
         {
           "name": "_run_five_stage_once",
           "kind": "fn",
-          "line": 8349,
+          "line": 8372,
           "sig": "def _run_five_stage_once("
         },
         {
           "name": "_is_plan_complete",
           "kind": "fn",
-          "line": 8393,
+          "line": 8416,
           "sig": "def _is_plan_complete(p: dict[str, Any] | None) -> bool:"
         },
         {
           "name": "_archive_and_clean_failed_scaffold",
           "kind": "fn",
-          "line": 9209,
+          "line": 9232,
           "sig": "def _archive_and_clean_failed_scaffold("
         },
         {
           "name": "_promote_scaffold_output",
           "kind": "fn",
-          "line": 9245,
+          "line": 9268,
           "sig": "def _promote_scaffold_output("
         },
         {
           "name": "_run_five_stage_scaffold",
           "kind": "fn",
-          "line": 9285,
+          "line": 9308,
           "sig": "def _run_five_stage_scaffold("
         },
         {
           "name": "scaffold_new_recipe",
           "kind": "fn",
-          "line": 9600,
+          "line": 9623,
           "sig": "def scaffold_new_recipe("
         },
         {
           "name": "upgrade_resumed_manifest_questions",
           "kind": "fn",
-          "line": 10107,
+          "line": 10130,
           "sig": "def upgrade_resumed_manifest_questions(manifest_path: Path | str) -> bool:"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 10177,
+          "line": 10200,
           "sig": "def main(argv: list[str]) -> int:"
         },
         {
           "name": "_parse_tri_budget",
           "kind": "fn",
-          "line": 10212,
+          "line": 10235,
           "sig": "def _parse_tri_budget(raw: str | int | None) -> int | None:"
         }
       ]
@@ -11276,7 +11344,7 @@
     {
       "path": "verify/run_pipeline.py",
       "lang": "python",
-      "loc": 994,
+      "loc": 1140,
       "imports": [
         "__future__",
         "ast",
@@ -11367,51 +11435,63 @@
           "sig": "def chunk(tag: bytes, data: bytes) -> bytes:"
         },
         {
-          "name": "_export_direct_mesh_targets",
+          "name": "_glb_has_skins",
           "kind": "fn",
           "line": 394,
-          "sig": "def _export_direct_mesh_targets(mesh_src: Path, outs: list[Path], manifest: dict) -> dict:"
+          "sig": "def _glb_has_skins(glb_path: Path) -> bool:"
+        },
+        {
+          "name": "_resolve_direct_mesh_auto_rig",
+          "kind": "fn",
+          "line": 430,
+          "sig": "def _resolve_direct_mesh_auto_rig("
+        },
+        {
+          "name": "_export_direct_mesh_targets",
+          "kind": "fn",
+          "line": 470,
+          "sig": "def _export_direct_mesh_targets("
         },
         {
           "name": "run_mesh_script",
           "kind": "fn",
-          "line": 452,
+          "line": 593,
           "sig": "def run_mesh_script(manifest: dict, mdir: Path) -> tuple[bool, Path | None, str]:"
         },
         {
           "name": "check_godot_tscn",
           "kind": "fn",
-          "line": 538,
+          "line": 679,
           "sig": "def check_godot_tscn(path: Path) -> list[str]:"
         },
         {
           "name": "check_unity_glb",
           "kind": "fn",
-          "line": 581,
+          "line": 722,
           "sig": "def check_unity_glb(path: Path, summary: dict, expect: dict | None = None) -> list[str]:"
         },
         {
           "name": "check_usda",
           "kind": "fn",
-          "line": 617,
+          "line": 758,
           "sig": "def check_usda(path: Path, expect: dict | None = None) -> list[str]:"
         },
         {
           "name": "check_png",
           "kind": "fn",
-          "line": 653,
+          "line": 794,
           "sig": "def check_png(path: Path) -> list[str]:"
         },
         {
           "name": "_emit_report",
           "kind": "fn",
-          "line": 665,
+          "line": 806,
           "sig": "def _emit_report(report: dict, report_path: str | None) -> None:"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 674,
+          "line": 815,
           "sig": "def main(argv: list[str]) -> int:"
         }
       ]
@@ -11852,7 +11932,7 @@
     {
       "path": "verify/test_improve.py",
       "lang": "python",
-      "loc": 6292,
+      "loc": 6413,
       "imports": [
         "__future__",
         "castle  # noqa: E402",
@@ -12614,9 +12694,15 @@
           "sig": "def test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore(tmp: Path) -> None:"
         },
         {
+          "name": "test_direct_mesh_auto_rig_export_wiring",
+          "kind": "fn",
+          "line": 6158,
+          "sig": "def test_direct_mesh_auto_rig_export_wiring(tmp: Path) -> None:"
+        },
+        {
           "name": "main",
           "kind": "fn",
-          "line": 6157,
+          "line": 6276,
           "sig": "def main() -> int:"
         }
       ]

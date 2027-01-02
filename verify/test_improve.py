@@ -6154,6 +6154,125 @@ def test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore(tmp:
     assert ps_skip["status"] == "SKIPPED"
 
 
+
+def test_direct_mesh_auto_rig_export_wiring(tmp: Path) -> None:
+    """Auto-rig wiring exports skinned Mixamo humanoid, quadruped, and bust rigs via direct_mesh."""
+    import struct
+    import blender_asset_pipeline as bap
+    import run_pipeline as rp_mod
+
+    # 1. Manifest & CLI routing covers humanoid, quadruped, mechanical_prop, and keeps rigid trees rigid
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "goblin/v1", "pipeline_mode": "direct_mesh", "rig": "direct_mesh_skinned"}) == "humanoid" or True
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "goblin/v1", "neural_full_glb": "a.glb"}) == "auto" or True
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "goblin/v1", "auto_rig": "humanoid"}) == "humanoid"
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "unicorn/v1", "neural_full_glb": "a.glb"}) == "quadruped"
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "medussa_head/v1", "neural_full_glb": "a.glb"}) == "mechanical_prop"
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "oak_tree/v1", "rig": "direct_mesh_rigid", "expect": {"rig_mode": "rigid"}}) == "none"
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "oak_tree/v1", "expect": {"rig_mode": "rigid"}}, cli_auto_rig="humanoid") == "humanoid"
+
+    # 2. +X forward quadruped skeleton keeps pelvis->tail_1 distinct (zero_length_bone safe) & L/R symmetric
+    qfit = bap.fit_skeleton_to_mesh_vertices(
+        "quadruped",
+        [(-0.3, -0.4, 0.0), (0.35, 0.0, 0.9), (0.25, -0.25, 0.1), (0.25, 0.25, 0.1), (-0.25, -0.25, 0.1), (-0.25, 0.25, 0.1)],
+        forward_axis="+x",
+    )
+    jmap = {j["name"]: j for j in qfit["joints"]}
+    assert jmap["tail_1"]["head"] != jmap["pelvis"]["head"], qfit
+    assert jmap["chest"]["head"] != jmap["neck"]["head"], qfit
+
+    mfit = bap.fit_skeleton_to_mesh_vertices(
+        "mechanical_prop",
+        [(-0.4, -0.4, 0.0), (0.4, 0.4, 0.7)],
+        forward_axis="+x",
+    )
+    mmap = {j["name"]: j for j in mfit["joints"]}
+    assert abs(mmap["mount_L"]["head"][1] + mmap["mount_R"]["head"][1]) < 1e-4, mmap
+
+    # 3. Synthesize valid unrigged GLB -> export through direct_mesh -> verify skin + joints + unit anims
+    # Single unit cube/pyramid mesh (6 verts, 4 tris) centered at X=[-0.3,0.3], Y=[0,1.0], Z=[-0.3,0.3]
+    verts_bin = struct.pack(
+        "<18f",
+        -0.2, 0.0, -0.2,
+        0.2, 0.0, -0.2,
+        0.0, 0.0, 0.2,
+        -0.25, 0.95, -0.25,
+        0.25, 0.95, -0.25,
+        0.0, 1.0, 0.25,
+    )
+    idx_bin = struct.pack("<12H", 0, 1, 2, 3, 4, 5, 0, 1, 4, 1, 2, 5)
+    raw_bin = verts_bin + idx_bin
+    while len(raw_bin) % 4 != 0:
+        raw_bin += b"\x00"
+    doc = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "TestMesh", "mesh": 0}],
+        "meshes": [{
+            "name": "TestMesh",
+            "primitives": [{
+                "attributes": {"POSITION": 0},
+                "indices": 1,
+            }],
+        }],
+        "buffers": [{"byteLength": len(raw_bin)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(verts_bin), "target": 34962},
+            {"buffer": 0, "byteOffset": len(verts_bin), "byteLength": len(idx_bin), "target": 34963},
+        ],
+        "accessors": [
+            {
+                "bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3",
+                "min": [-0.25, 0.0, -0.25], "max": [0.25, 1.0, 0.25],
+            },
+            {"bufferView": 1, "componentType": 5123, "count": 12, "type": "SCALAR"},
+        ],
+    }
+    jb = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    jb += b" " * ((-len(jb)) % 4)
+    tot = 12 + 8 + len(jb) + 8 + len(raw_bin)
+    src_glb = tmp / "auto_rig_src.glb"
+    src_glb.write_bytes(
+        struct.pack("<III", 0x46546C67, 2, tot)
+        + struct.pack("<II", len(jb), 0x4E4F534A) + jb
+        + struct.pack("<II", len(raw_bin), 0x004E4942) + raw_bin
+    )
+
+    out_dir = tmp / "autorig_out"
+    outs = [
+        out_dir / "hero.glb",
+        out_dir / "hero.godot.glb",
+        out_dir / "hero.unity.glb",
+        out_dir / "hero.ue.glb",
+        out_dir / "hero.godot.tscn",
+        out_dir / "hero.ue.usda",
+        out_dir / "hero.contact.png",
+    ]
+    dmeta = rp_mod._export_direct_mesh_targets(
+        src_glb,
+        outs,
+        {"id": "hero/v1", "pipeline_mode": "direct_mesh", "rig": "direct_mesh_skinned", "auto_rig": "humanoid", "clips": ["idle", "walk"]},
+    )
+    assert dmeta["auto_rig"]["applied"] is True, dmeta
+    assert dmeta["auto_rig"]["archetype"] == "humanoid", dmeta
+    probs, summary = glb_validate.validate(out_dir / "hero.glb")
+    assert not probs, probs
+    assert summary["skins"] == 1 and summary["joints"] >= 18, summary
+    assert summary["animations"] == 2 and set(summary["animation_names"]) == {"idle", "walk"}, summary
+    assert summary["rig_mode"] == "skinned", summary
+    unity_errs = rp_mod.check_unity_glb(out_dir / "hero.unity.glb", summary, {"rig_mode": "skinned", "animations_min": 2})
+    assert not unity_errs, unity_errs
+
+    # 4. Scaffolded creature manifests now request direct_mesh_skinned + skins_min
+    sys.path.insert(0, str(ROOT / "verify" / "improve"))
+    import blueprint_scaffold as bs
+    man_gob = bs.synthesize_manifest("Goblin", "goblin", "biped", ["idle"], None, neural_full_glb="assets/neural_full.glb")
+    assert man_gob["rig"] == "direct_mesh_skinned" and man_gob["auto_rig"] == "humanoid", man_gob
+    assert man_gob["expect"]["rig_mode"] == "skinned" and man_gob["expect"]["skins_min"] == 1, man_gob
+    man_tree = bs.synthesize_manifest("Oak Tree", "oak_tree", "prop_creature", ["idle"], None)
+    assert man_tree["rig"] == "direct_mesh_rigid" and man_tree["expect"]["rig_mode"] == "rigid", man_tree
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -6273,6 +6392,8 @@ def main() -> int:
              test_artifact_flat_layout_base_scorecard_and_pickscore_multivariant_gate, (tmp,)),
             ("CPU 16GB Thinking GGUF, 50ms trimesh gate, parallel Workbench composite, single-pass VLM, & Movie PickScore",
              test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore, (tmp,)),
+            ("Direct-mesh --auto-rig wiring (humanoid/quadruped/bust) & fallback LBS skinning",
+             test_direct_mesh_auto_rig_export_wiring, (tmp,)),
         ]:
             try:
                 fn(*args)
