@@ -8234,9 +8234,22 @@ def compare_final_against_spec(
             report["status"] = "fail_below_threshold"
         else:
             report["status"] = "partial"
-        if explicit_reference and ref_match_score is not None and (float(ref_match_score) < 50.0 or ref_same_subject is False):
+        _fg_m = report.get("fg_reference_metrics") if isinstance(report.get("fg_reference_metrics"), dict) else {}
+        _fg_iou = _as_float(_fg_m.get("fg_silhouette_iou"), -1.0)
+        _fg_aspect = _as_float(_fg_m.get("aspect_match"), -1.0)
+        _fg_mismatch_sev = (
+            explicit_reference
+            and _fg_iou >= 0.0
+            and (
+                (_fg_iou < 0.50 and (ref_match_score is None or float(ref_match_score) < 75.0 or (0.0 <= _fg_aspect < 0.88)))
+                or (ref_match_score is not None and float(ref_match_score) < 70.0 and bool((ref_cmp or {}).get("mismatches")) and _fg_iou < 0.55)
+            )
+        )
+        if explicit_reference and ((ref_match_score is not None and (float(ref_match_score) < 50.0 or ref_same_subject is False)) or _fg_mismatch_sev):
             report["threshold_passed"] = False
             report["status"] = "fail_reference_mismatch"
+            if _fg_mismatch_sev and report.get("overall_score") is not None:
+                report["overall_score"] = min(float(report["overall_score"]), 48.0)
     _sil_num = _as_float(report.get("silhouette_match"), 100.0)
     _perc_low = str(report.get("perceived_subject") or "").lower()
     if (
@@ -8267,6 +8280,28 @@ def compare_final_against_spec(
             "ok": False,
             "why": str(ref_cmp.get("summary") or rm),
         })
+    _fg_m_h = report.get("fg_reference_metrics") if isinstance(report.get("fg_reference_metrics"), dict) else {}
+    _fg_iou_h = _as_float(_fg_m_h.get("fg_silhouette_iou"), -1.0)
+    if report.get("status") == "fail_reference_mismatch" and 0.0 <= _fg_iou_h < 0.55:
+        _fg_aspect_h = _as_float(_fg_m_h.get("aspect_match"), -1.0)
+        _fg_msg = (
+            f"[Stage-5 deterministic reference mismatch] foreground silhouette IoU={_fg_iou_h:.3f}"
+            + (f", aspect_match={_fg_aspect_h:.3f}" if _fg_aspect_h >= 0.0 else "")
+            + " (< target 0.55); reconstruct mesh proportions and project sharp front UV"
+        )
+        if _fg_msg not in handoff:
+            handoff.append(_fg_msg)
+        if not any(m.get("id") == "reference_fidelity" for m in missed):
+            missed.append({
+                "id": "reference_fidelity",
+                "category": "silhouette",
+                "view": "front",
+                "question": "Match reference foreground silhouette & aspect ratio",
+                "want": "yes",
+                "got": "no",
+                "ok": False,
+                "why": _fg_msg,
+            })
     for g in report["guidance"][:3]:
         if g not in handoff:
             handoff.append(f"[Stage-5 vision guidance] {g}")
@@ -9363,11 +9398,15 @@ def _run_five_stage_scaffold(
                     import local_gen3d
 
                     retry_raw = out_dir / "build" / f"local_gen3d_retry{gen_idx}.glb"
-                    retry_mc = 304 if (neural_backend or "").lower() == "triposr" else None
-                    retry_fg = 0.78 if (neural_backend or "").lower() == "triposr" else None
+                    prev_fg_iou = _as_float(((last_comp.get("fg_reference_metrics") or {}).get("fg_silhouette_iou") if isinstance(last_comp, dict) else None), 1.0)
+                    prev_ref_fail = bool(isinstance(last_comp, dict) and (last_comp.get("status") == "fail_reference_mismatch" or prev_fg_iou < 0.50))
+                    retry_prefer = "agentrig_kit_reconstruct" if prev_ref_fail else None
+                    retry_recon = {"grid_res": 100, "taubin_passes": 1, "relief_scale": 0.068, "uv_front_sharpness": 0.92} if prev_ref_fail else None
+                    retry_mc = None if prev_ref_fail else (304 if (neural_backend or "").lower() == "triposr" else None)
+                    retry_fg = None if prev_ref_fail else (0.78 if (neural_backend or "").lower() == "triposr" else None)
                     print(
                         f"[scaffold:{slug}] refining neural sculpture for generation {gen_idx} "
-                        f"(mc={retry_mc or 'auto'}, fg_ratio={retry_fg or 'auto'}, poly_budget=95000)..."
+                        f"(backend={retry_prefer or 'auto'}, mc={retry_mc or 'auto'}, fg_ratio={retry_fg or 'auto'}, poly_budget=95000)..."
                     )
                     r_gen = local_gen3d.generate_local_mesh(
                         prompt=f"{name}. {active_brief}".strip(),
@@ -9376,6 +9415,9 @@ def _run_five_stage_scaffold(
                         poly_budget=95000,
                         mc_resolution=retry_mc,
                         foreground_ratio=retry_fg,
+                        prefer_backend=retry_prefer,
+                        archetype=archetype,
+                        recon_params_override=retry_recon,
                     )
                     if r_gen.ok and not r_gen.fallback_to_procedural and retry_raw.is_file():
                         full_p = out_dir / "assets" / "neural_full.glb"

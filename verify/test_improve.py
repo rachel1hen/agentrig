@@ -6274,6 +6274,86 @@ def test_direct_mesh_auto_rig_export_wiring(tmp: Path) -> None:
     assert man_tree["rig"] == "direct_mesh_rigid" and man_tree["expect"]["rig_mode"] == "rigid", man_tree
 
 
+def test_stage5_fg_iou_and_reconstruct_sweep(tmp: Path) -> None:
+    """Verify Stage-5 catches low foreground silhouette IoU and sweep includes multi-resolution reconstruct presets."""
+    import struct
+    import zlib
+    sys.path.insert(0, str(ROOT / "verify" / "improve"))
+    import blueprint_scaffold as bs
+    import providers as prov_mod
+    import sweep as sw
+
+    recon_presets = [p for p in sw.NEURAL_REFINE_PRESETS if p.get("mode") == "reconstruct"]
+    recon_resolutions = {int((p.get("params") or {}).get("grid_res") or 0) for p in recon_presets}
+    assert len(recon_presets) >= 3 and {92, 100, 108}.issubset(recon_resolutions), recon_presets
+
+    def _box_png(w: int, h: int, rx0: int, ry0: int, rx1: int, ry1: int, rgb: tuple[int, int, int]) -> bytes:
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        rows = bytearray()
+        for y in range(h):
+            rows.append(0)
+            for x in range(w):
+                if rx0 <= x < rx1 and ry0 <= y < ry1:
+                    rows.extend(rgb)
+                else:
+                    rows.extend((10, 10, 10))
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + _chunk(b"IDAT", zlib.compress(bytes(rows)))
+            + _chunk(b"IEND", b"")
+        )
+
+    sdir = tmp / "stage5_fg_gate"
+    sdir.mkdir(parents=True)
+    ref_p = sdir / "ref_front.png"
+    bad_front = sdir / "front.png"
+    # Ref is wide (48x24), render is tall/narrow (16x48) -> low fg_silhouette_iou & low aspect_match
+    ref_p.write_bytes(_box_png(64, 64, 8, 20, 56, 44, (200, 195, 185)))
+    bad_front.write_bytes(_box_png(64, 64, 24, 8, 40, 56, (180, 175, 165)))
+
+    dummy_j = prov_mod.Provider(id="mock_vl", kind="openai", base_url="http://127.0.0.1:9999/v1", model="mock-vl")
+    spec = {
+        "subject": {"brief": "Wide Medusa head sculpture"},
+        "saved_points": [{"id": "subject", "category": "silhouette", "view": "front", "q": "Head visible?", "want": "yes"}],
+    }
+    orig_render = bs.render_glb_turnaround
+    orig_jwith = prov_mod.judge_with
+    orig_cwith = prov_mod.critique_with
+    orig_rwith = prov_mod.compare_reference_with
+    try:
+        bs.render_glb_turnaround = lambda *_a, **_kw: [bad_front]
+        prov_mod.judge_with = lambda *_a, **_kw: {
+            "status": "PASS", "checks": [{"id": "subject", "want": "yes", "got": "yes", "ok": True}],
+        }
+        prov_mod.critique_with = lambda *_a, **_kw: {
+            "perceived_subject": "Medusa head", "silhouette_match": 95, "aesthetic_score": 8.0, "guidance": [],
+        }
+        # Simulate VLM being lenient (65/100) while deterministic foreground IoU is severely off
+        prov_mod.compare_reference_with = lambda *_a, **_kw: {
+            "reference_match_score": 65,
+            "silhouette_match": 65,
+            "color_match": 60,
+            "same_subject_and_style": True,
+            "mismatches": ["proportions diverge slightly"],
+            "summary": "Proportions diverge.",
+        }
+        rep, _ = bs.compare_final_against_spec(
+            sdir, spec, name="Medussa head", archetype="prop_creature",
+            judge_provider=dummy_j, reference_image=ref_p, explicit_reference=True,
+        )
+        assert rep["status"] == "fail_reference_mismatch", rep
+        assert rep["threshold_passed"] is False, rep
+        assert rep["overall_score"] is not None and rep["overall_score"] <= 48.0, rep
+        assert any("deterministic reference mismatch" in d.lower() for d in (rep.get("handoff_directives") or [])), rep
+    finally:
+        bs.render_glb_turnaround = orig_render
+        prov_mod.judge_with = orig_jwith
+        prov_mod.critique_with = orig_cwith
+        prov_mod.compare_reference_with = orig_rwith
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -6395,6 +6475,8 @@ def main() -> int:
              test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore, (tmp,)),
             ("Direct-mesh --auto-rig wiring (humanoid/quadruped/bust) & fallback LBS skinning",
              test_direct_mesh_auto_rig_export_wiring, (tmp,)),
+            ("Stage-5 fg silhouette IoU gate & multi-resolution reconstruct sweep",
+             test_stage5_fg_iou_and_reconstruct_sweep, (tmp,)),
         ]:
             try:
                 fn(*args)

@@ -485,6 +485,137 @@ def test_improve_compares_against_reference_image() -> None:
           drift_v["quality_score"] < base_v["quality_score"] and report["winner"] == "base")
 
 
+def test_deterministic_ref_confirms_noisy_reconstruct() -> None:
+    """Verified deterministic foreground ref gains promote past noisy VLM draws & blind A/B; flat ref stays blocked."""
+    import shutil
+    import yaml
+    from sweep import Variant
+
+    verdict = {"status": "PASS", "glb": {"meshes": 1, "anim_channel_count": 1, "prim_vertex_counts": [22000]}}
+
+    def run_case(*, improve_det_ref: bool) -> dict:
+        tmp = Path(tempfile.mkdtemp())
+        recipes = tmp / "recipes"
+        rdir = recipes / "medussa_head" / "v1"
+        rdir.mkdir(parents=True)
+        (rdir / "ref_front.png").write_bytes(b"png")
+        (rdir / "manifest.yml").write_text(yaml.safe_dump({
+            "id": "medussa_head/v1",
+            "pipeline_mode": "direct_mesh",
+            "mesh_blueprint": "blueprint.yml",
+            "reference_image": "ref_front.png",
+            "judge_questions": [{"id": f"q{i}", "q": f"question {i}"} for i in range(7)],
+        }), encoding="utf-8")
+        (rdir / "blueprint.yml").write_text("version: 1\nasset: {name: medussa_head}\nparts: []\n", encoding="utf-8")
+        workdir = tmp / "work"
+
+        class P:
+            id, model, endpoint = "fake_local", "qwen3-vl-local", "fake://judge"
+            base_url = "http://127.0.0.1:8080/v1"
+
+        def name_of(imgs):
+            for p in Path(imgs[0]).parents:
+                if p.parent.name == "variants":
+                    return p.name
+            return "base"
+
+        crit_seq = {"base": [85.0, 70.0, 70.0, 60.0], "reconstruct_hybrid_rust": [90.0, 65.0, 65.0, 40.0]}
+        crit_idx = {"base": 0, "reconstruct_hybrid_rust": 0}
+
+        def fake_crit(p, m, imgs, timeout=0, part_names=None):
+            nm = name_of(imgs)
+            seq = crit_seq.get(nm, [85.0])
+            val = seq[min(crit_idx.get(nm, 0), len(seq) - 1)]
+            crit_idx[nm] = crit_idx.get(nm, 0) + 1
+            return {
+                "craftsmanship_score": val, "defects": [], "image": True,
+                "aesthetic_score": 8, "guidance": [], "part_scores": {}, "silhouette_match": 95.0,
+            }
+
+        def fake_det_ref(manifest, ro_dir, imgs, ref_img):
+            nm = name_of(imgs)
+            if nm == "reconstruct_hybrid_rust" and improve_det_ref:
+                return {
+                    "ref_fidelity_score": 46.19,
+                    "fg_head_crop_similarity": 0.6069,
+                    "fg_edge_similarity": 0.5438,
+                    "fg_silhouette_iou": 0.5283,
+                    "aspect_match": 0.91,
+                    "findings": [],
+                }
+            return {
+                "ref_fidelity_score": 27.72,
+                "fg_head_crop_similarity": 0.3618,
+                "fg_edge_similarity": 0.4068,
+                "fg_silhouette_iou": 0.4257,
+                "aspect_match": 0.81,
+                "findings": [],
+            }
+
+        def fake_grid(rd, wd, cap, tried, grid=False, base_text_override=None, mesh_text_override=None, mesh_unlocked=False, **_kw):
+            if "reconstruct_hybrid_rust" in tried:
+                return []
+            vd = Path(wd) / "variants" / "reconstruct_hybrid_rust"
+            shutil.copytree(rd, vd, dirs_exist_ok=True)
+            (vd / "blueprint.yml").write_text("# reconstruct_hybrid_rust\nversion: 1\nasset: {name: medussa_head}\nparts: []\n", encoding="utf-8")
+            return [Variant("reconstruct_hybrid_rust", vd, "grid", ["grid_res=92"])]
+
+        patches = {
+            "RECIPES": recipes,
+            "CONFIRM_RUNS": 3,
+            "run_gate": lambda _rd, od, _rep: (Path(od).mkdir(parents=True, exist_ok=True), (0, dict(verdict), 0.1))[1],
+            "renders_of": lambda od: [Path(od) / "front.png"],
+            "score_variant": lambda rep: (7, 7, []),
+            "_grid_round": fake_grid,
+            "_llm_variants": lambda *a, **k: [],
+            "_blueprint_audit_defects": lambda *a, **k: [],
+            "_score_suggestions": lambda *a, **k: [],
+            "_deterministic_ref_eval": fake_det_ref,
+            "_ab_vote": lambda p, bi, ci, wd, to, **kw: {
+                "judge": p.id, "model": p.model, "prefers_candidate": False,
+                "pick_ab": "left", "pick_ba": "right", "with_ref": False,
+            },
+            "_compare_candidate_visual_diff": lambda *a, **k: {"ssim": 0.72, "mean_delta_e": 4.9, "pct_changed": 18.0},
+            "_local_reward_eval": lambda *a, **k: (None, {}, None),
+        }
+        prov_patches = {
+            "choose_judge": lambda *a, **k: (P(), []),
+            "choose_secondary_judge": lambda *a, **k: (None, []),
+            "judge_with": lambda p, m, imgs, timeout=0: {"status": "PASS", "checks": [{"id": f"q{i}"} for i in range(7)]},
+            "critique_with": fake_crit,
+            "compare_reference_with": lambda *a, **k: {
+                "reference_match_score": 65, "silhouette_match": 65, "color_match": 60,
+                "same_subject_and_style": True, "mismatches": [], "summary": "ok",
+            },
+            "text_models": lambda *a, **k: [],
+        }
+        saved = {k: getattr(ri, k) for k in patches}
+        saved_p = {k: getattr(ri.prov, k) for k in prov_patches}
+        try:
+            for k, v in patches.items():
+                setattr(ri, k, v)
+            for k, v in prov_patches.items():
+                setattr(ri.prov, k, v)
+            return ri.improve_recipe("medussa_head/v1", workdir, rounds=1, max_variants=1, verbose=False)
+        finally:
+            for k, v in saved.items():
+                setattr(ri, k, v)
+            for k, v in saved_p.items():
+                setattr(ri.prov, k, v)
+
+    ok_rep = run_case(improve_det_ref=True)
+    top_ok = next(v for v in ok_rep["variants"] if v["name"] == "reconstruct_hybrid_rust")
+    check("deterministic reference improvement promotes past noisy VLM draws and blind A/B",
+          ok_rep.get("promoted") is True and ok_rep.get("winner") == "reconstruct_hybrid_rust"
+          and bool((top_ok.get("confirm") or {}).get("deterministic_ref_confirmed")),
+          str({"promoted": ok_rep.get("promoted"), "winner": ok_rep.get("winner"), "confirm": top_ok.get("confirm"), "note": ok_rep.get("note")}))
+
+    flat_rep = run_case(improve_det_ref=False)
+    check("flat deterministic reference stays rejected under the same noisy VLM draws",
+          flat_rep.get("promoted") is False and flat_rep.get("winner") == "base",
+          str({"promoted": flat_rep.get("promoted"), "winner": flat_rep.get("winner"), "note": flat_rep.get("note")}))
+
+
 def test_auto_fetched_reference_does_not_score() -> None:
     with tempfile.TemporaryDirectory() as td:
         (Path(td) / "ref_front.png").write_bytes(b"png")
@@ -545,6 +676,7 @@ def main() -> int:
     test_lock_is_released_by_a_later_low_score()
     test_confirm_gain_statistics()
     test_improve_compares_against_reference_image()
+    test_deterministic_ref_confirms_noisy_reconstruct()
     test_auto_fetched_reference_does_not_score()
     test_workflow_wiring()
     if FAILS:

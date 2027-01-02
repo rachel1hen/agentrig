@@ -1,21 +1,21 @@
 {
   "version": 1,
   "repo_files": 128,
-  "total_loc": 91994,
+  "total_loc": 92371,
   "rust_loc": 14915,
-  "rust_loc_pct": 16.2,
+  "rust_loc_pct": 16.1,
   "languages": [
     {
       "lang": "python",
       "files": 87,
-      "loc": 72618,
-      "pct": 78.9
+      "loc": 72995,
+      "pct": 79.0
     },
     {
       "lang": "rust",
       "files": 22,
       "loc": 14915,
-      "pct": 16.2
+      "pct": 16.1
     },
     {
       "lang": "javascript",
@@ -46,7 +46,7 @@
     {
       "path": "verify/improve/blueprint_scaffold.py",
       "lang": "python",
-      "loc": 10321,
+      "loc": 10363,
       "in_degree": 5,
       "out_degree": 0,
       "symbol_count": 118,
@@ -64,10 +64,10 @@
     {
       "path": "verify/test_improve.py",
       "lang": "python",
-      "loc": 6414,
+      "loc": 6496,
       "in_degree": 0,
       "out_degree": 2,
-      "symbol_count": 125,
+      "symbol_count": 127,
       "top_symbols": [
         "_ensure_fixture_recipes_root@31",
         "_recipes_base@121",
@@ -82,10 +82,10 @@
     {
       "path": "verify/improve/run_improve.py",
       "lang": "python",
-      "loc": 3133,
+      "loc": 3220,
       "in_degree": 3,
       "out_degree": 2,
-      "symbol_count": 77,
+      "symbol_count": 79,
       "top_symbols": [
         "beats_running_best@63",
         "_rejudge_ratio@78",
@@ -5950,7 +5950,7 @@
     {
       "path": "verify/improve/blueprint_scaffold.py",
       "lang": "python",
-      "loc": 10321,
+      "loc": 10363,
       "imports": [
         "__future__",
         "argparse",
@@ -6617,67 +6617,67 @@
         {
           "name": "_extract_failure_lessons",
           "kind": "fn",
-          "line": 8277,
+          "line": 8312,
           "sig": "def _extract_failure_lessons(name: str, comp_report: dict[str, Any], stage_log: dict[str, Any..."
         },
         {
           "name": "_companion_neural_blueprint",
           "kind": "fn",
-          "line": 8309,
+          "line": 8344,
           "sig": "def _companion_neural_blueprint(name: str, slug: str, out_dir: Path, brief: str = \"\") -> dict..."
         },
         {
           "name": "_run_five_stage_once",
           "kind": "fn",
-          "line": 8372,
+          "line": 8407,
           "sig": "def _run_five_stage_once("
         },
         {
           "name": "_is_plan_complete",
           "kind": "fn",
-          "line": 8416,
+          "line": 8451,
           "sig": "def _is_plan_complete(p: dict[str, Any] | None) -> bool:"
         },
         {
           "name": "_archive_and_clean_failed_scaffold",
           "kind": "fn",
-          "line": 9232,
+          "line": 9267,
           "sig": "def _archive_and_clean_failed_scaffold("
         },
         {
           "name": "_promote_scaffold_output",
           "kind": "fn",
-          "line": 9268,
+          "line": 9303,
           "sig": "def _promote_scaffold_output("
         },
         {
           "name": "_run_five_stage_scaffold",
           "kind": "fn",
-          "line": 9308,
+          "line": 9343,
           "sig": "def _run_five_stage_scaffold("
         },
         {
           "name": "scaffold_new_recipe",
           "kind": "fn",
-          "line": 9623,
+          "line": 9665,
           "sig": "def scaffold_new_recipe("
         },
         {
           "name": "upgrade_resumed_manifest_questions",
           "kind": "fn",
-          "line": 10130,
+          "line": 10172,
           "sig": "def upgrade_resumed_manifest_questions(manifest_path: Path | str) -> bool:"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 10200,
+          "line": 10242,
           "sig": "def main(argv: list[str]) -> int:"
         },
         {
           "name": "_parse_tri_budget",
           "kind": "fn",
-          "line": 10235,
+          "line": 10277,
           "sig": "def _parse_tri_budget(raw: str | int | None) -> int | None:"
         }
       ]
@@ -8587,7 +8587,7 @@
     {
       "path": "verify/improve/run_improve.py",
       "lang": "python",
-      "loc": 3133,
+      "loc": 3220,
       "imports": [
         "__future__",
         "argparse",
@@ -8831,249 +8831,261 @@
           "sig": "def _stitch_side_by_side(left_png: Path, right_png: Path, dest: Path) -> bool:"
         },
         {
-          "name": "_ab_vote",
+          "name": "_det_ref_confirms_gain",
           "kind": "fn",
           "line": 968,
+          "sig": "def _det_ref_confirms_gain("
+        },
+        {
+          "name": "_ab_vote",
+          "kind": "fn",
+          "line": 1017,
           "sig": "def _ab_vote(provider: prov.Provider, base_img: Path, cand_img: Path,"
         },
         {
           "name": "_pick_side",
           "kind": "fn",
-          "line": 1003,
+          "line": 1052,
           "sig": "def _pick_side(text: str) -> str | None:"
         },
         {
           "name": "_ab_prefers_candidate",
           "kind": "fn",
-          "line": 1023,
+          "line": 1073,
           "sig": "def _ab_prefers_candidate(provider: prov.Provider, base_img: Path, cand_img: Path,"
         },
         {
           "name": "_second_opinion_on_failures",
           "kind": "fn",
-          "line": 1029,
+          "line": 1079,
           "sig": "def _second_opinion_on_failures(sec_provider: prov.Provider | None, manifest: dict,"
         },
         {
           "name": "_configure_live_io",
           "kind": "fn",
-          "line": 1065,
+          "line": 1115,
           "sig": "def _configure_live_io() -> None:"
         },
         {
           "name": "_log",
           "kind": "fn",
-          "line": 1075,
+          "line": 1125,
           "sig": "def _log(verbose: bool, msg: str) -> None:"
         },
         {
           "name": "improve_recipe",
           "kind": "fn",
-          "line": 1080,
+          "line": 1130,
           "sig": "def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: int,"
         },
         {
           "name": "_major_defects_pre",
           "kind": "fn",
-          "line": 1536,
+          "line": 1586,
           "sig": "def _major_defects_pre(rec: dict) -> int:"
         },
         {
           "name": "_locked_regressed",
           "kind": "fn",
-          "line": 1676,
+          "line": 1726,
           "sig": "def _locked_regressed(rec: dict) -> bool:"
         },
         {
           "name": "_major_defects",
           "kind": "fn",
-          "line": 1687,
+          "line": 1737,
           "sig": "def _major_defects(rec: dict) -> int:"
         },
         {
           "name": "_lost_ab_unanimously",
           "kind": "fn",
-          "line": 1690,
+          "line": 1740,
           "sig": "def _lost_ab_unanimously(rec: dict) -> bool:"
+        },
+        {
+          "name": "_ab_vetoes_candidate",
+          "kind": "fn",
+          "line": 1750,
+          "sig": "def _ab_vetoes_candidate(rec: dict, *, det_ref_ok: bool = False) -> bool:"
         },
         {
           "name": "_norm_source_text",
           "kind": "fn",
-          "line": 1942,
+          "line": 2029,
           "sig": "def _norm_source_text(path: Path | None) -> str:"
         },
         {
           "name": "_recipe_source_fingerprint",
           "kind": "fn",
-          "line": 1949,
+          "line": 2036,
           "sig": "def _recipe_source_fingerprint(rdir: Path, manifest: dict) -> str:"
         },
         {
           "name": "_prior_version_fingerprints",
           "kind": "fn",
-          "line": 1973,
+          "line": 2060,
           "sig": "def _prior_version_fingerprints(rdir: Path, manifest: dict) -> dict[str, str]:"
         },
         {
           "name": "_candidate_mesh_changed",
           "kind": "fn",
-          "line": 1995,
+          "line": 2082,
           "sig": "def _candidate_mesh_changed(base_dir: Path, cand_dir: Path, manifest: dict) -> bool:"
         },
         {
           "name": "_compare_candidate_visual_diff",
           "kind": "fn",
-          "line": 2010,
+          "line": 2097,
           "sig": "def _compare_candidate_visual_diff(workdir: Path, cand_name: str) -> dict | None:"
         },
         {
           "name": "_local_reward_eval",
           "kind": "fn",
-          "line": 2040,
+          "line": 2127,
           "sig": "def _local_reward_eval(imgs: list[Path], manifest: dict) -> tuple[float | None, dict[str, flo..."
         },
         {
           "name": "_compact_verdict_ctx",
           "kind": "fn",
-          "line": 2062,
+          "line": 2149,
           "sig": "def _compact_verdict_ctx(verdict: dict) -> dict:"
         },
         {
           "name": "_structural",
           "kind": "fn",
-          "line": 2078,
+          "line": 2165,
           "sig": "def _structural(verdict: dict) -> dict:"
         },
         {
           "name": "_base_record",
           "kind": "fn",
-          "line": 2095,
+          "line": 2182,
           "sig": "def _base_record(name: str, rc: int, verdict: dict) -> dict:"
         },
         {
           "name": "_run_one",
           "kind": "fn",
-          "line": 2100,
+          "line": 2187,
           "sig": "def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,"
         },
         {
           "name": "_record",
           "kind": "fn",
-          "line": 2285,
+          "line": 2372,
           "sig": "def _record(variant, passed, total, failures, structural, rc, jrep=None) -> dict:"
         },
         {
           "name": "_grid_round",
           "kind": "fn",
-          "line": 2301,
+          "line": 2388,
           "sig": "def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],"
         },
         {
           "name": "_script_for_variant",
           "kind": "fn",
-          "line": 2340,
+          "line": 2427,
           "sig": "def _script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) -> str:"
         },
         {
           "name": "_mesh_script_for_variant",
           "kind": "fn",
-          "line": 2352,
+          "line": 2439,
           "sig": "def _mesh_script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) -> str | N..."
         },
         {
           "name": "_defects_for",
           "kind": "fn",
-          "line": 2364,
+          "line": 2451,
           "sig": "def _defects_for(variants: list[dict], name: str) -> list[dict]:"
         },
         {
           "name": "_propose_neural_polish_llm_variants",
           "kind": "fn",
-          "line": 2379,
+          "line": 2466,
           "sig": "def _propose_neural_polish_llm_variants("
         },
         {
           "name": "_llm_variants",
           "kind": "fn",
-          "line": 2475,
+          "line": 2562,
           "sig": "def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],"
         },
         {
           "name": "_propose_one",
           "kind": "fn",
-          "line": 2543,
+          "line": 2630,
           "sig": "def _propose_one(i: int) -> tuple[int, str, str, str | None, str]:"
         },
         {
           "name": "_repair_llm",
           "kind": "fn",
-          "line": 2631,
+          "line": 2718,
           "sig": "def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],"
         },
         {
           "name": "_short",
           "kind": "fn",
-          "line": 2681,
+          "line": 2768,
           "sig": "def _short(model: str) -> str:"
         },
         {
           "name": "_failures_for",
           "kind": "fn",
-          "line": 2685,
+          "line": 2772,
           "sig": "def _failures_for(variants: list[dict], name: str) -> list[dict]:"
         },
         {
           "name": "_decider_view",
           "kind": "fn",
-          "line": 2692,
+          "line": 2779,
           "sig": "def _decider_view(v: dict) -> dict:"
         },
         {
           "name": "publish",
           "kind": "fn",
-          "line": 2726,
+          "line": 2813,
           "sig": "def publish(result: dict, dest: Path, workdir: Path) -> Path:"
         },
         {
           "name": "render_markdown",
           "kind": "fn",
-          "line": 2796,
+          "line": 2883,
           "sig": "def render_markdown(result: dict) -> str:"
         },
         {
           "name": "run_castle",
           "kind": "fn",
-          "line": 2869,
+          "line": 2956,
           "sig": "def run_castle(workdir: Path, *, providers_path: Path | None = None,"
         },
         {
           "name": "manifest_glb",
           "kind": "fn",
-          "line": 2959,
+          "line": 3046,
           "sig": "def manifest_glb(out: Path) -> dict:"
         },
         {
           "name": "_finish_castle",
           "kind": "fn",
-          "line": 2969,
+          "line": 3056,
           "sig": "def _finish_castle(result: dict, verdict: dict, godot: dict, judge: dict,"
         },
         {
           "name": "_castle_parts",
           "kind": "fn",
-          "line": 2984,
+          "line": 3071,
           "sig": "def _castle_parts(godot: dict, meshes: int) -> list[str]:"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 2997,
+          "line": 3084,
           "sig": "def main(argv: list[str]) -> int:"
         },
         {
           "name": "_on_sigterm",
           "kind": "fn",
-          "line": 3038,
+          "line": 3125,
           "sig": "def _on_sigterm(_signum, _frame)"
         }
       ]
@@ -10153,7 +10165,7 @@
     {
       "path": "verify/improve/sweep.py",
       "lang": "python",
-      "loc": 591,
+      "loc": 625,
       "imports": [
         "__future__",
         "dataclasses",
@@ -10220,7 +10232,7 @@
         {
           "name": "build_neural_refinement_variants",
           "kind": "fn",
-          "line": 455,
+          "line": 489,
           "sig": "def build_neural_refinement_variants("
         }
       ]
@@ -11932,7 +11944,7 @@
     {
       "path": "verify/test_improve.py",
       "lang": "python",
-      "loc": 6414,
+      "loc": 6496,
       "imports": [
         "__future__",
         "castle  # noqa: E402",
@@ -12700,9 +12712,21 @@
           "sig": "def test_direct_mesh_auto_rig_export_wiring(tmp: Path) -> None:"
         },
         {
-          "name": "main",
+          "name": "test_stage5_fg_iou_and_reconstruct_sweep",
           "kind": "fn",
           "line": 6277,
+          "sig": "def test_stage5_fg_iou_and_reconstruct_sweep(tmp: Path) -> None:"
+        },
+        {
+          "name": "_box_png",
+          "kind": "fn",
+          "line": 6290,
+          "sig": "def _box_png(w: int, h: int, rx0: int, ry0: int, rx1: int, ry1: int, rgb: tuple[int, int, int..."
+        },
+        {
+          "name": "main",
+          "kind": "fn",
+          "line": 6357,
           "sig": "def main() -> int:"
         }
       ]
@@ -12992,7 +13016,7 @@
     {
       "path": "verify/test_ratchet.py",
       "lang": "python",
-      "loc": 558,
+      "loc": 690,
       "imports": [
         "__future__",
         "json",
@@ -13167,21 +13191,39 @@
           "sig": "def _fake_llm(*args, **kwargs)"
         },
         {
-          "name": "test_auto_fetched_reference_does_not_score",
+          "name": "test_deterministic_ref_confirms_noisy_reconstruct",
           "kind": "fn",
           "line": 488,
+          "sig": "def test_deterministic_ref_confirms_noisy_reconstruct() -> None:"
+        },
+        {
+          "name": "run_case",
+          "kind": "fn",
+          "line": 496,
+          "sig": "def run_case(*, improve_det_ref: bool) -> dict:"
+        },
+        {
+          "name": "P",
+          "kind": "class",
+          "line": 512,
+          "sig": "class P:"
+        },
+        {
+          "name": "test_auto_fetched_reference_does_not_score",
+          "kind": "fn",
+          "line": 619,
           "sig": "def test_auto_fetched_reference_does_not_score() -> None:"
         },
         {
           "name": "test_workflow_wiring",
           "kind": "fn",
-          "line": 498,
+          "line": 629,
           "sig": "def test_workflow_wiring() -> None:"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 536,
+          "line": 667,
           "sig": "def main() -> int:"
         }
       ]

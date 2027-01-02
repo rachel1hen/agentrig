@@ -449,6 +449,40 @@ NEURAL_REFINE_PRESETS: tuple[dict, ...] = (
             "procedural_focal_parts": "auto",
         },
     },
+    {
+        "name": "reconstruct_hybrid_crisp",
+        "mode": "reconstruct",
+        "changes": ["reconstruct=agentrig_kit_reconstruct", "grid_res=108", "taubin_passes=0", "uv_front_sharpness=0.94", "relief_scale=0.072"],
+        "uv_front_sharpness": 0.94,
+        "procedural_focal_parts": "auto",
+        "params": {
+            "grid_res": 108,
+            "taubin_passes": 0,
+            "relief_scale": 0.072,
+            "depth_exponent": 0.44,
+            "thickness_scale": 1.02,
+            "back_delight_mix": 0.40,
+            "uv_front_sharpness": 0.94,
+            "procedural_focal_parts": "auto",
+        },
+    },
+    {
+        "name": "reconstruct_hybrid_deep",
+        "mode": "reconstruct",
+        "changes": ["reconstruct=agentrig_kit_reconstruct", "grid_res=100", "taubin_passes=1", "depth_exponent=0.52", "thickness_scale=1.14"],
+        "uv_front_sharpness": 0.90,
+        "procedural_focal_parts": "auto",
+        "params": {
+            "grid_res": 100,
+            "taubin_passes": 1,
+            "relief_scale": 0.078,
+            "depth_exponent": 0.52,
+            "thickness_scale": 1.14,
+            "back_delight_mix": 0.44,
+            "uv_front_sharpness": 0.90,
+            "procedural_focal_parts": "auto",
+        },
+    },
 )
 
 
