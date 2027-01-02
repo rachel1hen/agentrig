@@ -21,8 +21,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.5367,
         "signed_volume_m3": 0.0618,
-        "uses": 15,
-        "wins": 15
+        "uses": 17,
+        "wins": 17
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -330,6 +330,329 @@
         }
       ]
     },
+    "medussa_head": {
+      "archetype": "prop_creature",
+      "bounds_m": {
+        "aspect_x_over_h": 1.462,
+        "aspect_y_over_h": 1.311,
+        "height_z": 0.674,
+        "length_x": 0.986,
+        "torso_bottom_z": 0.0,
+        "width_y": 0.884
+      },
+      "eval_stats": {
+        "critic_score": 85.5,
+        "fg_iou": 0.4256,
+        "signed_volume_m3": 0.0,
+        "uses": 2,
+        "wins": 2
+      },
+      "is_bust_like": true,
+      "morphology_traits": {
+        "has_tapered_peak": false,
+        "has_upper_flare": false,
+        "is_elongated_horizontally": true,
+        "waist_pinch_ratio": 0.763
+      },
+      "neural_profile": {
+        "backend": "triposr",
+        "foreground_ratio": 0.85,
+        "mc_resolution": 256
+      },
+      "palette": {
+        "accent_rgb": [
+          0.373,
+          0.36,
+          0.339
+        ],
+        "hex_swatches": [
+          "#6a6966",
+          "#555455",
+          "#5f5c56"
+        ],
+        "metallic": 0.03,
+        "primary_rgb": [
+          0.417,
+          0.412,
+          0.401
+        ],
+        "roughness": 0.58,
+        "secondary_rgb": [
+          0.332,
+          0.329,
+          0.332
+        ]
+      },
+      "quality_score": 85.5,
+      "reconstruction_params": {
+        "back_delight_mix": 0.38,
+        "depth_exponent": 0.42,
+        "grid_res": 72,
+        "procedural_focal_parts": "auto",
+        "relief_scale": 0.045,
+        "taubin_passes": 2,
+        "thickness_scale": 1.0,
+        "uv_front_sharpness": 0.72
+      },
+      "slug": "medussa_head",
+      "source_glb": "neural_full.glb",
+      "structural_parts": [
+        {
+          "extends_along": "+Z",
+          "part": "base_skirt",
+          "primitive": "loft",
+          "role": "base",
+          "rot_deg": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "world_span": "Z [0.0..0.08]m, r~0.29m"
+        },
+        {
+          "extends_along": "+Z",
+          "part": "lower_body",
+          "primitive": "loft",
+          "role": "primary",
+          "rot_deg": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "world_span": "Z [0.08..0.17]m, r~0.35m"
+        },
+        {
+          "extends_along": "+Z",
+          "part": "waist_core",
+          "primitive": "loft",
+          "role": "primary",
+          "rot_deg": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "world_span": "Z [0.17..0.25]m, r~0.41m"
+        },
+        {
+          "extends_along": "+Z",
+          "part": "chest_shoulders",
+          "primitive": "loft",
+          "role": "primary",
+          "rot_deg": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "world_span": "Z [0.25..0.34]m, r~0.42m"
+        },
+        {
+          "extends_along": "+Z",
+          "part": "neck_beard",
+          "primitive": "loft",
+          "role": "primary",
+          "rot_deg": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "world_span": "Z [0.34..0.42]m, r~0.46m"
+        },
+        {
+          "extends_along": "+Z",
+          "part": "head_face",
+          "primitive": "loft",
+          "role": "primary",
+          "rot_deg": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "world_span": "Z [0.42..0.51]m, r~0.47m"
+        },
+        {
+          "extends_along": "+Z",
+          "part": "hat_brim_crest",
+          "primitive": "loft",
+          "role": "primary",
+          "rot_deg": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "world_span": "Z [0.51..0.59]m, r~0.41m"
+        },
+        {
+          "extends_along": "+Z",
+          "part": "hat_tip_crown",
+          "primitive": "loft",
+          "role": "crown",
+          "rot_deg": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "world_span": "Z [0.59..0.67]m, r~0.25m"
+        }
+      ],
+      "subject": "Medussa head",
+      "tags": [
+        "362f27",
+        "549",
+        "787168",
+        "99948b",
+        "color",
+        "creature",
+        "details",
+        "distinctive",
+        "exact",
+        "grounded",
+        "head",
+        "height",
+        "image",
+        "layered",
+        "match",
+        "medussa",
+        "posture",
+        "primary",
+        "proportions",
+        "recognizable",
+        "silhouette",
+        "stance",
+        "url",
+        "width"
+      ],
+      "vertex_count": 254976,
+      "z_slices": [
+        {
+          "cx": -0.024,
+          "cy": -0.001,
+          "density": 0.081,
+          "hex": "#2c2a27",
+          "idx": 0,
+          "rgb": [
+            0.172,
+            0.163,
+            0.153
+          ],
+          "rx": 0.297,
+          "ry": 0.288,
+          "z_frac": 0.062,
+          "z_m": 0.042
+        },
+        {
+          "cx": 0.001,
+          "cy": -0.005,
+          "density": 0.093,
+          "hex": "#555455",
+          "idx": 1,
+          "rgb": [
+            0.332,
+            0.329,
+            0.332
+          ],
+          "rx": 0.376,
+          "ry": 0.334,
+          "z_frac": 0.188,
+          "z_m": 0.127
+        },
+        {
+          "cx": 0.011,
+          "cy": 0.014,
+          "density": 0.101,
+          "hex": "#545456",
+          "idx": 2,
+          "rgb": [
+            0.33,
+            0.331,
+            0.337
+          ],
+          "rx": 0.417,
+          "ry": 0.394,
+          "z_frac": 0.312,
+          "z_m": 0.211
+        },
+        {
+          "cx": 0.01,
+          "cy": 0.025,
+          "density": 0.119,
+          "hex": "#6a6967",
+          "idx": 3,
+          "rgb": [
+            0.417,
+            0.413,
+            0.403
+          ],
+          "rx": 0.431,
+          "ry": 0.408,
+          "z_frac": 0.438,
+          "z_m": 0.295
+        },
+        {
+          "cx": 0.007,
+          "cy": 0.0,
+          "density": 0.173,
+          "hex": "#6a6966",
+          "idx": 4,
+          "rgb": [
+            0.417,
+            0.412,
+            0.401
+          ],
+          "rx": 0.474,
+          "ry": 0.442,
+          "z_frac": 0.562,
+          "z_m": 0.379
+        },
+        {
+          "cx": 0.002,
+          "cy": -0.003,
+          "density": 0.236,
+          "hex": "#5d5b56",
+          "idx": 5,
+          "rgb": [
+            0.365,
+            0.357,
+            0.339
+          ],
+          "rx": 0.493,
+          "ry": 0.438,
+          "z_frac": 0.688,
+          "z_m": 0.464
+        },
+        {
+          "cx": 0.022,
+          "cy": -0.022,
+          "density": 0.125,
+          "hex": "#5f5c56",
+          "idx": 6,
+          "rgb": [
+            0.373,
+            0.36,
+            0.339
+          ],
+          "rx": 0.462,
+          "ry": 0.358,
+          "z_frac": 0.812,
+          "z_m": 0.548
+        },
+        {
+          "cx": 0.061,
+          "cy": -0.015,
+          "density": 0.071,
+          "hex": "#57514b",
+          "idx": 7,
+          "rgb": [
+            0.341,
+            0.318,
+            0.293
+          ],
+          "rx": 0.266,
+          "ry": 0.228,
+          "z_frac": 0.938,
+          "z_m": 0.632
+        }
+      ]
+    },
     "oak_tree": {
       "archetype": "prop_creature",
       "bounds_m": {
@@ -344,8 +667,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.0,
         "signed_volume_m3": 51.8977,
-        "uses": 15,
-        "wins": 15
+        "uses": 17,
+        "wins": 17
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -668,8 +991,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3774,
         "signed_volume_m3": 0.0509,
-        "uses": 15,
-        "wins": 15
+        "uses": 17,
+        "wins": 17
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -993,8 +1316,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3537,
         "signed_volume_m3": 0.0962,
-        "uses": 15,
-        "wins": 15
+        "uses": 17,
+        "wins": 17
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -1332,7 +1655,7 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 91.5,
-        "count": 14,
+        "count": 16,
         "ema_latency_ms": 0.0,
         "ema_quality": 91.5
       }
@@ -1364,9 +1687,9 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 91.0,
-        "count": 7,
+        "count": 9,
         "ema_latency_ms": 0.0,
-        "ema_quality": 91.0
+        "ema_quality": 89.75
       }
     },
     "quadruped:cpu": {
@@ -1396,7 +1719,7 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 89.5,
-        "count": 7,
+        "count": 8,
         "ema_latency_ms": 0.0,
         "ema_quality": 89.5
       }

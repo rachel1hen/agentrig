@@ -76,7 +76,7 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
 <!-- AGENTRIG_SKILL_EVOLVED:START -->
 ## Evolved Cross-Asset Field Knowledge (Auto-Updated by CI)
 
-> Auto-distilled across **23** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
+> Auto-distilled across **24** self-improvement run(s). When building **any new concept** (e.g., cowboy, samurai, astronaut, mech, creature, or architectural hero), reuse the matching **Skeleton Archetype** below and proactively satisfy every **Part-Craft Checklist** item on pass #1.
 
 ### Proven Skeleton & Rig Archetypes (Reuse Skeleton, Swap Outer Parts)
 
@@ -95,7 +95,7 @@ python3 verify/improve/skill_eval.py hillclimb --skill docs/agentrig/SKILL.md --
   - Stage failure for Ganesha: user-provided reference_image could not be loaded (url): unsupported or non-image payload
 
 ### Learned 3D Priors (Archive: `references/evolved_field_log.md`)
-- **4 distilled GLB(s)** (`Goblin`, `Wizard`, `Oak Tree`, `Unicorn`; best `91.5/100`, TripoSR `fg=0.85, mc=256`) — retrieved automatically by `skill_3d_memory.py` and MCP.
+- **5 distilled GLB(s)** (`Goblin`, `Wizard`, `Oak Tree`, `Unicorn`; best `91.5/100`, TripoSR `fg=0.85, mc=256`) — retrieved automatically by `skill_3d_memory.py` and MCP.
 
 ### Latest Distilled Field Lessons (archive: `references/evolved_field_log.md`)
 - no walkable doorway connecting exterior to a >=3m interior room
