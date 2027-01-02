@@ -21,8 +21,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.5367,
         "signed_volume_m3": 0.0618,
-        "uses": 19,
-        "wins": 19
+        "uses": 21,
+        "wins": 21
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -344,8 +344,8 @@
         "critic_score": 85.5,
         "fg_iou": 0.4256,
         "signed_volume_m3": 0.0,
-        "uses": 4,
-        "wins": 4
+        "uses": 6,
+        "wins": 6
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -667,8 +667,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.0,
         "signed_volume_m3": 51.8977,
-        "uses": 19,
-        "wins": 19
+        "uses": 21,
+        "wins": 21
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -991,8 +991,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3774,
         "signed_volume_m3": 0.0509,
-        "uses": 19,
-        "wins": 19
+        "uses": 21,
+        "wins": 21
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -1316,8 +1316,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3537,
         "signed_volume_m3": 0.0962,
-        "uses": 19,
-        "wins": 19
+        "uses": 21,
+        "wins": 21
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -1655,7 +1655,7 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 91.5,
-        "count": 18,
+        "count": 20,
         "ema_latency_ms": 0.0,
         "ema_quality": 91.5
       }
@@ -1687,9 +1687,9 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 91.0,
-        "count": 11,
+        "count": 13,
         "ema_latency_ms": 0.0,
-        "ema_quality": 89.22
+        "ema_quality": 89.0
       }
     },
     "quadruped:cpu": {
@@ -1719,7 +1719,7 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 89.5,
-        "count": 9,
+        "count": 10,
         "ema_latency_ms": 0.0,
         "ema_quality": 89.5
       }
