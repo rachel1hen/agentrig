@@ -1,14 +1,14 @@
 {
   "version": 1,
   "repo_files": 128,
-  "total_loc": 92371,
+  "total_loc": 92381,
   "rust_loc": 14915,
   "rust_loc_pct": 16.1,
   "languages": [
     {
       "lang": "python",
       "files": 87,
-      "loc": 72995,
+      "loc": 73005,
       "pct": 79.0
     },
     {
@@ -46,7 +46,7 @@
     {
       "path": "verify/improve/blueprint_scaffold.py",
       "lang": "python",
-      "loc": 10363,
+      "loc": 10373,
       "in_degree": 5,
       "out_degree": 0,
       "symbol_count": 118,
@@ -5950,7 +5950,7 @@
     {
       "path": "verify/improve/blueprint_scaffold.py",
       "lang": "python",
-      "loc": 10363,
+      "loc": 10373,
       "imports": [
         "__future__",
         "argparse",
@@ -6617,67 +6617,67 @@
         {
           "name": "_extract_failure_lessons",
           "kind": "fn",
-          "line": 8312,
+          "line": 8322,
           "sig": "def _extract_failure_lessons(name: str, comp_report: dict[str, Any], stage_log: dict[str, Any..."
         },
         {
           "name": "_companion_neural_blueprint",
           "kind": "fn",
-          "line": 8344,
+          "line": 8354,
           "sig": "def _companion_neural_blueprint(name: str, slug: str, out_dir: Path, brief: str = \"\") -> dict..."
         },
         {
           "name": "_run_five_stage_once",
           "kind": "fn",
-          "line": 8407,
+          "line": 8417,
           "sig": "def _run_five_stage_once("
         },
         {
           "name": "_is_plan_complete",
           "kind": "fn",
-          "line": 8451,
+          "line": 8461,
           "sig": "def _is_plan_complete(p: dict[str, Any] | None) -> bool:"
         },
         {
           "name": "_archive_and_clean_failed_scaffold",
           "kind": "fn",
-          "line": 9267,
+          "line": 9277,
           "sig": "def _archive_and_clean_failed_scaffold("
         },
         {
           "name": "_promote_scaffold_output",
           "kind": "fn",
-          "line": 9303,
+          "line": 9313,
           "sig": "def _promote_scaffold_output("
         },
         {
           "name": "_run_five_stage_scaffold",
           "kind": "fn",
-          "line": 9343,
+          "line": 9353,
           "sig": "def _run_five_stage_scaffold("
         },
         {
           "name": "scaffold_new_recipe",
           "kind": "fn",
-          "line": 9665,
+          "line": 9675,
           "sig": "def scaffold_new_recipe("
         },
         {
           "name": "upgrade_resumed_manifest_questions",
           "kind": "fn",
-          "line": 10172,
+          "line": 10182,
           "sig": "def upgrade_resumed_manifest_questions(manifest_path: Path | str) -> bool:"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 10242,
+          "line": 10252,
           "sig": "def main(argv: list[str]) -> int:"
         },
         {
           "name": "_parse_tri_budget",
           "kind": "fn",
-          "line": 10277,
+          "line": 10287,
           "sig": "def _parse_tri_budget(raw: str | int | None) -> int | None:"
         }
       ]

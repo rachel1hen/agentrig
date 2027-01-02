@@ -8237,12 +8237,18 @@ def compare_final_against_spec(
         _fg_m = report.get("fg_reference_metrics") if isinstance(report.get("fg_reference_metrics"), dict) else {}
         _fg_iou = _as_float(_fg_m.get("fg_silhouette_iou"), -1.0)
         _fg_aspect = _as_float(_fg_m.get("aspect_match"), -1.0)
+        _fg_sim = _as_float(_fg_m.get("fg_similarity_score_0_100"), -1.0)
+        _fg_bad_geom = (
+            (0.0 <= _fg_iou < 0.50)
+            or (0.0 <= _fg_aspect < 0.72)
+            or (0.0 <= _fg_sim < 45.0)
+        )
         _fg_mismatch_sev = (
             explicit_reference
-            and _fg_iou >= 0.0
+            and bool(_fg_m)
             and (
-                (_fg_iou < 0.50 and (ref_match_score is None or float(ref_match_score) < 75.0 or (0.0 <= _fg_aspect < 0.88)))
-                or (ref_match_score is not None and float(ref_match_score) < 70.0 and bool((ref_cmp or {}).get("mismatches")) and _fg_iou < 0.55)
+                (_fg_bad_geom and (ref_match_score is None or float(ref_match_score) < 75.0 or (0.0 <= _fg_aspect < 0.88)))
+                or (ref_match_score is not None and float(ref_match_score) < 70.0 and bool((ref_cmp or {}).get("mismatches")) and (0.0 <= _fg_iou < 0.55 or 0.0 <= _fg_sim < 55.0))
             )
         )
         if explicit_reference and ((ref_match_score is not None and (float(ref_match_score) < 50.0 or ref_same_subject is False)) or _fg_mismatch_sev):
@@ -8282,12 +8288,16 @@ def compare_final_against_spec(
         })
     _fg_m_h = report.get("fg_reference_metrics") if isinstance(report.get("fg_reference_metrics"), dict) else {}
     _fg_iou_h = _as_float(_fg_m_h.get("fg_silhouette_iou"), -1.0)
-    if report.get("status") == "fail_reference_mismatch" and 0.0 <= _fg_iou_h < 0.55:
-        _fg_aspect_h = _as_float(_fg_m_h.get("aspect_match"), -1.0)
+    _fg_aspect_h = _as_float(_fg_m_h.get("aspect_match"), -1.0)
+    _fg_sim_h = _as_float(_fg_m_h.get("fg_similarity_score_0_100"), -1.0)
+    if report.get("status") == "fail_reference_mismatch" and (
+        0.0 <= _fg_iou_h < 0.55 or 0.0 <= _fg_aspect_h < 0.85 or 0.0 <= _fg_sim_h < 55.0
+    ):
         _fg_msg = (
             f"[Stage-5 deterministic reference mismatch] foreground silhouette IoU={_fg_iou_h:.3f}"
             + (f", aspect_match={_fg_aspect_h:.3f}" if _fg_aspect_h >= 0.0 else "")
-            + " (< target 0.55); reconstruct mesh proportions and project sharp front UV"
+            + (f", fg_sim={_fg_sim_h:.1f}" if _fg_sim_h >= 0.0 else "")
+            + "; reconstruct mesh proportions and project sharp front UV"
         )
         if _fg_msg not in handoff:
             handoff.append(_fg_msg)
