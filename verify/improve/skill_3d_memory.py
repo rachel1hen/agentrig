@@ -1497,6 +1497,8 @@ DEFAULT_RECONSTRUCTION_PARAMS: dict[str, Any] = {
     "back_delight_mix": 0.38,
     "uv_front_sharpness": 0.72,
     "procedural_focal_parts": "auto",
+    "back_dome_ratio": 0.78,
+    "keep_largest_component": True,
 }
 
 
@@ -1514,6 +1516,8 @@ def normalize_reconstruction_params(raw: dict[str, Any] | None) -> dict[str, Any
         "back_delight_mix": round(max(0.05, min(0.85, float(r.get("back_delight_mix", DEFAULT_RECONSTRUCTION_PARAMS["back_delight_mix"])))), 4),
         "uv_front_sharpness": round(max(0.0, min(1.0, float(r.get("uv_front_sharpness", DEFAULT_RECONSTRUCTION_PARAMS["uv_front_sharpness"])))), 4),
         "procedural_focal_parts": focal_raw,
+        "back_dome_ratio": round(max(0.45, min(1.15, float(r.get("back_dome_ratio", DEFAULT_RECONSTRUCTION_PARAMS["back_dome_ratio"])))), 4),
+        "keep_largest_component": bool(r.get("keep_largest_component", DEFAULT_RECONSTRUCTION_PARAMS["keep_largest_component"])),
     }
 
 

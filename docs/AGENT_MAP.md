@@ -4,13 +4,13 @@ Read this file + `README.md` FIRST on fresh context. Zero broad repo grep loops.
 
 ## 1. Repo Footprint
 
-- Source files: **128** | Total LOC: **92384** | Rust share: **14915 LOC (16.1%)** | Graph edges: **108**
+- Source files: **128** | Total LOC: **93201** | Rust share: **15355 LOC (16.5%)** | Graph edges: **108**
 
 | Lang | Files | LOC | Share |
 |---|---:|---:|---:|
-| `python` | 87 | 73008 | 79.0% |
-| `rust` | 22 | 14915 | 16.1% |
-| `javascript` | 10 | 3210 | 3.5% |
+| `python` | 87 | 73385 | 78.7% |
+| `rust` | 22 | 15355 | 16.5% |
+| `javascript` | 10 | 3210 | 3.4% |
 | `shell` | 6 | 704 | 0.8% |
 | `gdscript` | 2 | 361 | 0.4% |
 | `csharp` | 1 | 186 | 0.2% |
@@ -53,20 +53,20 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 | Module | Lang | LOC | In/Out | Key Symbols |
 |---|---|---:|---:|---|
 | `verify/improve/blueprint_scaffold.py` | python | 10376 | 5/0 | _strip_injected_brief_annotations@138, _is_bust_head_subject@157, _clean_judge_question_text@169, _is_sports_car_subject@197, _is_botanical_tree_subject@214, _infer_leaf_style@225, _is_grounded_play_or_baby@237, _is_vehicle_subject@244 |
-| `verify/test_improve.py` | python | 6496 | 0/2 | _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190, FakeJudge@213, log_message@214, do_POST@217, _fake_providers_yml@260 |
-| `verify/improve/run_improve.py` | python | 3220 | 3/2 | beats_running_best@63, _rejudge_ratio@78, _t05@106, _resolve_reference_image@115, _pick_front_render@137, _deterministic_ref_eval@150, _ref_quality_adjustment@227, _compare_ref_metrics@240 |
+| `verify/test_improve.py` | python | 6665 | 0/2 | _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190, FakeJudge@213, log_message@214, do_POST@217, _fake_providers_yml@260 |
+| `verify/improve/run_improve.py` | python | 3329 | 3/2 | beats_running_best@63, _rejudge_ratio@78, _t05@106, _resolve_reference_image@115, _pick_front_render@137, _deterministic_ref_eval@150, _ref_quality_adjustment@227, _compare_ref_metrics@240 |
 | `verify/improve/providers.py` | python | 1616 | 7/0 | _handoff_mod@38, _model_param_billions@59, _is_small_text_model@86, _strip_thinking_prose@99, _extract_strict_json@112, ProviderError@144, Provider@151, endpoint@163 |
 | `kit/agentrig-kit/src/geom.rs` | rust | 2119 | 4/1 | MeshData@6, v3_add@17, v3_sub@22, v3_scale@27, v3_dot@32, v3_cross@37, v3_len@46, v3_norm@51 |
 | `kit/agentrig-kit/src/blueprint.rs` | rust | 814 | 7/0 | Blueprint@6, default_version@15, AssetMeta@20, default_category@30, default_scale_f32@34, MaterialSpec@39, default_preset@56, PartSpec@61 |
 | `verify/test_scaffold_intelligence.py` | python | 3967 | 0/3 | _box_glb@495, _StubModel@688, _png_bytes@752, _Handler@766, _AsmStubModel@961, _AntModel@1140, _HeadRepairModel@1495, _make_watertight_box_glb@2086 |
 | `verify/improve/surgical_repair.py` | python | 2043 | 2/1 | RepairAction@80, as_dict@88, _Ctx@98, index_of@113, boxes_of@119, body_parts@124, _name@132, _as_float@136 |
-| `kit/agentrig-kit/src/main.rs` | rust | 2286 | 0/18 | blueprint@1, caveman@2, codegraph@3, critic@4, geom@5, glb@6, imgmetrics@7, pbr@8 |
+| `kit/agentrig-kit/src/main.rs` | rust | 2425 | 0/18 | blueprint@1, caveman@2, codegraph@3, critic@4, geom@5, glb@6, imgmetrics@7, pbr@8 |
+| `kit/agentrig-kit/src/reconstruct.rs` | rust | 2023 | 2/6 | PriorBounds@14, default_height_z@29, PriorPalette@34, default_roughness@49, PriorTraits@54, ZSlicePrior@66, default_r@89, ReconstructionParams@94 |
 | `kit/agentrig-kit/src/glb.rs` | rust | 1602 | 4/3 | GLB_MAGIC@10, CHUNK_JSON@11, CHUNK_BIN@12, GlbDoc@15, SculptSummary@22, PolishSummary@37, GraftSummary@50, zup_to_yup@64 |
-| `kit/agentrig-kit/src/reconstruct.rs` | rust | 1816 | 2/6 | PriorBounds@14, default_height_z@29, PriorPalette@34, default_roughness@49, PriorTraits@54, ZSlicePrior@66, default_r@89, ReconstructionParams@94 |
-| `verify/judge_vision.py` | python | 2019 | 3/0 | is_remote_endpoint@51, RateLimiter@57, configure@66, acquire@73, configure_rate_limit@106, acquire_rate_limit@114, JudgeError@119, load_api_key@123 |
+| `verify/judge_vision.py` | python | 2028 | 3/0 | is_remote_endpoint@51, RateLimiter@57, configure@66, acquire@73, configure_rate_limit@106, acquire_rate_limit@114, JudgeError@119, load_api_key@123 |
 | `verify/improve/skill_state.py` | python | 1551 | 3/1 | _retract_subject_failure_lessons@80, _drop_reference_specific@114, _is_noisy_oneoff@125, load@180, _canon_domain@227, _lesson_matches_domain@242, lessons_text@272, _trim_word_boundary@293 |
 | `verify/video/storyboard.py` | python | 521 | 7/0 | latest_model_glb@40, resolve_resolution@61, load_storyboard@70, validate_storyboard@86, _fmt_srt_time@225, export_srt@234, sample_diagnostic_times@248, demo_storyboard@256 |
-| `verify/improve/skill_3d_memory.py` | python | 1773 | 3/0 | safe_load_yaml@85, safe_dump_yaml@101, _slugify@107, _rgb_to_hex@112, _clamp_pbr_rgb@117, _tokenize@127, _expand_semantic_tokens@132, _paeth_predictor@140 |
+| `verify/improve/skill_3d_memory.py` | python | 1777 | 3/0 | safe_load_yaml@85, safe_dump_yaml@101, _slugify@107, _rgb_to_hex@112, _clamp_pbr_rgb@117, _tokenize@127, _expand_semantic_tokens@132, _paeth_predictor@140 |
 | `os/agentos-ai/src/gguf.rs` | rust | 309 | 3/0 | GGUF_MAGIC@10, DEFAULT_ALIGNMENT@11, GgmlType@15, from_u32@27, block_elems@40, block_bytes@49, MetaValue@64, as_u32@82 |
 | `kit/agentrig-kit/src/imgmetrics.rs` | rust | 731 | 4/0 | ImageMetrics@8, ForegroundMetrics@18, round_dec@30, paeth@35, decode_png_rgba_bytes@52, decode_png_rgb_bytes@198, load_png_rgba@204, load_png_rgb@213 |
 | `verify/meshkit/geom.py` | python | 1052 | 2/1 | MeshPart@50, _rot_matrix@62, _normalize@73, _weld_canonical_vertices@83, _build_canonical_topology@92, _subdivide_loop_arrays@138, _taubin_smooth_arrays@217, compute_smooth_normals@246 |
@@ -80,13 +80,13 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 - `kit/agentrig-kit/src/blueprint.rs` (814L): Blueprint@6, default_version@15, AssetMeta@20, default_category@30
 - `kit/agentrig-kit/src/caveman.rs` (568L): CavemanMode@4, parse@11, as_str@20, CavemanStats@30
 - `kit/agentrig-kit/src/codegraph.rs` (823L): SymbolDef@7, FileNode@15, DepEdge@24, LangStat@31
-- `kit/agentrig-kit/src/critic.rs` (1124L): CriticFinding@10, PartMetrics@19, CriticReport@31, mat4_identity@57
+- `kit/agentrig-kit/src/critic.rs` (1218L): CriticFinding@10, PartMetrics@19, CriticReport@31, mat4_identity@57
 - `kit/agentrig-kit/src/geom.rs` (2119L): MeshData@6, v3_add@17, v3_sub@22, v3_scale@27
 - `kit/agentrig-kit/src/glb.rs` (1602L): GLB_MAGIC@10, CHUNK_JSON@11, CHUNK_BIN@12, GlbDoc@15
 - `kit/agentrig-kit/src/imgmetrics.rs` (731L): ImageMetrics@8, ForegroundMetrics@18, round_dec@30, paeth@35
-- `kit/agentrig-kit/src/main.rs` (2286L): blueprint@1, caveman@2, codegraph@3, critic@4
+- `kit/agentrig-kit/src/main.rs` (2425L): blueprint@1, caveman@2, codegraph@3, critic@4
 - `kit/agentrig-kit/src/pbr.rs` (356L): BakedPbr@7, PresetDef@16, preset_def@25, hash2@57
-- `kit/agentrig-kit/src/reconstruct.rs` (1816L): PriorBounds@14, default_height_z@29, PriorPalette@34, default_roughness@49
+- `kit/agentrig-kit/src/reconstruct.rs` (2023L): PriorBounds@14, default_height_z@29, PriorPalette@34, default_roughness@49
 
 ### `os/agentos-ai/` (5 files)
 - `os/agentos-ai/src/gguf.rs` (309L): GGUF_MAGIC@10, DEFAULT_ALIGNMENT@11, GgmlType@15, from_u32@27
@@ -133,17 +133,17 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 - `verify/glb_validate.py` (468L): GlbError@44, parse_glb@48, _accessor_slice@101, _check_indices@147
 - `verify/image_metrics.py` (514L): _find_kit_bin@23, _run_rust_metrics@36, _paeth@65, _decode_png_rgb_pure@73
 - `verify/judge_agreement.py` (125L): _norm@26, cohen_kappa@33, answers_from_report@44, compare@57
-- `verify/judge_vision.py` (2019L): is_remote_endpoint@51, RateLimiter@57, configure@66, acquire@73
+- `verify/judge_vision.py` (2028L): is_remote_endpoint@51, RateLimiter@57, configure@66, acquire@73
 - `verify/perf_log.py` (222L): _busy_seconds@26, _usage@36, _model_server_usage@49, Recorder@73
 - `verify/run_local_import.py` (148L): find_blender@30, run@62, import_one@80, main@98
 - `verify/run_pipeline.py` (1140L): find_engine@38, _find_blender_bin@43, find_kit_bin@55, resolve_mesh_blueprint@78
 - `verify/run_unity_import.py` (155L): find_unity@44, probe_licence@60, main@83
 - `verify/sandbox_exec.py` (215L): SandboxUnavailable@37, scrubbed_env@41, _sb_quote@53, _macos_profile@57
-- `verify/scene_precheck.py` (455L): _parse_glb_json@29, inspect_glb_geometry@50, inspect_glb_trimesh@121, programmatic_precheck@234
+- `verify/scene_precheck.py` (494L): _parse_glb_json@29, inspect_glb_geometry@50, inspect_glb_trimesh@121, programmatic_precheck@263
 - `verify/test_cloud_local_handoff.py` (271L): _FakeModel@24, _Prov@30, complete@38, cloud_fn@77
 - `verify/test_evolving_skill_mcp.py` (683L): check@25
 - `verify/test_glb_validate.py` (160L): write_good@33, patch_accessor@39, expect_pass@72, expect_fail@82
-- `verify/test_improve.py` (6496L): _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190
+- `verify/test_improve.py` (6665L): _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190
 - `verify/test_judge_validity.py` (191L): check@25, _judge@31, _tree_manifest@59, flaky@127
 - `verify/test_local_gen3d_t4.py` (234L): _make_png@32, _ck@33, _write_unscaled_castle_glb@42, main@224
 - `verify/test_low_cpu.py` (252L): check@30, fingerprint@84, rejudge@88, _variant@139
@@ -166,8 +166,8 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 - `verify/improve/cloud_local_handoff.py` (635L): split_cloud_local_enabled@43, build_local_worker_system@49, apply_local_worker_instructions@86, _find_kit_bin@166
 - `verify/improve/coordinate_audit.py` (479L): _as_float@71, _loft_station_radii@78, summarize_blueprint_coordinates@98, select_architect_model@276
 - `verify/improve/decide.py` (313L): _as_json@21, _fallback@37, _rows@43, triage@91
-- `verify/improve/hybrid_front.py` (2180L): _align4_bytes@31, load_glb_raw@37, write_glb_raw@59, _read_accessor@78
-- `verify/improve/local_gen3d.py` (804L): _import_3d_memory@32, ComputeProfile@60, to_dict@73, Gen3DResult@78
+- `verify/improve/hybrid_front.py` (2211L): _align4_bytes@31, load_glb_raw@37, write_glb_raw@59, _read_accessor@78
+- `verify/improve/local_gen3d.py` (808L): _import_3d_memory@32, ComputeProfile@60, to_dict@73, Gen3DResult@78
 - `verify/improve/measure_baseline.py` (146L): _run_measured@32, _hashes@44, _pixel_difference@48, measure_gate@57
 - `verify/improve/part_climb.py` (937L): _norm_key@30, _dedupe@34, discover_parts@49, load_ledger@118
 - `verify/improve/persist_skill.sh` (81L): load@23, commit@58
@@ -176,11 +176,11 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 - `verify/improve/reward_models.py` (984L): parse_cosmos_binary_verdict@79, _discover_cosmos_model@136, score_with_cosmos_reason@159, score_with_local_hpsv2@228
 - `verify/improve/rewrite.py` (693L): registry_constraints@35, skill_craft_context@59, validate_mesh_python_ast@138, judge_feedback@192
 - `verify/improve/rig_styles.py` (763L): _v_add@33, _v_sub@37, _v_scale@41, _v_dot@45
-- `verify/improve/run_improve.py` (3220L): beats_running_best@63, _rejudge_ratio@78, _t05@106, _resolve_reference_image@115
+- `verify/improve/run_improve.py` (3329L): beats_running_best@63, _rejudge_ratio@78, _t05@106, _resolve_reference_image@115
 - `verify/improve/run_skill_cycle.py` (267L): _recipe_id_from_report@31, _discover_packs@47, _winner_score@66, _checkpoint@73
 - `verify/improve/setup_llamacpp.sh` (297L): is_valid_gguf@60, add_mirror@120, resolve_repo_files@172, fetch_gguf@210
 - `verify/improve/setup_triposr.sh` (82L)
-- `verify/improve/skill_3d_memory.py` (1773L): safe_load_yaml@85, safe_dump_yaml@101, _slugify@107, _rgb_to_hex@112
+- `verify/improve/skill_3d_memory.py` (1777L): safe_load_yaml@85, safe_dump_yaml@101, _slugify@107, _rgb_to_hex@112
 - `verify/improve/skill_eval.py` (798L): estimate_tokens@41, skill_content_hash@47, load_evals@51, _write_tiny_png@58
 - `verify/improve/skill_state.py` (1551L): _retract_subject_failure_lessons@80, _drop_reference_specific@114, _is_noisy_oneoff@125, load@180
 

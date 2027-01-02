@@ -439,6 +439,10 @@ def _run_local_neural_runner(
             cmd += ["--uv-front-sharpness", str(rp["uv_front_sharpness"])]
         if "procedural_focal_parts" in rp and str(rp["procedural_focal_parts"]).strip():
             cmd += ["--focal-parts", str(rp["procedural_focal_parts"]).strip()]
+        if "back_dome_ratio" in rp:
+            cmd += ["--back-dome-ratio", str(rp["back_dome_ratio"])]
+        if "keep_largest_component" in rp:
+            cmd += ["--keep-largest", "true" if bool(rp["keep_largest_component"]) else "false"]
         w_cand = weights_path if (weights_path and Path(weights_path).is_file()) else (ROOT / "skills" / "ar3w_weights.json")
         if w_cand.is_file():
             cmd += ["--weights", str(w_cand)]

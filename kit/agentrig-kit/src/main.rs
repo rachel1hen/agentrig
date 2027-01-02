@@ -38,7 +38,7 @@ fn print_help() {
            agentrig-kit schema  [--compact | --json-schema]\n\
            agentrig-kit graph   <index|query|stats> [flags]\n\
            agentrig-kit caveman [--in <file> | --text <str>] [--out <file>] [--mode lite|full|ultra] [--json]\n\
-           agentrig-kit reconstruct --image <ref.png> --out <mesh.glb> [--prior <p.json>] [--weights <w.json|dir>] [--evolve <w.json>] [--subject <name>] [--archetype <arch>] [--res 72] [--tex-size 512] [--depth-exp 0.42] [--relief-scale 0.045] [--thickness-scale 1.0] [--taubin-passes 2] [--back-mix 0.38] [--uv-front-sharpness 0.72] [--focal-parts auto] [--json]\n\
+           agentrig-kit reconstruct --image <ref.png> --out <mesh.glb> [--prior <p.json>] [--weights <w.json|dir>] [--evolve <w.json>] [--subject <name>] [--archetype <arch>] [--res 72] [--tex-size 512] [--depth-exp 0.42] [--relief-scale 0.045] [--thickness-scale 1.0] [--taubin-passes 2] [--back-mix 0.38] [--back-dome-ratio 0.78] [--keep-largest true|false] [--uv-front-sharpness 0.72] [--focal-parts auto] [--json]\n\
            agentrig-kit route       [--archetype <arch>] [--device cpu|cuda|mps] [--has-image] [--available b1,b2] [--weights <w.json>] [--json]\n\
            agentrig-kit evolve      --weights <w.json> --backend <name> --score <0..100> [--archetype <arch>] [--device cpu|cuda|mps] [--latency-ms 0] [--prior-slug <slug>] [--fg-iou 0.0] [--signed-vol 0.0] [--params-json <json>] [--json]\n\
            agentrig-kit metrics --a <img_a.png> --b <img_b.png> [--pixel-tol 12.0] [--foreground] [--fg-size 128] [--json]\n\
@@ -753,6 +753,19 @@ fn cmd_reconstruct(args: &[String]) -> Result<(), String> {
                 i += 1;
                 let s = args.get(i).ok_or("--focal-parts requires a mode")?.clone();
                 ov.procedural_focal_parts = Some(s);
+                has_ov = true;
+            }
+            "--back-dome-ratio" => {
+                i += 1;
+                let s = args.get(i).ok_or("--back-dome-ratio requires a float")?;
+                ov.back_dome_ratio = Some(s.parse::<f32>().map_err(|_| format!("invalid --back-dome-ratio '{}'", s))?);
+                has_ov = true;
+            }
+            "--keep-largest" => {
+                i += 1;
+                let s = args.get(i).ok_or("--keep-largest requires true|false")?;
+                let b = matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+                ov.keep_largest_component = Some(b);
                 has_ov = true;
             }
             "--json" => as_json = true,
@@ -2282,5 +2295,131 @@ parts:
         assert!(bad_rep.score_0_100 < clean_rep.score_0_100, "expected ref fidelity drop below {}, got {}", clean_rep.score_0_100, bad_rep.score_0_100);
         assert!(!bad_rep.ok, "expected critic ok=false when below threshold");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reconstruct_prunes_floating_islands_and_critic_detects_stray_shells() {
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let dir = std::env::temp_dir().join("agentrig_island_test");
+        let _ = fs::create_dir_all(&dir);
+        let png_p = dir.join("noisy_ref.png");
+        let out_p = dir.join("clean_recon.glb");
+        let w = 64usize;
+        let h = 64usize;
+        let mut raw = Vec::new();
+        for y in 0..h {
+            raw.push(0u8);
+            for x in 0..w {
+                let in_main = x >= 18 && x <= 46 && y >= 10 && y <= 56;
+                let in_speck1 = x >= 2 && x <= 5 && y >= 2 && y <= 5;
+                let in_speck2 = x >= 58 && x <= 61 && y >= 56 && y <= 59;
+                if in_main {
+                    raw.extend_from_slice(&[135, 118, 96, 255]);
+                } else if in_speck1 || in_speck2 {
+                    raw.extend_from_slice(&[180, 160, 140, 255]);
+                } else {
+                    raw.extend_from_slice(&[245, 245, 245, 255]);
+                }
+            }
+        }
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&raw).unwrap();
+        let z = enc.finish().unwrap();
+        let crc = |d: &[u8]| -> u32 {
+            let mut c = 0xFFFF_FFFFu32;
+            for &b in d {
+                c ^= b as u32;
+                for _ in 0..8 {
+                    let m = (c & 1).wrapping_neg();
+                    c = (c >> 1) ^ (0xEDB8_8320u32 & m);
+                }
+            }
+            !c
+        };
+        let push = |out: &mut Vec<u8>, tag: &[u8; 4], pay: &[u8]| {
+            out.extend_from_slice(&(pay.len() as u32).to_be_bytes());
+            out.extend_from_slice(tag);
+            out.extend_from_slice(pay);
+            let mut body = tag.to_vec();
+            body.extend_from_slice(pay);
+            out.extend_from_slice(&crc(&body).to_be_bytes());
+        };
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = (w as u32).to_be_bytes().to_vec();
+        ihdr.extend_from_slice(&(h as u32).to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        push(&mut png, b"IHDR", &ihdr);
+        push(&mut png, b"IDAT", &z);
+        push(&mut png, b"IEND", &[]);
+        fs::write(&png_p, png).unwrap();
+
+        let ov = ReconstructionParamsOverride {
+            grid_res: Some(44),
+            taubin_passes: Some(1),
+            back_dome_ratio: Some(0.85),
+            keep_largest_component: Some(true),
+            ..Default::default()
+        };
+        let sum = reconstruct_with_options(
+            &png_p,
+            &out_p,
+            None,
+            None,
+            "CleanBust",
+            "prop_creature",
+            None,
+            64,
+            Some(&ov),
+            None,
+        )
+        .expect("reconstruct clean bust");
+        assert!(sum.triangles > 100);
+        let clean_rep = critic_glb(&out_p, None, None).expect("critic clean recon");
+        assert!(
+            !clean_rep.findings.iter().any(|f| f.code == "disconnected_islands"),
+            "keep_largest_component should yield 0 disconnected_islands, got {:?}",
+            clean_rep.findings
+        );
+
+        // Now synthesize a 1-mesh multi-island GLB (5 separated octas/boxes) and verify critic flags disconnected_islands
+        let island_bp_yml = r#"version: 1
+asset: { name: island_test, category: prop, ground_z: 0.0 }
+materials: { m: { preset: forged_steel } }
+parts:
+  - { name: main_chunk, material: m, at: [0.0, 0.0, 0.25], primitive: beveled_box, size: [0.3, 0.3, 0.5], bevel: 0.02, segments: 1 }
+"#;
+        let ibp = Blueprint::parse(island_bp_yml, Some("yml")).unwrap();
+        let mut meshes = sculpt_blueprint(&ibp);
+        let orig = meshes[0].clone();
+        // Append 4 detached small floating islands directly inside the single MeshData primitive
+        for k in 1..=4 {
+            let off = [0.6 * (k as f32), 0.2 * (k as f32), 0.4 + 0.1 * (k as f32)];
+            let base = meshes[0].positions.len() as u32;
+            for p in &orig.positions {
+                meshes[0].positions.push([p[0] * 0.15 + off[0], p[1] * 0.15 + off[1], p[2] * 0.15 + off[2]]);
+            }
+            meshes[0].normals.extend_from_slice(&orig.normals);
+            meshes[0].uvs.extend_from_slice(&orig.uvs);
+            meshes[0].tangents.extend_from_slice(&orig.tangents);
+            for &ix in &orig.indices {
+                meshes[0].indices.push(base + ix);
+            }
+        }
+        let mut baked = HashMap::new();
+        for (n, m) in &ibp.materials {
+            baked.insert(n.clone(), bake_material(n, m, 32));
+        }
+        let multi_glb = dir.join("multi_island.glb");
+        write_sculpted_glb(&multi_glb, &ibp, &meshes, &baked).unwrap();
+        let bad_rep = critic_glb(&multi_glb, None, None).expect("critic multi island");
+        assert!(
+            bad_rep.findings.iter().any(|f| f.code == "disconnected_islands" && f.severity == "major"),
+            "expected major disconnected_islands finding, got {:?}",
+            bad_rep.findings
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
