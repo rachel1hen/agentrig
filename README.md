@@ -77,7 +77,7 @@ Push commits touching only `docs/`, `skills/`, or `scripts/` run fast self-tests
 ### 1. CodeGraph (`agentrig-kit graph`) & Pre-Indexed Repo Map
 Inspired by [CodeGraph](https://github.com/colbymchenry/codegraph), AgentRig builds its symbol + dependency graph directly inside pure-Rust `agentrig-kit` (`kit/agentrig-kit/src/codegraph.rs`, zero extra dependencies):
 - [`docs/AGENT_MAP.md`](docs/AGENT_MAP.md) — **Caveman-dense architectural map**: language mix, pipeline arrows, native Rust commands, top 18 hotspot files with exact `path:line` anchors, and subsystem file index.
-- [`docs/CODEGRAPH.json`](docs/CODEGRAPH.json) — Machine-readable symbol definitions, imports, and resolved cross-file edges across all **128 source files** (**90,830 LOC**, `.rs`, `.py`, `.mjs`, `.js`, `.ts`, `.gd`, `.cs`, `.sh`).
+- [`docs/CODEGRAPH.json`](docs/CODEGRAPH.json) — Machine-readable symbol definitions, imports, and resolved cross-file edges across all **128 source files** (**93,201 LOC**, `.rs`, `.py`, `.mjs`, `.js`, `.ts`, `.gd`, `.cs`, `.sh`).
 ```bash
 # Instant symbol / caller / file lookup (<20 ms)
 kit/target/release/agentrig-kit graph query handoff_reason_then_local --json
@@ -139,7 +139,7 @@ Every image and `.glb` below was generated, verified, and rendered in headless C
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `medussa_head/v1` | `base` | shipped (`base`) | 7/7 | 67.5 | 8/10 |
+| `medussa_head/v1 -> medussa_head/v2` | `reconstruct_hybrid_crisp` | **promoted** | 7/7 | 76.4 | 8/10 |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 ### Evolved AR3W Routing & Weight Pack (`skills/ar3w_weights.json`)
@@ -165,13 +165,13 @@ Exported `.glb` models live in [`docs/assets/models/`](docs/assets/models/) and 
 
 | Subcommand | Purpose |
 |---|---|
-| `agentrig-kit reconstruct` | Pure-Rust CPU single-image -> grounded PBR `.glb` sculptor guided by `skills/ar3w_weights.json` (8-slice Z-envelopes, `eval_stats`, `--evolve` hyperparameter promotion). |
+| `agentrig-kit reconstruct` | Pure-Rust CPU single-image -> single-shell grounded PBR `.glb` sculptor guided by `skills/ar3w_weights.json` (asymmetric front-relief + smooth `--back-dome-ratio`, cylindrical back UVs, `--keep-largest` island pruning, `--evolve` hyperparameter promotion). |
 | `agentrig-kit route` | Contextual UCB1 + EMA backend selector (`--archetype`, `--device`, `--has-image`, `--available`) reading `skills/ar3w_weights.json`. |
 | `agentrig-kit evolve` | Records verified quality, latency, `fg_iou`, signed volume, and promoted reconstruction parameters directly into `skills/ar3w_weights.json`. |
 | `agentrig-kit sculpt` | Compiles YAML/JSON blueprints (**11 primitives**: `beveled_box`, `loft`, `lathe`, `extrude_poly`, `capsule`, `sphere`, `cone`, `torus`, `sdf_blend`, `botanical_branch`, `leaf_spray`; `repeat` arrays + `mirror_y`, `crease_deg`, Hoppe/DeRose crease-aware Loop `subdiv_levels`, corner-pinned Taubin `smooth_passes`, Mikktspace tangents, **25 procedural PBR presets**) into `.glb`. |
 | `agentrig-kit polish` | Welds duplicate marching-cubes/neural seam vertices, recomputes area-weighted outward smooth normals, applies crease-aware Taubin denoising, and builds Mikktspace tangents (`glb_polish` library entrypoint). |
 | `agentrig-kit graft` | Position-verified, permutation-safe UV/tangent/PBR transfer matched by normalized mesh name + centroid/extents and spatial hash. |
-| `agentrig-kit critic` | Runs in tens of milliseconds to audit finite attributes, unit normals, degenerate triangles, skinning weights, `Z=0` grounding, floating `attach_to` gaps, symmetry, and optional `--ref-image` / `--render` visual fidelity (`findings[]` + `score_0_100`). |
+| `agentrig-kit critic` | Runs in tens of milliseconds to audit finite attributes, unit normals, degenerate triangles, `disconnected_islands`, `non_manifold_geometry`, skinning weights, `Z=0` grounding, floating `attach_to` gaps, symmetry, and optional `--ref-image` / `--render` visual fidelity (`findings[]` + `score_0_100`). |
 | `agentrig-kit schema` | Outputs a compact token-light cheat sheet (`--compact`) for LLM prompts or a full JSON Schema (`--json-schema`). |
 | `agentrig-kit graph` | Static multi-language CodeGraph (`index`, `query <symbol> --json`, `stats`) writing `docs/CODEGRAPH.json` + Caveman `docs/AGENT_MAP.md` so AI sessions orient in `<20 ms` without repo-wide grep loops. |
 | `agentrig-kit caveman` | Deterministic AI-to-AI prompt/plan compressor (`--mode lite\|full\|ultra`) shrinking prose ~25–50% while preserving fenced code blocks, paths, coordinates, CLI flags, URLs, and negations verbatim. |
@@ -181,13 +181,13 @@ Exported `.glb` models live in [`docs/assets/models/`](docs/assets/models/) and 
 
 Every recipe in [`recipes/`](recipes/) declares its manifest, structural bounds, and visual checks (including a **canary question** whose expected answer is `no`, catching rubber-stamping vision models as `INCONCLUSIVE`):
 
-- **Zero-LLM Pre-Check & Spec Gate:** `verify/scene_precheck.py` (bounds, grounding, UV coverage, triangle budgets), official **Khronos `glTF-Validator`**, `verify/glb_validate.py`, and `agentrig-kit critic`
+- **Zero-LLM Pre-Check & Spec Gate:** `verify/scene_precheck.py` (bounds, grounding, UV coverage, trimesh floating-island & non-manifold edge audit, triangle budgets), official **Khronos `glTF-Validator`**, `verify/glb_validate.py`, and `agentrig-kit critic`
 - **Engine Import & Pixel Metrics:** Headless **Blender 4/5** (`verify/run_local_import.py`), **Godot 4** (`verify/godot/`), and **Three.js** (`verify/web/run_web_import.mjs`) plus SSIM / PSNR / CIE Lab ΔE / silhouette IoU regression checks (`verify/image_metrics.py`)
-- **8-View Turntable & 6-Panel Close-Up Reference Sheet (`ref_vs_render.png`):** 8-angle studio turntable (`verify/web/render_shots.mjs`) graded by canary-verified vision judges (`verify/judge_vision.py`), a 2-row 6-panel LANCZOS foreground-zoomed comparison strip (`[REFERENCE | FRONT | 3/4]` full + head/face close-ups scoring `head_match`, `silhouette_match`, `color_match`), deterministic `critic --ref-image` / `metrics --foreground` gating, and optional NVIDIA NIM **Cosmos Reason** / local GPU **HPSv2** rewards (`verify/improve/reward_models.py`)
+- **8-View Turntable & Multi-Angle Reference Sheet (`ref_vs_render.png`):** 8-angle studio turntable (`verify/web/render_shots.mjs`) graded by canary-verified vision judges (`verify/judge_vision.py`), an 8-panel LANCZOS foreground-zoomed comparison strip (`[REFERENCE | FRONT | 3/4 | SIDE]` + `[REF HEAD | 3D HEAD | UPPER | BACK]` scoring `head_match`, `silhouette_match`, `color_match`, side cohesion, and back completion), deterministic `critic --ref-image` / `metrics --foreground` gating, and optional NVIDIA NIM **Cosmos Reason** / local GPU **HPSv2** rewards (`verify/improve/reward_models.py`)
 
 ### 3. Continuous Self-Improvement & Skill Evals
 
-`improve-loop` fans out **one dedicated VM per recipe in parallel**, scores every candidate on a 0–100 rubric (with deterministic reference-fidelity & head-crop caps when `--reference-image` is active so smeared faces/eyes or malformed heads cannot pass >=85), conditionally unlocks frozen `neural_full.glb` packs on fidelity failure to sweep `build_neural_refinement_variants` (front UV sharpness, procedural eyes/horn, and `reconstruct` hyperparameters), locks perfected parts (`>=99/100`), and merges promotions via PR. Skill edits are gated against [`docs/agentrig/evals/evals.json`](docs/agentrig/evals/evals.json) via `verify/improve/skill_eval.py`.
+`improve-loop` fans out **one dedicated VM per recipe in parallel**, scores every candidate on a 0–100 rubric (with deterministic reference-fidelity & head-crop caps when `--reference-image` is active so smeared faces/eyes or malformed heads cannot pass >=85), conditionally unlocks frozen `neural_full.glb` packs on reference-fidelity or topology failure (`disconnected_islands`, `non_manifold_geometry`), empowers the small LLM (`Qwen/Qwen3-VL-4B-Instruct`) to propose `mode: "reconstruct" | "refine" | "polish"` geometry/UV/PBR/FX repairs (`grid_res`, `taubin_passes`, `back_dome_ratio`, `keep_largest_component`, `uv_front_sharpness`), locks perfected parts (`>=99/100`), and merges promotions via PR. Skill edits are gated against [`docs/agentrig/evals/evals.json`](docs/agentrig/evals/evals.json) via `verify/improve/skill_eval.py`.
 
 ### 4. Local GPU/CPU 3D, Blender PBR/LOD/Auto-Rig & MCP Bridge
 

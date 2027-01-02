@@ -4,6 +4,10 @@ axes_proven:
 - taubin_passes=0
 - uv_front_sharpness=0.94
 - relief_scale=0.072
+- normal_strength=3.2
+- ao_floor=0.35
+- contrast_boost=1.09
+- roughness_factor=0.52
 castle:
   attempts: 29
   best_score: 96
@@ -393,19 +397,23 @@ lessons:
   14 column 1'
 - interior volume only 180.891990661621 m3 — walls too thick or the shell is nearly
   solid
-- '[unicorn/v1 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted;
+- '[medussa_head/v2 neural_sculpt_bounds] missing for 100/100: visibly misaligned/distorted;
   part ''neural_sculpt_bounds'' failed visual check -> Refine ''neural_sculpt_bounds''
   proportions, silhouette, or seam attachment'
 - 'vision judge: not_a_flat_plate expected ''no'', got ''yes'''
 - '[oak_tree/v1 bough_front] missing for 100/100: visibly misaligned/distorted; part
   ''bough_front'' failed visual check -> Refine ''bough_front'' proportions, silhouette,
   or seam attachment'
-- '[oak_tree/v1 bough_right] part ''bough_right'' failed visual check -> Refine ''bough_right''
-  proportions, silhouette, or seam attachment'
+- '[oak_tree/v1 leaf_canopy_1] part ''leaf_canopy_1'' failed visual check -> Refine
+  ''leaf_canopy_1'' proportions, silhouette, or seam attachment'
 - 'vision judge: frames expected ''12'', got ''8'''
+- '[unicorn/v1 neural_sculpt_bounds] part ''neural_sculpt_bounds'' failed visual check
+  -> Refine ''neural_sculpt_bounds'' proportions, silhouette, or seam attachment'
 mcp_tool_telemetry: {}
 pareto_frontier: []
 part_craft_rules:
+  general_geometry:
+  - '(leaf_canopy_10-type part) Proactively include: visibly misaligned/distorted'
   materials_and_surface:
   - 'Proactively include: visibly misaligned/distorted; part ''neural_sculpt_bounds''
     failed visual check -> Refine ''neural_sculpt_bounds'' proportions, silhouette,
@@ -414,9 +422,13 @@ part_craft_rules:
     proportions, silhouette, or seam attachment
   - Avoid part 'bough_right' failed visual check — Refine 'bough_right' proportions,
     silhouette, or seam attachment
+  - Avoid part 'leaf_canopy_2' failed visual check — Refine 'leaf_canopy_2' proportions,
+    silhouette, or seam attachment
 promotion_log:
 - '[medussa_head/v1] promoted reconstruct_hybrid_crisp (quality 76.43): reconstruct=agentrig_kit_reconstruct,
   grid_res=108, taubin_passes=0'
+- '[medussa_head/v2] promoted pbr_crisp_cavity (quality 76.33): normal_strength=3.2,
+  ao_floor=0.35, contrast_boost=1.09'
 recipes:
   goblin/v1:
     score: 7
@@ -424,6 +436,9 @@ recipes:
   medussa_head/v1:
     score: 11
     winner: base
+  medussa_head/v2:
+    score: 7
+    winner: pbr_crisp_cavity
   oak_tree/v1:
     judge_class: local_cpu_vlm
     judge_model: qwen3-vl-local
@@ -436,7 +451,7 @@ recipes:
     score: 6
     winner: base
 routing_policy: {}
-run: 31
+run: 32
 skeleton_archetypes:
   biped:
     best_quality: 88.8
@@ -463,22 +478,23 @@ skeleton_archetypes:
     best_score: 7/7
     clips_count: 1
     locked_parts: 0
-    rig_mode: skinned
+    rig_mode: rigid
     skeleton_rules:
     - Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
     total_parts: 17
     verified_recipes:
     - medussa_head/v1
+    - medussa_head/v2
     - oak_tree/v1
   quadruped:
     best_quality: 86.3
     best_score: 7/7
     clips_count: 1
     locked_parts: 0
-    rig_mode: rigid
+    rig_mode: skinned
     skeleton_rules:
-    - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
+    - Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
     total_parts: 1
     verified_recipes:
@@ -491,5 +507,5 @@ skill_gate:
   regressed_cases: []
   token_estimate: 2861
   verdict: PROMOTE
-stage: castle
+stage: packs
 version: 2

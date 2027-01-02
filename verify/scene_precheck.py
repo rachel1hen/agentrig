@@ -131,11 +131,11 @@ def inspect_glb_trimesh(path: Path) -> dict[str, Any]:
     loaded = trimesh.load(str(path), process=False)
     if isinstance(loaded, trimesh.Scene):
         geoms = [
-            g for g in loaded.geometry.values()
+            (str(name), g) for name, g in loaded.geometry.items()
             if isinstance(g, trimesh.Trimesh) and len(g.faces) > 0
         ]
     elif isinstance(loaded, trimesh.Trimesh) and len(loaded.faces) > 0:
-        geoms = [loaded]
+        geoms = [("mesh", loaded)]
     else:
         geoms = []
 
@@ -167,9 +167,16 @@ def inspect_glb_trimesh(path: Path) -> dict[str, Any]:
     degen_faces = 0
     sliver_faces = 0
     total_faces = 0
+    connected_components = 0
+    floating_islands = 0
+    main_face_counts: list[int] = []
     euler_numbers: list[int] = []
 
-    for g in geoms:
+    _MULTI_SHELL_KEYS = (
+        "leaf", "foliage", "canopy", "spray", "petal", "blossom",
+        "bough", "branch", "trunk", "root", "grass", "needle",
+    )
+    for gname, g in geoms:
         gm = g.copy()
         gm.merge_vertices(merge_tex=True, merge_norm=True)
         gm.remove_unreferenced_vertices()
@@ -190,6 +197,44 @@ def inspect_glb_trimesh(path: Path) -> dict[str, Any]:
             euler_numbers.append(int(gm.euler_number))
         except Exception:
             pass
+        try:
+            gl = gname.lower()
+            is_multi_shell = any(k in gl for k in _MULTI_SHELL_KEYS)
+            if is_multi_shell:
+                connected_components += 1
+                main_face_counts.append(faces_n)
+            else:
+                faces_arr = gm.faces
+                n_v = int(len(gm.vertices))
+                par = list(range(n_v))
+                def _uf_find(x: int) -> int:
+                    while par[x] != x:
+                        par[x] = par[par[x]]
+                        x = par[x]
+                    return x
+                for a, b, c in faces_arr.tolist():
+                    ra = _uf_find(a)
+                    rb = _uf_find(b)
+                    rc = _uf_find(c)
+                    if rb != ra:
+                        par[rb] = ra
+                    if rc != ra:
+                        par[rc] = ra
+                root_counts: dict[int, int] = {}
+                for a in faces_arr[:, 0].tolist():
+                    r = _uf_find(a)
+                    root_counts[r] = root_counts.get(r, 0) + 1
+                fc_list = sorted(root_counts.values(), reverse=True)
+                c_len = len(fc_list) if fc_list else 1
+                connected_components += c_len
+                if c_len > 1:
+                    main_face_counts.append(fc_list[0])
+                    floating_islands += sum(1 for fc in fc_list[1:] if fc < max(20, int(fc_list[0] * 0.25)))
+                else:
+                    main_face_counts.append(faces_n)
+        except Exception:
+            connected_components += 1
+            main_face_counts.append(faces_n)
 
         edges = gm.edges_sorted
         if len(edges) > 0:
@@ -227,6 +272,9 @@ def inspect_glb_trimesh(path: Path) -> dict[str, Any]:
         "degenerate_faces": degen_faces,
         "sliver_faces": sliver_faces,
         "sliver_ratio": sliver_ratio,
+        "connected_components": connected_components,
+        "floating_island_count": floating_islands,
+        "largest_component_face_ratio": round(sum(main_face_counts) / max(1, total_faces), 4) if main_face_counts else 1.0,
         "euler_numbers": euler_numbers[:16],
     }
 
@@ -295,6 +343,16 @@ def programmatic_precheck(
             errors.append(f"trimesh: {nm_edges} non-manifold edges ({round(100.0 * nm_edges / ue, 2)}% of edges)")
         elif nm_edges > 0:
             warnings.append(f"trimesh: {nm_edges} minor non-manifold edge(s)")
+        float_cnt = int(tm.get("floating_island_count") or 0)
+        main_ratio = float(tm.get("largest_component_face_ratio") if tm.get("largest_component_face_ratio") is not None else 1.0)
+        if float_cnt >= 35 or (float_cnt >= 4 and main_ratio < 0.65):
+            errors.append(
+                f"trimesh: {float_cnt} disconnected floating island(s) ({round((1.0 - main_ratio) * 100.0, 1)}% detached geometry)"
+            )
+        elif float_cnt >= 2:
+            warnings.append(
+                f"trimesh: {float_cnt} detached floating island(s) ({round((1.0 - main_ratio) * 100.0, 1)}% detached geometry)"
+            )
         if degen_n > max(10, int(tf * 0.25)):
             errors.append(f"trimesh: {degen_n}/{tf} degenerate zero-area triangles")
         if sliver_r > 0.20:

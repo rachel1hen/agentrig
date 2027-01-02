@@ -702,6 +702,31 @@ def _score_suggestions(verdict: dict, *, preserve_source_mesh: bool = False) -> 
                 "fix_hint": "add secondary/tertiary detail sub-parts (trim, rivets, straps, layered plates) with contrasting PBR materials",
                 "source": "score_hint",
             })
+    pre = verdict.get("precheck") if isinstance(verdict.get("precheck"), dict) else None
+    tm = pre.get("trimesh_metrics") if (pre and isinstance(pre.get("trimesh_metrics"), dict)) else None
+    if tm and tm.get("available"):
+        fi = int(tm.get("floating_island_count") or 0)
+        mr = float(tm.get("largest_component_face_ratio") if tm.get("largest_component_face_ratio") is not None else 1.0)
+        if fi >= 2 or mr < 0.96:
+            out.append({
+                "part": "topology",
+                "severity": "major" if (fi >= 3 or mr < 0.94) else "minor",
+                "code": "disconnected_islands",
+                "issue": f"trimesh detected {fi} disconnected floating island(s) ({round((1.0 - mr) * 100.0, 1)}% detached faces)",
+                "fix_hint": "Use mode='reconstruct' with keep_largest_component=true and taubin_passes>=1 to prune detached floating fragments.",
+                "source": "precheck_topo",
+            })
+        nm_e = int(tm.get("non_manifold_edges") or 0)
+        ue_e = max(1, int(tm.get("total_unique_edges") or 0))
+        if nm_e > max(24, int(ue_e * 0.005)):
+            out.append({
+                "part": "topology",
+                "severity": "major" if nm_e > max(80, int(ue_e * 0.015)) else "minor",
+                "code": "non_manifold_geometry",
+                "issue": f"trimesh detected {nm_e} non-manifold edges ({round(100.0 * nm_e / ue_e, 2)}% of edges)",
+                "fix_hint": "Increase taubin_passes (1..3) and enable keep_largest_component=true in reconstruct mode.",
+                "source": "precheck_topo",
+            })
     return _merge_defects(out)
 
 
@@ -829,7 +854,19 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
     sil_penalty = 0.0
     if silhouette_match is not None and float(silhouette_match) < 75.0:
         sil_penalty = min(18.0, (75.0 - float(silhouette_match)) * 0.30)
-    total_penalty = sock_penalty + audit_penalty + sil_penalty + precheck_penalty + khronos_penalty
+    topo_penalty = 0.0
+    tm = pre.get("trimesh_metrics") if (pre and isinstance(pre.get("trimesh_metrics"), dict)) else None
+    if tm and tm.get("available"):
+        fi = int(tm.get("floating_island_count") or 0)
+        mr = float(tm.get("largest_component_face_ratio") if tm.get("largest_component_face_ratio") is not None else 1.0)
+        if fi >= 5 or (fi >= 2 and mr < 0.97):
+            topo_penalty += min(10.0, 1.2 * fi + max(0.0, (1.0 - mr) * 30.0))
+        nm_e = int(tm.get("non_manifold_edges") or 0)
+        ue_e = max(1, int(tm.get("total_unique_edges") or 0))
+        if nm_e > max(64, int(ue_e * 0.01)):
+            topo_penalty += min(4.0, (nm_e / float(ue_e)) * 120.0)
+    topo_penalty = min(12.0, topo_penalty)
+    total_penalty = sock_penalty + audit_penalty + sil_penalty + precheck_penalty + khronos_penalty + topo_penalty
 
     if craftsmanship_score is not None:
         craft_frac = max(0.0, min(1.0, float(craftsmanship_score) / 100.0))
@@ -838,7 +875,7 @@ def quality_score(verdict: dict, passed: int | None, total: int | None,
             craft_frac = 0.80 * craft_frac + 0.20 * rew_frac
         vis_defects = [
             d for d in (defects or [])
-            if d.get("source") not in ("kit_critic", "score_hint", "socket", "blueprint_audit")
+            if d.get("source") not in ("kit_critic", "score_hint", "socket", "blueprint_audit", "precheck_topo")
         ]
         major_defects = sum(1 for d in vis_defects if d.get("severity") == "major")
         minor_defects = sum(1 for d in vis_defects if d.get("severity") == "minor")
@@ -1420,7 +1457,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             or (isinstance(base_ref_match, (int, float)) and float(base_ref_match) < _ref_thresh)
             or (isinstance(_vlm_hd, (int, float)) and float(_vlm_hd) < 75.0)
             or (base_ref_same is False)
-            or any(d.get("code") in ("ref_head_mismatch", "ref_edge_blur", "ref_silhouette_mismatch") for d in base_defects)
+            or any(d.get("code") in ("ref_head_mismatch", "ref_edge_blur", "ref_silhouette_mismatch", "disconnected_islands", "non_manifold_geometry") for d in base_defects)
         )
     )
     result["mesh_unlocked"] = mesh_unlocked
@@ -2478,25 +2515,50 @@ def _propose_neural_polish_llm_variants(
     verbose: bool = True,
     skill_lessons: str = "",
 ) -> list[sweep.Variant]:
-    """Generate LLM-guided PBR material + render_fx look-dev variants for `preserve_source_mesh` neural_full_glb recipes."""
+    """Generate small-LLM-guided 3D reconstruction, UV/focal-part repair, and PBR look-dev variants for neural_full_glb recipes."""
     if not manifest.get("neural_full_glb"):
         return []
     models = prov.text_models("text", index=max(0, round_no - 1), providers_path=providers_path)
+    ref_img = _resolve_reference_image(manifest, rdir)
+    has_ref = ref_img is not None and ref_img.is_file()
     specs: list[dict] = []
     if models:
         m = models[0]
         fail_txt = "; ".join(f"{f.get('id')}: {f.get('note') or f.get('got')}" for f in (failures or [])[:6]) or "none"
-        def_txt = "; ".join(f"{d.get('part')}: {d.get('issue')}" for d in (defects or [])[:5]) or "none"
+        def_txt = "; ".join(
+            f"[{d.get('severity', 'minor')}] {d.get('part')}: {d.get('issue')} (hint: {d.get('fix_hint', '')[:90]})"
+            for d in (defects or [])[:6]
+        ) or "none"
         note_txt = "; ".join(str(n)[:140] for n in (notes or [])[:4]) or "none"
         cur_rfx = manifest.get("render_fx") or {}
+        cur_recon = manifest.get("reconstruction_params") or {}
+        action_guide = (
+            "You can choose `mode: 'reconstruct'` to re-sculpt the 3D geometry + UVs from the reference image "
+            "(fixing floating islands, jagged sides/back, pinched silhouettes, blurry front features, or non-manifold topology) "
+            "OR `mode: 'polish'` to adjust PBR maps & Three.js render_fx without changing geometry.\n"
+            "Reconstruction knobs (`mode: 'reconstruct'`):\n"
+            "- `keep_largest_component` (bool): set `true` whenever floating islands/detached blobs exist.\n"
+            "- `taubin_passes` (0..5): use `1..3` to smooth voxel stair-steps, jagged back surfaces, and non-manifold corners.\n"
+            "- `grid_res` (64..120): higher (`96..116`) preserves sharp facial/crest detail.\n"
+            "- `depth_exponent` (0.28..0.72), `thickness_scale` (0.75..1.35), `back_dome_ratio` (0.55..1.10): raise `back_dome_ratio`/`thickness_scale` if side profile is flat/pinched or back volume is weak.\n"
+            "- `relief_scale` (0.015..0.11): lower (`0.03..0.06`) if back/sides look noisy, raise (`0.06..0.09`) if front face lacks sculpted depth.\n"
+            "- `back_delight_mix` (0.25..0.75): raise (`0.48..0.68`) to clean up muddy/ugly back textures.\n"
+            "- `uv_front_sharpness` (0.60..0.98), `procedural_focal_parts` (`auto`|`eyes_only`|`head_and_horn`|`off`).\n"
+            if has_ref else
+            "Use `mode: 'polish'` to tune PBR normal/AO/roughness maps and render_fx.\n"
+        )
         prompt = (
-            f"You are tuning PBR texture maps (albedo contrast/luma, Sobel normal relief, cavity AO, ORM roughness) "
-            f"and Three.js render_fx for `{manifest.get('id')}` (brief: {manifest.get('brief') or manifest.get('id')}).\n"
+            f"You are the autonomous 3D asset improver for `{manifest.get('id')}` (brief: {manifest.get('brief') or manifest.get('id')}).\n"
+            f"Current reconstruction_params: {json.dumps(cur_recon)}\n"
             f"Current render_fx: {json.dumps(cur_rfx)}\n"
-            f"Judge failures: {fail_txt}\nVisual defects: {def_txt}\nNotes: {note_txt}\n"
+            f"Judge failures: {fail_txt}\nVisual & topology defects: {def_txt}\nNotes: {note_txt}\n"
             + (f"Skill lessons: {skill_lessons[:300]}\n" if skill_lessons else "")
-            + f"Propose up to {max(1, min(2, int(max_new)))} JSON look-dev variants inside "
-            '{"variants": [{"name": "llm_pbr_...", "changes": ["..."], '
+            + action_guide
+            + f"Propose up to {max(1, min(2, int(max_new)))} diverse variants inside strict JSON:\n"
+            '{"variants": [{"name": "llm_geom_...", "mode": "reconstruct"|"refine"|"polish", "changes": ["..."], '
+            '"params": {"grid_res": 104, "taubin_passes": 2, "depth_exponent": 0.48, "relief_scale": 0.062, '
+            '"thickness_scale": 1.12, "back_delight_mix": 0.52, "back_dome_ratio": 0.88, "keep_largest_component": true, '
+            '"uv_front_sharpness": 0.92, "procedural_focal_parts": "auto"}, '
             '"polish": {"normal_strength": 3.0, "normal_scale": 1.0, "ao_floor": 0.36, "ao_strength": 0.90, '
             '"roughness_base": 0.80, "roughness_range": 0.16, "roughness_factor": 0.54, "metallic_factor": 0.04, '
             '"contrast_boost": 1.08, "luma_gain": 1.04}, '
@@ -2504,10 +2566,10 @@ def _propose_neural_polish_llm_variants(
             "Respond ONLY with strict JSON."
         )
         try:
-            _log(verbose, f"[{manifest.get('id')}] proposing neural PBR/FX look-dev via {m.model}...")
+            _log(verbose, f"[{manifest.get('id')}] proposing neural geometry/PBR variants via {m.model}...")
             raw = m.complete(
                 [{"role": "user", "content": prompt}],
-                max_tokens=900,
+                max_tokens=1100,
                 temperature=0.35,
                 timeout=45,
                 retries=0,
@@ -2524,8 +2586,14 @@ def _propose_neural_polish_llm_variants(
                 for idx, item in enumerate(raw_list[:max(1, int(max_new))]):
                     if not isinstance(item, dict):
                         continue
+                    mode = str(item.get("mode") or ("reconstruct" if isinstance(item.get("params"), dict) and has_ref else "polish")).strip().lower()
+                    if mode not in ("reconstruct", "refine", "polish"):
+                        mode = "polish"
+                    if mode in ("reconstruct", "refine") and not has_ref:
+                        mode = "polish"
                     pol = item.get("polish") if isinstance(item.get("polish"), dict) else {}
-                    vname = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(item.get("name") or f"llm_pbr_r{round_no}_{idx + 1}")).strip("_")
+                    prm = item.get("params") if isinstance(item.get("params"), dict) else {}
+                    vname = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(item.get("name") or f"llm_{mode}_r{round_no}_{idx + 1}")).strip("_")
                     if not vname.startswith("llm_"):
                         vname = f"llm_{vname}"
                     rfx_in = item.get("render_fx") if isinstance(item.get("render_fx"), dict) else {}
@@ -2534,9 +2602,29 @@ def _propose_neural_polish_llm_variants(
                         "bloom", "subsurface_scattering", "contact_shadows", "volumetric_fog",
                         "screen_space_reflection", "motion_blur",
                     )}
+                    focal_raw = str(prm.get("procedural_focal_parts") or "auto").strip().lower()
+                    if focal_raw not in ("auto", "eyes_only", "head_and_horn", "off"):
+                        focal_raw = "auto"
+                    uv_sharp = _clamp(prm.get("uv_front_sharpness"), 0.45, 0.98, 0.90)
+                    recon_params = {
+                        "grid_res": int(round(_clamp(prm.get("grid_res"), 64, 120, 100))),
+                        "taubin_passes": int(round(_clamp(prm.get("taubin_passes"), 0, 5, 2))),
+                        "depth_exponent": _clamp(prm.get("depth_exponent"), 0.28, 0.72, 0.48),
+                        "relief_scale": _clamp(prm.get("relief_scale"), 0.015, 0.11, 0.062),
+                        "thickness_scale": _clamp(prm.get("thickness_scale"), 0.75, 1.38, 1.08),
+                        "back_delight_mix": _clamp(prm.get("back_delight_mix"), 0.20, 0.75, 0.50),
+                        "back_dome_ratio": _clamp(prm.get("back_dome_ratio"), 0.50, 1.15, 0.85),
+                        "keep_largest_component": bool(prm.get("keep_largest_component", True)),
+                        "uv_front_sharpness": uv_sharp,
+                        "procedural_focal_parts": focal_raw,
+                    }
                     specs.append({
                         "name": vname,
-                        "changes": [str(c)[:80] for c in (item.get("changes") or ["llm_pbr_polish"])][:4],
+                        "mode": mode,
+                        "uv_front_sharpness": uv_sharp,
+                        "procedural_focal_parts": focal_raw,
+                        "params": recon_params,
+                        "changes": [str(c)[:80] for c in (item.get("changes") or [f"llm_{mode}"])][:4],
                         "polish": {
                             "normal_strength": _clamp(pol.get("normal_strength"), 1.2, 4.5, 3.0),
                             "normal_scale": _clamp(pol.get("normal_scale"), 0.5, 1.4, 1.0),
@@ -2555,9 +2643,30 @@ def _propose_neural_polish_llm_variants(
             specs = []
     if not specs:
         return []
-    return sweep.build_neural_polish_variants(
-        rdir, workdir / "variants", max_variants=max_new, skip=skip, specs=specs, origin="llm",
-    )
+    recon_specs = [sp for sp in specs if sp.get("mode") in ("reconstruct", "refine")]
+    polish_specs = [sp for sp in specs if sp.get("mode") == "polish"]
+    out: list[sweep.Variant] = []
+    if recon_specs and has_ref:
+        out.extend(
+            sweep.build_neural_refinement_variants(
+                rdir,
+                workdir / "variants",
+                ref_image=ref_img,
+                max_variants=max_new,
+                skip=skip,
+                specs=recon_specs,
+                origin="llm",
+                allow_reconstruct=True,
+            )
+        )
+    rem = max(0, int(max_new) - len(out))
+    if polish_specs and rem > 0:
+        out.extend(
+            sweep.build_neural_polish_variants(
+                rdir, workdir / "variants", max_variants=rem, skip=skip, specs=polish_specs, origin="llm",
+            )
+        )
+    return out
 
 def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],
                   max_new: int, skip: set[str], notes: list[str],

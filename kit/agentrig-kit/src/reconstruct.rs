@@ -108,6 +108,10 @@ pub struct ReconstructionParams {
     pub uv_front_sharpness: f32,
     #[serde(default = "default_procedural_focal_parts")]
     pub procedural_focal_parts: String,
+    #[serde(default = "default_back_dome_ratio")]
+    pub back_dome_ratio: f32,
+    #[serde(default = "default_keep_largest_component")]
+    pub keep_largest_component: bool,
 }
 
 fn default_depth_exp() -> f32 {
@@ -136,6 +140,12 @@ fn default_uv_front_sharpness() -> f32 {
 fn default_procedural_focal_parts() -> String {
     "auto".to_string()
 }
+fn default_back_dome_ratio() -> f32 {
+    0.78
+}
+fn default_keep_largest_component() -> bool {
+    true
+}
 
 impl Default for ReconstructionParams {
     fn default() -> Self {
@@ -148,6 +158,8 @@ impl Default for ReconstructionParams {
             back_delight_mix: default_back_delight_mix(),
             uv_front_sharpness: default_uv_front_sharpness(),
             procedural_focal_parts: default_procedural_focal_parts(),
+            back_dome_ratio: default_back_dome_ratio(),
+            keep_largest_component: default_keep_largest_component(),
         }
     }
 }
@@ -162,6 +174,8 @@ pub struct ReconstructionParamsOverride {
     pub back_delight_mix: Option<f32>,
     pub uv_front_sharpness: Option<f32>,
     pub procedural_focal_parts: Option<String>,
+    pub back_dome_ratio: Option<f32>,
+    pub keep_largest_component: Option<bool>,
 }
 
 impl ReconstructionParams {
@@ -192,6 +206,12 @@ impl ReconstructionParams {
             if !trimmed.is_empty() {
                 self.procedural_focal_parts = trimmed.to_string();
             }
+        }
+        if let Some(v) = ov.back_dome_ratio {
+            self.back_dome_ratio = v;
+        }
+        if let Some(v) = ov.keep_largest_component {
+            self.keep_largest_component = v;
         }
     }
 }
@@ -679,11 +699,58 @@ fn segment_foreground(w: usize, h: usize, rgba: &[[u8; 4]]) -> Vec<bool> {
             out[y * w + x] = all;
         }
     }
-    if out.iter().filter(|&&b| b).count() * 100 >= n {
+    let mut base_mask = if out.iter().filter(|&&b| b).count() * 100 >= n {
         out
     } else {
         fg
+    };
+    // Prune tiny isolated 2D foreground speckles (< 4% of largest component) so noise never spawns 3D floaters
+    let mut comp_id = vec![0usize; n];
+    let mut comp_sizes: Vec<usize> = vec![0];
+    let mut q = VecDeque::new();
+    for sy in 0..h {
+        for sx in 0..w {
+            let si = sy * w + sx;
+            if !base_mask[si] || comp_id[si] != 0 {
+                continue;
+            }
+            let cid = comp_sizes.len();
+            comp_id[si] = cid;
+            q.push_back((sx, sy));
+            let mut cnt = 0usize;
+            while let Some((cx, cy)) = q.pop_front() {
+                cnt += 1;
+                for dy in -1isize..=1 {
+                    for dx in -1isize..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let nx = cx as isize + dx;
+                        let ny = cy as isize + dy;
+                        if nx >= 0 && nx < w as isize && ny >= 0 && ny < h as isize {
+                            let ni = (ny as usize) * w + (nx as usize);
+                            if base_mask[ni] && comp_id[ni] == 0 {
+                                comp_id[ni] = cid;
+                                q.push_back((nx as usize, ny as usize));
+                            }
+                        }
+                    }
+                }
+            }
+            comp_sizes.push(cnt);
+        }
     }
+    if comp_sizes.len() > 2 {
+        let max_c = comp_sizes.iter().skip(1).copied().max().unwrap_or(0);
+        let min_keep = (max_c / 25).max(12);
+        for i in 0..n {
+            let cid = comp_id[i];
+            if cid > 0 && comp_sizes[cid] < min_keep {
+                base_mask[i] = false;
+            }
+        }
+    }
+    base_mask
 }
 
 /// 2-pass Chamfer signed Euclidean distance field (negative inside fg, positive outside fg, in pixels).
@@ -1031,6 +1098,39 @@ pub fn reconstruct_with_options(
     let thickness_scale = eff_params.thickness_scale.clamp(0.55, 1.55);
     let taubin_passes = eff_params.taubin_passes.clamp(0, 6);
     let back_delight_mix = eff_params.back_delight_mix.clamp(0.05, 0.85);
+    let back_dome_ratio = eff_params.back_dome_ratio.clamp(0.45, 1.15);
+    let keep_largest_comp = eff_params.keep_largest_component;
+    // Smooth luma field (2 passes of 3x3 box blur) so back dome stays organic without sharp front crease mirroring
+    let mut crop_luma_smooth = crop_luma.clone();
+    for _pass in 0..2 {
+        let prev = crop_luma_smooth.clone();
+        for cy in 0..crop_wh {
+            for cx in 0..crop_ww {
+                let mut acc = 0.0f32;
+                let mut cnt = 0.0f32;
+                for dy in -1isize..=1 {
+                    for dx in -1isize..=1 {
+                        let xx = (cx as isize + dx).clamp(0, crop_ww as isize - 1) as usize;
+                        let yy = (cy as isize + dy).clamp(0, crop_wh as isize - 1) as usize;
+                        acc += prev[yy * crop_ww + xx];
+                        cnt += 1.0;
+                    }
+                }
+                crop_luma_smooth[cy * crop_ww + cx] = acc / cnt;
+            }
+        }
+    }
+    let mut row_half_w_smooth = row_half_w.clone();
+    for cy in 0..crop_wh {
+        let mut acc = 0.0f32;
+        let mut cnt = 0.0f32;
+        for d in -2isize..=2 {
+            let yy = (cy as isize + d).clamp(0, crop_wh as isize - 1) as usize;
+            acc += row_half_w[yy];
+            cnt += 1.0;
+        }
+        row_half_w_smooth[cy] = acc / cnt;
+    }
 
     let prior_used_label = prior_opt
         .as_ref()
@@ -1069,12 +1169,12 @@ pub fn reconstruct_with_options(
     let dy = (mx[1] - mn[1]) / ny as f32;
     let dz = (mx[2] - mn[2]) / nz as f32;
 
-    let sample_2d = |u: f32, v: f32| -> (f32, f32, f32) {
+    let sample_2d = |u: f32, v: f32| -> (f32, f32, f32, f32) {
         if u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0 {
             let ox = if u < 0.0 { -u } else if u > 1.0 { u - 1.0 } else { 0.0 };
             let oy = if v < 0.0 { -v } else if v > 1.0 { v - 1.0 } else { 0.0 };
             let outside_px = ((ox * crop_ww as f32).powi(2) + (oy * crop_wh as f32).powi(2)).sqrt();
-            return (outside_px + 2.0, 0.5, 0.0);
+            return (outside_px + 2.0, 0.5, 0.5, 0.0);
         }
         let fx = (u * (crop_ww - 1) as f32).clamp(0.0, (crop_ww - 1) as f32);
         let fy = (v * (crop_wh - 1) as f32).clamp(0.0, (crop_wh - 1) as f32);
@@ -1092,6 +1192,7 @@ pub fn reconstruct_with_options(
         };
         let d2d = bilerp(&sdf2d);
         let lum = bilerp(&crop_luma);
+        let lum_smooth = bilerp(&crop_luma_smooth);
         // Subtle crease relief from neighbor luminance delta
         let iy_m = iy.saturating_sub(1);
         let iy_p = (iy + 1).min(crop_wh - 1);
@@ -1103,7 +1204,7 @@ pub fn reconstruct_with_options(
                 + crop_luma[iy_m * crop_ww + ix]
                 + crop_luma[iy_p * crop_ww + ix]);
         let relief = (lum - avg_n).clamp(-0.22, 0.22);
-        (d2d, lum, relief)
+        (d2d, lum, lum_smooth, relief)
     };
 
     // Scale 2D pixel distance into meters cleanly
@@ -1120,12 +1221,12 @@ pub fn reconstruct_with_options(
         // Front camera convention: +Y is right (u=1), -Y is left (u=0); Z=0 is bottom (v=1)
         let u = (y + width_y * 0.5) / width_y;
         let v = 1.0 - z_norm;
-        let (d2d_px, lum, relief) = sample_2d(u, v);
+        let (d2d_px, lum, lum_smooth, relief) = sample_2d(u, v);
 
         // Learned TripoSR / SF3D / SPAR3D Z-slice depth & camber
         let (slice_cx, slice_rx, slice_ry) = eval_z_slice_profile(prior_opt.as_ref(), z_norm, base_rx, width_y * 0.5);
         let cy_idx = ((v * (crop_wh - 1) as f32).round() as usize).min(crop_wh - 1);
-        let img_ry = (row_half_w[cy_idx] * width_y).max(0.04);
+        let img_ry = (row_half_w_smooth[cy_idx] * width_y).max(0.04);
         // Adapt prior rx smoothly to match actual image horizontal span at this height!
         let prior_thickness_ratio = ((slice_rx / slice_ry.max(0.04)) * thickness_scale).clamp(0.40, 1.85);
         let eff_max_rx = (img_ry * prior_thickness_ratio).clamp(0.04, max_rx_extent);
@@ -1139,12 +1240,19 @@ pub fn reconstruct_with_options(
             return d_yz;
         }
 
-        // Inside silhouette: smooth elliptical depth bulge proportional to sqrt(normalized interior distance)
+        // Inside silhouette: asymmetric front relief + rounded rear cranial/volume dome (prevents paper-thin rims & mirrored back spikes)
         let d_in_m = (-d2d_px) * px_to_m;
         let norm_in = ((-d2d_px) / max_d2d.max(1.0)).clamp(0.0, 1.0);
-        // Combine radial silhouette roundedness + learned slice depth + local shading relief
-        let half_x_raw = eff_max_rx * (norm_in.powf(depth_exp)) * (0.94 + 0.16 * lum) + (relief_scale * height_z * relief);
-        let half_x = half_x_raw.clamp(0.018 * height_z, eff_max_rx * 1.15);
+        let front_shape = (0.90 * norm_in + 0.10 * norm_in.sqrt()).powf(depth_exp);
+        let back_shape = (0.86 * norm_in + 0.14 * norm_in.sqrt()).powf((depth_exp * 0.85).clamp(0.20, 0.78));
+        let min_half_x = 0.026 * height_z;
+        let front_half_x = (eff_max_rx * front_shape * (0.92 + 0.16 * lum) + (relief_scale * height_z * relief))
+            .clamp(min_half_x, eff_max_rx * 1.18);
+        let back_half_x = (eff_max_rx * back_dome_ratio * back_shape * (0.96 + 0.08 * lum_smooth)
+            + (0.12 * relief_scale * height_z * relief))
+            .clamp(min_half_x, eff_max_rx * 1.08);
+        let t_front = (((x - slice_cx) / (0.045 * height_z).max(1e-4)) * 0.5 + 0.5).clamp(0.0, 1.0);
+        let half_x = back_half_x * (1.0 - t_front) + front_half_x * t_front;
         let dx_sdf = (x - slice_cx).abs() - half_x;
         // Smooth union of lateral boundary distance (-d_in_m) and depth surface (dx_sdf)
         let d_z_floor = -z;
@@ -1298,6 +1406,82 @@ pub fn reconstruct_with_options(
         return Err("reconstruct produced empty surface".to_string());
     }
 
+    // Prune disconnected 3D floating islands so reconstructed assets form clean cohesive topology
+    {
+        let nv = raw_pos.len();
+        let nt = raw_idx.len() / 3;
+        let mut v_tris: Vec<Vec<usize>> = vec![Vec::new(); nv];
+        for (ti, tri) in raw_idx.chunks_exact(3).enumerate() {
+            for &vi in tri {
+                if (vi as usize) < nv {
+                    v_tris[vi as usize].push(ti);
+                }
+            }
+        }
+        let mut tri_comp = vec![0usize; nt];
+        let mut comp_counts: Vec<usize> = vec![0];
+        let mut q: VecDeque<usize> = VecDeque::new();
+        for start_t in 0..nt {
+            if tri_comp[start_t] != 0 {
+                continue;
+            }
+            let cid = comp_counts.len();
+            tri_comp[start_t] = cid;
+            q.push_back(start_t);
+            let mut cnt = 0usize;
+            while let Some(ct) = q.pop_front() {
+                cnt += 1;
+                let base = ct * 3;
+                for k in 0..3 {
+                    let v = raw_idx[base + k] as usize;
+                    if v < nv {
+                        for &nbr_t in &v_tris[v] {
+                            if tri_comp[nbr_t] == 0 {
+                                tri_comp[nbr_t] = cid;
+                                q.push_back(nbr_t);
+                            }
+                        }
+                    }
+                }
+            }
+            comp_counts.push(cnt);
+        }
+        if comp_counts.len() > 2 {
+            let (best_cid, &best_cnt) = comp_counts
+                .iter()
+                .enumerate()
+                .skip(1)
+                .max_by_key(|&(_, &c)| c)
+                .unwrap_or((1, &0));
+            let min_tris = (best_cnt / 15).max(24);
+            let mut kept_idx: Vec<u32> = Vec::with_capacity(raw_idx.len());
+            for (ti, tri) in raw_idx.chunks_exact(3).enumerate() {
+                let cid = tri_comp[ti];
+                let keep = if keep_largest_comp {
+                    cid == best_cid
+                } else {
+                    cid == best_cid || comp_counts[cid] >= min_tris
+                };
+                if keep {
+                    kept_idx.extend_from_slice(tri);
+                }
+            }
+            if kept_idx.len() >= 12 {
+                let mut remap = vec![u32::MAX; nv];
+                let mut compact_pos: Vec<[f32; 3]> = Vec::with_capacity(nv);
+                for vref in &mut kept_idx {
+                    let old_v = *vref as usize;
+                    if remap[old_v] == u32::MAX {
+                        remap[old_v] = compact_pos.len() as u32;
+                        compact_pos.push(raw_pos[old_v]);
+                    }
+                    *vref = remap[old_v];
+                }
+                raw_pos = compact_pos;
+                raw_idx = kept_idx;
+            }
+        }
+    }
     // Polish vertices smoothly while preserving silhouette & exact Z=0 grounding
     let (clean_idx, _, _, _) = polish_mesh_attributes(&mut raw_pos, None, &raw_idx, taubin_passes, 0.14, None);
     let mut min_z = f32::INFINITY;
@@ -1343,12 +1527,23 @@ pub fn reconstruct_with_options(
         for &vi in tri {
             let new_vi = *cache.entry((vi, is_front)).or_insert_with(|| {
                 let p = raw_pos[vi as usize];
-                let u_img = ((p[1] + width_y * 0.5) / width_y).clamp(0.0, 1.0);
+                let mut u_img = ((p[1] + width_y * 0.5) / width_y).clamp(0.0, 1.0);
                 let v_img = (1.0 - (p[2] / height_z)).clamp(0.0, 1.0);
                 let u_atlas = if is_front {
+                    // Gently tuck extreme grazing side edges slightly inward so side silhouettes avoid dark edge halos
+                    let dx_rel = ((p[0] - slice_cx) / max_rx_extent.max(0.05)).clamp(0.0, 1.0);
+                    if dx_rel < 0.18 {
+                        let tuck = (1.0 - dx_rel / 0.18) * 0.035;
+                        u_img = u_img + (0.5 - u_img) * tuck;
+                    }
                     0.02 + 0.46 * u_img
                 } else {
-                    0.52 + 0.46 * (1.0 - u_img)
+                    // Cylindrical azimuth wrap around the back hemisphere so side profile transitions smoothly without horizontal pixel streaks
+                    let dx_back = (slice_cx - p[0]).max(0.0);
+                    let ang = p[1].atan2(dx_back.max(0.015));
+                    let u_cyl = (0.5 - ang / std::f32::consts::PI).clamp(0.0, 1.0);
+                    let u_blend = 0.65 * u_cyl + 0.35 * (1.0 - u_img);
+                    0.52 + 0.46 * u_blend
                 };
                 let v_atlas = 0.02 + 0.96 * v_img;
                 let id = final_pos.len() as u32;
@@ -1442,14 +1637,26 @@ pub fn reconstruct_with_options(
                 let u_img = ((u_atlas - 0.02) / 0.46).clamp(0.0, 1.0);
                 sample_crop_rgb(u_img, v_img)
             } else {
-                let u_img = (1.0 - ((u_atlas - 0.52) / 0.46)).clamp(0.0, 1.0);
-                let mirrored = sample_crop_rgb(u_img, v_img);
-                // Blend outer edge scanline color with delighted mirrored tone so back reads cleanly without center face echo
-                let edge_weight = (1.0 - (u_img - 0.5).abs() * 2.0).clamp(0.0, 1.0);
-                let w_back = back_delight_mix + (1.0 - back_delight_mix) * 0.65 * edge_weight;
-                let r = ((mirrored[0] as f32 * (1.0 - w_back) + back_col[0] as f32 * w_back) * 1.04).clamp(18.0, 245.0);
-                let g = ((mirrored[1] as f32 * (1.0 - w_back) + back_col[1] as f32 * w_back) * 1.04).clamp(18.0, 245.0);
-                let b = ((mirrored[2] as f32 * (1.0 - w_back) + back_col[2] as f32 * w_back) * 1.04).clamp(18.0, 245.0);
+                // Sample outer rim band only (avoiding central facial eyes/nose) + soft dome shading for cohesive 360 side/back tone
+                let u_cyl = ((u_atlas - 0.52) / 0.46).clamp(0.0, 1.0);
+                let rim_u = if u_cyl < 0.5 {
+                    0.06 + 0.14 * (u_cyl * 2.0)
+                } else {
+                    0.94 - 0.14 * ((1.0 - u_cyl) * 2.0)
+                };
+                let rim_sample = sample_crop_rgb(rim_u, v_img);
+                let rim_soft = sample_crop_rgb((rim_u + 0.02).min(0.98), (v_img + 0.015).min(0.98));
+                let rim_mix = [
+                    0.55 * rim_sample[0] as f32 + 0.45 * rim_soft[0] as f32,
+                    0.55 * rim_sample[1] as f32 + 0.45 * rim_soft[1] as f32,
+                    0.55 * rim_sample[2] as f32 + 0.45 * rim_soft[2] as f32,
+                ];
+                let center_bell = (1.0 - (u_cyl - 0.5).abs() * 2.0).clamp(0.0, 1.0);
+                let w_back = (back_delight_mix + (1.0 - back_delight_mix) * (0.45 + 0.45 * center_bell)).clamp(0.35, 0.94);
+                let dome_shade = 0.96 + 0.08 * (center_bell - 0.35);
+                let r = ((rim_mix[0] * (1.0 - w_back) + back_col[0] as f32 * w_back) * dome_shade).clamp(20.0, 244.0);
+                let g = ((rim_mix[1] * (1.0 - w_back) + back_col[1] as f32 * w_back) * dome_shade).clamp(20.0, 244.0);
+                let b = ((rim_mix[2] * (1.0 - w_back) + back_col[2] as f32 * w_back) * dome_shade).clamp(20.0, 244.0);
                 [r as u8, g as u8, b as u8]
             };
             albedo_rgb[oidx] = rgb[0];

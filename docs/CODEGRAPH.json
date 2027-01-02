@@ -1,27 +1,27 @@
 {
   "version": 1,
   "repo_files": 128,
-  "total_loc": 92384,
-  "rust_loc": 14915,
-  "rust_loc_pct": 16.1,
+  "total_loc": 93201,
+  "rust_loc": 15355,
+  "rust_loc_pct": 16.5,
   "languages": [
     {
       "lang": "python",
       "files": 87,
-      "loc": 73008,
-      "pct": 79.0
+      "loc": 73385,
+      "pct": 78.7
     },
     {
       "lang": "rust",
       "files": 22,
-      "loc": 14915,
-      "pct": 16.1
+      "loc": 15355,
+      "pct": 16.5
     },
     {
       "lang": "javascript",
       "files": 10,
       "loc": 3210,
-      "pct": 3.5
+      "pct": 3.4
     },
     {
       "lang": "shell",
@@ -64,10 +64,10 @@
     {
       "path": "verify/test_improve.py",
       "lang": "python",
-      "loc": 6496,
+      "loc": 6665,
       "in_degree": 0,
       "out_degree": 2,
-      "symbol_count": 127,
+      "symbol_count": 130,
       "top_symbols": [
         "_ensure_fixture_recipes_root@31",
         "_recipes_base@121",
@@ -82,7 +82,7 @@
     {
       "path": "verify/improve/run_improve.py",
       "lang": "python",
-      "loc": 3220,
+      "loc": 3329,
       "in_degree": 3,
       "out_degree": 2,
       "symbol_count": 79,
@@ -190,10 +190,10 @@
     {
       "path": "kit/agentrig-kit/src/main.rs",
       "lang": "rust",
-      "loc": 2286,
+      "loc": 2425,
       "in_degree": 0,
       "out_degree": 18,
-      "symbol_count": 44,
+      "symbol_count": 45,
       "top_symbols": [
         "blueprint@1",
         "caveman@2",
@@ -203,6 +203,24 @@
         "glb@6",
         "imgmetrics@7",
         "pbr@8"
+      ]
+    },
+    {
+      "path": "kit/agentrig-kit/src/reconstruct.rs",
+      "lang": "rust",
+      "loc": 2023,
+      "in_degree": 2,
+      "out_degree": 6,
+      "symbol_count": 48,
+      "top_symbols": [
+        "PriorBounds@14",
+        "default_height_z@29",
+        "PriorPalette@34",
+        "default_roughness@49",
+        "PriorTraits@54",
+        "ZSlicePrior@66",
+        "default_r@89",
+        "ReconstructionParams@94"
       ]
     },
     {
@@ -224,27 +242,9 @@
       ]
     },
     {
-      "path": "kit/agentrig-kit/src/reconstruct.rs",
-      "lang": "rust",
-      "loc": 1816,
-      "in_degree": 2,
-      "out_degree": 6,
-      "symbol_count": 46,
-      "top_symbols": [
-        "PriorBounds@14",
-        "default_height_z@29",
-        "PriorPalette@34",
-        "default_roughness@49",
-        "PriorTraits@54",
-        "ZSlicePrior@66",
-        "default_r@89",
-        "ReconstructionParams@94"
-      ]
-    },
-    {
       "path": "verify/judge_vision.py",
       "lang": "python",
-      "loc": 2019,
+      "loc": 2028,
       "in_degree": 3,
       "out_degree": 0,
       "symbol_count": 45,
@@ -298,7 +298,7 @@
     {
       "path": "verify/improve/skill_3d_memory.py",
       "lang": "python",
-      "loc": 1773,
+      "loc": 1777,
       "in_degree": 3,
       "out_degree": 0,
       "symbol_count": 31,
@@ -1492,7 +1492,7 @@
     {
       "path": "kit/agentrig-kit/src/critic.rs",
       "lang": "rust",
-      "loc": 1124,
+      "loc": 1218,
       "imports": [
         "crate::blueprint",
         "crate::glb",
@@ -2350,7 +2350,7 @@
     {
       "path": "kit/agentrig-kit/src/main.rs",
       "lang": "rust",
-      "loc": 2286,
+      "loc": 2425,
       "imports": [
         "crate::blueprint",
         "crate::caveman",
@@ -2495,146 +2495,152 @@
         {
           "name": "cmd_route",
           "kind": "fn",
-          "line": 794,
+          "line": 807,
           "sig": "fn cmd_route(args: &[String]) -> Result<(), String>"
         },
         {
           "name": "cmd_evolve",
           "kind": "fn",
-          "line": 855,
+          "line": 868,
           "sig": "fn cmd_evolve(args: &[String]) -> Result<(), String>"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 960,
+          "line": 973,
           "sig": "fn main()"
         },
         {
           "name": "tmp_path",
           "kind": "fn",
-          "line": 1004,
+          "line": 1017,
           "sig": "fn tmp_path(name: &str) -> PathBuf"
         },
         {
           "name": "SAMPLE_YAML",
           "kind": "const",
-          "line": 1012,
+          "line": 1025,
           "sig": "const SAMPLE_YAML: &str = r#\""
         },
         {
           "name": "test_all_presets_bake_valid_png",
           "kind": "fn",
-          "line": 1124,
+          "line": 1137,
           "sig": "fn test_all_presets_bake_valid_png()"
         },
         {
           "name": "test_sculpt_critic_and_graft_roundtrip",
           "kind": "fn",
-          "line": 1143,
+          "line": 1156,
           "sig": "fn test_sculpt_critic_and_graft_roundtrip()"
         },
         {
           "name": "test_graft_synthesizes_fallback_uvs_for_engine_props",
           "kind": "fn",
-          "line": 1216,
+          "line": 1229,
           "sig": "fn test_graft_synthesizes_fallback_uvs_for_engine_props()"
         },
         {
           "name": "test_critic_catches_floating_and_ground_gap",
           "kind": "fn",
-          "line": 1271,
+          "line": 1284,
           "sig": "fn test_critic_catches_floating_and_ground_gap()"
         },
         {
           "name": "test_critic_catches_nan_vertex",
           "kind": "fn",
-          "line": 1310,
+          "line": 1323,
           "sig": "fn test_critic_catches_nan_vertex()"
         },
         {
           "name": "test_crease_aware_subdiv_and_taubin_smoothing",
           "kind": "fn",
-          "line": 1334,
+          "line": 1347,
           "sig": "fn test_crease_aware_subdiv_and_taubin_smoothing()"
         },
         {
           "name": "test_blueprint_validation_rejects_excessive_subdiv_or_smooth",
           "kind": "fn",
-          "line": 1424,
+          "line": 1437,
           "sig": "fn test_blueprint_validation_rejects_excessive_subdiv_or_smooth()"
         },
         {
           "name": "test_blueprint_validation_rejects_unknown_preset",
           "kind": "fn",
-          "line": 1442,
+          "line": 1455,
           "sig": "fn test_blueprint_validation_rejects_unknown_preset()"
         },
         {
           "name": "test_organic_presets_and_semantic_aliases",
           "kind": "fn",
-          "line": 1459,
+          "line": 1472,
           "sig": "fn test_organic_presets_and_semantic_aliases()"
         },
         {
           "name": "test_graft_reindexes_permuted_vertices_and_rejects_mismatch",
           "kind": "fn",
-          "line": 1505,
+          "line": 1518,
           "sig": "fn test_graft_reindexes_permuted_vertices_and_rejects_mismatch()"
         },
         {
           "name": "test_sdf_blend_smooth_union_and_csg_subtract_plus_repeat",
           "kind": "fn",
-          "line": 1584,
+          "line": 1597,
           "sig": "fn test_sdf_blend_smooth_union_and_csg_subtract_plus_repeat()"
         },
         {
           "name": "test_ceramic_gloss_is_smooth_clearcoat",
           "kind": "fn",
-          "line": 1638,
+          "line": 1651,
           "sig": "fn test_ceramic_gloss_is_smooth_clearcoat()"
         },
         {
           "name": "test_botanical_branch_and_leaf_spray_sculpt_and_critic",
           "kind": "fn",
-          "line": 1655,
+          "line": 1668,
           "sig": "fn test_botanical_branch_and_leaf_spray_sculpt_and_critic()"
         },
         {
           "name": "test_concave_lathe_wheel_hub_outward_volume_and_critic_inverted_check",
           "kind": "fn",
-          "line": 1721,
+          "line": 1734,
           "sig": "fn test_concave_lathe_wheel_hub_outward_volume_and_critic_inverted_check()"
         },
         {
           "name": "test_polish_glb_smooths_jitter_removes_degenerates_and_preserves_colors",
           "kind": "fn",
-          "line": 1799,
+          "line": 1812,
           "sig": "fn test_polish_glb_smooths_jitter_removes_degenerates_and_preserves_colors()"
         },
         {
           "name": "test_nextgen_pbr_presets_and_occlusion_texture",
           "kind": "fn",
-          "line": 1946,
+          "line": 1959,
           "sig": "fn test_nextgen_pbr_presets_and_occlusion_texture()"
         },
         {
           "name": "test_reconstruct_from_png_with_prior_and_critic_pass",
           "kind": "fn",
-          "line": 2008,
+          "line": 2021,
           "sig": "fn test_reconstruct_from_png_with_prior_and_critic_pass()"
         },
         {
           "name": "test_ucb_routing_and_weight_bank_evolution",
           "kind": "fn",
-          "line": 2059,
+          "line": 2072,
           "sig": "fn test_ucb_routing_and_weight_bank_evolution()"
         },
         {
           "name": "critic_with_reference_penalizes_missing_head_detail",
           "kind": "fn",
-          "line": 2199,
+          "line": 2212,
           "sig": "fn critic_with_reference_penalizes_missing_head_detail()"
+        },
+        {
+          "name": "reconstruct_prunes_floating_islands_and_critic_detects_stray_shells",
+          "kind": "fn",
+          "line": 2301,
+          "sig": "fn reconstruct_prunes_floating_islands_and_critic_detects_stray_shells()"
         }
       ]
     },
@@ -2711,7 +2717,7 @@
     {
       "path": "kit/agentrig-kit/src/reconstruct.rs",
       "lang": "rust",
-      "loc": 1816,
+      "loc": 2023,
       "imports": [
         "crate::blueprint",
         "crate::critic",
@@ -2772,229 +2778,241 @@
         {
           "name": "default_depth_exp",
           "kind": "fn",
-          "line": 113,
+          "line": 117,
           "sig": "fn default_depth_exp() -> f32"
         },
         {
           "name": "default_relief_scale",
           "kind": "fn",
-          "line": 116,
+          "line": 120,
           "sig": "fn default_relief_scale() -> f32"
         },
         {
           "name": "default_thickness_scale",
           "kind": "fn",
-          "line": 119,
+          "line": 123,
           "sig": "fn default_thickness_scale() -> f32"
         },
         {
           "name": "default_grid_res",
           "kind": "fn",
-          "line": 122,
+          "line": 126,
           "sig": "fn default_grid_res() -> usize"
         },
         {
           "name": "default_taubin_passes",
           "kind": "fn",
-          "line": 125,
+          "line": 129,
           "sig": "fn default_taubin_passes() -> u8"
         },
         {
           "name": "default_back_delight_mix",
           "kind": "fn",
-          "line": 128,
+          "line": 132,
           "sig": "fn default_back_delight_mix() -> f32"
         },
         {
           "name": "default_uv_front_sharpness",
           "kind": "fn",
-          "line": 132,
+          "line": 136,
           "sig": "fn default_uv_front_sharpness() -> f32"
         },
         {
           "name": "default_procedural_focal_parts",
           "kind": "fn",
-          "line": 136,
+          "line": 140,
           "sig": "fn default_procedural_focal_parts() -> String"
+        },
+        {
+          "name": "default_back_dome_ratio",
+          "kind": "fn",
+          "line": 143,
+          "sig": "fn default_back_dome_ratio() -> f32"
+        },
+        {
+          "name": "default_keep_largest_component",
+          "kind": "fn",
+          "line": 146,
+          "sig": "fn default_keep_largest_component() -> bool"
         },
         {
           "name": "default",
           "kind": "fn",
-          "line": 141,
+          "line": 151,
           "sig": "fn default() -> Self"
         },
         {
           "name": "ReconstructionParamsOverride",
           "kind": "struct",
-          "line": 156,
+          "line": 168,
           "sig": "pub struct ReconstructionParamsOverride"
         },
         {
           "name": "apply_override",
           "kind": "fn",
-          "line": 168,
+          "line": 182,
           "sig": "pub fn apply_override(&mut self, ov: &ReconstructionParamsOverride)"
         },
         {
           "name": "PriorEvalStats",
           "kind": "struct",
-          "line": 200,
+          "line": 220,
           "sig": "pub struct PriorEvalStats"
         },
         {
           "name": "WeightPrior",
           "kind": "struct",
-          "line": 218,
+          "line": 238,
           "sig": "pub struct WeightPrior"
         },
         {
           "name": "BackendScore",
           "kind": "struct",
-          "line": 254,
+          "line": 274,
           "sig": "pub struct BackendScore"
         },
         {
           "name": "WeightBankDoc",
           "kind": "struct",
-          "line": 268,
+          "line": 288,
           "sig": "pub struct WeightBankDoc"
         },
         {
           "name": "default_one",
           "kind": "fn",
-          "line": 281,
+          "line": 301,
           "sig": "fn default_one() -> u32"
         },
         {
           "name": "default_format",
           "kind": "fn",
-          "line": 284,
+          "line": 304,
           "sig": "fn default_format() -> String"
         },
         {
           "name": "default",
           "kind": "fn",
-          "line": 289,
+          "line": 309,
           "sig": "fn default() -> Self"
         },
         {
           "name": "RoutingCandidateScore",
           "kind": "struct",
-          "line": 301,
+          "line": 321,
           "sig": "pub struct RoutingCandidateScore"
         },
         {
           "name": "RoutingDecision",
           "kind": "struct",
-          "line": 310,
+          "line": 330,
           "sig": "pub struct RoutingDecision"
         },
         {
           "name": "EvolveSummary",
           "kind": "struct",
-          "line": 320,
+          "line": 340,
           "sig": "pub struct EvolveSummary"
         },
         {
           "name": "PriorQueryWrapper",
           "kind": "struct",
-          "line": 333,
+          "line": 353,
           "sig": "struct PriorQueryWrapper"
         },
         {
           "name": "StateOrBankFile",
           "kind": "struct",
-          "line": 339,
+          "line": 359,
           "sig": "struct StateOrBankFile"
         },
         {
           "name": "ReconstructSummary",
           "kind": "struct",
-          "line": 347,
+          "line": 367,
           "sig": "pub struct ReconstructSummary"
         },
         {
           "name": "tokenize",
           "kind": "fn",
-          "line": 371,
+          "line": 391,
           "sig": "fn tokenize(s: &str) -> Vec<String>"
         },
         {
           "name": "score_prior",
           "kind": "fn",
-          "line": 379,
+          "line": 399,
           "sig": "fn score_prior(prior: &WeightPrior, subject: &str, archetype: &str, img_aspect_w_over_h: f32)..."
         },
         {
           "name": "parse_priors_from_file",
           "kind": "fn",
-          "line": 410,
+          "line": 430,
           "sig": "fn parse_priors_from_file(path: &Path) -> Result<(String, Vec<WeightPrior>), String>"
         },
         {
           "name": "load_best_prior",
           "kind": "fn",
-          "line": 471,
+          "line": 491,
           "sig": "fn load_best_prior("
         },
         {
           "name": "segment_foreground",
           "kind": "fn",
-          "line": 535,
+          "line": 555,
           "sig": "fn segment_foreground(w: usize, h: usize, rgba: &[[u8; 4]]) -> Vec<bool>"
         },
         {
           "name": "signed_2d_distance",
           "kind": "fn",
-          "line": 690,
+          "line": 757,
           "sig": "fn signed_2d_distance(w: usize, h: usize, fg: &[bool]) -> (Vec<f32>, f32)"
         },
         {
           "name": "eval_z_slice_profile",
           "kind": "fn",
-          "line": 759,
+          "line": 826,
           "sig": "fn eval_z_slice_profile(prior: Option<&WeightPrior>, z_norm: f32, default_rx: f32, default_ry..."
         },
         {
           "name": "reconstruct_from_image",
           "kind": "fn",
-          "line": 799,
+          "line": 866,
           "sig": "pub fn reconstruct_from_image("
         },
         {
           "name": "reconstruct_with_options",
           "kind": "fn",
-          "line": 824,
+          "line": 891,
           "sig": "pub fn reconstruct_with_options("
         },
         {
           "name": "load_weight_bank_doc",
           "kind": "fn",
-          "line": 1591,
+          "line": 1798,
           "sig": "fn load_weight_bank_doc(path: &Path) -> WeightBankDoc"
         },
         {
           "name": "save_weight_bank_doc",
           "kind": "fn",
-          "line": 1600,
+          "line": 1807,
           "sig": "fn save_weight_bank_doc(path: &Path, doc: &WeightBankDoc) -> Result<(), String>"
         },
         {
           "name": "cold_start_quality",
           "kind": "fn",
-          "line": 1609,
+          "line": 1816,
           "sig": "fn cold_start_quality(backend: &str, device: &str, has_image: bool) -> f32"
         },
         {
           "name": "route_backend",
           "kind": "fn",
-          "line": 1634,
+          "line": 1841,
           "sig": "pub fn route_backend("
         },
         {
           "name": "evolve_weight_bank",
           "kind": "fn",
-          "line": 1735,
+          "line": 1942,
           "sig": "pub fn evolve_weight_bank("
         }
       ]
@@ -7006,7 +7024,7 @@
     {
       "path": "verify/improve/hybrid_front.py",
       "lang": "python",
-      "loc": 2180,
+      "loc": 2211,
       "imports": [
         "__future__",
         "json",
@@ -7188,85 +7206,85 @@
         {
           "name": "_detect_focal_landmarks",
           "kind": "fn",
-          "line": 1167,
+          "line": 1168,
           "sig": "def _detect_focal_landmarks("
         },
         {
           "name": "_build_uv_sphere_geom",
           "kind": "fn",
-          "line": 1246,
+          "line": 1247,
           "sig": "def _build_uv_sphere_geom("
         },
         {
           "name": "_build_fluted_horn_geom",
           "kind": "fn",
-          "line": 1292,
+          "line": 1293,
           "sig": "def _build_fluted_horn_geom("
         },
         {
           "name": "_inject_procedural_focal_parts",
           "kind": "fn",
-          "line": 1354,
+          "line": 1355,
           "sig": "def _inject_procedural_focal_parts("
         },
         {
           "name": "_snap_front_x",
           "kind": "fn",
-          "line": 1383,
+          "line": 1384,
           "sig": "def _snap_front_x(y_t: float, z_t: float, search_r: float) -> float:"
         },
         {
           "name": "prepare_neural_full_glb",
           "kind": "fn",
-          "line": 1439,
+          "line": 1440,
           "sig": "def prepare_neural_full_glb("
         },
         {
           "name": "add_arr",
           "kind": "fn",
-          "line": 1663,
+          "line": 1694,
           "sig": "def add_arr(arr: np.ndarray, atype: str, ctype: int, target: int | None = None, minmax: bool ..."
         },
         {
           "name": "add_bytes",
           "kind": "fn",
-          "line": 1681,
+          "line": 1712,
           "sig": "def add_bytes(raw_b: bytes) -> int:"
         },
         {
           "name": "_decode_png_rgb_float",
           "kind": "fn",
-          "line": 1806,
+          "line": 1837,
           "sig": "def _decode_png_rgb_float(raw_bytes: bytes) -> np.ndarray | None:"
         },
         {
           "name": "polish_neural_glb_surface",
           "kind": "fn",
-          "line": 1818,
+          "line": 1849,
           "sig": "def polish_neural_glb_surface("
         },
         {
           "name": "_add_img_bv",
           "kind": "fn",
-          "line": 1909,
+          "line": 1940,
           "sig": "def _add_img_bv(raw_b: bytes) -> int:"
         },
         {
           "name": "refine_neural_glb_with_reference",
           "kind": "fn",
-          "line": 1958,
+          "line": 1989,
           "sig": "def refine_neural_glb_with_reference("
         },
         {
           "name": "add_arr",
           "kind": "fn",
-          "line": 2047,
+          "line": 2078,
           "sig": "def add_arr(arr: np.ndarray, atype: str, ctype: int, target: int | None = None, minmax: bool ..."
         },
         {
           "name": "add_bytes",
           "kind": "fn",
-          "line": 2065,
+          "line": 2096,
           "sig": "def add_bytes(raw_b: bytes) -> int:"
         }
       ]
@@ -7274,7 +7292,7 @@
     {
       "path": "verify/improve/local_gen3d.py",
       "lang": "python",
-      "loc": 804,
+      "loc": 808,
       "imports": [
         "__future__",
         "argparse",
@@ -7401,25 +7419,25 @@
         {
           "name": "run_local_retopology",
           "kind": "fn",
-          "line": 561,
+          "line": 565,
           "sig": "def run_local_retopology("
         },
         {
           "name": "parse_tri_budget",
           "kind": "fn",
-          "line": 597,
+          "line": 601,
           "sig": "def parse_tri_budget(raw: str | int | None, default: int = 12000) -> int:"
         },
         {
           "name": "generate_local_mesh",
           "kind": "fn",
-          "line": 626,
+          "line": 630,
           "sig": "def generate_local_mesh("
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 774,
+          "line": 778,
           "sig": "def main(argv: list[str]) -> int:"
         }
       ]
@@ -8587,7 +8605,7 @@
     {
       "path": "verify/improve/run_improve.py",
       "lang": "python",
-      "loc": 3220,
+      "loc": 3329,
       "imports": [
         "__future__",
         "argparse",
@@ -8791,301 +8809,301 @@
         {
           "name": "_merge_defects",
           "kind": "fn",
-          "line": 708,
+          "line": 733,
           "sig": "def _merge_defects(*groups: list[dict]) -> list[dict]:"
         },
         {
           "name": "_budget_and_uv_efficiency",
           "kind": "fn",
-          "line": 738,
+          "line": 763,
           "sig": "def _budget_and_uv_efficiency(verdict: dict, tri_budget: int | None = None) -> float | None:"
         },
         {
           "name": "quality_score",
           "kind": "fn",
-          "line": 783,
+          "line": 808,
           "sig": "def quality_score(verdict: dict, passed: int | None, total: int | None,"
         },
         {
           "name": "_read_png_rgb",
           "kind": "fn",
-          "line": 880,
+          "line": 917,
           "sig": "def _read_png_rgb(path: Path) -> np.ndarray | None:"
         },
         {
           "name": "_write_png_rgb",
           "kind": "fn",
-          "line": 941,
+          "line": 978,
           "sig": "def _write_png_rgb(path: Path, arr: np.ndarray) -> None:"
         },
         {
           "name": "chunk",
           "kind": "fn",
-          "line": 946,
+          "line": 983,
           "sig": "def chunk(tag: bytes, data: bytes) -> bytes:"
         },
         {
           "name": "_stitch_side_by_side",
           "kind": "fn",
-          "line": 954,
+          "line": 991,
           "sig": "def _stitch_side_by_side(left_png: Path, right_png: Path, dest: Path) -> bool:"
         },
         {
           "name": "_det_ref_confirms_gain",
           "kind": "fn",
-          "line": 968,
+          "line": 1005,
           "sig": "def _det_ref_confirms_gain("
         },
         {
           "name": "_ab_vote",
           "kind": "fn",
-          "line": 1017,
+          "line": 1054,
           "sig": "def _ab_vote(provider: prov.Provider, base_img: Path, cand_img: Path,"
         },
         {
           "name": "_pick_side",
           "kind": "fn",
-          "line": 1052,
+          "line": 1089,
           "sig": "def _pick_side(text: str) -> str | None:"
         },
         {
           "name": "_ab_prefers_candidate",
           "kind": "fn",
-          "line": 1073,
+          "line": 1110,
           "sig": "def _ab_prefers_candidate(provider: prov.Provider, base_img: Path, cand_img: Path,"
         },
         {
           "name": "_second_opinion_on_failures",
           "kind": "fn",
-          "line": 1079,
+          "line": 1116,
           "sig": "def _second_opinion_on_failures(sec_provider: prov.Provider | None, manifest: dict,"
         },
         {
           "name": "_configure_live_io",
           "kind": "fn",
-          "line": 1115,
+          "line": 1152,
           "sig": "def _configure_live_io() -> None:"
         },
         {
           "name": "_log",
           "kind": "fn",
-          "line": 1125,
+          "line": 1162,
           "sig": "def _log(verbose: bool, msg: str) -> None:"
         },
         {
           "name": "improve_recipe",
           "kind": "fn",
-          "line": 1130,
+          "line": 1167,
           "sig": "def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: int,"
         },
         {
           "name": "_major_defects_pre",
           "kind": "fn",
-          "line": 1586,
+          "line": 1623,
           "sig": "def _major_defects_pre(rec: dict) -> int:"
         },
         {
           "name": "_locked_regressed",
           "kind": "fn",
-          "line": 1726,
+          "line": 1763,
           "sig": "def _locked_regressed(rec: dict) -> bool:"
         },
         {
           "name": "_major_defects",
           "kind": "fn",
-          "line": 1737,
+          "line": 1774,
           "sig": "def _major_defects(rec: dict) -> int:"
         },
         {
           "name": "_lost_ab_unanimously",
           "kind": "fn",
-          "line": 1740,
+          "line": 1777,
           "sig": "def _lost_ab_unanimously(rec: dict) -> bool:"
         },
         {
           "name": "_ab_vetoes_candidate",
           "kind": "fn",
-          "line": 1750,
+          "line": 1787,
           "sig": "def _ab_vetoes_candidate(rec: dict, *, det_ref_ok: bool = False) -> bool:"
         },
         {
           "name": "_norm_source_text",
           "kind": "fn",
-          "line": 2029,
+          "line": 2066,
           "sig": "def _norm_source_text(path: Path | None) -> str:"
         },
         {
           "name": "_recipe_source_fingerprint",
           "kind": "fn",
-          "line": 2036,
+          "line": 2073,
           "sig": "def _recipe_source_fingerprint(rdir: Path, manifest: dict) -> str:"
         },
         {
           "name": "_prior_version_fingerprints",
           "kind": "fn",
-          "line": 2060,
+          "line": 2097,
           "sig": "def _prior_version_fingerprints(rdir: Path, manifest: dict) -> dict[str, str]:"
         },
         {
           "name": "_candidate_mesh_changed",
           "kind": "fn",
-          "line": 2082,
+          "line": 2119,
           "sig": "def _candidate_mesh_changed(base_dir: Path, cand_dir: Path, manifest: dict) -> bool:"
         },
         {
           "name": "_compare_candidate_visual_diff",
           "kind": "fn",
-          "line": 2097,
+          "line": 2134,
           "sig": "def _compare_candidate_visual_diff(workdir: Path, cand_name: str) -> dict | None:"
         },
         {
           "name": "_local_reward_eval",
           "kind": "fn",
-          "line": 2127,
+          "line": 2164,
           "sig": "def _local_reward_eval(imgs: list[Path], manifest: dict) -> tuple[float | None, dict[str, flo..."
         },
         {
           "name": "_compact_verdict_ctx",
           "kind": "fn",
-          "line": 2149,
+          "line": 2186,
           "sig": "def _compact_verdict_ctx(verdict: dict) -> dict:"
         },
         {
           "name": "_structural",
           "kind": "fn",
-          "line": 2165,
+          "line": 2202,
           "sig": "def _structural(verdict: dict) -> dict:"
         },
         {
           "name": "_base_record",
           "kind": "fn",
-          "line": 2182,
+          "line": 2219,
           "sig": "def _base_record(name: str, rc: int, verdict: dict) -> dict:"
         },
         {
           "name": "_run_one",
           "kind": "fn",
-          "line": 2187,
+          "line": 2224,
           "sig": "def _run_one(variant: sweep.Variant, manifest: dict, provider, workdir: Path,"
         },
         {
           "name": "_record",
           "kind": "fn",
-          "line": 2372,
+          "line": 2409,
           "sig": "def _record(variant, passed, total, failures, structural, rc, jrep=None) -> dict:"
         },
         {
           "name": "_grid_round",
           "kind": "fn",
-          "line": 2388,
+          "line": 2425,
           "sig": "def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],"
         },
         {
           "name": "_script_for_variant",
           "kind": "fn",
-          "line": 2427,
+          "line": 2464,
           "sig": "def _script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) -> str:"
         },
         {
           "name": "_mesh_script_for_variant",
           "kind": "fn",
-          "line": 2439,
+          "line": 2476,
           "sig": "def _mesh_script_for_variant(rdir: Path, workdir: Path, manifest: dict, name: str) -> str | N..."
         },
         {
           "name": "_defects_for",
           "kind": "fn",
-          "line": 2451,
+          "line": 2488,
           "sig": "def _defects_for(variants: list[dict], name: str) -> list[dict]:"
         },
         {
           "name": "_propose_neural_polish_llm_variants",
           "kind": "fn",
-          "line": 2466,
+          "line": 2503,
           "sig": "def _propose_neural_polish_llm_variants("
         },
         {
           "name": "_llm_variants",
           "kind": "fn",
-          "line": 2562,
+          "line": 2671,
           "sig": "def _llm_variants(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],"
         },
         {
           "name": "_propose_one",
           "kind": "fn",
-          "line": 2630,
+          "line": 2739,
           "sig": "def _propose_one(i: int) -> tuple[int, str, str, str | None, str]:"
         },
         {
           "name": "_repair_llm",
           "kind": "fn",
-          "line": 2718,
+          "line": 2827,
           "sig": "def _repair_llm(rdir: Path, workdir: Path, manifest: dict, failures: list[dict],"
         },
         {
           "name": "_short",
           "kind": "fn",
-          "line": 2768,
+          "line": 2877,
           "sig": "def _short(model: str) -> str:"
         },
         {
           "name": "_failures_for",
           "kind": "fn",
-          "line": 2772,
+          "line": 2881,
           "sig": "def _failures_for(variants: list[dict], name: str) -> list[dict]:"
         },
         {
           "name": "_decider_view",
           "kind": "fn",
-          "line": 2779,
+          "line": 2888,
           "sig": "def _decider_view(v: dict) -> dict:"
         },
         {
           "name": "publish",
           "kind": "fn",
-          "line": 2813,
+          "line": 2922,
           "sig": "def publish(result: dict, dest: Path, workdir: Path) -> Path:"
         },
         {
           "name": "render_markdown",
           "kind": "fn",
-          "line": 2883,
+          "line": 2992,
           "sig": "def render_markdown(result: dict) -> str:"
         },
         {
           "name": "run_castle",
           "kind": "fn",
-          "line": 2956,
+          "line": 3065,
           "sig": "def run_castle(workdir: Path, *, providers_path: Path | None = None,"
         },
         {
           "name": "manifest_glb",
           "kind": "fn",
-          "line": 3046,
+          "line": 3155,
           "sig": "def manifest_glb(out: Path) -> dict:"
         },
         {
           "name": "_finish_castle",
           "kind": "fn",
-          "line": 3056,
+          "line": 3165,
           "sig": "def _finish_castle(result: dict, verdict: dict, godot: dict, judge: dict,"
         },
         {
           "name": "_castle_parts",
           "kind": "fn",
-          "line": 3071,
+          "line": 3180,
           "sig": "def _castle_parts(godot: dict, meshes: int) -> list[str]:"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 3084,
+          "line": 3193,
           "sig": "def main(argv: list[str]) -> int:"
         },
         {
           "name": "_on_sigterm",
           "kind": "fn",
-          "line": 3125,
+          "line": 3234,
           "sig": "def _on_sigterm(_signum, _frame)"
         }
       ]
@@ -9179,7 +9197,7 @@
     {
       "path": "verify/improve/skill_3d_memory.py",
       "lang": "python",
-      "loc": 1773,
+      "loc": 1777,
       "imports": [
         "__future__",
         "json",
@@ -9344,37 +9362,37 @@
         {
           "name": "normalize_reconstruction_params",
           "kind": "fn",
-          "line": 1503,
+          "line": 1505,
           "sig": "def normalize_reconstruction_params(raw: dict[str, Any] | None) -> dict[str, Any]:"
         },
         {
           "name": "cold_start_quality",
           "kind": "fn",
-          "line": 1520,
+          "line": 1524,
           "sig": "def cold_start_quality(backend: str, device: str, has_image: bool) -> float:"
         },
         {
           "name": "_load_bank_or_state",
           "kind": "fn",
-          "line": 1543,
+          "line": 1547,
           "sig": "def _load_bank_or_state(src: dict[str, Any] | Path | str | None) -> dict[str, Any]:"
         },
         {
           "name": "select_backend_ucb",
           "kind": "fn",
-          "line": 1560,
+          "line": 1564,
           "sig": "def select_backend_ucb("
         },
         {
           "name": "record_routing_outcome",
           "kind": "fn",
-          "line": 1629,
+          "line": 1633,
           "sig": "def record_routing_outcome("
         },
         {
           "name": "export_ar3w_weight_pack",
           "kind": "fn",
-          "line": 1712,
+          "line": 1716,
           "sig": "def export_ar3w_weight_pack("
         }
       ]
@@ -10165,7 +10183,7 @@
     {
       "path": "verify/improve/sweep.py",
       "lang": "python",
-      "loc": 625,
+      "loc": 637,
       "imports": [
         "__future__",
         "dataclasses",
@@ -10232,7 +10250,7 @@
         {
           "name": "build_neural_refinement_variants",
           "kind": "fn",
-          "line": 489,
+          "line": 495,
           "sig": "def build_neural_refinement_variants("
         }
       ]
@@ -10538,7 +10556,7 @@
     {
       "path": "verify/judge_vision.py",
       "lang": "python",
-      "loc": 2019,
+      "loc": 2028,
       "imports": [
         "__future__",
         "collections",
@@ -10811,19 +10829,19 @@
         {
           "name": "compare_render_to_reference",
           "kind": "fn",
-          "line": 1853,
+          "line": 1862,
           "sig": "def compare_render_to_reference("
         },
         {
           "name": "_clamp_100",
           "kind": "fn",
-          "line": 1937,
+          "line": 1946,
           "sig": "def _clamp_100(val: Any) -> int | None:"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 1963,
+          "line": 1972,
           "sig": "def main(argv: list[str]) -> int:"
         }
       ]
@@ -11624,7 +11642,7 @@
     {
       "path": "verify/scene_precheck.py",
       "lang": "python",
-      "loc": 455,
+      "loc": 494,
       "imports": [
         "__future__",
         "argparse",
@@ -11658,37 +11676,37 @@
         {
           "name": "programmatic_precheck",
           "kind": "fn",
-          "line": 234,
+          "line": 263,
           "sig": "def programmatic_precheck("
         },
         {
           "name": "diff_scenes",
           "kind": "fn",
-          "line": 325,
+          "line": 364,
           "sig": "def diff_scenes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:"
         },
         {
           "name": "_delta",
           "kind": "fn",
-          "line": 327,
+          "line": 366,
           "sig": "def _delta(key: str) -> Any:"
         },
         {
           "name": "find_khronos_validator",
           "kind": "fn",
-          "line": 353,
+          "line": 392,
           "sig": "def find_khronos_validator() -> list[str] | None:"
         },
         {
           "name": "run_khronos_validator",
           "kind": "fn",
-          "line": 390,
+          "line": 429,
           "sig": "def run_khronos_validator(glb_path: Path, *, timeout: int = 30) -> dict[str, Any]:"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 434,
+          "line": 473,
           "sig": "def main(argv: list[str]) -> int:"
         }
       ]
@@ -11944,7 +11962,7 @@
     {
       "path": "verify/test_improve.py",
       "lang": "python",
-      "loc": 6496,
+      "loc": 6665,
       "imports": [
         "__future__",
         "castle  # noqa: E402",
@@ -12724,9 +12742,27 @@
           "sig": "def _box_png(w: int, h: int, rx0: int, ry0: int, rx1: int, ry1: int, rgb: tuple[int, int, int..."
         },
         {
-          "name": "main",
+          "name": "test_disconnected_island_critic_precheck_and_llm_reconstruct_agency",
           "kind": "fn",
           "line": 6357,
+          "sig": "def test_disconnected_island_critic_precheck_and_llm_reconstruct_agency(tmp: Path) -> None:"
+        },
+        {
+          "name": "_tet",
+          "kind": "fn",
+          "line": 6371,
+          "sig": "def _tet(offset=(0.0, 0.0, 0.0), scale=1.0)"
+        },
+        {
+          "name": "FakeSmallLLM",
+          "kind": "class",
+          "line": 6479,
+          "sig": "class FakeSmallLLM:"
+        },
+        {
+          "name": "main",
+          "kind": "fn",
+          "line": 6524,
           "sig": "def main() -> int:"
         }
       ]

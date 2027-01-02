@@ -447,21 +447,25 @@ NEURAL_REFINE_PRESETS: tuple[dict, ...] = (
             "back_delight_mix": 0.42,
             "uv_front_sharpness": 0.88,
             "procedural_focal_parts": "auto",
+            "back_dome_ratio": 0.82,
+            "keep_largest_component": True,
         },
     },
     {
         "name": "reconstruct_hybrid_crisp",
         "mode": "reconstruct",
-        "changes": ["reconstruct=agentrig_kit_reconstruct", "grid_res=108", "taubin_passes=0", "uv_front_sharpness=0.94", "relief_scale=0.072"],
+        "changes": ["reconstruct=agentrig_kit_reconstruct", "grid_res=108", "taubin_passes=1", "uv_front_sharpness=0.94", "relief_scale=0.072"],
         "uv_front_sharpness": 0.94,
         "procedural_focal_parts": "auto",
         "params": {
             "grid_res": 108,
-            "taubin_passes": 0,
+            "taubin_passes": 1,
             "relief_scale": 0.072,
             "depth_exponent": 0.44,
-            "thickness_scale": 1.02,
-            "back_delight_mix": 0.40,
+            "thickness_scale": 1.05,
+            "back_delight_mix": 0.46,
+            "back_dome_ratio": 0.80,
+            "keep_largest_component": True,
             "uv_front_sharpness": 0.94,
             "procedural_focal_parts": "auto",
         },
@@ -469,16 +473,18 @@ NEURAL_REFINE_PRESETS: tuple[dict, ...] = (
     {
         "name": "reconstruct_hybrid_deep",
         "mode": "reconstruct",
-        "changes": ["reconstruct=agentrig_kit_reconstruct", "grid_res=100", "taubin_passes=1", "depth_exponent=0.52", "thickness_scale=1.14"],
+        "changes": ["reconstruct=agentrig_kit_reconstruct", "grid_res=100", "taubin_passes=2", "depth_exponent=0.52", "thickness_scale=1.14"],
         "uv_front_sharpness": 0.90,
         "procedural_focal_parts": "auto",
         "params": {
             "grid_res": 100,
-            "taubin_passes": 1,
-            "relief_scale": 0.078,
+            "taubin_passes": 2,
+            "relief_scale": 0.068,
             "depth_exponent": 0.52,
             "thickness_scale": 1.14,
-            "back_delight_mix": 0.44,
+            "back_delight_mix": 0.52,
+            "back_dome_ratio": 0.90,
+            "keep_largest_component": True,
             "uv_front_sharpness": 0.90,
             "procedural_focal_parts": "auto",
         },
@@ -619,6 +625,12 @@ def build_neural_refinement_variants(
         cur_man = yaml.safe_load((dest / "manifest.yml").read_text(encoding="utf-8")) or {}
         cur_man["unlocked_from_preserve"] = True
         cur_man["reconstruction_params"] = params
+        if isinstance(sp.get("render_fx"), dict) and sp.get("render_fx"):
+            rfx = dict(cur_man.get("render_fx") or {})
+            for rk, rv in sp["render_fx"].items():
+                if isinstance(rv, bool):
+                    rfx[str(rk)] = rv
+            cur_man["render_fx"] = rfx
         (dest / "manifest.yml").write_text(yaml.safe_dump(cur_man, sort_keys=False, allow_unicode=True), encoding="utf-8")
         changes = [str(c) for c in (sp.get("changes") or ["neural_ref_refine"])]
         written.append(Variant(name, dest, origin, changes))

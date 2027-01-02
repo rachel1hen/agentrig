@@ -1,4 +1,4 @@
-use crate::blueprint::Blueprint;
+use crate::blueprint::{Blueprint, PrimitiveSpec};
 use crate::glb::{load_glb, read_accessor_f32, read_accessor_u32, yup_to_zup, GlbDoc};
 use crate::imgmetrics::{compare_foreground_png_files, ForegroundMetrics};
 use serde::Serialize;
@@ -573,6 +573,101 @@ pub fn critic_doc_with_reference(
                             }
                             let e = if u < v { (u, v) } else { (v, u) };
                             *edge_counts.entry(e).or_insert(0) += 1;
+                        }
+                    }
+                    if !edge_counts.is_empty() && next_q >= 8 {
+                        let nq = next_q as usize;
+                        let mut parent: Vec<u32> = (0..next_q).collect();
+                        let find = |par: &mut [u32], mut x: u32| -> u32 {
+                            while par[x as usize] != x {
+                                par[x as usize] = par[par[x as usize] as usize];
+                                x = par[x as usize];
+                            }
+                            x
+                        };
+                        for &(u, v) in edge_counts.keys() {
+                            let ru = find(&mut parent, u);
+                            let rv = find(&mut parent, v);
+                            if ru != rv {
+                                parent[rv as usize] = ru;
+                            }
+                        }
+                        let mut comp_sz: HashMap<u32, usize> = HashMap::new();
+                        for qi in 0..nq {
+                            let r = find(&mut parent, qi as u32);
+                            *comp_sz.entry(r).or_insert(0) += 1;
+                        }
+                        let mut sizes: Vec<usize> = comp_sz.into_values().filter(|&c| c >= 3).collect();
+                        sizes.sort_unstable_by(|a, b| b.cmp(a));
+                        let stem = mname.split('#').next().unwrap_or(&mname);
+                        let bp_allows_multi_shell = bp
+                            .map(|b| {
+                                b.parts.iter().any(|p| {
+                                    let ms = mname.as_str();
+                                    let name_hit = p.name == ms
+                                        || p.name == stem
+                                        || (p.mirror_y && (ms == format!("{}_L", p.name) || ms == format!("{}_R", p.name)));
+                                    name_hit
+                                        && (p.repeat.is_some()
+                                            || matches!(p.shape, PrimitiveSpec::BotanicalBranch { .. } | PrimitiveSpec::LeafSpray { .. }))
+                                })
+                            })
+                            .unwrap_or(false);
+                        let ml = mname.to_ascii_lowercase();
+                        let name_is_foliage = [
+                            "leaf", "foliage", "canopy", "spray", "petal", "blossom",
+                            "bough", "branch", "trunk", "root", "grass", "needle",
+                        ]
+                        .iter()
+                        .any(|k| ml.contains(k));
+                        if !bp_allows_multi_shell && !name_is_foliage && sizes.len() >= 2 {
+                            let main_sz = sizes[0];
+                            let stray_sz: usize = sizes.iter().skip(1).sum();
+                            let island_cnt = sizes.len() - 1;
+                            if (island_cnt == 1 && stray_sz * 100 >= nq.max(1) * 5)
+                                || (stray_sz * 100 >= nq.max(1) && island_cnt >= 2)
+                                || island_cnt >= 4
+                            {
+                                findings.push(CriticFinding {
+                                    severity: "major".into(),
+                                    part: mname.clone(),
+                                    code: "disconnected_islands".into(),
+                                    issue: format!(
+                                        "Mesh '{}' contains {} disconnected floating islands ({} vertices, {:.1}% of mesh).",
+                                        mname,
+                                        island_cnt,
+                                        stray_sz,
+                                        (stray_sz as f32 * 100.0) / (nq.max(1) as f32)
+                                    ),
+                                    fix_hint: "Reconstruct with keep_largest_component=true and taubin_passes>=1 to prune detached floating fragments.".into(),
+                                });
+                            } else if island_cnt >= 2 && main_sz > 0 {
+                                findings.push(CriticFinding {
+                                    severity: "minor".into(),
+                                    part: mname.clone(),
+                                    code: "disconnected_islands".into(),
+                                    issue: format!("Mesh '{}' contains {} minor disconnected islands.", mname, island_cnt),
+                                    fix_hint: "Enable keep_largest_component=true to keep a single clean connected shell.".into(),
+                                });
+                            }
+                        }
+                        let nm_edges = edge_counts.values().filter(|&&c| c > 2).count();
+                        if nm_edges > (edge_counts.len() / 32).max(120) {
+                            findings.push(CriticFinding {
+                                severity: "major".into(),
+                                part: mname.clone(),
+                                code: "non_manifold_geometry".into(),
+                                issue: format!("Mesh '{}' has {} non-manifold edges.", mname, nm_edges),
+                                fix_hint: "Enable taubin_passes>=1 and keep_largest_component=true to clean pinched non-manifold voxels.".into(),
+                            });
+                        } else if nm_edges > (edge_counts.len() / 80).max(48) {
+                            findings.push(CriticFinding {
+                                severity: "minor".into(),
+                                part: mname.clone(),
+                                code: "non_manifold_geometry".into(),
+                                issue: format!("Mesh '{}' has {} non-manifold edges.", mname, nm_edges),
+                                fix_hint: "Increase taubin_passes>=1 to relax pinched voxel corners.".into(),
+                            });
                         }
                     }
                     if !edge_counts.is_empty() && edge_counts.values().all(|&cnt| cnt == 2) {

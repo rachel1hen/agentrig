@@ -6354,6 +6354,174 @@ def test_stage5_fg_iou_and_reconstruct_sweep(tmp: Path) -> None:
         prov_mod.compare_reference_with = orig_rwith
 
 
+def test_disconnected_island_critic_precheck_and_llm_reconstruct_agency(tmp: Path) -> None:
+    """Verify topology island/manifold checks, foliage exemption, side/back sheet, and LLM reconstruct agency."""
+    import struct
+    import numpy as np
+    import trimesh
+    from PIL import Image
+    sys.path.insert(0, str(ROOT / "verify" / "improve"))
+    import judge_vision as jv
+    import providers as prov_mod
+    import run_improve as ri
+    import scene_precheck as sp
+    import sweep as sw
+
+    # 1. Floating-island detection flags single-mesh detached islands while skipping intentional foliage canopy
+    def _tet(offset=(0.0, 0.0, 0.0), scale=1.0):
+        ox, oy, oz = offset
+        v = np.array([
+            [0.0, 0.0, 0.0],
+            [scale, 0.0, 0.0],
+            [0.0, scale, 0.0],
+            [0.0, 0.0, scale],
+        ], dtype=np.float32) + np.array([ox, oy, oz], dtype=np.float32)
+        f = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]], dtype=np.int32)
+        return v, f
+
+    all_v, all_f = [], []
+    main_sph = trimesh.creation.icosphere(subdivisions=2, radius=0.6)
+    all_v.append(np.asarray(main_sph.vertices, dtype=np.float32))
+    all_f.append(np.asarray(main_sph.faces, dtype=np.int32))
+    for k in range(1, 5):
+        vk, fk = _tet((1.5 * k, 0.2, 0.5), 0.15)
+        all_f.append(fk + sum(len(x) for x in all_v))
+        all_v.append(vk)
+    island_mesh = trimesh.Trimesh(vertices=np.vstack(all_v), faces=np.vstack(all_f), process=False)
+    island_glb = tmp / "multi_island_sculpt.glb"
+    island_mesh.export(island_glb)
+    tm_bad = sp.inspect_glb_trimesh(island_glb)
+    assert tm_bad["available"] is True and tm_bad["floating_island_count"] >= 4, tm_bad
+
+    # Foliage scene named leaf_canopy_1 should NOT accumulate floating_island_count
+    leaf_scene = trimesh.Scene()
+    leaf_scene.add_geometry(island_mesh, node_name="leaf_canopy_1", geom_name="leaf_canopy_1")
+    leaf_glb = tmp / "foliage_canopy.glb"
+    leaf_scene.export(leaf_glb)
+    tm_leaf = sp.inspect_glb_trimesh(leaf_glb)
+    assert tm_leaf["floating_island_count"] == 0, tm_leaf
+
+    # 2. _score_suggestions & quality_score penalize floating islands + zero double-penalty via source=precheck_topo
+    verdict_topo = {
+        "status": "PASS",
+        "glb": {"meshes": 1, "anim_channel_count": 0, "prim_vertex_counts": [26000]},
+        "kit_critic": {"score_0_100": 95.0, "findings": []},
+        "precheck": {
+            "status": "PASS",
+            "trimesh_metrics": {
+                "available": True,
+                "floating_island_count": 18,
+                "largest_component_face_ratio": 0.80,
+                "non_manifold_edges": 600,
+                "total_unique_edges": 40000,
+            },
+        },
+    }
+    verdict_clean = {
+        "status": "PASS",
+        "glb": {"meshes": 1, "anim_channel_count": 0, "prim_vertex_counts": [26000]},
+        "kit_critic": {"score_0_100": 95.0, "findings": []},
+        "precheck": {
+            "status": "PASS",
+            "trimesh_metrics": {
+                "available": True,
+                "floating_island_count": 0,
+                "largest_component_face_ratio": 1.0,
+                "non_manifold_edges": 0,
+                "total_unique_edges": 40000,
+            },
+        },
+    }
+    tsugs = ri._score_suggestions(verdict_topo, preserve_source_mesh=True)
+    codes = {s.get("code") for s in tsugs}
+    assert "disconnected_islands" in codes and "non_manifold_geometry" in codes, tsugs
+    assert all(s.get("source") == "precheck_topo" for s in tsugs if s.get("code") in ("disconnected_islands", "non_manifold_geometry")), tsugs
+    q_topo_plain = ri.quality_score(verdict_topo, 7, 7, craftsmanship_score=85.0, defects=[])
+    q_topo_merged = ri.quality_score(verdict_topo, 7, 7, craftsmanship_score=85.0, defects=tsugs)
+    q_clean = ri.quality_score(verdict_clean, 7, 7, craftsmanship_score=85.0, defects=[])
+    assert q_topo_plain == q_topo_merged, f"precheck_topo double-penalized: {q_topo_plain} vs {q_topo_merged}"
+    assert q_topo_plain <= q_clean - 8.0, f"expected >=8 pt topo penalty, got topo={q_topo_plain} vs clean={q_clean}"
+
+    # 3. 4-column ref_vs_render sheet includes side_profile & back when present
+    rdir_s = tmp / "sheet_4col"
+    rdir_s.mkdir(parents=True)
+    for fn, col in [
+        ("ref.png", (190, 180, 170)),
+        ("front.png", (180, 170, 160)),
+        ("three_quarter.png", (170, 160, 150)),
+        ("side_profile.png", (160, 150, 140)),
+        ("back.png", (150, 140, 130)),
+    ]:
+        Image.new("RGB", (256, 256), col).save(rdir_s / fn)
+    sheet_p = jv.build_reference_comparison_sheet(
+        rdir_s / "ref.png",
+        [rdir_s / "front.png", rdir_s / "three_quarter.png", rdir_s / "side_profile.png", rdir_s / "back.png"],
+        rdir_s / "ref_vs_render.png",
+    )
+    assert sheet_p is not None and sheet_p.is_file()
+    with Image.open(sheet_p) as sim:
+        assert sim.size == (1360, 600), sim.size
+
+    # 4. Small LLM reconstruct proposal routes to build_neural_refinement_variants(..., allow_reconstruct=True)
+    rdir_llm = tmp / "llm_recon_recipe"
+    (rdir_llm / "assets").mkdir(parents=True)
+    island_mesh.export(rdir_llm / "assets" / "neural_full.glb")
+    (rdir_llm / "ref_front.png").write_bytes((rdir_s / "ref.png").read_bytes())
+    man_llm = {
+        "id": "medussa_head/v2",
+        "kind": "medussa_head",
+        "pipeline_mode": "direct_mesh",
+        "neural_full_glb": "assets/neural_full.glb",
+        "preserve_source_mesh": True,
+        "reference_image": "ref_front.png",
+        "reconstruction_params": {"grid_res": 92, "taubin_passes": 0},
+    }
+    captured_calls: list[dict] = []
+    class FakeSmallLLM:
+        model = "Qwen/Qwen3-VL-4B-Instruct"
+        def complete(self, *_a, **_kw):
+            return json.dumps({
+                "variants": [{
+                    "name": "llm_clean_reconstruct",
+                    "mode": "reconstruct",
+                    "changes": ["prune floating islands and thicken rear dome"],
+                    "params": {
+                        "grid_res": 104,
+                        "taubin_passes": 2,
+                        "depth_exponent": 0.48,
+                        "relief_scale": 0.062,
+                        "thickness_scale": 1.14,
+                        "back_delight_mix": 0.56,
+                        "back_dome_ratio": 0.90,
+                        "keep_largest_component": True,
+                        "uv_front_sharpness": 0.92,
+                        "procedural_focal_parts": "auto",
+                    },
+                    "polish": {"normal_strength": 3.0},
+                    "render_fx": {"rim_light": True},
+                }]
+            })
+    orig_tm = prov_mod.text_models
+    orig_build = sw.build_neural_refinement_variants
+    try:
+        prov_mod.text_models = lambda *_a, **_kw: [FakeSmallLLM()]
+        def fake_build(base_r, outd, **kw):
+            captured_calls.append(kw)
+            return [sw.Variant("llm_clean_reconstruct", outd / "llm_clean_reconstruct", "llm", ["reconstruct"])]
+        sw.build_neural_refinement_variants = fake_build
+        out_vs = ri._propose_neural_polish_llm_variants(
+            rdir_llm, tmp / "llm_work", man_llm,
+            failures=[], max_new=2, skip=set(), notes=[], defects=tsugs, verbose=False,
+        )
+        assert len(out_vs) == 1 and out_vs[0].name == "llm_clean_reconstruct", out_vs
+        assert len(captured_calls) == 1 and captured_calls[0].get("allow_reconstruct") is True, captured_calls
+        sp0 = (captured_calls[0].get("specs") or [{}])[0]
+        assert sp0["mode"] == "reconstruct" and sp0["params"]["keep_largest_component"] is True, sp0
+        assert abs(sp0["params"]["back_dome_ratio"] - 0.90) < 1e-4 and sp0["params"]["grid_res"] == 104, sp0
+    finally:
+        prov_mod.text_models = orig_tm
+        sw.build_neural_refinement_variants = orig_build
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -6477,6 +6645,8 @@ def main() -> int:
              test_direct_mesh_auto_rig_export_wiring, (tmp,)),
             ("Stage-5 fg silhouette IoU gate & multi-resolution reconstruct sweep",
              test_stage5_fg_iou_and_reconstruct_sweep, (tmp,)),
+            ("Disconnected island critic/precheck, 4-col side/back sheet, & LLM reconstruct agency",
+             test_disconnected_island_critic_precheck_and_llm_reconstruct_agency, (tmp,)),
         ]:
             try:
                 fn(*args)

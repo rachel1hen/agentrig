@@ -1158,8 +1158,9 @@ def _project_front_reference_onto_atlas(
     )
     sampled_fg = ref_fg[np.round(iy_f).astype(np.int32), np.round(ix_f).astype(np.int32)]
 
-    # Preserve subtle 3D ambient luma modulation while copying sharp facial/detail contrast
-    blend = np.where(valid_proj & sampled_fg, sh * (0.35 + 0.65 * np.clip(front_weight, 0.0, 1.0)), 0.0)
+    # Smoothly roll off projection near grazing side edges (|n_x| -> 0) so side profiles do not smear front pixels
+    fw_clean = np.clip((front_weight - 0.08) / 0.92, 0.0, 1.0)
+    blend = np.where(valid_proj & sampled_fg, sh * np.power(fw_clean, 1.25), 0.0)
     out_rgb = alb_rgb * (1.0 - blend[:, :, None]) + sampled_rgb * blend[:, :, None]
     return np.clip(out_rgb, 0.0, 1.0).astype(np.float32), True
 
@@ -1551,6 +1552,36 @@ def prepare_neural_full_glb(
 
     pos = np.vstack(all_pos).astype(np.float32)
     tris = np.vstack(all_tris).astype(np.uint32)
+    # Remove tiny detached floating speckles (< 2.5% of largest shell) from neural sculpt imports
+    if len(tris) >= 32 and len(pos) >= 16:
+        q_pos = np.round(pos, 4)
+        _, inv_w = np.unique(q_pos, axis=0, return_inverse=True)
+        n_w = int(inv_w.max()) + 1 if len(inv_w) else 0
+        if n_w > 0:
+            par = list(range(n_w))
+            def _find_w(x: int) -> int:
+                while par[x] != x:
+                    par[x] = par[par[x]]
+                    x = par[x]
+                return x
+            t_w = inv_w[tris]
+            for a, b, c in t_w:
+                ra, rb, rc = _find_w(int(a)), _find_w(int(b)), _find_w(int(c))
+                if ra != rb:
+                    par[rb] = ra
+                if ra != rc:
+                    par[rc] = ra
+            roots = [_find_w(i) for i in range(n_w)]
+            t_roots = [roots[int(t_w[ti, 0])] for ti in range(len(t_w))]
+            counts: dict[int, int] = {}
+            for r in t_roots:
+                counts[r] = counts.get(r, 0) + 1
+            if len(counts) > 1:
+                best_r, best_c = max(counts.items(), key=lambda kv: kv[1])
+                min_keep = max(24, int(best_c * 0.025))
+                keep_mask = np.array([counts[r] >= min_keep for r in t_roots], dtype=bool)
+                if int(np.sum(keep_mask)) >= 12 and not bool(np.all(keep_mask)):
+                    tris = tris[keep_mask]
     cols = np.vstack(all_col) if has_any_col else None
     uvs = np.vstack(all_uv).astype(np.float32)
     nrm = np.vstack(all_nrm).astype(np.float32)

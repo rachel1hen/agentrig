@@ -1606,7 +1606,7 @@ def critique_visual_defects(manifest: dict, image_paths: list[Path], api_key: st
             "1. BLIND SILHOUETTE & REFERENCE SCOPE CHECK (`perceived_subject` & `silhouette_match` 0-100): Looking ONLY at the render, "
             "what does this 3D model read as at first glance? Evaluate ONLY the requested subject/reference scope — NEVER mark missing legs, torso, "
             "tail, wings, or body parts as defects if the subject/reference depicts only a head, bust, partial figure, or standalone prop.\n"
-            "2. 3D CONTINUITY, DEPTH & ATTACHMENT: Check coherent 3D depth across front, side, and back views, clean proportions, and zero detached or floating fragments.\n"
+            "2. 3D CONTINUITY, SIDE/BACK DEPTH & FLOATING FRAGMENTS: Inspect FRONT, SIDE PROFILE, and BACK views carefully. Flag (a) detached floating blobs/speckles around the silhouette, (b) pinched paper-thin outer rims or boxy flat sides, (c) stretched/smeared edge textures on side faces, or (d) lumpy/mirrored front creases or distorted back geometry.\n"
             "3. SURFACE CRAFT & PBR CONTRAST: Check albedo clarity, sculpted normal relief, roughness/metallic contrast, cavity shading, and realistic lighting; "
             "score overall `craftsmanship_score` 0-100 (0-55 broken/wrong silhouette, 56-75 basic blockout, 76-88 solid game-ready, 89-95 studio layered silhouette/PBR, 96-99 near-flawless).\n"
             "4. ACTIONABLE LOOK-DEV / REPAIR GUIDANCE (`guidance`): Give 2-3 concise, concrete directives only for genuine visible defects.\n"
@@ -1794,7 +1794,11 @@ def _crop_upper_head_region(im):
 def build_reference_comparison_sheet(ref_img: Path, render_imgs: list[Path], out_path: Path) -> Path:
     """Create a 2-row strip (`[REF | 3D FRONT | 3D 3/4]` + `[REF HEAD CROP | 3D HEAD/EYES CROP | 3D UPPER CLOSEUP]`)."""
     front_r = next((p for p in render_imgs if p.name.lower() == "front.png" and p.is_file()), None)
-    tq_r = next((p for p in render_imgs if "three_quarter" in p.name.lower() and p.is_file()), None)
+    tq_r = next((p for p in render_imgs if p.name.lower() == "three_quarter.png" and p.is_file()), None)
+    if tq_r is None:
+        tq_r = next((p for p in render_imgs if "three_quarter" in p.name.lower() and p.is_file()), None)
+    side_r = next((p for p in render_imgs if "side_profile" in p.name.lower() and p.is_file()), None)
+    back_r = next((p for p in render_imgs if p.name.lower() == "back.png" and p.is_file()), None)
     close_r = next((p for p in render_imgs if "upper_closeup" in p.name.lower() and p.is_file()), None)
     fallback_r = next((p for p in render_imgs if p.is_file()), ref_img)
     panels: list[tuple[Path, str]] = [(ref_img, "REFERENCE IMAGE")]
@@ -1803,11 +1807,13 @@ def build_reference_comparison_sheet(ref_img: Path, render_imgs: list[Path], out
     else:
         chosen = tq_r or front_r or fallback_r
         panels.append((chosen, "GENERATED 3D RENDER"))
+    if side_r is not None:
+        panels.append((side_r, "GENERATED 3D SIDE"))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         from PIL import Image, ImageDraw
-        pw, ph = (420, 360) if len(panels) >= 3 else (512, 420)
-        crop_h = 300
+        pw, ph = (340, 320) if len(panels) >= 4 else ((420, 360) if len(panels) >= 3 else (512, 420))
+        crop_h = 280 if len(panels) >= 4 else 300
         canvas = Image.new("RGB", (pw * len(panels), ph + crop_h), (28, 30, 36))
         draw = ImageDraw.Draw(canvas)
         for idx, (src_p, label) in enumerate(panels):
@@ -1820,7 +1826,10 @@ def build_reference_comparison_sheet(ref_img: Path, render_imgs: list[Path], out
             draw.rectangle([idx * pw, 0, (idx + 1) * pw - 1, 30], fill=(18, 20, 24))
             draw.text((idx * pw + 14, 10), label, fill=(235, 240, 248))
 
-            if idx == len(panels) - 1 and close_r is not None:
+            if side_r is not None and idx == len(panels) - 1:
+                crop_src = _open_rgb_composite(back_r if back_r is not None else side_r)
+                crop_label = "GENERATED 3D BACK" if back_r is not None else "3D SIDE DETAIL"
+            elif ((side_r is not None and idx == 2) or (side_r is None and idx == len(panels) - 1)) and close_r is not None:
                 crop_src = _open_rgb_composite(close_r)
                 crop_label = "3D UPPER CLOSEUP"
             else:
@@ -1909,7 +1918,7 @@ def compare_render_to_reference(
         }
     q = (
         f"Compare LEFT (`REFERENCE IMAGE` + `REF HEAD CROP` below) vs the RIGHT panel(s) (`GENERATED 3D FRONT` / `GENERATED 3D 3/4` and bottom `3D HEAD/EYES CROP` / `3D UPPER CLOSEUP`) for `{subject_name}`{desc}.\n"
-        "Inspect the bottom close-up row carefully for eyes, pupils, snout/muzzle, horn/crest tip, ears, and facial symmetry — if eyes are missing/blurry/melted or head/horn shapes diverge, lower `head_match` and list each concrete facial mismatch.\n"
+        "Inspect the bottom close-up row AND any `GENERATED 3D SIDE` / `GENERATED 3D BACK` panels carefully for eyes, pupils, snout/muzzle, horn/crest tip, ears, facial symmetry, floating debris, pinched/paper-thin side profile, smeared side textures, or distorted back volume — list concrete mismatches if any fail.\n"
         "Judge strictly against what is shown in LEFT: ONLY expect what is visibly depicted in LEFT (plus explicit brief notes) — NEVER penalize for unshown body, torso, legs, wings, tail, or background props not present in LEFT.\n"
         "Be strictly objective — do NOT inflate the score:\n"
         "- 0-35: wrong shape/silhouette, broken/floating proportions, or wrong main color/subject vs LEFT.\n"
