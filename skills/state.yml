@@ -1,6 +1,6 @@
 axes_proven: []
 castle:
-  attempts: 26
+  attempts: 27
   best_score: 96
   history:
   - lessons:
@@ -244,6 +244,14 @@ castle:
     run: 28
     score: 0
     target: castle
+  - lessons:
+    - 'engine rejected the script: agentrig-kit sculpt failed rc=1: agentrig-kit error:
+      invalid YAML blueprint: parts[13]: missing field `r` at line 291 column 3'
+    - godot measurement produced nothing — check the glb exports
+    parts: []
+    run: 29
+    score: 0
+    target: castle
 eval_history:
 - baseline_hash: 1397116f6050
   candidate_hash: 906730a19676
@@ -311,6 +319,14 @@ eval_history:
   verdict: PROMOTE
 - baseline_hash: c90c430d0862
   candidate_hash: 7d763e2ff44f
+  mean_score_delta: 0.0
+  pass_rate_delta: 0.0
+  regressed_cases: []
+  regression_detected: false
+  retracted: false
+  verdict: PROMOTE
+- baseline_hash: 0e4853e375f3
+  candidate_hash: 2f64b3533076
   mean_score_delta: 0.0
   pass_rate_delta: 0.0
   regressed_cases: []
@@ -436,5 +452,5 @@ skill_gate:
   regressed_cases: []
   token_estimate: 2860
   verdict: PROMOTE
-stage: packs
+stage: castle
 version: 2
