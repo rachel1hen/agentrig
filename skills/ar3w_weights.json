@@ -21,8 +21,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.5367,
         "signed_volume_m3": 0.0618,
-        "uses": 21,
-        "wins": 21
+        "uses": 23,
+        "wins": 23
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -63,8 +63,10 @@
       "quality_score": 91.5,
       "reconstruction_params": {
         "back_delight_mix": 0.38,
+        "back_dome_ratio": 0.78,
         "depth_exponent": 0.42,
         "grid_res": 64,
+        "keep_largest_component": true,
         "procedural_focal_parts": "auto",
         "relief_scale": 0.045,
         "taubin_passes": 2,
@@ -344,8 +346,8 @@
         "critic_score": 85.5,
         "fg_iou": 0.4256,
         "signed_volume_m3": 0.0,
-        "uses": 8,
-        "wins": 8
+        "uses": 14,
+        "wins": 14
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -361,33 +363,35 @@
       },
       "palette": {
         "accent_rgb": [
-          0.38,
-          0.365,
-          0.343
+          0.385,
+          0.369,
+          0.344
         ],
         "hex_swatches": [
-          "#3c3832",
-          "#322f2c",
-          "#615d57"
+          "#39342e",
+          "#2e2b27",
+          "#625e58"
         ],
         "metallic": 0.04,
         "primary_rgb": [
           0.24,
-          0.223,
-          0.201
+          0.219,
+          0.194
         ],
-        "roughness": 0.72,
+        "roughness": 0.52,
         "secondary_rgb": [
           0.24,
-          0.227,
-          0.209
+          0.224,
+          0.204
         ]
       },
       "quality_score": 85.5,
       "reconstruction_params": {
         "back_delight_mix": 0.38,
+        "back_dome_ratio": 0.78,
         "depth_exponent": 0.42,
         "grid_res": 72,
+        "keep_largest_component": true,
         "procedural_focal_parts": "auto",
         "relief_scale": 0.045,
         "taubin_passes": 2,
@@ -527,12 +531,12 @@
           "cx": -0.037,
           "cy": 0.0,
           "density": 0.105,
-          "hex": "#23211f",
+          "hex": "#1f1d1b",
           "idx": 0,
           "rgb": [
-            0.138,
-            0.131,
-            0.123
+            0.12,
+            0.114,
+            0.104
           ],
           "rx": 0.228,
           "ry": 0.499,
@@ -543,12 +547,12 @@
           "cx": 0.001,
           "cy": -0.022,
           "density": 0.133,
-          "hex": "#322f2c",
+          "hex": "#2e2b27",
           "idx": 1,
           "rgb": [
-            0.196,
-            0.185,
-            0.171
+            0.181,
+            0.169,
+            0.154
           ],
           "rx": 0.32,
           "ry": 0.477,
@@ -559,12 +563,12 @@
           "cx": 0.004,
           "cy": -0.008,
           "density": 0.128,
-          "hex": "#3b3833",
+          "hex": "#39342f",
           "idx": 2,
           "rgb": [
-            0.233,
-            0.218,
-            0.199
+            0.222,
+            0.205,
+            0.185
           ],
           "rx": 0.359,
           "ry": 0.486,
@@ -575,12 +579,12 @@
           "cx": 0.009,
           "cy": -0.019,
           "density": 0.118,
-          "hex": "#423d39",
+          "hex": "#3f3b36",
           "idx": 3,
           "rgb": [
-            0.257,
-            0.241,
-            0.222
+            0.248,
+            0.23,
+            0.21
           ],
           "rx": 0.503,
           "ry": 0.47,
@@ -591,12 +595,12 @@
           "cx": 0.0,
           "cy": 0.025,
           "density": 0.149,
-          "hex": "#3c3832",
+          "hex": "#39342e",
           "idx": 4,
           "rgb": [
-            0.236,
-            0.219,
-            0.198
+            0.225,
+            0.205,
+            0.182
           ],
           "rx": 0.526,
           "ry": 0.474,
@@ -607,12 +611,12 @@
           "cx": -0.0,
           "cy": -0.01,
           "density": 0.135,
-          "hex": "#56524b",
+          "hex": "#565149",
           "idx": 5,
           "rgb": [
-            0.339,
-            0.32,
-            0.294
+            0.338,
+            0.317,
+            0.287
           ],
           "rx": 0.411,
           "ry": 0.443,
@@ -623,12 +627,12 @@
           "cx": 0.006,
           "cy": 0.008,
           "density": 0.147,
-          "hex": "#615d57",
+          "hex": "#625e58",
           "idx": 6,
           "rgb": [
-            0.38,
-            0.365,
-            0.343
+            0.385,
+            0.369,
+            0.344
           ],
           "rx": 0.405,
           "ry": 0.461,
@@ -639,12 +643,12 @@
           "cx": 0.039,
           "cy": -0.039,
           "density": 0.085,
-          "hex": "#514e49",
+          "hex": "#514e48",
           "idx": 7,
           "rgb": [
-            0.319,
-            0.306,
-            0.287
+            0.318,
+            0.304,
+            0.282
           ],
           "rx": 0.223,
           "ry": 0.46,
@@ -667,8 +671,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.0,
         "signed_volume_m3": 51.8977,
-        "uses": 21,
-        "wins": 21
+        "uses": 23,
+        "wins": 23
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -709,8 +713,10 @@
       "quality_score": 91.0,
       "reconstruction_params": {
         "back_delight_mix": 0.38,
+        "back_dome_ratio": 0.78,
         "depth_exponent": 0.42,
         "grid_res": 64,
+        "keep_largest_component": true,
         "procedural_focal_parts": "auto",
         "relief_scale": 0.045,
         "taubin_passes": 2,
@@ -991,8 +997,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3774,
         "signed_volume_m3": 0.0509,
-        "uses": 21,
-        "wins": 21
+        "uses": 23,
+        "wins": 23
       },
       "is_bust_like": false,
       "morphology_traits": {
@@ -1033,8 +1039,10 @@
       "quality_score": 89.5,
       "reconstruction_params": {
         "back_delight_mix": 0.38,
+        "back_dome_ratio": 0.78,
         "depth_exponent": 0.42,
         "grid_res": 64,
+        "keep_largest_component": true,
         "procedural_focal_parts": "auto",
         "relief_scale": 0.045,
         "taubin_passes": 2,
@@ -1316,8 +1324,8 @@
         "critic_score": 100.0,
         "fg_iou": 0.3537,
         "signed_volume_m3": 0.0962,
-        "uses": 21,
-        "wins": 21
+        "uses": 23,
+        "wins": 23
       },
       "is_bust_like": true,
       "morphology_traits": {
@@ -1358,8 +1366,10 @@
       "quality_score": 91.5,
       "reconstruction_params": {
         "back_delight_mix": 0.38,
+        "back_dome_ratio": 0.78,
         "depth_exponent": 0.42,
         "grid_res": 64,
+        "keep_largest_component": true,
         "procedural_focal_parts": "auto",
         "relief_scale": 0.045,
         "taubin_passes": 2,
@@ -1646,8 +1656,10 @@
       "triposr": {
         "best_params": {
           "back_delight_mix": 0.38,
+          "back_dome_ratio": 0.78,
           "depth_exponent": 0.42,
           "grid_res": 64,
+          "keep_largest_component": true,
           "procedural_focal_parts": "auto",
           "relief_scale": 0.045,
           "taubin_passes": 2,
@@ -1655,7 +1667,7 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 91.5,
-        "count": 20,
+        "count": 22,
         "ema_latency_ms": 0.0,
         "ema_quality": 91.5
       }
@@ -1678,8 +1690,10 @@
       "triposr": {
         "best_params": {
           "back_delight_mix": 0.38,
+          "back_dome_ratio": 0.78,
           "depth_exponent": 0.42,
           "grid_res": 64,
+          "keep_largest_component": true,
           "procedural_focal_parts": "auto",
           "relief_scale": 0.045,
           "taubin_passes": 2,
@@ -1687,9 +1701,9 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 91.0,
-        "count": 14,
+        "count": 18,
         "ema_latency_ms": 0.0,
-        "ema_quality": 88.45
+        "ema_quality": 87.95
       }
     },
     "quadruped:cpu": {
@@ -1710,8 +1724,10 @@
       "triposr": {
         "best_params": {
           "back_delight_mix": 0.38,
+          "back_dome_ratio": 0.78,
           "depth_exponent": 0.42,
           "grid_res": 64,
+          "keep_largest_component": true,
           "procedural_focal_parts": "auto",
           "relief_scale": 0.045,
           "taubin_passes": 2,
@@ -1719,7 +1735,7 @@
           "uv_front_sharpness": 0.72
         },
         "best_score": 89.5,
-        "count": 10,
+        "count": 11,
         "ema_latency_ms": 0.0,
         "ema_quality": 89.5
       }

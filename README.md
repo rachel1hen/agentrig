@@ -139,7 +139,11 @@ Every image and `.glb` below was generated, verified, and rendered in headless C
 <!-- AGENTRIG_SHOWCASE:START -->
 | Pack | Active Best | Origin | Vision Judge | Quality Score | Aesthetic |
 |---|---|---|---|---|---|
-| `medussa_head/v1 -> medussa_head/v2` | `reconstruct_hybrid_crisp` | **promoted** | 7/7 | 76.4 | 8/10 |
+| `goblin/v1` | `base` | shipped (`base`) | 7/7 | 70.7 | 7/10 |
+| `medussa_head/v2 -> medussa_head/v3` | `pbr_crisp_cavity` | **promoted** | 7/7 | 76.3 | 8/10 |
+| `oak_tree/v1` | `base` | shipped (`base`) | 7/7 | 37.9 | 4/10 |
+| `unicorn/v1` | `base` | shipped (`base`) | 7/7 | 67.8 | 7/10 |
+| `wizard/v1` | `base` | shipped (`base`) | 7/7 | 62.0 | 7/10 |
 <!-- AGENTRIG_SHOWCASE:END -->
 
 ### Evolved AR3W Routing & Weight Pack (`skills/ar3w_weights.json`)

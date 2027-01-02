@@ -1,0 +1,96 @@
+id: medussa_head/v3
+pipeline_mode: direct_mesh
+rig: direct_mesh_skinned
+auto_rig: mechanical_prop
+mesh_blueprint: blueprint.yml
+mesh_out: build/medussa_head_mesh.glb
+mesh_tex_size: 1024
+render_mode: character
+render_fx:
+  profile: character
+  cascaded_shadows: false
+  albedo_maps: true
+  roughness_maps: true
+  ao_maps: true
+  gpu_instancing: false
+  translucent_leaves: false
+  particle_petals: false
+  cloth_simulation: false
+  screen_space_reflection: false
+  volumetric_fog: false
+  rim_light: true
+  motion_blur: true
+  bloom: true
+  subsurface_scattering: true
+  contact_shadows: true
+  aerial_perspective: false
+fps: 30
+clips:
+- idle
+expect:
+  clips_count: 1
+  animations_min: 1
+  rig_mode: skinned
+  skins_min: 1
+exports:
+- out/medussa_head.glb
+- out/medussa_head.godot.tscn
+- out/medussa_head.godot.glb
+- out/medussa_head.unity.glb
+- out/medussa_head.ue.glb
+- out/medussa_head.ue.usda
+- out/medussa_head.usda
+- out/medussa_head.contact.png
+judge_canary:
+  id: canary_not_a_plate
+  q: Is this a flat rectangular mechanical plate with circular holes?
+  want: 'no'
+judge_questions:
+- id: subject_identity
+  view: three_quarter
+  q: Does the 3D render match the exact subject, silhouette, and proportions shown
+    in the reference image for Medussa Head without inventing unrequested extra body
+    parts?
+  want: 'yes'
+- id: reference_features
+  view: front
+  q: From the primary front view, does the Medussa Head preserve the defining sculptural
+    forms, contours, and visible features shown in the reference image?
+  want: 'yes'
+- id: side_profile_layout
+  view: side_profile
+  q: In side profile, does the Medussa Head show coherent 3D depth and natural back/side
+    continuation consistent with the reference image rather than a flattened sheet
+    or distorted rear?
+  want: 'yes'
+- id: ground_and_clearance
+  view: side_profile
+  q: Does the Medussa Head rest cleanly on the ground plane with intact silhouette
+    proportions and no stray floating fragments?
+  want: 'yes'
+- id: sculpted_silhouette
+  view: three_quarter
+  q: Does the Medussa Head show crisp sculpted relief and realistic PBR albedo, normal,
+    roughness, and cavity shading matching the reference image?
+  want: 'yes'
+- id: coherent_body
+  view: beauty
+  q: Does the Medussa Head form one cohesive 3D asset matching only the scope visible
+    in the reference image with zero stray floating pieces?
+  want: 'yes'
+- id: not_a_mechanical_part
+  view: beauty
+  q: Is this a flat rectangular mechanical plate with circular holes?
+  want: 'no'
+brief: '[Reference guidance (url): front swatches #787168, #362f27, #99948b; front
+  width/height ~1.549] [STRICT REFERENCE FIDELITY: Match the exact silhouette, proportions,
+  stance, primary color, and distinctive details visible in the reference image.]'
+design_spec: design_spec.yml
+stage_comparison: stage_comparison.json
+stage5_gaps:
+- '[Stage-5 reference mismatch] proportions diverge slightly'
+- '[Stage-5 reference mismatch] material texture differs'
+neural_full_glb: assets/neural_full.glb
+preserve_source_mesh: true
+tri_budget: 97749
+reference_image: ref_front.png
