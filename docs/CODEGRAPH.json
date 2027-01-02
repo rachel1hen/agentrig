@@ -1,14 +1,14 @@
 {
   "version": 1,
   "repo_files": 128,
-  "total_loc": 91993,
+  "total_loc": 91994,
   "rust_loc": 14915,
   "rust_loc_pct": 16.2,
   "languages": [
     {
       "lang": "python",
       "files": 87,
-      "loc": 72617,
+      "loc": 72618,
       "pct": 78.9
     },
     {
@@ -64,7 +64,7 @@
     {
       "path": "verify/test_improve.py",
       "lang": "python",
-      "loc": 6413,
+      "loc": 6414,
       "in_degree": 0,
       "out_degree": 2,
       "symbol_count": 125,
@@ -11932,7 +11932,7 @@
     {
       "path": "verify/test_improve.py",
       "lang": "python",
-      "loc": 6413,
+      "loc": 6414,
       "imports": [
         "__future__",
         "castle  # noqa: E402",
@@ -12702,7 +12702,7 @@
         {
           "name": "main",
           "kind": "fn",
-          "line": 6276,
+          "line": 6277,
           "sig": "def main() -> int:"
         }
       ]

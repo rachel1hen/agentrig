@@ -4,11 +4,11 @@ Read this file + `README.md` FIRST on fresh context. Zero broad repo grep loops.
 
 ## 1. Repo Footprint
 
-- Source files: **128** | Total LOC: **91993** | Rust share: **14915 LOC (16.2%)** | Graph edges: **108**
+- Source files: **128** | Total LOC: **91994** | Rust share: **14915 LOC (16.2%)** | Graph edges: **108**
 
 | Lang | Files | LOC | Share |
 |---|---:|---:|---:|
-| `python` | 87 | 72617 | 78.9% |
+| `python` | 87 | 72618 | 78.9% |
 | `rust` | 22 | 14915 | 16.2% |
 | `javascript` | 10 | 3210 | 3.5% |
 | `shell` | 6 | 704 | 0.8% |
@@ -53,7 +53,7 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 | Module | Lang | LOC | In/Out | Key Symbols |
 |---|---|---:|---:|---|
 | `verify/improve/blueprint_scaffold.py` | python | 10321 | 5/0 | _strip_injected_brief_annotations@138, _is_bust_head_subject@157, _clean_judge_question_text@169, _is_sports_car_subject@197, _is_botanical_tree_subject@214, _infer_leaf_style@225, _is_grounded_play_or_baby@237, _is_vehicle_subject@244 |
-| `verify/test_improve.py` | python | 6413 | 0/2 | _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190, FakeJudge@213, log_message@214, do_POST@217, _fake_providers_yml@260 |
+| `verify/test_improve.py` | python | 6414 | 0/2 | _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190, FakeJudge@213, log_message@214, do_POST@217, _fake_providers_yml@260 |
 | `verify/improve/run_improve.py` | python | 3133 | 3/2 | beats_running_best@63, _rejudge_ratio@78, _t05@106, _resolve_reference_image@115, _pick_front_render@137, _deterministic_ref_eval@150, _ref_quality_adjustment@227, _compare_ref_metrics@240 |
 | `verify/improve/providers.py` | python | 1616 | 7/0 | _handoff_mod@38, _model_param_billions@59, _is_small_text_model@86, _strip_thinking_prose@99, _extract_strict_json@112, ProviderError@144, Provider@151, endpoint@163 |
 | `kit/agentrig-kit/src/geom.rs` | rust | 2119 | 4/1 | MeshData@6, v3_add@17, v3_sub@22, v3_scale@27, v3_dot@32, v3_cross@37, v3_len@46, v3_norm@51 |
@@ -143,7 +143,7 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 - `verify/test_cloud_local_handoff.py` (271L): _FakeModel@24, _Prov@30, complete@38, cloud_fn@77
 - `verify/test_evolving_skill_mcp.py` (683L): check@25
 - `verify/test_glb_validate.py` (160L): write_good@33, patch_accessor@39, expect_pass@72, expect_fail@82
-- `verify/test_improve.py` (6413L): _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190
+- `verify/test_improve.py` (6414L): _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190
 - `verify/test_judge_validity.py` (191L): check@25, _judge@31, _tree_manifest@59, flaky@127
 - `verify/test_local_gen3d_t4.py` (234L): _make_png@32, _ck@33, _write_unscaled_castle_glb@42, main@224
 - `verify/test_low_cpu.py` (252L): check@30, fingerprint@84, rejudge@88, _variant@139

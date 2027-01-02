@@ -6159,6 +6159,7 @@ def test_direct_mesh_auto_rig_export_wiring(tmp: Path) -> None:
     """Auto-rig wiring exports skinned Mixamo humanoid, quadruped, and bust rigs via direct_mesh."""
     import struct
     import blender_asset_pipeline as bap
+    import glb_validate
     import run_pipeline as rp_mod
 
     # 1. Manifest & CLI routing covers humanoid, quadruped, mechanical_prop, and keeps rigid trees rigid
