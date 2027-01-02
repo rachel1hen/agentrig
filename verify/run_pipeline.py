@@ -391,11 +391,145 @@ def _write_direct_contact_png(out_png: Path, glb_path: Path) -> None:
     out_png.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", comp) + chunk(b"IEND", b""))
 
 
-def _export_direct_mesh_targets(mesh_src: Path, outs: list[Path], manifest: dict) -> dict:
+def _glb_has_skins(glb_path: Path) -> bool:
+    import struct
+    try:
+        raw = glb_path.read_bytes()
+        if len(raw) < 20 or raw[:4] != b"glTF":
+            return False
+        off = 12
+        while off + 8 <= len(raw):
+            clen, ctype = struct.unpack_from("<II", raw, off)
+            if ctype == 0x4E4F534A:
+                doc = json.loads(raw[off + 8 : off + 8 + clen].decode("utf-8"))
+                return bool(doc.get("skins"))
+            off += 8 + clen
+    except Exception:
+        return False
+    return False
+
+
+_RIG_QUAD_RE = re.compile(
+    r"\b(?:unicorn|horse|pegasus|pony|wolf|lion|tiger|panther|leopard|cheetah|dog|puppy|cat|kitten|bear|deer|stag|elk|fox|boar|pig|cow|bull|horseman|quadruped|spider|scorpion|dino|dinosaur|rex|triceratops)\b",
+    re.I,
+)
+_RIG_WINGED_RE = re.compile(
+    r"\b(?:dragon|wyvern|griffin|gryphon|phoenix|eagle|hawk|owl|raven|crow|angel|bat|gargoyle|winged_biped)\b",
+    re.I,
+)
+_RIG_BUST_RE = re.compile(
+    r"\b(?:medussa|medusa|gorgon|bust|head|portrait|mask|helmet|skull|statue_head|trophy_head)\b",
+    re.I,
+)
+_RIG_STATIC_RE = re.compile(
+    r"\b(?:tree|oak|pine|maple|birch|willow|sakura|palmtree|shrub|bush|castle|tower|building|house|cathedral|temple|bridge|wall|gate|arch|pillar|rock|boulder|crate|chest|barrel)\b",
+    re.I,
+)
+
+
+def _resolve_direct_mesh_auto_rig(
+    manifest: dict,
+    *,
+    cli_auto_rig: str | None = None,
+    glb_path: Path | None = None,
+) -> str:
+    """Determine auto-rig archetype (`humanoid`, `quadruped`, `winged_biped`, `mechanical_prop`, `auto`, or `none`)."""
+    import blender_asset_pipeline as bap
+
+    if cli_auto_rig is not None and str(cli_auto_rig).strip():
+        return bap.normalize_auto_rig_archetype(cli_auto_rig)
+
+    explicit = manifest.get("auto_rig")
+    if explicit is not None and str(explicit).strip():
+        return bap.normalize_auto_rig_archetype(str(explicit))
+
+    if glb_path is not None and glb_path.is_file() and _glb_has_skins(glb_path):
+        return "none"
+
+    rig_field = str(manifest.get("rig") or "").strip().lower()
+    exp_mode = str((manifest.get("expect") or {}).get("rig_mode") or "").strip().lower()
+    has_neural = bool(manifest.get("neural_full_glb") or manifest.get("hybrid_front_glb"))
+    # Respect explicit rigid contracts (oak_tree, castles, rigid test fixtures) unless skinned/neural/CLI-overridden
+    if (exp_mode == "rigid" or rig_field == "direct_mesh_rigid") and rig_field != "direct_mesh_skinned" and exp_mode != "skinned" and not has_neural:
+        return "none"
+
+    blob = f"{manifest.get('id', '')} {manifest.get('brief', '')}".replace("_", " ")
+    if _RIG_STATIC_RE.search(blob) and rig_field != "direct_mesh_skinned" and exp_mode != "skinned":
+        return "none"
+    if _RIG_QUAD_RE.search(blob):
+        return "quadruped"
+    if _RIG_WINGED_RE.search(blob):
+        return "winged_biped"
+    if _RIG_BUST_RE.search(blob):
+        return "mechanical_prop"
+    if rig_field == "direct_mesh_skinned" or exp_mode == "skinned" or has_neural:
+        return "auto"
+    return "none"
+
+
+def _export_direct_mesh_targets(
+    mesh_src: Path,
+    outs: list[Path],
+    manifest: dict,
+    *,
+    cli_auto_rig: str | None = None,
+) -> dict:
     """Export `.glb`, Godot/Unity/UE GLBs, `.godot.tscn`, `.ue.usda`, and `.contact.png` via direct_mesh."""
-    clips = [str(c) for c in (manifest.get("clips") or ["idle"])]
+    import tempfile
+    import blender_asset_pipeline as bap
+
+    clips = [str(c) for c in (manifest.get("clips") or ["idle"])] or ["idle"]
     clip_name = clips[0] if clips else "idle"
-    motion_glb = _ensure_glb_has_motion_clip(mesh_src.read_bytes(), clip_name=clip_name)
+    eff_auto_rig = _resolve_direct_mesh_auto_rig(manifest, cli_auto_rig=cli_auto_rig, glb_path=mesh_src)
+    rig_meta: dict = {"requested": eff_auto_rig, "applied": False}
+    src_bytes = mesh_src.read_bytes()
+
+    if eff_auto_rig != "none":
+        with tempfile.TemporaryDirectory(prefix="agentrig_autorig_") as td:
+            rigged_tmp = Path(td) / f"{mesh_src.stem}.rigged.glb"
+            tri_budget = max(200000, int(manifest.get("tri_budget") or 12000))
+            b_res = bap.run_blender_asset_pipeline(
+                mesh_src,
+                rigged_tmp,
+                tri_budget=tri_budget,
+                no_decimate=True,
+                generate_lods=False,
+                bake_pbr=False,
+                auto_rig=eff_auto_rig,
+                forward_axis="+x",
+                clips=clips,
+                timeout=300,
+            )
+            if b_res.get("status") == "PASS" and rigged_tmp.is_file() and _glb_has_skins(rigged_tmp):
+                src_bytes = rigged_tmp.read_bytes()
+                ar = b_res.get("auto_rig") or {}
+                rig_meta = {
+                    "requested": eff_auto_rig,
+                    "applied": True,
+                    "method": f"blender_{ar.get('bind_mode', 'ARMATURE_AUTO')}",
+                    "archetype": ar.get("archetype", eff_auto_rig),
+                    "bones": ar.get("bones", 0),
+                }
+            else:
+                py_res = bap.autorig_glb_python_fallback(
+                    mesh_src,
+                    rigged_tmp,
+                    auto_rig=eff_auto_rig,
+                    forward_axis="+x",
+                    clips=clips,
+                )
+                if py_res.get("status") == "PASS" and rigged_tmp.is_file() and _glb_has_skins(rigged_tmp):
+                    src_bytes = rigged_tmp.read_bytes()
+                    rig_meta = {
+                        "requested": eff_auto_rig,
+                        "applied": True,
+                        "method": py_res.get("method", "python_segment_lbs_fallback"),
+                        "archetype": py_res.get("archetype", eff_auto_rig),
+                        "bones": py_res.get("bones", 0),
+                        "blender_status": b_res.get("status"),
+                    }
+
+    motion_glb = _ensure_glb_has_motion_clip(src_bytes, clip_name=clip_name)
     base_glb = next(
         (o for o in outs if o.suffix.lower() == ".glb" and not o.name.endswith((".godot.glb", ".unity.glb", ".ue.glb"))),
         None,
@@ -446,7 +580,14 @@ def _export_direct_mesh_targets(mesh_src: Path, outs: list[Path], manifest: dict
             )
         elif nm.endswith(".png"):
             _write_direct_contact_png(o, mesh_src)
-    return {"mode": "direct_mesh", "source": mesh_src.name, "clip": clip_name, "direct_mesh": True}
+    return {
+        "mode": "direct_mesh",
+        "source": mesh_src.name,
+        "clip": clip_name,
+        "clips": clips,
+        "direct_mesh": True,
+        "auto_rig": rig_meta,
+    }
 
 
 def run_mesh_script(manifest: dict, mdir: Path) -> tuple[bool, Path | None, str]:
@@ -682,6 +823,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--tri-budget", type=int, default=None, help="optional target triangle budget for programmatic pre-check")
     ap.add_argument("--baseline-render", default=None, help="optional baseline beauty contact sheet PNG for deterministic pixel regression check")
     ap.add_argument("--no-renders", action="store_true", help="skip three.js beauty turnaround renders")
+    ap.add_argument(
+        "--auto-rig",
+        default=None,
+        help="override auto-rig archetype (`humanoid`, `quadruped`, `winged_biped`, `mechanical_prop`, `auto`, `none`)",
+    )
     ap.add_argument("--judge-model", default=judge_vision.DEFAULT_MODEL)
     args = ap.parse_args(argv)
 
@@ -708,7 +854,7 @@ def main(argv: list[str]) -> int:
         report.update(status="FAIL", problems=["direct_mesh requires blueprint.yml, neural_full_glb, or mesh_script output"])
         _emit_report(report, args.report)
         return 1
-    dmeta = _export_direct_mesh_targets(mesh_src, outs, manifest)
+    dmeta = _export_direct_mesh_targets(mesh_src, outs, manifest, cli_auto_rig=args.auto_rig)
     report["export"] = True
     report["direct_mesh"] = dmeta
     report["engine_json_keys"] = ["direct_mesh"]

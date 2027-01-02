@@ -4,12 +4,12 @@ Read this file + `README.md` FIRST on fresh context. Zero broad repo grep loops.
 
 ## 1. Repo Footprint
 
-- Source files: **128** | Total LOC: **90830** | Rust share: **14915 LOC (16.4%)** | Graph edges: **108**
+- Source files: **128** | Total LOC: **92384** | Rust share: **14915 LOC (16.1%)** | Graph edges: **108**
 
 | Lang | Files | LOC | Share |
 |---|---:|---:|---:|
-| `python` | 87 | 71454 | 78.7% |
-| `rust` | 22 | 14915 | 16.4% |
+| `python` | 87 | 73008 | 79.0% |
+| `rust` | 22 | 14915 | 16.1% |
 | `javascript` | 10 | 3210 | 3.5% |
 | `shell` | 6 | 704 | 0.8% |
 | `gdscript` | 2 | 361 | 0.4% |
@@ -52,9 +52,9 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 
 | Module | Lang | LOC | In/Out | Key Symbols |
 |---|---|---:|---:|---|
-| `verify/improve/blueprint_scaffold.py` | python | 10298 | 5/0 | _strip_injected_brief_annotations@138, _is_bust_head_subject@157, _clean_judge_question_text@169, _is_sports_car_subject@197, _is_botanical_tree_subject@214, _infer_leaf_style@225, _is_grounded_play_or_baby@237, _is_vehicle_subject@244 |
-| `verify/test_improve.py` | python | 6292 | 0/2 | _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190, FakeJudge@213, log_message@214, do_POST@217, _fake_providers_yml@260 |
-| `verify/improve/run_improve.py` | python | 3133 | 3/2 | beats_running_best@63, _rejudge_ratio@78, _t05@106, _resolve_reference_image@115, _pick_front_render@137, _deterministic_ref_eval@150, _ref_quality_adjustment@227, _compare_ref_metrics@240 |
+| `verify/improve/blueprint_scaffold.py` | python | 10376 | 5/0 | _strip_injected_brief_annotations@138, _is_bust_head_subject@157, _clean_judge_question_text@169, _is_sports_car_subject@197, _is_botanical_tree_subject@214, _infer_leaf_style@225, _is_grounded_play_or_baby@237, _is_vehicle_subject@244 |
+| `verify/test_improve.py` | python | 6496 | 0/2 | _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190, FakeJudge@213, log_message@214, do_POST@217, _fake_providers_yml@260 |
+| `verify/improve/run_improve.py` | python | 3220 | 3/2 | beats_running_best@63, _rejudge_ratio@78, _t05@106, _resolve_reference_image@115, _pick_front_render@137, _deterministic_ref_eval@150, _ref_quality_adjustment@227, _compare_ref_metrics@240 |
 | `verify/improve/providers.py` | python | 1616 | 7/0 | _handoff_mod@38, _model_param_billions@59, _is_small_text_model@86, _strip_thinking_prose@99, _extract_strict_json@112, ProviderError@144, Provider@151, endpoint@163 |
 | `kit/agentrig-kit/src/geom.rs` | rust | 2119 | 4/1 | MeshData@6, v3_add@17, v3_sub@22, v3_scale@27, v3_dot@32, v3_cross@37, v3_len@46, v3_norm@51 |
 | `kit/agentrig-kit/src/blueprint.rs` | rust | 814 | 7/0 | Blueprint@6, default_version@15, AssetMeta@20, default_category@30, default_scale_f32@34, MaterialSpec@39, default_preset@56, PartSpec@61 |
@@ -125,7 +125,7 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 - `scripts/templates/castle_v1/mesh.py` (48L): repo_root@18, main@29
 
 ### `verify/` (29 files)
-- `verify/blender_asset_pipeline.py` (686L): compute_lod_budgets@76, fit_skeleton_to_bounds@86, _map@99, detect_unirig@139
+- `verify/blender_asset_pipeline.py` (1559L): normalize_auto_rig_archetype@108, compute_lod_budgets@134, _rotate_tpl_frac@144, fit_skeleton_to_bounds@153
 - `verify/blender_import_check.py` (129L): check@29, main@122
 - `verify/blender_mcp_bridge.py` (787L): allowed_roots@70, validate_blender_code_ast@191, _find_kit_bin@223, _derive_asset_name@234
 - `verify/glb_graft.py` (341L): _read_png_bytes@27, _extract_source_parts@46, _write_glb_chunks@74, _triplanar_uvs@90
@@ -136,18 +136,18 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 - `verify/judge_vision.py` (2019L): is_remote_endpoint@51, RateLimiter@57, configure@66, acquire@73
 - `verify/perf_log.py` (222L): _busy_seconds@26, _usage@36, _model_server_usage@49, Recorder@73
 - `verify/run_local_import.py` (148L): find_blender@30, run@62, import_one@80, main@98
-- `verify/run_pipeline.py` (994L): find_engine@38, _find_blender_bin@43, find_kit_bin@55, resolve_mesh_blueprint@78
+- `verify/run_pipeline.py` (1140L): find_engine@38, _find_blender_bin@43, find_kit_bin@55, resolve_mesh_blueprint@78
 - `verify/run_unity_import.py` (155L): find_unity@44, probe_licence@60, main@83
 - `verify/sandbox_exec.py` (215L): SandboxUnavailable@37, scrubbed_env@41, _sb_quote@53, _macos_profile@57
 - `verify/scene_precheck.py` (455L): _parse_glb_json@29, inspect_glb_geometry@50, inspect_glb_trimesh@121, programmatic_precheck@234
 - `verify/test_cloud_local_handoff.py` (271L): _FakeModel@24, _Prov@30, complete@38, cloud_fn@77
 - `verify/test_evolving_skill_mcp.py` (683L): check@25
 - `verify/test_glb_validate.py` (160L): write_good@33, patch_accessor@39, expect_pass@72, expect_fail@82
-- `verify/test_improve.py` (6292L): _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190
+- `verify/test_improve.py` (6496L): _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190
 - `verify/test_judge_validity.py` (191L): check@25, _judge@31, _tree_manifest@59, flaky@127
 - `verify/test_local_gen3d_t4.py` (234L): _make_png@32, _ck@33, _write_unscaled_castle_glb@42, main@224
 - `verify/test_low_cpu.py` (252L): check@30, fingerprint@84, rejudge@88, _variant@139
-- `verify/test_ratchet.py` (558L): check@38, P@86, V@91, _make_variant_tree@133
+- `verify/test_ratchet.py` (690L): check@38, P@86, V@91, _make_variant_tree@133
 - `verify/test_rust_accelerators.py` (115L): _make_png@20, chunk@30, main@107
 
 ### `verify/fixtures/` (1 files)
@@ -161,7 +161,7 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 ### `verify/improve/` (30 files)
 - `verify/improve/__init__.py` (7L)
 - `verify/improve/assembly_line.py` (2573L): _has_props@38, _is_nonwheeled_craft@58, _is_grounded_play_or_baby@84, plan_assembly_stations@91
-- `verify/improve/blueprint_scaffold.py` (10298L): _strip_injected_brief_annotations@138, _is_bust_head_subject@157, _clean_judge_question_text@169, _is_sports_car_subject@197
+- `verify/improve/blueprint_scaffold.py` (10376L): _strip_injected_brief_annotations@138, _is_bust_head_subject@157, _clean_judge_question_text@169, _is_sports_car_subject@197
 - `verify/improve/castle.py` (646L): _discover_example_scripts@233, skill_pack@252, resolve_benchmark@281, author@326
 - `verify/improve/cloud_local_handoff.py` (635L): split_cloud_local_enabled@43, build_local_worker_system@49, apply_local_worker_instructions@86, _find_kit_bin@166
 - `verify/improve/coordinate_audit.py` (479L): _as_float@71, _loft_station_radii@78, summarize_blueprint_coordinates@98, select_architect_model@276
@@ -176,7 +176,7 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 - `verify/improve/reward_models.py` (984L): parse_cosmos_binary_verdict@79, _discover_cosmos_model@136, score_with_cosmos_reason@159, score_with_local_hpsv2@228
 - `verify/improve/rewrite.py` (693L): registry_constraints@35, skill_craft_context@59, validate_mesh_python_ast@138, judge_feedback@192
 - `verify/improve/rig_styles.py` (763L): _v_add@33, _v_sub@37, _v_scale@41, _v_dot@45
-- `verify/improve/run_improve.py` (3133L): beats_running_best@63, _rejudge_ratio@78, _t05@106, _resolve_reference_image@115
+- `verify/improve/run_improve.py` (3220L): beats_running_best@63, _rejudge_ratio@78, _t05@106, _resolve_reference_image@115
 - `verify/improve/run_skill_cycle.py` (267L): _recipe_id_from_report@31, _discover_packs@47, _winner_score@66, _checkpoint@73
 - `verify/improve/setup_llamacpp.sh` (297L): is_valid_gguf@60, add_mirror@120, resolve_repo_files@172, fetch_gguf@210
 - `verify/improve/setup_triposr.sh` (82L)

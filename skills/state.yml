@@ -1,4 +1,9 @@
-axes_proven: []
+axes_proven:
+- reconstruct=agentrig_kit_reconstruct
+- grid_res=108
+- taubin_passes=0
+- uv_front_sharpness=0.94
+- relief_scale=0.072
 castle:
   attempts: 28
   best_score: 96
@@ -393,7 +398,9 @@ part_craft_rules:
     proportions, silhouette, or seam attachment
   - Avoid part 'bough_right' failed visual check — Refine 'bough_right' proportions,
     silhouette, or seam attachment
-promotion_log: []
+promotion_log:
+- '[medussa_head/v1] promoted reconstruct_hybrid_crisp (quality 76.43): reconstruct=agentrig_kit_reconstruct,
+  grid_res=108, taubin_passes=0'
 recipes:
   goblin/v1:
     score: 7
@@ -413,7 +420,7 @@ recipes:
     score: 6
     winner: base
 routing_policy: {}
-run: 30
+run: 31
 skeleton_archetypes:
   biped:
     best_quality: 88.8
@@ -440,9 +447,9 @@ skeleton_archetypes:
     best_score: 7/7
     clips_count: 1
     locked_parts: 0
-    rig_mode: rigid
+    rig_mode: skinned
     skeleton_rules:
-    - Verified `rigid` rig pipeline with 1 clips; keep skeleton/sockets intact and
+    - Verified `skinned` rig pipeline with 1 clips; keep skeleton/sockets intact and
       swap only modular outer parts for new characters.
     total_parts: 17
     verified_recipes:
@@ -468,5 +475,5 @@ skill_gate:
   regressed_cases: []
   token_estimate: 2860
   verdict: PROMOTE
-stage: castle
+stage: packs
 version: 2

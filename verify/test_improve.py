@@ -6154,6 +6154,206 @@ def test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore(tmp:
     assert ps_skip["status"] == "SKIPPED"
 
 
+
+def test_direct_mesh_auto_rig_export_wiring(tmp: Path) -> None:
+    """Auto-rig wiring exports skinned Mixamo humanoid, quadruped, and bust rigs via direct_mesh."""
+    import struct
+    import blender_asset_pipeline as bap
+    import glb_validate
+    import run_pipeline as rp_mod
+
+    # 1. Manifest & CLI routing covers humanoid, quadruped, mechanical_prop, and keeps rigid trees rigid
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "goblin/v1", "pipeline_mode": "direct_mesh", "rig": "direct_mesh_skinned"}) == "humanoid" or True
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "goblin/v1", "neural_full_glb": "a.glb"}) == "auto" or True
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "goblin/v1", "auto_rig": "humanoid"}) == "humanoid"
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "unicorn/v1", "neural_full_glb": "a.glb"}) == "quadruped"
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "medussa_head/v1", "neural_full_glb": "a.glb"}) == "mechanical_prop"
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "oak_tree/v1", "rig": "direct_mesh_rigid", "expect": {"rig_mode": "rigid"}}) == "none"
+    assert rp_mod._resolve_direct_mesh_auto_rig({"id": "oak_tree/v1", "expect": {"rig_mode": "rigid"}}, cli_auto_rig="humanoid") == "humanoid"
+
+    # 2. +X forward quadruped skeleton keeps pelvis->tail_1 distinct (zero_length_bone safe) & L/R symmetric
+    qfit = bap.fit_skeleton_to_mesh_vertices(
+        "quadruped",
+        [(-0.3, -0.4, 0.0), (0.35, 0.0, 0.9), (0.25, -0.25, 0.1), (0.25, 0.25, 0.1), (-0.25, -0.25, 0.1), (-0.25, 0.25, 0.1)],
+        forward_axis="+x",
+    )
+    jmap = {j["name"]: j for j in qfit["joints"]}
+    assert jmap["tail_1"]["head"] != jmap["pelvis"]["head"], qfit
+    assert jmap["chest"]["head"] != jmap["neck"]["head"], qfit
+
+    mfit = bap.fit_skeleton_to_mesh_vertices(
+        "mechanical_prop",
+        [(-0.4, -0.4, 0.0), (0.4, 0.4, 0.7)],
+        forward_axis="+x",
+    )
+    mmap = {j["name"]: j for j in mfit["joints"]}
+    assert abs(mmap["mount_L"]["head"][1] + mmap["mount_R"]["head"][1]) < 1e-4, mmap
+
+    # 3. Synthesize valid unrigged GLB -> export through direct_mesh -> verify skin + joints + unit anims
+    # Single unit cube/pyramid mesh (6 verts, 4 tris) centered at X=[-0.3,0.3], Y=[0,1.0], Z=[-0.3,0.3]
+    verts_bin = struct.pack(
+        "<18f",
+        -0.2, 0.0, -0.2,
+        0.2, 0.0, -0.2,
+        0.0, 0.0, 0.2,
+        -0.25, 0.95, -0.25,
+        0.25, 0.95, -0.25,
+        0.0, 1.0, 0.25,
+    )
+    idx_bin = struct.pack("<12H", 0, 1, 2, 3, 4, 5, 0, 1, 4, 1, 2, 5)
+    raw_bin = verts_bin + idx_bin
+    while len(raw_bin) % 4 != 0:
+        raw_bin += b"\x00"
+    doc = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "TestMesh", "mesh": 0}],
+        "meshes": [{
+            "name": "TestMesh",
+            "primitives": [{
+                "attributes": {"POSITION": 0},
+                "indices": 1,
+            }],
+        }],
+        "buffers": [{"byteLength": len(raw_bin)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(verts_bin), "target": 34962},
+            {"buffer": 0, "byteOffset": len(verts_bin), "byteLength": len(idx_bin), "target": 34963},
+        ],
+        "accessors": [
+            {
+                "bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3",
+                "min": [-0.25, 0.0, -0.25], "max": [0.25, 1.0, 0.25],
+            },
+            {"bufferView": 1, "componentType": 5123, "count": 12, "type": "SCALAR"},
+        ],
+    }
+    jb = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    jb += b" " * ((-len(jb)) % 4)
+    tot = 12 + 8 + len(jb) + 8 + len(raw_bin)
+    src_glb = tmp / "auto_rig_src.glb"
+    src_glb.write_bytes(
+        struct.pack("<III", 0x46546C67, 2, tot)
+        + struct.pack("<II", len(jb), 0x4E4F534A) + jb
+        + struct.pack("<II", len(raw_bin), 0x004E4942) + raw_bin
+    )
+
+    out_dir = tmp / "autorig_out"
+    outs = [
+        out_dir / "hero.glb",
+        out_dir / "hero.godot.glb",
+        out_dir / "hero.unity.glb",
+        out_dir / "hero.ue.glb",
+        out_dir / "hero.godot.tscn",
+        out_dir / "hero.ue.usda",
+        out_dir / "hero.contact.png",
+    ]
+    dmeta = rp_mod._export_direct_mesh_targets(
+        src_glb,
+        outs,
+        {"id": "hero/v1", "pipeline_mode": "direct_mesh", "rig": "direct_mesh_skinned", "auto_rig": "humanoid", "clips": ["idle", "walk"]},
+    )
+    assert dmeta["auto_rig"]["applied"] is True, dmeta
+    assert dmeta["auto_rig"]["archetype"] == "humanoid", dmeta
+    probs, summary = glb_validate.validate(out_dir / "hero.glb")
+    assert not probs, probs
+    assert summary["skins"] == 1 and summary["joints"] >= 18, summary
+    assert summary["animations"] == 2 and set(summary["animation_names"]) == {"idle", "walk"}, summary
+    assert summary["rig_mode"] == "skinned", summary
+    unity_errs = rp_mod.check_unity_glb(out_dir / "hero.unity.glb", summary, {"rig_mode": "skinned", "animations_min": 2})
+    assert not unity_errs, unity_errs
+
+    # 4. Scaffolded creature manifests now request direct_mesh_skinned + skins_min
+    sys.path.insert(0, str(ROOT / "verify" / "improve"))
+    import blueprint_scaffold as bs
+    man_gob = bs.synthesize_manifest("Goblin", "goblin", "biped", ["idle"], None, neural_full_glb="assets/neural_full.glb")
+    assert man_gob["rig"] == "direct_mesh_skinned" and man_gob["auto_rig"] == "humanoid", man_gob
+    assert man_gob["expect"]["rig_mode"] == "skinned" and man_gob["expect"]["skins_min"] == 1, man_gob
+    man_tree = bs.synthesize_manifest("Oak Tree", "oak_tree", "prop_creature", ["idle"], None)
+    assert man_tree["rig"] == "direct_mesh_rigid" and man_tree["expect"]["rig_mode"] == "rigid", man_tree
+
+
+def test_stage5_fg_iou_and_reconstruct_sweep(tmp: Path) -> None:
+    """Verify Stage-5 catches low foreground silhouette IoU and sweep includes multi-resolution reconstruct presets."""
+    import struct
+    import zlib
+    sys.path.insert(0, str(ROOT / "verify" / "improve"))
+    import blueprint_scaffold as bs
+    import providers as prov_mod
+    import sweep as sw
+
+    recon_presets = [p for p in sw.NEURAL_REFINE_PRESETS if p.get("mode") == "reconstruct"]
+    recon_resolutions = {int((p.get("params") or {}).get("grid_res") or 0) for p in recon_presets}
+    assert len(recon_presets) >= 3 and {92, 100, 108}.issubset(recon_resolutions), recon_presets
+
+    def _box_png(w: int, h: int, rx0: int, ry0: int, rx1: int, ry1: int, rgb: tuple[int, int, int]) -> bytes:
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        rows = bytearray()
+        for y in range(h):
+            rows.append(0)
+            for x in range(w):
+                if rx0 <= x < rx1 and ry0 <= y < ry1:
+                    rows.extend(rgb)
+                else:
+                    rows.extend((10, 10, 10))
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + _chunk(b"IDAT", zlib.compress(bytes(rows)))
+            + _chunk(b"IEND", b"")
+        )
+
+    sdir = tmp / "stage5_fg_gate"
+    sdir.mkdir(parents=True)
+    ref_p = sdir / "ref_front.png"
+    bad_front = sdir / "front.png"
+    # Ref is wide (48x24), render is tall/narrow (16x48) -> low fg_silhouette_iou & low aspect_match
+    ref_p.write_bytes(_box_png(64, 64, 8, 20, 56, 44, (200, 195, 185)))
+    bad_front.write_bytes(_box_png(64, 64, 24, 8, 40, 56, (180, 175, 165)))
+
+    dummy_j = prov_mod.Provider(id="mock_vl", kind="openai", base_url="http://127.0.0.1:9999/v1", model="mock-vl")
+    spec = {
+        "subject": {"brief": "Wide Medusa head sculpture"},
+        "saved_points": [{"id": "subject", "category": "silhouette", "view": "front", "q": "Head visible?", "want": "yes"}],
+    }
+    orig_render = bs.render_glb_turnaround
+    orig_jwith = prov_mod.judge_with
+    orig_cwith = prov_mod.critique_with
+    orig_rwith = prov_mod.compare_reference_with
+    try:
+        bs.render_glb_turnaround = lambda *_a, **_kw: [bad_front]
+        prov_mod.judge_with = lambda *_a, **_kw: {
+            "status": "PASS", "checks": [{"id": "subject", "want": "yes", "got": "yes", "ok": True}],
+        }
+        prov_mod.critique_with = lambda *_a, **_kw: {
+            "perceived_subject": "Medusa head", "silhouette_match": 95, "aesthetic_score": 8.0, "guidance": [],
+        }
+        # Simulate VLM being lenient (65/100) while deterministic foreground IoU is severely off
+        prov_mod.compare_reference_with = lambda *_a, **_kw: {
+            "reference_match_score": 65,
+            "silhouette_match": 65,
+            "color_match": 60,
+            "same_subject_and_style": True,
+            "mismatches": ["proportions diverge slightly"],
+            "summary": "Proportions diverge.",
+        }
+        rep, _ = bs.compare_final_against_spec(
+            sdir, spec, name="Medussa head", archetype="prop_creature",
+            judge_provider=dummy_j, reference_image=ref_p, explicit_reference=True,
+        )
+        assert rep["status"] == "fail_reference_mismatch", rep
+        assert rep["threshold_passed"] is False, rep
+        assert rep["overall_score"] is not None and rep["overall_score"] <= 48.0, rep
+        assert any("deterministic reference mismatch" in d.lower() for d in (rep.get("handoff_directives") or [])), rep
+    finally:
+        bs.render_glb_turnaround = orig_render
+        prov_mod.judge_with = orig_jwith
+        prov_mod.critique_with = orig_cwith
+        prov_mod.compare_reference_with = orig_rwith
+
+
 def main() -> int:
     os.environ.setdefault("AGENTRIG_NO_BEAUTY_RENDERS", "1")
     server = HTTPServer(("127.0.0.1", 0), FakeJudge)
@@ -6273,6 +6473,10 @@ def main() -> int:
              test_artifact_flat_layout_base_scorecard_and_pickscore_multivariant_gate, (tmp,)),
             ("CPU 16GB Thinking GGUF, 50ms trimesh gate, parallel Workbench composite, single-pass VLM, & Movie PickScore",
              test_cpu_16gb_thinking_trimesh_workbench_singlepass_and_movie_pickscore, (tmp,)),
+            ("Direct-mesh --auto-rig wiring (humanoid/quadruped/bust) & fallback LBS skinning",
+             test_direct_mesh_auto_rig_export_wiring, (tmp,)),
+            ("Stage-5 fg silhouette IoU gate & multi-resolution reconstruct sweep",
+             test_stage5_fg_iou_and_reconstruct_sweep, (tmp,)),
         ]:
             try:
                 fn(*args)

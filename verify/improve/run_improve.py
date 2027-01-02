@@ -965,8 +965,57 @@ def _stitch_side_by_side(left_png: Path, right_png: Path, dest: Path) -> bool:
     return True
 
 
+def _det_ref_confirms_gain(
+    top: dict,
+    base: dict,
+    *,
+    no_q_regression: bool = True,
+    locked_regressed: bool = False,
+) -> bool:
+    """True when deterministic foreground reference metrics show a substantial verified gain
+    without VLM binary check regression or locked-part regression."""
+    if locked_regressed or not no_q_regression:
+        return False
+    top_rf = top.get("ref_fidelity_score")
+    base_rf = base.get("ref_fidelity_score")
+    if isinstance(top_rf, bool) or isinstance(base_rf, bool):
+        return False
+    if not isinstance(top_rf, (int, float)) or not isinstance(base_rf, (int, float)):
+        return False
+    delta_rf = float(top_rf) - float(base_rf)
+    if delta_rf < 5.0:
+        return False
+    if base.get("same_subject_and_style") is True and top.get("same_subject_and_style") is False:
+        return False
+    if (top.get("score") or 0) < (base.get("score") or 0):
+        return False
+    top_iou, base_iou = top.get("ref_silhouette_iou"), base.get("ref_silhouette_iou")
+    top_hd, base_hd = top.get("ref_head_score"), base.get("ref_head_score")
+    iou_delta = (
+        float(top_iou) - float(base_iou)
+        if isinstance(top_iou, (int, float)) and not isinstance(top_iou, bool)
+        and isinstance(base_iou, (int, float)) and not isinstance(base_iou, bool)
+        else None
+    )
+    head_delta = (
+        float(top_hd) - float(base_hd)
+        if isinstance(top_hd, (int, float)) and not isinstance(top_hd, bool)
+        and isinstance(base_hd, (int, float)) and not isinstance(base_hd, bool)
+        else None
+    )
+    if iou_delta is not None and iou_delta < -0.015:
+        return False
+    if head_delta is not None and head_delta < -0.02:
+        return False
+    return bool(
+        delta_rf >= 10.0
+        or (iou_delta is not None and iou_delta >= 0.03)
+        or (head_delta is not None and head_delta >= 0.05)
+    )
+
+
 def _ab_vote(provider: prov.Provider, base_img: Path, cand_img: Path,
-             workdir: Path, timeout: int) -> dict:
+             workdir: Path, timeout: int, *, with_ref: bool = False) -> dict:
     """Position-debiased VLM pairwise comparison vote record."""
     model = provider.model or "auto"
     try:
@@ -1017,6 +1066,7 @@ def _ab_vote(provider: prov.Provider, base_img: Path, cand_img: Path,
     return {"judge": provider.id, "model": model,
             "prefers_candidate": (pick_ab == "right" and pick_ba == "left"),
             "pick_ab": pick_ab, "pick_ba": pick_ba,
+            "with_ref": bool(with_ref),
             "raw_ab": ans_ab[:80], "raw_ba": ans_ba[:80]}
 
 
@@ -1697,6 +1747,19 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             for vt in votes
         )
 
+    def _ab_vetoes_candidate(rec: dict, *, det_ref_ok: bool = False) -> bool:
+        if not _lost_ab_unanimously(rec):
+            return False
+        votes = rec.get("ab_verdicts") or []
+        # A render-only A/B judge never sees ref_front.png; do not let reference-blind A/B holds
+        # veto a candidate with verified deterministic foreground reference gains + comparable craft.
+        if det_ref_ok and ref_img is not None and all(not vt.get("with_ref") for vt in votes):
+            c_craft = rec.get("craftsmanship_score")
+            b_craft = base.get("craftsmanship_score")
+            if not (isinstance(c_craft, (int, float)) and isinstance(b_craft, (int, float)) and float(c_craft) < float(b_craft) - 5.0):
+                return False
+        return True
+
     base_q = float(base.get("quality_score") or 0.0)
     # Prefer verified `merged_parts` when it cleanly combines strictly more promoted components than `top`
     merged_rec = next(
@@ -1872,6 +1935,21 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
                 "top_scores": [round(x, 3) for x in top_fresh], "base_scores": [round(x, 3) for x in base_draws],
             })
             confirm_ok = bool(top["confirm"]["ok"])
+            if (
+                not confirm_ok
+                and fixed_delta >= 2.0
+                and float(top["confirm"].get("gain") or 0.0) >= BEST_QUALITY_MARGIN
+                and _det_ref_confirms_gain(
+                    top, base,
+                    no_q_regression=no_q_regression,
+                    locked_regressed=_locked_regressed(top),
+                )
+            ):
+                det_rf_delta = round(float(top["ref_fidelity_score"]) - float(base["ref_fidelity_score"]), 2)
+                top["confirm"]["ok"] = True
+                top["confirm"]["deterministic_ref_confirmed"] = True
+                top["confirm"]["det_ref_delta"] = det_rf_delta
+                confirm_ok = True
         _log(verbose, f"[{recipe_id}] confirm re-score {top['name']}: {top['confirm']} "
                       f"-> {'confirmed' if confirm_ok else 'NOT confirmed'}")
     if not confirm_ok:
@@ -1880,9 +1958,18 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
             f"candidate {top['name']} not confirmed on re-score "
             + (f"({c['reason']})" if c.get("reason")
                else f"(gain {c.get('gain')} < margin {c.get('margin')}, judge noise sd {c.get('noise_sd')})"))
+    det_ref_top_ok = bool(
+        top is not None
+        and ref_img is not None
+        and _det_ref_confirms_gain(
+            top, base,
+            no_q_regression=no_q_regression,
+            locked_regressed=_locked_regressed(top),
+        )
+    )
     beats_base = bool(
         top and top["name"] != "base" and not _locked_regressed(top)
-        and not _lost_ab_unanimously(top)
+        and not _ab_vetoes_candidate(top, det_ref_ok=det_ref_top_ok)
         and not promo_blocked_reason
         and meets_quality_floor
         and (base.get("total") or 0) > 0 and (
@@ -1921,7 +2008,7 @@ def improve_recipe(recipe_id: str, workdir: Path, *, rounds: int, max_variants: 
         and (top.get("score") or 0) >= (base.get("score") or 0)
         and top_q >= base_q + CHECKPOINT_MIN_GAIN
         and _major_defects(top) <= _major_defects(base)
-        and not _lost_ab_unanimously(top)
+        and not _ab_vetoes_candidate(top, det_ref_ok=det_ref_top_ok)
     ):
         result["checkpoint"] = {
             "variant": top["name"], "quality_score": top_q, "base_quality": base_q,
@@ -2310,7 +2397,7 @@ def _grid_round(rdir: Path, workdir: Path, max_variants: int, tried: set[str],
         manifest.get("preserve_source_mesh") or manifest.get("neural_full_glb")
     )
     if is_neural_mesh and mesh_unlocked and ref_img is not None:
-        cap = min(max_variants, 3 if not grid else max_variants)
+        cap = max_variants
         refined = sweep.build_neural_refinement_variants(
             rdir, workdir / "variants", ref_image=ref_img, max_variants=max(1, cap), skip=tried, origin="grid",
         )
