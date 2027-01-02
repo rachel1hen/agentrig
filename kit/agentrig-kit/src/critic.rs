@@ -603,9 +603,10 @@ pub fn critic_doc_with_reference(
                         let bp_allows_multi_shell = bp
                             .map(|b| {
                                 b.parts.iter().any(|p| {
-                                    let name_hit = p.name == mname
+                                    let ms = mname.as_str();
+                                    let name_hit = p.name == ms
                                         || p.name == stem
-                                        || (p.mirror_y && (mname == format!("{}_L", p.name) || mname == format!("{}_R", p.name)));
+                                        || (p.mirror_y && (ms == format!("{}_L", p.name) || ms == format!("{}_R", p.name)));
                                     name_hit
                                         && (p.repeat.is_some()
                                             || matches!(p.shape, PrimitiveSpec::BotanicalBranch { .. } | PrimitiveSpec::LeafSpray { .. }))

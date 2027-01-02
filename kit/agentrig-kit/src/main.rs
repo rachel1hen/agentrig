@@ -2376,7 +2376,7 @@ parts:
             None,
         )
         .expect("reconstruct clean bust");
-        assert!(sum.triangles > 100);
+        assert!(sum.triangle_count > 100);
         let clean_rep = critic_glb(&out_p, None, None).expect("critic clean recon");
         assert!(
             !clean_rep.findings.iter().any(|f| f.code == "disconnected_islands"),
