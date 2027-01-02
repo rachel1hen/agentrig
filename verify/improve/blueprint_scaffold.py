@@ -9412,8 +9412,11 @@ def _run_five_stage_scaffold(
                     prev_ref_fail = bool(isinstance(last_comp, dict) and (last_comp.get("status") == "fail_reference_mismatch" or prev_fg_iou < 0.50))
                     retry_prefer = "agentrig_kit_reconstruct" if prev_ref_fail else None
                     retry_recon = {"grid_res": 100, "taubin_passes": 1, "relief_scale": 0.068, "uv_front_sharpness": 0.92} if prev_ref_fail else None
-                    retry_mc = None if prev_ref_fail else (304 if (neural_backend or "").lower() == "triposr" else None)
-                    retry_fg = None if prev_ref_fail else (0.78 if (neural_backend or "").lower() == "triposr" else None)
+                    retry_mc = 304 if (neural_backend or "").lower() == "triposr" else None
+                    retry_fg = 0.78 if (neural_backend or "").lower() == "triposr" else None
+                    if prev_ref_fail:
+                        retry_mc = None
+                        retry_fg = None
                     print(
                         f"[scaffold:{slug}] refining neural sculpture for generation {gen_idx} "
                         f"(backend={retry_prefer or 'auto'}, mc={retry_mc or 'auto'}, fg_ratio={retry_fg or 'auto'}, poly_budget=95000)..."

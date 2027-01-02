@@ -4,11 +4,11 @@ Read this file + `README.md` FIRST on fresh context. Zero broad repo grep loops.
 
 ## 1. Repo Footprint
 
-- Source files: **128** | Total LOC: **92381** | Rust share: **14915 LOC (16.1%)** | Graph edges: **108**
+- Source files: **128** | Total LOC: **92384** | Rust share: **14915 LOC (16.1%)** | Graph edges: **108**
 
 | Lang | Files | LOC | Share |
 |---|---:|---:|---:|
-| `python` | 87 | 73005 | 79.0% |
+| `python` | 87 | 73008 | 79.0% |
 | `rust` | 22 | 14915 | 16.1% |
 | `javascript` | 10 | 3210 | 3.5% |
 | `shell` | 6 | 704 | 0.8% |
@@ -52,7 +52,7 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 
 | Module | Lang | LOC | In/Out | Key Symbols |
 |---|---|---:|---:|---|
-| `verify/improve/blueprint_scaffold.py` | python | 10373 | 5/0 | _strip_injected_brief_annotations@138, _is_bust_head_subject@157, _clean_judge_question_text@169, _is_sports_car_subject@197, _is_botanical_tree_subject@214, _infer_leaf_style@225, _is_grounded_play_or_baby@237, _is_vehicle_subject@244 |
+| `verify/improve/blueprint_scaffold.py` | python | 10376 | 5/0 | _strip_injected_brief_annotations@138, _is_bust_head_subject@157, _clean_judge_question_text@169, _is_sports_car_subject@197, _is_botanical_tree_subject@214, _infer_leaf_style@225, _is_grounded_play_or_baby@237, _is_vehicle_subject@244 |
 | `verify/test_improve.py` | python | 6496 | 0/2 | _ensure_fixture_recipes_root@31, _recipes_base@121, _latest_recipe@128, _echo_script@190, FakeJudge@213, log_message@214, do_POST@217, _fake_providers_yml@260 |
 | `verify/improve/run_improve.py` | python | 3220 | 3/2 | beats_running_best@63, _rejudge_ratio@78, _t05@106, _resolve_reference_image@115, _pick_front_render@137, _deterministic_ref_eval@150, _ref_quality_adjustment@227, _compare_ref_metrics@240 |
 | `verify/improve/providers.py` | python | 1616 | 7/0 | _handoff_mod@38, _model_param_billions@59, _is_small_text_model@86, _strip_thinking_prose@99, _extract_strict_json@112, ProviderError@144, Provider@151, endpoint@163 |
@@ -161,7 +161,7 @@ verify/judge_vision.py (2-row 6-panel close-up ref_vs_render.png + head_match) -
 ### `verify/improve/` (30 files)
 - `verify/improve/__init__.py` (7L)
 - `verify/improve/assembly_line.py` (2573L): _has_props@38, _is_nonwheeled_craft@58, _is_grounded_play_or_baby@84, plan_assembly_stations@91
-- `verify/improve/blueprint_scaffold.py` (10373L): _strip_injected_brief_annotations@138, _is_bust_head_subject@157, _clean_judge_question_text@169, _is_sports_car_subject@197
+- `verify/improve/blueprint_scaffold.py` (10376L): _strip_injected_brief_annotations@138, _is_bust_head_subject@157, _clean_judge_question_text@169, _is_sports_car_subject@197
 - `verify/improve/castle.py` (646L): _discover_example_scripts@233, skill_pack@252, resolve_benchmark@281, author@326
 - `verify/improve/cloud_local_handoff.py` (635L): split_cloud_local_enabled@43, build_local_worker_system@49, apply_local_worker_instructions@86, _find_kit_bin@166
 - `verify/improve/coordinate_audit.py` (479L): _as_float@71, _loft_station_radii@78, summarize_blueprint_coordinates@98, select_architect_model@276

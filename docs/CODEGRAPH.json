@@ -1,14 +1,14 @@
 {
   "version": 1,
   "repo_files": 128,
-  "total_loc": 92381,
+  "total_loc": 92384,
   "rust_loc": 14915,
   "rust_loc_pct": 16.1,
   "languages": [
     {
       "lang": "python",
       "files": 87,
-      "loc": 73005,
+      "loc": 73008,
       "pct": 79.0
     },
     {
@@ -46,7 +46,7 @@
     {
       "path": "verify/improve/blueprint_scaffold.py",
       "lang": "python",
-      "loc": 10373,
+      "loc": 10376,
       "in_degree": 5,
       "out_degree": 0,
       "symbol_count": 118,
@@ -5950,7 +5950,7 @@
     {
       "path": "verify/improve/blueprint_scaffold.py",
       "lang": "python",
-      "loc": 10373,
+      "loc": 10376,
       "imports": [
         "__future__",
         "argparse",
@@ -6659,25 +6659,25 @@
         {
           "name": "scaffold_new_recipe",
           "kind": "fn",
-          "line": 9675,
+          "line": 9678,
           "sig": "def scaffold_new_recipe("
         },
         {
           "name": "upgrade_resumed_manifest_questions",
           "kind": "fn",
-          "line": 10182,
+          "line": 10185,
           "sig": "def upgrade_resumed_manifest_questions(manifest_path: Path | str) -> bool:"
         },
         {
           "name": "main",
           "kind": "fn",
-          "line": 10252,
+          "line": 10255,
           "sig": "def main(argv: list[str]) -> int:"
         },
         {
           "name": "_parse_tri_budget",
           "kind": "fn",
-          "line": 10287,
+          "line": 10290,
           "sig": "def _parse_tri_budget(raw: str | int | None) -> int | None:"
         }
       ]
